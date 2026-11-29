@@ -323,6 +323,7 @@ public static class GraphValidator
         (NodeCatalog.QueryDatabase, "failed") => "Data that can't make a valid query (for example a missing value for a parameter) will end the run as Rejected.",
         (NodeCatalog.WriteDatabase, "failed") => "Data that can't make a valid statement (for example a missing value for a parameter) will end the run as Rejected.",
         (NodeCatalog.FetchApi, "failed") => "Data that can't make a valid request (for example a missing value for the path or a query parameter) will end the run as Rejected.",
+        (NodeCatalog.EmailInbox, "failed") => "An email without an accepted attachment (when one is required) will end its run as Rejected.",
         (NodeCatalog.SendSms, "failed") => "Data that can't make a valid message (a missing value, an invalid number or a country that isn't allowed) will end the run as Rejected.",
         (NodeCatalog.FetchApi, "not-found") => "A request that finds nothing (HTTP 404, an empty answer or a JSON null) ends the run here.",
         (NodeCatalog.QueryDatabase, "not-found") => "A query that finds no row ends the run here.",
@@ -490,6 +491,23 @@ public static class GraphValidator
                 if (uploadAccept.Trim().Length > 0 && Uploads.UploadRules.ValidateAccept(uploadAccept) is { } acceptProblem)
                 {
                     yield return new(Error, "config.invalid", acceptProblem, NodeId: node.Id, Field: "accept"); // a blank list is reported once, by the schema check (it trims)
+                }
+
+                break;
+
+            case NodeCatalog.EmailInbox:
+                var mailAccept = c.TryGetProperty("accept", out var mailAcceptElement) && mailAcceptElement.ValueKind == JsonValueKind.String ? mailAcceptElement.GetString()! : "";
+                if (mailAccept.Trim().Length > 0 && Uploads.UploadRules.ValidateAccept(mailAccept) is { } mailAcceptProblem)
+                {
+                    yield return new(Error, "config.invalid", mailAcceptProblem, NodeId: node.Id, Field: "accept");
+                }
+
+                // A simulated step (no connection) needs the mailbox address it describes; a real one takes the address from the connection.
+                var hasConnection = c.TryGetProperty("connection", out var mailConnection) && mailConnection.ValueKind == JsonValueKind.String && mailConnection.GetString()!.Trim().Length > 0;
+                var hasMailbox = c.TryGetProperty("mailbox", out var mailboxElement) && mailboxElement.ValueKind == JsonValueKind.String && mailboxElement.GetString()!.Trim().Length > 0;
+                if (!hasConnection && !hasMailbox)
+                {
+                    yield return new(Error, "config.invalid", "Choose a mailbox connection, or type the mailbox address of a simulated step.", NodeId: node.Id, Field: "connection");
                 }
 
                 break;

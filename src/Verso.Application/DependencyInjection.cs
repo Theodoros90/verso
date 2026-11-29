@@ -24,6 +24,8 @@ public static class DependencyInjection
         services.AddScoped<Connections.ApiConnectionTests>();
         services.AddScoped<Connections.SmsConnectionService>();
         services.AddScoped<Connections.SmsConnectionTests>();
+        services.AddScoped<Mailboxes.MailboxConnectionService>();
+        services.AddScoped<Mailboxes.MailboxConnectionTests>();
         services.AddScoped<TemplatePreview>();
         services.AddScoped<PdfPreviews>();
         services.AddScoped<WorkflowService>();
@@ -58,6 +60,7 @@ public static class DependencyInjection
         services.AddScoped<Connections.DatabaseConnectionTestRunner>();
         services.AddScoped<Connections.ApiConnectionTestRunner>();
         services.AddScoped<Connections.SmsConnectionTestRunner>();
+        services.AddScoped<Mailboxes.MailboxConnectionTestRunner>();
         return services;
     }
 }

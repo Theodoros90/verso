@@ -240,6 +240,46 @@ interface ResultIssue {
   message?: string | null
 }
 
+/**
+ * What an Email inbox step took from its email (ADR 0024): the attachments it kept, with their sizes, and the ones it refused, with the reason.
+ * The sender, subject and text are not in the step result; people allowed to see the run's input find them there.
+ */
+function EmailInboxResult({ result }: { result: unknown }) {
+  const r = result as { files?: { fileName?: string; size?: number }[]; rejected?: { name?: string; reason?: string }[] } | null
+  const files = Array.isArray(r?.files) ? r.files : null
+  const rejected = Array.isArray(r?.rejected) ? r.rejected : []
+  if (files === null) return null // simulated step: nothing was taken from a mailbox
+  return (
+    <div className="mt-1 text-xs text-ink-2">
+      {files.length === 0 ? (
+        <p className="m-0">Email without accepted attachments.</p>
+      ) : (
+        <p className="m-0">
+          Attachments:{' '}
+          {files.map((f, i) => (
+            <span key={i}>
+              {i > 0 && ', '}
+              <span className="font-medium text-ink">{f.fileName}</span>
+              {typeof f.size === 'number' && <> ({formatBytes(f.size)})</>}
+            </span>
+          ))}
+        </p>
+      )}
+      {rejected.length > 0 && (
+        <p className="m-0 text-warn">
+          Not kept:{' '}
+          {rejected.map((f, i) => (
+            <span key={i}>
+              {i > 0 && ', '}
+              {f.name} <span className="font-mono">({f.reason})</span>
+            </span>
+          ))}
+        </p>
+      )}
+    </div>
+  )
+}
+
 function Step({ step: s, executionId, onChanged }: { step: ExecutionStepDto; executionId: string; onChanged: () => void }) {
   const { icon: Icon, className } = STEP_ICON[s.status] ?? { icon: CircleDashed, className: 'text-ink-3' }
   const result = s.result as { issues?: ResultIssue[]; warnings?: string[]; fileName?: string; folderPath?: string; size?: number } | null
@@ -271,6 +311,7 @@ function Step({ step: s, executionId, onChanged }: { step: ExecutionStepDto; exe
             {typeof result.size === 'number' && <> ({formatBytes(result.size)})</>}
           </p>
         )}
+        {s.type === 'email-inbox' && <EmailInboxResult result={s.result} />}
         {issues.length > 0 && (
           <ul aria-label={`Problems found in ${s.title}`} className="mt-1.5 flex flex-col gap-0.5 rounded-md bg-warn-soft px-2.5 py-1.5 text-xs text-ink">
             {issues.map((i, n) => (

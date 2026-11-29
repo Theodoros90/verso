@@ -22,6 +22,8 @@ public interface IVersoDbContext
     DbSet<Verso.Domain.Connections.ApiConnectionTest> ApiConnectionTests { get; }
     DbSet<Verso.Domain.Connections.SmsConnection> SmsConnections { get; }
     DbSet<Verso.Domain.Connections.SmsConnectionTest> SmsConnectionTests { get; }
+    DbSet<Verso.Domain.Connections.MailboxConnection> MailboxConnections { get; }
+    DbSet<Verso.Domain.Connections.MailboxConnectionTest> MailboxConnectionTests { get; }
     DbSet<AuditEntry> AuditEntries { get; }
     DbSet<PdfPreview> PdfPreviews { get; }
     DbSet<Workflow> Workflows { get; }
@@ -37,6 +39,8 @@ public interface IVersoDbContext
     DbSet<FolderFile> FolderFiles { get; }
     DbSet<FolderAccessTest> FolderAccessTests { get; }
     DbSet<Upload> Uploads { get; }
+    DbSet<MailAttachment> MailAttachments { get; }
+    DbSet<MailboxWatch> MailboxWatches { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 

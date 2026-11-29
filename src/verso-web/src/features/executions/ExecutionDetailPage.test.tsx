@@ -243,6 +243,37 @@ describe('Execution detail', () => {
     expect(screen.queryByText('b'.repeat(64))).not.toBeInTheDocument()
   })
 
+  it('lists the attachments an Email inbox step kept, with sizes, and the ones it refused, with the reason', async () => {
+    stubApi(
+      execution('Succeeded', [
+        step('trigger', 'email-inbox', 'Succeeded', {
+          title: 'Email inbox',
+          outputPort: 'out',
+          result: {
+            attachments: 2,
+            files: [{ fileName: 'invoice.pdf', size: 2048 }, { fileName: 'lines.csv', size: 512 }],
+            rejected: [{ name: 'run-me.exe', reason: 'upload.type_not_allowed' }],
+          } as never,
+        }),
+      ]),
+      [],
+    )
+    open()
+
+    const line = await screen.findByText(/Attachments:/)
+    expect(line.textContent).toBe('Attachments: invoice.pdf (2.0 KB), lines.csv (512 B)')
+    expect(screen.getByText(/Not kept:/).textContent).toBe('Not kept: run-me.exe (upload.type_not_allowed)')
+  })
+
+  it('shows nothing extra for a simulated Email inbox step', async () => {
+    stubApi(execution('Succeeded', [step('trigger', 'email-inbox', 'Succeeded', { title: 'Email inbox', outputPort: 'out', result: null })]), [])
+    open()
+
+    await screen.findAllByText('Email inbox')
+    expect(screen.queryByText(/Attachments:/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Email without accepted attachments/)).not.toBeInTheDocument()
+  })
+
   it('lists a step once per loop item, each marked with its item', async () => {
     stubApi(
       execution('Succeeded', [

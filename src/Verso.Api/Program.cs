@@ -143,6 +143,7 @@ app.MapTemplateEndpoints();
 app.MapDocumentCategoryEndpoints();
 app.MapEmailRelayEndpoints();
 app.MapDatabaseConnectionEndpoints();
+app.MapMailboxConnectionEndpoints();
 app.MapApiConnectionEndpoints();
 app.MapSmsConnectionEndpoints();
 app.MapPdfPreviewEndpoints();

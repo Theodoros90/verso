@@ -8,6 +8,7 @@ using Verso.Rendering.Docx;
 using Verso.Rendering.PdfCombine;
 using Verso.Rendering.Pdf;
 using Verso.Databases;
+using Verso.Mailboxes;
 using Verso.Worker;
 
 var builder = Host.CreateApplicationBuilder(args);
@@ -38,6 +39,8 @@ builder.Services.AddVersoDatabaseConnections(builder.Configuration);
 builder.Services.AddVersoApiConnections(builder.Configuration);
 builder.Services.AddVersoSmsConnections(builder.Configuration);
 builder.Services.AddVersoDatabaseDrivers(); // PostgreSQL, MySQL / MariaDB, Oracle probes (Verso.Databases)
+builder.Services.AddVersoMailboxConnections(builder.Configuration); // MailboxConnections:AllowedServers
+builder.Services.AddVersoMailboxReaders(); // Microsoft 365, Gmail, IMAP, POP3 readers (Verso.Mailboxes, ADR 0024)
 
 // Print queue: PDFs and job files go to the spool folders in Print:Queues (ADR 0007); authors only name a queue key.
 builder.Services.AddVersoPrintSpooler(builder.Configuration);
@@ -56,6 +59,7 @@ builder.Services.AddHostedService<FolderInputService>();
 
 // File upload retention (ADR 0023): hourly, expires or removes staged uploads no run took within Uploads:Retention (options come from AddVersoPersistence).
 builder.Services.AddHostedService<UploadRetentionService>();
+builder.Services.AddHostedService<MailboxPollingService>(); // Email inbox: reads the mailboxes of Email inbox steps (ADR 0024)
 
 var host = builder.Build();
 host.Run();

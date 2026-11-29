@@ -38,6 +38,8 @@
     <PackageVersion Include="Npgsql" Version="10.0.2" />
     <PackageVersion Include="MySqlConnector" Version="2.6.2" />
     <PackageVersion Include="Oracle.ManagedDataAccess.Core" Version="23.26.300" />
+    <!-- Mailbox connections for the Email inbox step (Worker only, in Verso.Mailboxes), approved 2026-11-28, ADR 0024. MailKit (MIT) covers IMAP and POP3; MimeKit and BouncyCastle come with it. 4.18.2 was published 2026-10-23. -->
+    <PackageVersion Include="MailKit" Version="4.18.2" />
     <!-- Tests -->
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.14" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />

@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils'
 import { jsonObjectProblem } from '../model/payloadSchema'
 import { ApiConnectionSelect } from './ApiConnectionSelect'
 import { DatabaseConnectionSelect } from './DatabaseConnectionSelect'
+import { MailboxConnectionSelect } from './MailboxConnectionSelect'
 import { SmsConnectionSelect } from './SmsConnectionSelect'
 
 /** The JSON Schema subset the node catalog uses (see ConfigSchemaValidator on the server), plus designer hints. */
@@ -27,7 +28,7 @@ export interface FieldSchema {
   'x-requires-writes'?: boolean
   /** On an SMS connection field: the step sends messages, so the connection must allow sending. */
   'x-requires-sending'?: boolean
-  'x-widget'?: 'multiline' | 'template' | 'template-version' | 'data-path' | 'pattern' | 'json' | 'endpoint-path' | 'mono' | 'folder-path' | 'legacy' | 'conditions' | 'branches' | 'retention' | 'email-relay' | 'database-connection' | 'api-connection' | 'sms-connection' | 'sql'
+  'x-widget'?: 'multiline' | 'template' | 'template-version' | 'data-path' | 'pattern' | 'json' | 'endpoint-path' | 'mono' | 'folder-path' | 'legacy' | 'conditions' | 'branches' | 'retention' | 'email-relay' | 'database-connection' | 'api-connection' | 'sms-connection' | 'mailbox-connection' | 'sql'
   /** Shown only while another setting of the same step has this value. */
   'x-showWhen'?: { field: string; equals: string }
   maxItems?: number
@@ -309,6 +310,10 @@ function StringInput({
 
   if (field['x-widget'] === 'sms-connection') {
     return <SmsConnectionSelect {...common} requiresSending={field['x-requires-sending'] === true} value={value} onChange={(v) => onChange(v, path)} />
+  }
+
+  if (field['x-widget'] === 'mailbox-connection') {
+    return <MailboxConnectionSelect {...common} value={value} onChange={(v) => onChange(v, path)} />
   }
 
   if (field['x-widget'] === 'sql') {

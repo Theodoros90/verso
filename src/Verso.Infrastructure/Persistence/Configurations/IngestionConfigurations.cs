@@ -130,3 +130,36 @@ internal sealed class TypedFolderPathConfiguration: IEntityTypeConfiguration<Typ
         builder.Property(p => p.FirstRegisteredBy).HasMaxLength(200).IsRequired();
     }
 }
+
+internal sealed class MailAttachmentConfiguration : IEntityTypeConfiguration<MailAttachment>
+{
+    public void Configure(EntityTypeBuilder<MailAttachment> builder)
+    {
+        // Workflow and execution ids reference other schemas by value, no foreign key (plan section 3). ADR 0024.
+        builder.ToTable("MailAttachments", Schemas.Ingestion);
+        builder.HasKey(a => a.Id);
+        builder.Property(a => a.Id).ValueGeneratedNever();
+        builder.Property(a => a.RunKey).HasMaxLength(MailAttachment.MaxRunKeyLength).IsUnicode(false).IsRequired();
+        builder.Property(a => a.FileName).HasMaxLength(MailAttachment.MaxFileNameLength).IsRequired();
+        builder.Property(a => a.Extension).HasMaxLength(16).IsUnicode(false).IsRequired();
+        builder.Property(a => a.ContentType).HasMaxLength(100).IsUnicode(false).IsRequired();
+        builder.Property(a => a.Sha256).HasMaxLength(64).IsFixedLength().IsUnicode(false).IsRequired();
+        builder.Property(a => a.Content).HasColumnType("varbinary(max)");
+        builder.Property(a => a.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.HasIndex(a => new { a.WorkflowId, a.RunKey, a.Position }).IsUnique().HasDatabaseName("UX_MailAttachments_RunPosition");
+        builder.HasIndex(a => new { a.Status, a.CreatedAt }).HasDatabaseName("IX_MailAttachments_StatusCreated");
+    }
+}
+
+internal sealed class MailboxWatchConfiguration : IEntityTypeConfiguration<MailboxWatch>
+{
+    public void Configure(EntityTypeBuilder<MailboxWatch> builder)
+    {
+        builder.ToTable("MailboxWatches", Schemas.Ingestion);
+        builder.HasKey(w => w.WorkflowId);
+        builder.Property(w => w.WorkflowId).ValueGeneratedNever();
+        builder.Property(w => w.WorkflowKey).HasMaxLength(100).IsRequired();
+        builder.Property(w => w.ConnectionKey).HasMaxLength(64).IsRequired();
+        builder.Property(w => w.LastCode).HasMaxLength(64);
+    }
+}

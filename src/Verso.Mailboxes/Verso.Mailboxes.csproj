@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Mailbox readers for the Email inbox step (ADR 0024), approved 2026-11-28: IMAP and POP3 through MailKit, Microsoft 365 (Graph) and Gmail through
+    HttpClient (no package). Referenced only by Verso.Worker, like Verso.Databases: the API never opens a mailbox or loads MailKit.
+    For now the readers only sign in and list folders (Test connection).
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\Verso.Application\Verso.Application.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="MailKit" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Verso.UnitTests" />
+    <InternalsVisibleTo Include="Verso.Api.Tests" />
+  </ItemGroup>
+</Project>

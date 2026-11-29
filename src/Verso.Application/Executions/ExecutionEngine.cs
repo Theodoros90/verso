@@ -381,7 +381,7 @@ public sealed partial class ExecutionEngine(
     private static bool Rejects(string nodeType, string? port) => (nodeType, port) is
         (NodeCatalog.Validate, "invalid") or (NodeCatalog.ParseContent, "failed") or (NodeCatalog.MapFields, "failed")
         or (NodeCatalog.TransformData, "failed") or (NodeCatalog.MergeData, "failed") or (NodeCatalog.GeneratePdf or NodeCatalog.GenerateDocx or NodeCatalog.GenerateEmail or NodeCatalog.CombinePdfs or NodeCatalog.SendEmail, "failed")
-        or (NodeCatalog.QueryDatabase, "failed") or (NodeCatalog.WriteDatabase, "failed") or (NodeCatalog.FetchApi, "failed") or (NodeCatalog.SendSms, "failed")
+        or (NodeCatalog.QueryDatabase, "failed") or (NodeCatalog.WriteDatabase, "failed") or (NodeCatalog.FetchApi, "failed") or (NodeCatalog.SendSms, "failed") or (NodeCatalog.EmailInbox, "failed")
         or (NodeCatalog.ApprovalStep, Approval.Rejected);
 
     private sealed record Outcome(string? Port, object? Result, Func<Task>? AfterSave = null);
@@ -488,9 +488,10 @@ public sealed partial class ExecutionEngine(
     private Task<Outcome> ExecuteNodeAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct) => node.Type switch
     {
         // The payload arrived with the submission (for folder-input, the Worker read the file and submitted it).
-        NodeCatalog.ApiTrigger or NodeCatalog.ErpConnector or NodeCatalog.SftpFolder or NodeCatalog.EmailInbox or NodeCatalog.DatabaseQuery or NodeCatalog.FormSubmission or NodeCatalog.ScheduledTrigger
+        NodeCatalog.ApiTrigger or NodeCatalog.ErpConnector or NodeCatalog.SftpFolder or NodeCatalog.DatabaseQuery or NodeCatalog.FormSubmission or NodeCatalog.ScheduledTrigger
             or NodeCatalog.ManualTrigger or NodeCatalog.FolderInput => Task.FromResult(new Outcome("out", null)),
         NodeCatalog.FileUpload => FileUploadAsync(run, node, ct),
+        NodeCatalog.EmailInbox => EmailInboxAsync(run, node, ct),
         NodeCatalog.LookupEnrich => Task.FromResult(LookupEnrich(node)),
         NodeCatalog.Deduplicate => Task.FromResult(Deduplicate(node)),
         NodeCatalog.WaitBranches => Task.FromResult(new Outcome("out", new { branches = Fanout.Paths.Count })),
@@ -584,6 +585,85 @@ public sealed partial class ExecutionEngine(
 
     private static StepException UploadExpired(Workflows.WorkflowNode node) =>
         new("upload.expired", $"Step '{node.Title}' can't take the uploaded file: it was kept too long without being used and has been removed. Upload the file again.", retryable: false);
+
+    /// <summary>
+    /// Email inbox (ADR 0024): takes the attachments the mailbox poll staged for this run. The run's input holds references only
+    /// (<c>attachments: [ { id, ... } ]</c>); each row must belong to this run (its workflow and its run key, which is the run's own key) and is
+    /// copied to a staging key of this step (the row's canonical extension and position, never a name from the email), then marked Taken in the
+    /// same save that records the step. A re-run finds the copy already in the store. A run without a <c>mail</c> object (submitted as JSON while
+    /// the step is simulated) passes through as before. When the step requires an attachment and none was accepted, the port is 'failed' (the run
+    /// ends Rejected <c>data.mail_no_attachment</c> unless handled). Failures of the bytes are final: <c>mail.attachment_missing</c>,
+    /// <c>mail.attachment_expired</c>. The result holds counts and names: never the sender, subject, text or bytes.
+    /// </summary>
+    private async Task<Outcome> EmailInboxAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        if (run.Data.ValueKind != JsonValueKind.Object || !run.Data.TryGetProperty("mail", out var mail) || mail.ValueKind != JsonValueKind.Object)
+        {
+            return new Outcome("out", null);
+        }
+
+        var execution = run.Execution;
+        var references = run.Data.TryGetProperty("attachments", out var list) && list.ValueKind == JsonValueKind.Array ? list.EnumerateArray().ToList() : [];
+        // The rejected attachments' names (already sanitised by the poll) and reason codes, for the run view; never content.
+        var rejected = run.Data.TryGetProperty("rejectedAttachments", out var rej) && rej.ValueKind == JsonValueKind.Array
+            ? rej.EnumerateArray().Where(r => r.ValueKind == JsonValueKind.Object).Take(50)
+                .Select(r => new { name = Text(r, "name"), reason = Text(r, "reason") }).ToList()
+            : [];
+        var files = new List<object>();
+        var names = new List<string>();
+        foreach (var reference in references)
+        {
+            if (reference.ValueKind != JsonValueKind.Object || !reference.TryGetProperty("id", out var idValue) || idValue.ValueKind != JsonValueKind.String
+                || !Guid.TryParse(idValue.GetString(), out var id))
+            {
+                throw AttachmentMissing(node);
+            }
+
+            var row = await db.MailAttachments.SingleOrDefaultAsync(a => a.Id == id, ct);
+            if (row is null || row.WorkflowId != execution.WorkflowId || row.RunKey != execution.IdempotencyKey
+                || (row.ExecutionId is { } linked && linked != execution.Id)
+                || !Uploads.UploadRules.Types.Values.Any(t => t.Extension == row.Extension))
+            {
+                throw AttachmentMissing(node);
+            }
+
+            if (row.Status == Domain.Ingestion.UploadStatus.Expired)
+            {
+                throw new StepException("mail.attachment_expired", $"Step '{node.Title}' can't take the email's attachments: they were kept too long without being used and have been removed.", retryable: false);
+            }
+
+            var key = DocumentKeys.Staging(execution.Id, $"{node.Id}-a{row.Position}", run.Iteration, row.Extension);
+            var stored = await store.ReadAsync(key, ct);
+            if (stored is null || DocumentKeys.Sha256Hex(stored) != row.Sha256)
+            {
+                if (row.Content is not { } content)
+                {
+                    throw new StepException("mail.attachment_expired", $"Step '{node.Title}' can't take the email's attachments: they have been removed.", retryable: false);
+                }
+
+                await store.WriteAsync(key, content, ct);
+            }
+
+            row.AttachExecution(execution.Id);
+            row.MarkTaken(); // saved with the step's success
+            names.Add(row.FileName);
+            files.Add(new { fileName = row.FileName, size = row.Size });
+        }
+
+        var config = node.Config;
+        if (names.Count == 0 && config.ValueKind == JsonValueKind.Object && config.TryGetProperty("requireAttachment", out var required) && required.ValueKind == JsonValueKind.True)
+        {
+            return new Outcome("failed", new { issues = new[] { new { code = "data.mail_no_attachment", message = "The email has no accepted attachment." } }, rejected });
+        }
+
+        return new Outcome("out", new { attachments = names.Count, files, rejected });
+
+        static string Text(JsonElement e, string name) =>
+            e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? (v.GetString() is { Length: > 200 } s ? s[..200] : v.GetString() ?? "") : "";
+    }
+
+    private static StepException AttachmentMissing(Workflows.WorkflowNode node) =>
+        new("mail.attachment_missing", $"Step '{node.Title}' found no staged attachment for this run.", retryable: false);
 
     /// <summary>Unparseable content is a data problem (port 'failed', the run ends Rejected unless the workflow handles it). The result holds no content.</summary>
     private static Outcome Parse(Run run, Workflows.WorkflowNode node)
@@ -1759,6 +1839,10 @@ public sealed partial class ExecutionEngine(
                 break;
             case (NodeCatalog.SendSms, "failed"):
                 execution.Reject("data.sms_invalid", $"The data can't make a valid message in step '{last.Title}' (see its issues).", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
+            case (NodeCatalog.EmailInbox, "failed"):
+                execution.Reject("data.mail_no_attachment", $"The email has no accepted attachment, which step '{last.Title}' requires.", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
             case (NodeCatalog.FetchApi, "failed"):

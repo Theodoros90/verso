@@ -95,6 +95,47 @@ public static class DependencyInjection
         return services;
     }
 
+    /// <summary>Worker only: the optional <c>MailboxConnections:AllowedServers</c> limit on the IMAP / POP3 hosts the Worker may connect to (ADR 0024). The readers come from Verso.Mailboxes.</summary>
+    public static IServiceCollection AddVersoMailboxConnections(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddSingleton(new Application.Mailboxes.MailboxConnectionOptions
+        {
+            AllowedServers = [.. configuration.GetSection(Application.Mailboxes.MailboxConnectionOptions.Section).GetSection(nameof(Application.Mailboxes.MailboxConnectionOptions.AllowedServers)).GetChildren().Select(c => c.Value ?? "").Where(v => v.Length > 0)],
+        });
+
+        // The Email inbox poll (section Mailbox): interval, per-poll limits, the largest message and how long staged attachments are kept.
+        var section = configuration.GetSection(Application.Mailboxes.MailboxPollingOptions.Section);
+        var polling = new Application.Mailboxes.MailboxPollingOptions();
+        if (TimeSpan.TryParse(section[nameof(polling.PollInterval)], CultureInfo.InvariantCulture, out var interval) && interval > TimeSpan.Zero)
+        {
+            polling.PollInterval = interval;
+        }
+
+        if (TimeSpan.TryParse(section[nameof(polling.Retention)], CultureInfo.InvariantCulture, out var retention) && retention > TimeSpan.Zero)
+        {
+            polling.Retention = retention;
+        }
+
+        if (int.TryParse(section[nameof(polling.MaxMessagesPerPoll)], CultureInfo.InvariantCulture, out var perPoll) && perPoll > 0)
+        {
+            polling.MaxMessagesPerPoll = perPoll;
+        }
+
+        if (int.TryParse(section[nameof(polling.MaxAttachmentsPerEmail)], CultureInfo.InvariantCulture, out var perEmail) && perEmail > 0)
+        {
+            polling.MaxAttachmentsPerEmail = perEmail;
+        }
+
+        if (long.TryParse(section[nameof(polling.MaxMessageBytes)], CultureInfo.InvariantCulture, out var maxMessage) && maxMessage > 0)
+        {
+            polling.MaxMessageBytes = maxMessage;
+        }
+
+        services.AddSingleton(polling);
+        services.AddScoped<Application.Mailboxes.MailboxPolling>();
+        return services;
+    }
+
     /// <summary>Worker only: calls the HTTP APIs an administrator creates in Configuration: "Test connection" (ADR 0017) and the GET of the Fetch from API step. Optional <c>ApiConnections:AllowedHosts</c> limits the hosts.</summary>
     public static IServiceCollection AddVersoApiConnections(this IServiceCollection services, IConfiguration configuration)
     {

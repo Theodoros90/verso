@@ -397,7 +397,25 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 text = n.Config.TryGetProperty("text", out var text) && text.ValueKind == JsonValueKind.String ? text.GetString() : null,
             })
             .ToList();
+        // Email inbox steps with a mailbox connection (ADR 0024): which mailbox and folder a workflow reads, its filters and what happens to a read email.
+        string? MailText(Workflows.WorkflowNode n, string name) => n.Config.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        var mailboxReads = parsed.Nodes.Where(n => n.Type == NodeCatalog.EmailInbox && MailText(n, "connection") is { Length: > 0 })
+            .Select(n => new
+            {
+                nodeId = n.Id,
+                connection = MailText(n, "connection"),
+                folder = MailText(n, "folder"),
+                senders = MailText(n, "senders"),
+                subjectContains = MailText(n, "subjectContains"),
+                afterProcessing = MailText(n, "afterProcessing") ?? "move",
+            })
+            .ToList();
         var details = new Dictionary<string, object?> { ["versionId"] = published.Id, ["versionNumber"] = published.VersionNumber, ["contentHash"] = published.ContentHash };
+        if (mailboxReads.Count > 0)
+        {
+            details["mailboxReads"] = mailboxReads;
+        }
+
         if (databaseQueries.Count > 0)
         {
             details["databaseQueries"] = databaseQueries;
