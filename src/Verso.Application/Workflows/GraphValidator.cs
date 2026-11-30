@@ -323,6 +323,7 @@ public static class GraphValidator
         (NodeCatalog.QueryDatabase, "failed") => "Data that can't make a valid query (for example a missing value for a parameter) will end the run as Rejected.",
         (NodeCatalog.WriteDatabase, "failed") => "Data that can't make a valid statement (for example a missing value for a parameter) will end the run as Rejected.",
         (NodeCatalog.FetchApi, "failed") => "Data that can't make a valid request (for example a missing value for the path or a query parameter) will end the run as Rejected.",
+        (NodeCatalog.EmailInbox, "failed") => "An email without an accepted attachment (when one is required) will end its run as Rejected.",
         (NodeCatalog.SendSms, "failed") => "Data that can't make a valid message (a missing value, an invalid number or a country that isn't allowed) will end the run as Rejected.",
         (NodeCatalog.FetchApi, "not-found") => "A request that finds nothing (HTTP 404, an empty answer or a JSON null) ends the run here.",
         (NodeCatalog.QueryDatabase, "not-found") => "A query that finds no row ends the run here.",
@@ -373,7 +374,26 @@ public static class GraphValidator
 
                 break;
 
+            case NodeCatalog.DatabaseQuery when Ingestion.DatabaseInputSettings.Parse(c) is not null:
+                foreach (var issue in DatabaseInputRules(node))
+                {
+                    yield return issue;
+                }
+
+                break;
+
             case NodeCatalog.DatabaseQuery:
+                // Simulated (no connection, ADR 0025): the descriptive settings it always needed.
+                foreach (var (field, label) in new[] { ("conn", "Connection name"), ("query", "Read-only query"), ("params", "Parameters (JSON)") })
+                {
+                    if (!c.TryGetProperty(field, out var simulated) || simulated.ValueKind != JsonValueKind.String || simulated.GetString()!.Trim().Length == 0)
+                    {
+                        yield return new(Error, "config.required", field == "conn"
+                            ? "Choose a database connection, or name the shared connection of a simulated step."
+                            : $"{label} is required for a simulated step.", NodeId: node.Id, Field: field == "conn" ? "connection" : field);
+                    }
+                }
+
                 if (c.TryGetProperty("query", out var query) && query.ValueKind == JsonValueKind.String
                     && query.GetString()!.Trim().Length > 0 && !System.Text.RegularExpressions.Regex.IsMatch(query.GetString()!, @"^\s*SELECT\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
                 {
@@ -490,6 +510,23 @@ public static class GraphValidator
                 if (uploadAccept.Trim().Length > 0 && Uploads.UploadRules.ValidateAccept(uploadAccept) is { } acceptProblem)
                 {
                     yield return new(Error, "config.invalid", acceptProblem, NodeId: node.Id, Field: "accept"); // a blank list is reported once, by the schema check (it trims)
+                }
+
+                break;
+
+            case NodeCatalog.EmailInbox:
+                var mailAccept = c.TryGetProperty("accept", out var mailAcceptElement) && mailAcceptElement.ValueKind == JsonValueKind.String ? mailAcceptElement.GetString()! : "";
+                if (mailAccept.Trim().Length > 0 && Uploads.UploadRules.ValidateAccept(mailAccept) is { } mailAcceptProblem)
+                {
+                    yield return new(Error, "config.invalid", mailAcceptProblem, NodeId: node.Id, Field: "accept");
+                }
+
+                // A simulated step (no connection) needs the mailbox address it describes; a real one takes the address from the connection.
+                var hasConnection = c.TryGetProperty("connection", out var mailConnection) && mailConnection.ValueKind == JsonValueKind.String && mailConnection.GetString()!.Trim().Length > 0;
+                var hasMailbox = c.TryGetProperty("mailbox", out var mailboxElement) && mailboxElement.ValueKind == JsonValueKind.String && mailboxElement.GetString()!.Trim().Length > 0;
+                if (!hasConnection && !hasMailbox)
+                {
+                    yield return new(Error, "config.invalid", "Choose a mailbox connection, or type the mailbox address of a simulated step.", NodeId: node.Id, Field: "connection");
                 }
 
                 break;
@@ -626,6 +663,51 @@ public static class GraphValidator
     }
 
     /// <summary>The SQL-text, parameter and placeholder rules shared by Query database and Write to database; only the guard result and the noun differ.</summary>
+    /// <summary>
+    /// A Database query input with a connection (ADR 0025): one SELECT without parameters, a key column, a schedule this Worker can evaluate.
+    /// The connection key shape and the ranges are checked by the schema; whether the connection exists is not checked here (like the Query database step).
+    /// </summary>
+    private static IEnumerable<WorkflowIssueDto> DatabaseInputRules(WorkflowNode node)
+    {
+        var settings = Ingestion.DatabaseInputSettings.Parse(node.Config)!;
+        if (settings.Sql.Length == 0)
+        {
+            yield return new(Error, "config.required", "Type the SELECT the Worker runs on the schedule.", NodeId: node.Id, Field: "sql");
+        }
+        else
+        {
+            var check = Executions.SqlGuard.Check(settings.Sql);
+            if (!check.Ok)
+            {
+                yield return new(Error, "config.invalid", check.Message ?? "The query isn't allowed.", NodeId: node.Id, Field: "sql");
+            }
+            else if (check.Parameters.Count > 0)
+            {
+                yield return new(Error, "config.invalid",
+                    $"This query runs on a schedule, before any run data exists, so it can't use @parameters (found @{check.Parameters[0]}).", NodeId: node.Id, Field: "sql");
+            }
+        }
+
+        if (settings.KeyColumn.Length == 0)
+        {
+            yield return new(Error, "config.required", "Name the key column: the column whose value identifies a row, such as id.", NodeId: node.Id, Field: "keyColumn");
+        }
+
+        if (settings.Cron.Length == 0)
+        {
+            yield return new(Error, "config.required", "Enter a cron schedule, such as */15 * * * * for every 15 minutes.", NodeId: node.Id, Field: "cron");
+        }
+        else if (Ingestion.CronSchedule.Parse(settings.Cron) is { Problem: { } cronProblem })
+        {
+            yield return new(Error, "config.invalid", cronProblem, NodeId: node.Id, Field: "cron");
+        }
+        else if (Ingestion.CronSchedule.Zone(settings.TimeZone) is { } zone
+                 && Ingestion.CronSchedule.Parse(settings.Cron).Schedule!.Next(DateTimeOffset.UtcNow, zone) is null)
+        {
+            yield return new(Error, "config.invalid", "This schedule never comes round (for example 31 February).", NodeId: node.Id, Field: "cron");
+        }
+    }
+
     private static IEnumerable<WorkflowIssueDto> SqlStatementRules(WorkflowNode node, bool ok, string? guardMessage, IReadOnlyList<string> placeholders, string noun)
     {
         if (!ok)

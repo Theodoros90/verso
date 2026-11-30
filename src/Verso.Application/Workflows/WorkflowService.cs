@@ -54,7 +54,7 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
 
     /// <summary>A new workflow starts with just its trigger (plan §5.2), configured with the catalog defaults.</summary>
     public static readonly string InitialDefinition =
-        $$"""{"nodes":[{"id":"trigger","type":"api-trigger","title":"API / webhook","position":{"x":0,"y":0},"config":{{NodeCatalog.Find(NodeCatalog.ApiTrigger)!.Defaults.GetRawText()}}}],"edges":[]}""";
+        $$"""{"nodes":[{"id":"trigger","type":"api-trigger","title":"API submission","position":{"x":0,"y":0},"config":{{NodeCatalog.Find(NodeCatalog.ApiTrigger)!.Defaults.GetRawText()}}}],"edges":[]}""";
 
     [GeneratedRegex("^[a-z][a-z0-9]*(-[a-z0-9]+)*$")]
     private static partial Regex KeyPattern();
@@ -397,7 +397,37 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 text = n.Config.TryGetProperty("text", out var text) && text.ValueKind == JsonValueKind.String ? text.GetString() : null,
             })
             .ToList();
+        // Email inbox steps with a mailbox connection (ADR 0024): which mailbox and folder a workflow reads, its filters and what happens to a read email.
+        string? MailText(Workflows.WorkflowNode n, string name) => n.Config.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        var mailboxReads = parsed.Nodes.Where(n => n.Type == NodeCatalog.EmailInbox && MailText(n, "connection") is { Length: > 0 })
+            .Select(n => new
+            {
+                nodeId = n.Id,
+                connection = MailText(n, "connection"),
+                folder = MailText(n, "folder"),
+                senders = MailText(n, "senders"),
+                subjectContains = MailText(n, "subjectContains"),
+                afterProcessing = MailText(n, "afterProcessing") ?? "move",
+            })
+            .ToList();
+        // Database query inputs with a connection (ADR 0025): what the Worker will read on its own, and when.
+        var databasePolls = parsed.Nodes
+            .Where(n => n.Type == NodeCatalog.DatabaseQuery)
+            .Select(n => (Node: n, Settings: Ingestion.DatabaseInputSettings.Parse(n.Config)))
+            .Where(p => p.Settings is not null)
+            .Select(p => new { nodeId = p.Node.Id, connection = p.Settings!.Connection, sql = p.Settings.Sql, keyColumn = p.Settings.KeyColumn, cron = p.Settings.Cron, tz = p.Settings.TimeZone })
+            .ToList();
         var details = new Dictionary<string, object?> { ["versionId"] = published.Id, ["versionNumber"] = published.VersionNumber, ["contentHash"] = published.ContentHash };
+        if (databasePolls.Count > 0)
+        {
+            details["databasePolls"] = databasePolls;
+        }
+
+        if (mailboxReads.Count > 0)
+        {
+            details["mailboxReads"] = mailboxReads;
+        }
+
         if (databaseQueries.Count > 0)
         {
             details["databaseQueries"] = databaseQueries;

@@ -338,6 +338,65 @@ public sealed class GraphValidatorTests
     }
 
     [Theory]
+    [InlineData("SELECT id, name FROM customers WHERE status = 'NEW'", "id", "*/15 * * * *", null)]
+    [InlineData("WITH n AS (SELECT id FROM t) SELECT id FROM n", "id", "0 7 * * MON-FRI", null)]
+    [InlineData("", "id", "*/15 * * * *", "sql")]                                       // the SELECT is required
+    [InlineData("DELETE FROM customers WHERE id = 1", "id", "*/15 * * * *", "sql")]      // read-only: SqlGuard
+    [InlineData("SELECT id FROM customers WHERE branch = @branch", "id", "* * * * *", "sql")] // no run data: no @parameters
+    [InlineData("SELECT id FROM customers", "", "*/15 * * * *", "keyColumn")]          // the key column is required
+    [InlineData("SELECT id FROM customers", "id", "", "cron")]                          // the schedule is required
+    [InlineData("SELECT id FROM customers", "id", "* * L * *", "cron")]                 // unsupported cron syntax
+    [InlineData("SELECT id FROM customers", "id", "0 0 31 2 *", "cron")]                // never comes round
+    public void DatabaseQuery_WithAConnection_NeedsAParameterFreeSelectAKeyColumnAndASchedule(string sql, string keyColumn, string cron, string? badField)
+    {
+        var definition = InvoiceStandard(TemplateId);
+        definition["nodes"]![0] = new JsonObject
+        {
+            ["id"] = "trigger", ["type"] = "database-query", ["title"] = "Database query", ["position"] = new JsonObject { ["x"] = 0, ["y"] = 80 },
+            ["config"] = new JsonObject { ["connection"] = "core-db", ["sql"] = sql, ["keyColumn"] = keyColumn, ["cron"] = cron, ["tz"] = "Europe/Nicosia", ["maxRows"] = 50, ["timeoutSeconds"] = 30 },
+        };
+
+        var errors = Validate(definition).Issues.Where(i => i.NodeId == "trigger" && i.Severity == GraphValidator.Error).ToList();
+
+        if (badField is null)
+        {
+            Assert.Empty(errors);
+        }
+        else
+        {
+            Assert.Contains(errors, e => e.Field == badField);
+        }
+    }
+
+    [Theory]
+    [InlineData("X core-db")]   // the whole key must match, not only its end
+    [InlineData("Core-DB")]
+    public void DatabaseQuery_RefusesAConnectionKeyOfTheWrongShape(string connection)
+    {
+        var definition = InvoiceStandard(TemplateId);
+        definition["nodes"]![0] = new JsonObject
+        {
+            ["id"] = "trigger", ["type"] = "database-query", ["title"] = "Database query", ["position"] = new JsonObject { ["x"] = 0, ["y"] = 80 },
+            ["config"] = new JsonObject { ["connection"] = connection, ["sql"] = "SELECT id FROM t", ["keyColumn"] = "id", ["cron"] = "0 * * * *", ["tz"] = "UTC" },
+        };
+
+        Assert.Contains(Validate(definition).Issues, i => i.NodeId == "trigger" && i.Severity == GraphValidator.Error && i.Field == "connection");
+    }
+
+    [Fact]
+    public void DatabaseQuery_WithAConnection_DoesNotNeedTheSimulatedSettings()
+    {
+        var definition = InvoiceStandard(TemplateId);
+        definition["nodes"]![0] = new JsonObject
+        {
+            ["id"] = "trigger", ["type"] = "database-query", ["title"] = "Database query", ["position"] = new JsonObject { ["x"] = 0, ["y"] = 80 },
+            ["config"] = new JsonObject { ["connection"] = "core-db", ["sql"] = "SELECT id FROM t", ["keyColumn"] = "id", ["cron"] = "0 * * * *", ["tz"] = "UTC" },
+        };
+
+        Assert.DoesNotContain(Validate(definition).Issues, i => i.NodeId == "trigger" && i.Severity == GraphValidator.Error);
+    }
+
+    [Theory]
     [InlineData("accounts@example.com", "Inbox", true)]
     [InlineData("accounts@example.com", "Accounts/Invoices", true)]
     [InlineData("", "Inbox", false)]                              // mailbox is required
@@ -356,6 +415,26 @@ public sealed class GraphValidatorTests
         var result = Validate(definition);
 
         Assert.Equal(valid, !result.Issues.Any(i => i.NodeId == "trigger" && i.Severity == GraphValidator.Error));
+    }
+
+    [Theory]
+    [InlineData("connection", "X accounts")]        // the whole value must match its pattern, not only its end
+    [InlineData("connection", "Accounts")]
+    [InlineData("mailbox", "Name <accounts@example.com")]
+    [InlineData("processedFolder", "../Secret")]
+    [InlineData("processedFolder", "/Processed")]
+    public void EmailInbox_RefusesValuesWhoseEndOnlyMatchesThePattern(string field, string value)
+    {
+        var config = new JsonObject { ["connection"] = "accounts", ["folder"] = "Inbox", ["attachments"] = true, ["processedFolder"] = "Processed" };
+        config[field] = value;
+        var definition = InvoiceStandard(TemplateId);
+        definition["nodes"]![0] = new JsonObject
+        {
+            ["id"] = "trigger", ["type"] = "email-inbox", ["title"] = "Email inbox", ["position"] = new JsonObject { ["x"] = 0, ["y"] = 80 },
+            ["config"] = config,
+        };
+
+        Assert.Contains(Validate(definition).Issues, i => i.NodeId == "trigger" && i.Severity == GraphValidator.Error && i.Field == field);
     }
 
     [Theory]

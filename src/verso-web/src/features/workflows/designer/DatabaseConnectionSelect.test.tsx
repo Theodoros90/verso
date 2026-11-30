@@ -90,6 +90,27 @@ describe('DatabaseConnectionSelect', () => {
     expect(screen.queryByText(/Writes are switched off/)).not.toBeInTheDocument()
   })
 
+  describe('when None is a choice (allowNone, the Database query input)', () => {
+    it('offers None (simulated) first, then the connections, and reports an empty key for None', async () => {
+      stubOptions([{ key: 'core-db', name: 'Core DB', provider: 'SqlServer' }])
+      const onChange = vi.fn()
+      render(<DatabaseConnectionSelect aria-label="Database connection" allowNone value="core-db" onChange={onChange} />)
+      await screen.findByRole('option', { name: 'Core DB (SQL Server)' })
+      const options = screen.getAllByRole('option').map((o) => o.textContent)
+      expect(options).toEqual(['None (simulated: runs are submitted to the API)', 'Core DB (SQL Server)'])
+      await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Database connection' }), '')
+      expect(onChange).toHaveBeenCalledWith('')
+    })
+
+    it('keeps None selected when there are no connections, without the "choose" or "no connections" placeholders', async () => {
+      const fetchMock = stubOptions([])
+      render(<DatabaseConnectionSelect aria-label="Database connection" allowNone value="" onChange={() => {}} />)
+      await waitFor(() => expect(fetchMock).toHaveBeenCalled())
+      expect(screen.getByRole('combobox', { name: 'Database connection' })).toHaveValue('')
+      expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['None (simulated: runs are submitted to the API)'])
+    })
+  })
+
   it('shows an error line and still keeps the saved key when the list cannot be loaded', async () => {
     stubOptions({ title: 'Forbidden' }, 403)
     render(<DatabaseConnectionSelect aria-label="Database connection" value="core-db" onChange={() => {}} />)

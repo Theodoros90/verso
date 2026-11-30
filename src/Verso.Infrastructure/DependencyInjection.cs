@@ -92,6 +92,63 @@ public static class DependencyInjection
         services.AddSingleton<Application.Connections.IProviderWriteRunner, Connections.SqlServerWriteRunner>(); // Write to database step; the other providers come from Verso.Databases
         services.AddScoped<Application.Connections.DatabaseConnectionResolver>(); // scoped: the scoped context
         services.AddScoped<Application.Connections.IDatabaseWrite, Application.Connections.DatabaseWriteService>();
+
+        // The Database query input's scheduled poll (ADR 0025, section DatabaseInput): retry interval after a failed poll and the poll lease.
+        var inputSection = configuration.GetSection(Application.Ingestion.DatabaseInputOptions.Section);
+        var input = new Application.Ingestion.DatabaseInputOptions();
+        if (TimeSpan.TryParse(inputSection[nameof(input.RetryInterval)], CultureInfo.InvariantCulture, out var retry) && retry > TimeSpan.Zero)
+        {
+            input.RetryInterval = retry;
+        }
+
+        if (TimeSpan.TryParse(inputSection[nameof(input.Lease)], CultureInfo.InvariantCulture, out var lease) && lease > TimeSpan.Zero)
+        {
+            input.Lease = lease;
+        }
+
+        services.AddSingleton(input);
+        services.AddScoped<Application.Ingestion.DatabasePolling>();
+        return services;
+    }
+
+    /// <summary>Worker only: the optional <c>MailboxConnections:AllowedServers</c> limit on the IMAP / POP3 hosts the Worker may connect to (ADR 0024). The readers come from Verso.Mailboxes.</summary>
+    public static IServiceCollection AddVersoMailboxConnections(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddSingleton(new Application.Mailboxes.MailboxConnectionOptions
+        {
+            AllowedServers = [.. configuration.GetSection(Application.Mailboxes.MailboxConnectionOptions.Section).GetSection(nameof(Application.Mailboxes.MailboxConnectionOptions.AllowedServers)).GetChildren().Select(c => c.Value ?? "").Where(v => v.Length > 0)],
+        });
+
+        // The Email inbox poll (section Mailbox): interval, per-poll limits, the largest message and how long staged attachments are kept.
+        var section = configuration.GetSection(Application.Mailboxes.MailboxPollingOptions.Section);
+        var polling = new Application.Mailboxes.MailboxPollingOptions();
+        if (TimeSpan.TryParse(section[nameof(polling.PollInterval)], CultureInfo.InvariantCulture, out var interval) && interval > TimeSpan.Zero)
+        {
+            polling.PollInterval = interval;
+        }
+
+        if (TimeSpan.TryParse(section[nameof(polling.Retention)], CultureInfo.InvariantCulture, out var retention) && retention > TimeSpan.Zero)
+        {
+            polling.Retention = retention;
+        }
+
+        if (int.TryParse(section[nameof(polling.MaxMessagesPerPoll)], CultureInfo.InvariantCulture, out var perPoll) && perPoll > 0)
+        {
+            polling.MaxMessagesPerPoll = perPoll;
+        }
+
+        if (int.TryParse(section[nameof(polling.MaxAttachmentsPerEmail)], CultureInfo.InvariantCulture, out var perEmail) && perEmail > 0)
+        {
+            polling.MaxAttachmentsPerEmail = perEmail;
+        }
+
+        if (long.TryParse(section[nameof(polling.MaxMessageBytes)], CultureInfo.InvariantCulture, out var maxMessage) && maxMessage > 0)
+        {
+            polling.MaxMessageBytes = maxMessage;
+        }
+
+        services.AddSingleton(polling);
+        services.AddScoped<Application.Mailboxes.MailboxPolling>();
         return services;
     }
 

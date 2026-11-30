@@ -7,14 +7,16 @@ import { Switch } from '@/components/ui/form'
 import { apiConnectionsApi } from '@/lib/api/apiConnections'
 import { databaseConnectionsApi } from '@/lib/api/databaseConnections'
 import { emailRelaysApi } from '@/lib/api/emailRelays'
+import { mailboxConnectionsApi } from '@/lib/api/mailboxConnections'
 import { smsConnectionsApi } from '@/lib/api/smsConnections'
-import type { ApiConnectionDto, DatabaseConnectionDto, EmailRelayDto, SmsConnectionDto } from '@/lib/api/generated'
+import type { ApiConnectionDto, DatabaseConnectionDto, EmailRelayDto, MailboxConnectionDto, SmsConnectionDto } from '@/lib/api/generated'
 
 import { newLocalId, useConnections } from '../configuration/stores'
 import { ConnectionDialog, type ConnectionDraft } from './ConnectionDialog'
 import { ApiCard, ApiEditDialog, useApiConnections } from './ApiConnectionCards'
 import { DatabaseCard, DatabaseEditDialog, useDatabaseConnections } from './DatabaseConnectionCards'
 import { RelayCard, RelayEditDialog, useEmailRelays } from './EmailRelayCards'
+import { MailboxCard, MailboxEditDialog, useMailboxConnections } from './MailboxConnectionCards'
 import { SmsCard, SmsEditDialog, useSmsConnections } from './SmsConnectionCards'
 import {
   abbreviate,
@@ -38,6 +40,8 @@ export function ConnectionsPanel() {
   const [editingApi, setEditingApi] = useState<ApiConnectionDto | null>(null)
   const smss = useSmsConnections()
   const [editingSms, setEditingSms] = useState<SmsConnectionDto | null>(null)
+  const mailboxes = useMailboxConnections()
+  const [editingMailbox, setEditingMailbox] = useState<MailboxConnectionDto | null>(null)
 
   const toggle = (id: string, enabled: boolean) => {
     setConnections((list) => list.map((c) => (c.id === id ? { ...c, enabled } : c)))
@@ -100,7 +104,17 @@ export function ConnectionsPanel() {
     }
   }
 
-  const relayNames = [...relays.map((r) => r.name), ...dbs.connections.map((c) => c.name), ...apis.connections.map((c) => c.name), ...smss.connections.map((c) => c.name)]
+  const toggleMailbox = async (c: MailboxConnectionDto, active: boolean) => {
+    try {
+      await (active ? mailboxConnectionsApi.activate(c.id) : mailboxConnectionsApi.deactivate(c.id))
+      setNotice({ tone: 'ok', text: `${c.name} turned ${active ? 'on' : 'off'}.` })
+      await mailboxes.reload()
+    } catch {
+      setNotice({ tone: 'err', text: `Could not change ${c.name}.` })
+    }
+  }
+
+  const relayNames = [...relays.map((r) => r.name), ...dbs.connections.map((c) => c.name), ...apis.connections.map((c) => c.name), ...smss.connections.map((c) => c.name), ...mailboxes.connections.map((c) => c.name)]
 
   return (
     <div className="px-5 py-4">
@@ -126,7 +140,8 @@ export function ConnectionsPanel() {
         const groupDbs = group.name === 'Data sources' ? dbs.connections : []
         const groupApis = group.name === 'Data sources' ? apis.connections : []
         const groupSms = group.name === 'Delivery channels' ? smss.connections : []
-        if (items.length === 0 && groupRelays.length === 0 && groupDbs.length === 0 && groupApis.length === 0 && groupSms.length === 0) return null
+        const groupMailboxes = group.name === 'Data sources' ? mailboxes.connections : []
+        if (items.length === 0 && groupRelays.length === 0 && groupDbs.length === 0 && groupApis.length === 0 && groupSms.length === 0 && groupMailboxes.length === 0) return null
         return (
           <section key={group.name} aria-labelledby={groupId(group.name)} className="mt-5 first-of-type:mt-0">
             <div className="mb-3 flex items-baseline gap-2.5">
@@ -136,6 +151,9 @@ export function ConnectionsPanel() {
             <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(270px,1fr))] gap-3.5 p-0">
               {groupSms.map((c) => (
                 <SmsCard key={c.id} connection={c} onToggle={(active) => void toggleSms(c, active)} onConfigure={() => setEditingSms(c)} />
+              ))}
+              {groupMailboxes.map((c) => (
+                <MailboxCard key={c.id} connection={c} onToggle={(active) => void toggleMailbox(c, active)} onConfigure={() => setEditingMailbox(c)} />
               ))}
               {groupApis.map((c) => (
                 <ApiCard key={c.id} connection={c} onToggle={(active) => void toggleApi(c, active)} onConfigure={() => setEditingApi(c)} />
@@ -187,9 +205,9 @@ export function ConnectionsPanel() {
         )
       })}
 
-      {(loadError || dbs.loadError || apis.loadError || smss.loadError) && <p role="alert" className="mt-4 text-[13px] text-err">Could not load the email, database, API or SMS connections.</p>}
+      {(loadError || dbs.loadError || apis.loadError || smss.loadError || mailboxes.loadError) && <p role="alert" className="mt-4 text-[13px] text-err">Could not load the email, database, API, SMS or mailbox connections.</p>}
 
-      <p className="mt-6 text-xs text-ink-3">Prototype: these connections are synthetic, kept in this browser only, and the test is simulated. No external service is contacted and no secret is stored. The exceptions are an email connection (authentication SMTP credentials), a database connection (authentication Database login) an API connection (authentication HTTP API) and an SMS connection (authentication SMS (Brevo)): they are real, stored on the server, and their passwords and keys are encrypted and never shown again.</p>
+      <p className="mt-6 text-xs text-ink-3">Prototype: these connections are synthetic, kept in this browser only, and the test is simulated. No external service is contacted and no secret is stored. The exceptions are an email connection (authentication SMTP credentials), a database connection (authentication Database login) an API connection (authentication HTTP API), an SMS connection (authentication SMS (Brevo)) and a mailbox connection (authentication Mailbox (Email inbox)): they are real, stored on the server, and their passwords and keys are encrypted and never shown again.</p>
 
       {editing && (
         <ConnectionDialog
@@ -201,6 +219,11 @@ export function ConnectionsPanel() {
             setEditing(null)
             setNotice({ tone: 'ok', text: `API connection “${name}” created.` })
             void apis.reload()
+          }}
+          onMailboxCreated={(name) => {
+            setEditing(null)
+            setNotice({ tone: 'ok', text: `Mailbox connection “${name}” created.` })
+            void mailboxes.reload()
           }}
           onSmsCreated={(name) => {
             setEditing(null)
@@ -218,6 +241,19 @@ export function ConnectionsPanel() {
             void reload()
           }}
           onClose={() => setEditing(null)}
+        />
+      )}
+
+      {editingMailbox && (
+        <MailboxEditDialog
+          key={editingMailbox.id}
+          connection={editingMailbox}
+          onClose={() => setEditingMailbox(null)}
+          onSaved={async (name) => {
+            setEditingMailbox(null)
+            setNotice({ tone: 'ok', text: `Settings saved for ${name}.` })
+            await mailboxes.reload()
+          }}
         />
       )}
 

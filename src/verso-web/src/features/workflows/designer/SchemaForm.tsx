@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils'
 import { jsonObjectProblem } from '../model/payloadSchema'
 import { ApiConnectionSelect } from './ApiConnectionSelect'
 import { DatabaseConnectionSelect } from './DatabaseConnectionSelect'
+import { MailboxConnectionSelect } from './MailboxConnectionSelect'
 import { SmsConnectionSelect } from './SmsConnectionSelect'
 
 /** The JSON Schema subset the node catalog uses (see ConfigSchemaValidator on the server), plus designer hints. */
@@ -27,9 +28,13 @@ export interface FieldSchema {
   'x-requires-writes'?: boolean
   /** On an SMS connection field: the step sends messages, so the connection must allow sending. */
   'x-requires-sending'?: boolean
-  'x-widget'?: 'multiline' | 'template' | 'template-version' | 'data-path' | 'pattern' | 'json' | 'endpoint-path' | 'mono' | 'folder-path' | 'legacy' | 'conditions' | 'branches' | 'retention' | 'email-relay' | 'database-connection' | 'api-connection' | 'sms-connection' | 'sql'
-  /** Shown only while another setting of the same step has this value. */
-  'x-showWhen'?: { field: string; equals: string }
+  'x-widget'?: 'multiline' | 'template' | 'template-version' | 'data-path' | 'pattern' | 'json' | 'endpoint-path' | 'mono' | 'folder-path' | 'legacy' | 'conditions' | 'branches' | 'retention' | 'email-relay' | 'database-connection' | 'api-connection' | 'sms-connection' | 'mailbox-connection' | 'sql'
+  /** On a database connection field: "None" is a choice (the step is then simulated, ADR 0025). */
+  'x-allow-none'?: boolean
+  /** On a SQL field: the statement may not use @parameters (it runs before any run data exists, ADR 0025). */
+  'x-no-parameters'?: boolean
+  /** Shown only while another setting of the same step has this value (`equals`), or is filled in / left empty (`filled`). */
+  'x-showWhen'?: { field: string; equals?: string; filled?: boolean }
   maxItems?: number
   maxLength?: number
   minimum?: number
@@ -70,7 +75,7 @@ export function SchemaForm({
   const listId = useId()
   const props = Object.entries(schema.properties ?? {})
     .filter(([, f]) => f['x-widget'] !== 'legacy') // legacy settings stay in the saved workflow but aren't shown
-    .filter(([, f]) => !f['x-showWhen'] || value[f['x-showWhen'].field] === f['x-showWhen'].equals)
+    .filter(([, f]) => shown(f['x-showWhen'], value))
   if (props.length === 0) return <p className="text-[12.5px] text-ink-3">This step has no settings.</p>
 
   const set = (name: string, v: unknown, key = name) => {
@@ -104,6 +109,13 @@ export function SchemaForm({
       ))}
     </div>
   )
+}
+
+function shown(rule: FieldSchema['x-showWhen'], value: Value): boolean {
+  if (!rule) return true
+  const other = value[rule.field]
+  if (rule.filled !== undefined) return (typeof other === 'string' ? other.trim().length > 0 : other !== undefined && other !== null) === rule.filled
+  return other === rule.equals
 }
 
 function PropertyField({
@@ -300,7 +312,15 @@ function StringInput({
   }
 
   if (field['x-widget'] === 'database-connection') {
-    return <DatabaseConnectionSelect {...common} requiresWrites={field['x-requires-writes'] === true} value={value} onChange={(v) => onChange(v, path)} />
+    return (
+      <DatabaseConnectionSelect
+        {...common}
+        requiresWrites={field['x-requires-writes'] === true}
+        allowNone={field['x-allow-none'] === true}
+        value={value}
+        onChange={(v) => onChange(v, path)}
+      />
+    )
   }
 
   if (field['x-widget'] === 'api-connection') {
@@ -309,6 +329,10 @@ function StringInput({
 
   if (field['x-widget'] === 'sms-connection') {
     return <SmsConnectionSelect {...common} requiresSending={field['x-requires-sending'] === true} value={value} onChange={(v) => onChange(v, path)} />
+  }
+
+  if (field['x-widget'] === 'mailbox-connection') {
+    return <MailboxConnectionSelect {...common} value={value} onChange={(v) => onChange(v, path)} />
   }
 
   if (field['x-widget'] === 'sql') {
@@ -320,7 +344,9 @@ function StringInput({
           <span>
             {writes
               ? 'One INSERT, UPDATE or DELETE. Write values as @name and map them below. Use a login that can write only what this step needs.'
-              : 'One SELECT only. Write values as @name and map them below. Use a read-only database login.'}
+              : field['x-no-parameters'] === true
+                ? 'One SELECT only, without @parameters: it runs on the schedule, before any run data exists. Use a read-only database login.'
+                : 'One SELECT only. Write values as @name and map them below. Use a read-only database login.'}
           </span>
           <span className="flex-none tabular-nums">
             {value.length} / {max}

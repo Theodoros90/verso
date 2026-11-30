@@ -441,6 +441,44 @@ export interface ImportItemResult {
 
 export type JsonElement = unknown
 
+export interface MailboxConnectionDto {
+  id: string
+  key: string
+  provider: string
+  name: string
+  address: string
+  server: string
+  port: number
+  security: string
+  userName: string
+  tenantId: string
+  clientId: string
+  timeoutSeconds: number
+  isActive: boolean
+  hasSecret: boolean
+  allowReading: boolean
+  updatedAt: string
+  updatedBy: string
+}
+
+export interface MailboxConnectionOptionDto {
+  key: string
+  name: string
+  provider: string
+  allowsReading: boolean
+}
+
+export interface MailboxConnectionTestDto {
+  id: string
+  connectionKey: string
+  status: string
+  code: string | null
+  message: string | null
+  folderCount: number | null
+  requestedAt: string
+  completedAt: string | null
+}
+
 export interface MarginsDto {
   top: number
   right: number
@@ -631,6 +669,23 @@ export interface SaveEmailRelayRequest {
   allowedRecipientDomains: string[] | null
   password: string | null
   clearPassword: boolean | null
+}
+
+export interface SaveMailboxConnectionRequest {
+  key: string | null
+  provider: string | null
+  name: string | null
+  address: string | null
+  server: string | null
+  port: number | null
+  security: string | null
+  userName: string | null
+  tenantId: string | null
+  clientId: string | null
+  timeoutSeconds: number | null
+  secret: string | null
+  clearSecret: boolean | null
+  allowReading: boolean | null
 }
 
 export interface SaveSmsConnectionRequest {

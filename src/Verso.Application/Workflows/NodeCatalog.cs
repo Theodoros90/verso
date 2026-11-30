@@ -348,8 +348,8 @@ public static class NodeCatalog
 
     public static IReadOnlyList<NodeTypeDto> All { get; } =
     [
-        Node(ApiTrigger, "API / webhook", "input",
-            "Starts a run when a system posts JSON to a URL.",
+        Node(ApiTrigger, "API submission", "input",
+            "Starts a run when a system or person submits JSON to the Verso API.",
             [], [new PortDto("out", "Out", true)],
             $$"""
             { "type": "object",
@@ -412,33 +412,60 @@ public static class NodeCatalog
             """{ "host": "", "folder": "/inbound", "pattern": "*.xml", "poll": "every-5-minutes" }"""),
 
         Node(EmailInbox, "Email inbox", "input",
-            "Starts a run from an incoming email and its attachments. Simulated: no mailbox is accessed and no credentials are stored, so runs are submitted to POST /api/v1/workflows/{key}/executions.",
+            "Starts one run for each new email in a mailbox an administrator connected and allowed workflows to read (ADR 0024): the Worker reads the folder, checks the attachments and starts a run with the sender, subject, text and attachment references, then marks the email processed. Without a mailbox connection the step is simulated and runs are submitted to POST /api/v1/workflows/{key}/executions.",
+            [], [new PortDto("out", "Out", true), new PortDto("failed", "Failed", false)],
+            $$"""
+            { "type": "object",
+              "properties": {
+                "connection": { "type": "string", "title": "Mailbox connection", "maxLength": 64, "pattern": "{{Escape("^$|" + Connections.DatabaseServers.KeyPattern)}}", "x-widget": "mailbox-connection",
+                  "description": "Which mailbox the Worker reads. Only connections an administrator switched reading on for are read. None keeps the step simulated." },
+                "mailbox": { "type": "string", "title": "Mailbox (simulated steps only)", "maxLength": 254, "pattern": "{{Escape("^$|" + MailboxPattern)}}", "x-widget": "mono",
+                  "description": "Only shown for steps without a connection; the connection names the real mailbox." },
+                "folder": { "type": "string", "title": "Folder", "minLength": 1, "maxLength": 100, "pattern": "{{Escape(MailFolderPattern)}}",
+                  "description": "The folder (Gmail: the label) to read, such as Inbox. POP3 always reads the inbox." },
+                "attachments": { "type": "boolean", "title": "Include attachments" },
+                "accept": { "type": "string", "title": "Accepted attachment types", "maxLength": 200,
+                  "description": "Comma-separated: PDF, XML, CSV, JSON, TXT, PNG, JPG. Other attachments are listed as rejected and not kept." },
+                "maxSize": { "type": "string", "title": "Largest attachment", "enum": {{JsonSerializer.Serialize(UploadSizes.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(UploadSizes.Values)}} },
+                "requireAttachment": { "type": "boolean", "title": "Require an attachment",
+                  "description": "An email without an accepted attachment ends its run as Rejected (or takes the Failed path)." },
+                "senders": { "type": "string", "title": "Only from these senders", "maxLength": 1000, "x-widget": "mono",
+                  "description": "Optional. Addresses or @domains, separated by commas. Other emails are left unread." },
+                "subjectContains": { "type": "string", "title": "Subject contains", "maxLength": 200,
+                  "description": "Optional. Emails whose subject does not contain this text are left unread." },
+                "afterProcessing": { "type": "string", "title": "After the run starts", "enum": ["move", "read", "delete"], "x-enumLabels": ["Move to the processed folder", "Mark as read", "Delete (POP3 only)"] },
+                "processedFolder": { "type": "string", "title": "Processed folder", "maxLength": 100, "pattern": "{{Escape("^$|" + MailFolderPattern)}}",
+                  "description": "Created when missing. Default: Processed." } },
+              "required": ["folder"] }
+            """,
+            """{ "connection": "", "folder": "Inbox", "attachments": true, "accept": "PDF, XML, CSV", "maxSize": "25mb", "requireAttachment": false, "afterProcessing": "move", "processedFolder": "Processed" }"""),
+
+        Node(DatabaseQuery, "Database query", "input",
+            "Starts one run for each new row a scheduled SELECT returns (ADR 0025): at the times of the cron schedule the Worker runs the query read-only on a database connection and starts a run with { row: { ... } } for every row whose key value has no run yet. The query should return only rows that still need a run. Without a database connection the step is simulated and runs are submitted to POST /api/v1/workflows/{key}/executions.",
             [], [new PortDto("out", "Out", true)],
             $$"""
             { "type": "object",
               "properties": {
-                "mailbox": { "type": "string", "title": "Mailbox", "minLength": 3, "maxLength": 254, "pattern": "{{Escape(MailboxPattern)}}", "x-widget": "mono",
-                  "description": "The address of the mailbox, such as accounts@example.com. No password." },
-                "folder": { "type": "string", "title": "Folder", "minLength": 1, "maxLength": 100, "pattern": "{{Escape(MailFolderPattern)}}" },
-                "attachments": { "type": "boolean", "title": "Include attachments" } },
-              "required": ["mailbox", "folder"] }
+                "connection": { "type": "string", "title": "Database connection", "maxLength": 64, "pattern": "{{Escape("^$|" + Connections.DatabaseServers.KeyPattern)}}", "x-widget": "database-connection", "x-allow-none": true,
+                  "description": "Which database the Worker reads on the schedule. Use a read-only login. None keeps the step simulated." },
+                "sql": { "type": "string", "title": "SQL (one SELECT)", "maxLength": {{Executions.SqlGuard.MaxLength}}, "x-widget": "sql", "x-no-parameters": true, "x-showWhen": { "field": "connection", "filled": true },
+                  "description": "One SELECT (or WITH ... SELECT) without @parameters. Return only rows that still need a run, for example WHERE status = 'NEW'; a row already handled is skipped by its key." },
+                "keyColumn": { "type": "string", "title": "Key column", "maxLength": {{Ingestion.DatabaseInputSettings.MaxKeyColumnLength}}, "x-widget": "mono", "x-showWhen": { "field": "connection", "filled": true },
+                  "description": "The column whose value identifies a row, such as id. A row whose key already started a run never starts another." },
+                "cron": { "type": "string", "title": "Schedule (cron)", "maxLength": 100, "pattern": "{{Escape("^$|" + CronPattern)}}", "x-widget": "mono", "x-showWhen": { "field": "connection", "filled": true },
+                  "description": "Five fields: minute, hour, day of month, month, day of week. For example */15 7-18 * * 1-5 runs every 15 minutes on weekdays from 07:00 to 18:45." },
+                "tz": { "type": "string", "title": "Time zone", "enum": {{JsonSerializer.Serialize(TimeZones.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(TimeZones.Values)}}, "x-showWhen": { "field": "connection", "filled": true } },
+                "maxRows": { "type": "integer", "title": "Most rows per run of the query", "minimum": 1, "maximum": 100, "x-showWhen": { "field": "connection", "filled": true },
+                  "description": "At most this many runs start per scheduled time; the rest wait for the next one." },
+                "timeoutSeconds": { "type": "integer", "title": "Time limit (seconds)", "minimum": 1, "maximum": 60, "x-showWhen": { "field": "connection", "filled": true } },
+                "conn": { "type": "string", "title": "Connection name (simulated)", "maxLength": 100, "x-showWhen": { "field": "connection", "filled": false },
+                  "description": "The name of a shared connection, such as Core banking. Descriptive only: nothing is queried." },
+                "query": { "type": "string", "title": "Read-only query (simulated)", "maxLength": 4000, "x-widget": "multiline", "x-showWhen": { "field": "connection", "filled": false },
+                  "description": "Must start with SELECT. Nothing is executed while no database connection is chosen." },
+                "params": { "type": "string", "title": "Parameters (JSON, simulated)", "maxLength": 4000, "x-widget": "json", "x-showWhen": { "field": "connection", "filled": false } } },
+              "required": [] }
             """,
-            """{ "mailbox": "accounts@example.com", "folder": "Inbox", "attachments": true }"""),
-
-        Node(DatabaseQuery, "Database query", "input",
-            "Starts a run from the result of a read-only query. Simulated: no database is queried and no credentials are stored, so runs are submitted to POST /api/v1/workflows/{key}/executions.",
-            [], [new PortDto("out", "Out", true)],
-            """
-            { "type": "object",
-              "properties": {
-                "conn": { "type": "string", "title": "Connection", "minLength": 1, "maxLength": 100,
-                  "description": "The name of a shared connection, such as Core banking. No connection string or password." },
-                "query": { "type": "string", "title": "Read-only query", "minLength": 1, "maxLength": 4000, "x-widget": "multiline",
-                  "description": "Must start with SELECT. Nothing is executed in this version." },
-                "params": { "type": "string", "title": "Parameters (JSON)", "minLength": 1, "maxLength": 4000, "x-widget": "json" } },
-              "required": ["conn", "query", "params"] }
-            """,
-            """{ "conn": "Core banking", "query": "SELECT * FROM customers WHERE customer_id = :customerId", "params": "{\"customerId\":\"C-001\"}" }"""),
+            """{ "connection": "", "conn": "Core banking", "query": "SELECT * FROM customers WHERE customer_id = :customerId", "params": "{\"customerId\":\"C-001\"}", "sql": "SELECT id, name, email FROM customers WHERE status = 'NEW' ORDER BY id", "keyColumn": "id", "cron": "*/15 * * * *", "tz": "Europe/Nicosia", "maxRows": 100, "timeoutSeconds": 30 }"""),
 
         Node(FormSubmission, "Form submission", "input",
             "Starts a run from data entered in a form. Simulated: no form is published, so runs are submitted to POST /api/v1/workflows/{key}/executions.",
