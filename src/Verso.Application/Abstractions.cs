@@ -41,6 +41,7 @@ public interface IVersoDbContext
     DbSet<Upload> Uploads { get; }
     DbSet<MailAttachment> MailAttachments { get; }
     DbSet<MailboxWatch> MailboxWatches { get; }
+    DbSet<DatabaseWatch> DatabaseWatches { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 

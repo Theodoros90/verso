@@ -163,3 +163,18 @@ internal sealed class MailboxWatchConfiguration : IEntityTypeConfiguration<Mailb
         builder.Property(w => w.LastCode).HasMaxLength(64);
     }
 }
+
+internal sealed class DatabaseWatchConfiguration : IEntityTypeConfiguration<DatabaseWatch>
+{
+    public void Configure(EntityTypeBuilder<DatabaseWatch> builder)
+    {
+        // ADR 0025. The workflow id references another schema by value, no foreign key (plan section 3).
+        builder.ToTable("DatabaseWatches", Schemas.Ingestion);
+        builder.HasKey(w => w.WorkflowId);
+        builder.Property(w => w.WorkflowId).ValueGeneratedNever();
+        builder.Property(w => w.WorkflowKey).HasMaxLength(100).IsRequired();
+        builder.Property(w => w.ConnectionKey).HasMaxLength(64).IsRequired();
+        builder.Property(w => w.Schedule).HasMaxLength(DatabaseWatch.MaxScheduleLength).IsRequired();
+        builder.Property(w => w.LastCode).HasMaxLength(64);
+    }
+}

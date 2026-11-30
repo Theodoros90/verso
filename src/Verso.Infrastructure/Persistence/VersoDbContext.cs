@@ -45,6 +45,7 @@ public sealed class VersoDbContext(DbContextOptions<VersoDbContext> options) : D
     public DbSet<Upload> Uploads => Set<Upload>();
     public DbSet<MailAttachment> MailAttachments => Set<MailAttachment>();
     public DbSet<MailboxWatch> MailboxWatches => Set<MailboxWatch>();
+    public DbSet<DatabaseWatch> DatabaseWatches => Set<DatabaseWatch>();
 
     public void SetOriginalRowVersion(TemplateVersion version, byte[] rowVersion) =>
         Entry(version).Property(v => v.RowVersion).OriginalValue = rowVersion;

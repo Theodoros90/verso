@@ -92,6 +92,22 @@ public static class DependencyInjection
         services.AddSingleton<Application.Connections.IProviderWriteRunner, Connections.SqlServerWriteRunner>(); // Write to database step; the other providers come from Verso.Databases
         services.AddScoped<Application.Connections.DatabaseConnectionResolver>(); // scoped: the scoped context
         services.AddScoped<Application.Connections.IDatabaseWrite, Application.Connections.DatabaseWriteService>();
+
+        // The Database query input's scheduled poll (ADR 0025, section DatabaseInput): retry interval after a failed poll and the poll lease.
+        var inputSection = configuration.GetSection(Application.Ingestion.DatabaseInputOptions.Section);
+        var input = new Application.Ingestion.DatabaseInputOptions();
+        if (TimeSpan.TryParse(inputSection[nameof(input.RetryInterval)], CultureInfo.InvariantCulture, out var retry) && retry > TimeSpan.Zero)
+        {
+            input.RetryInterval = retry;
+        }
+
+        if (TimeSpan.TryParse(inputSection[nameof(input.Lease)], CultureInfo.InvariantCulture, out var lease) && lease > TimeSpan.Zero)
+        {
+            input.Lease = lease;
+        }
+
+        services.AddSingleton(input);
+        services.AddScoped<Application.Ingestion.DatabasePolling>();
         return services;
     }
 

@@ -410,7 +410,19 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 afterProcessing = MailText(n, "afterProcessing") ?? "move",
             })
             .ToList();
+        // Database query inputs with a connection (ADR 0025): what the Worker will read on its own, and when.
+        var databasePolls = parsed.Nodes
+            .Where(n => n.Type == NodeCatalog.DatabaseQuery)
+            .Select(n => (Node: n, Settings: Ingestion.DatabaseInputSettings.Parse(n.Config)))
+            .Where(p => p.Settings is not null)
+            .Select(p => new { nodeId = p.Node.Id, connection = p.Settings!.Connection, sql = p.Settings.Sql, keyColumn = p.Settings.KeyColumn, cron = p.Settings.Cron, tz = p.Settings.TimeZone })
+            .ToList();
         var details = new Dictionary<string, object?> { ["versionId"] = published.Id, ["versionNumber"] = published.VersionNumber, ["contentHash"] = published.ContentHash };
+        if (databasePolls.Count > 0)
+        {
+            details["databasePolls"] = databasePolls;
+        }
+
         if (mailboxReads.Count > 0)
         {
             details["mailboxReads"] = mailboxReads;
