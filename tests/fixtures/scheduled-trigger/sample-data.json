@@ -1,0 +1,9 @@
+{
+  "schedule": {
+    "scheduledFor": "2026-12-01T13:10:00Z",
+    "cron": "*/2 * * * *",
+    "tz": "Europe/Nicosia"
+  },
+  "reportType": "daily-heartbeat",
+  "branch": "Nicosia HQ (synthetic)"
+}

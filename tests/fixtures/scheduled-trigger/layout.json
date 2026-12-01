@@ -1,0 +1,34 @@
+{
+  "layoutSchemaVersion": 1,
+  "header": {
+    "heightMm": 24,
+    "elements": [
+      { "id": "title", "type": "text", "xMm": 0, "yMm": 1, "widthMm": 140, "heightMm": 10,
+        "props": { "text": "Scheduled report", "style": { "fontSizePt": 20, "bold": true, "font": "serif" } } },
+      { "id": "sub", "type": "text", "xMm": 0, "yMm": 12, "widthMm": 140, "heightMm": 6,
+        "props": { "text": "Started by the Scheduled trigger · synthetic sample", "style": { "fontSizePt": 9, "color": "#66727E" } } },
+      { "id": "header-rule", "type": "divider", "xMm": 0, "yMm": 21, "widthMm": 178, "heightMm": 1,
+        "props": { "thicknessPt": 0.75, "color": "#1A232C" } }
+    ]
+  },
+  "body": {
+    "blocks": [
+      { "id": "report-type", "type": "field", "props": { "label": "Report type", "binding": "reportType", "style": { "bold": true } } },
+      { "id": "branch", "type": "field", "props": { "label": "Branch", "binding": "branch" } },
+      { "id": "run-date", "type": "field", "props": { "label": "Run date", "binding": "schedule.scheduledFor", "filter": "date" } },
+      { "id": "scheduled-for", "type": "field", "props": { "label": "Scheduled for (UTC)", "binding": "schedule.scheduledFor" } },
+      { "id": "cron", "type": "field", "props": { "label": "Schedule", "binding": "schedule.cron" } },
+      { "id": "tz", "type": "field", "props": { "label": "Time zone", "binding": "schedule.tz" } },
+      { "id": "note-rule", "type": "divider", "spaceBeforeMm": 3, "props": { "thicknessPt": 0.5, "color": "#C9D1D9" } },
+      { "id": "note", "type": "text", "spaceBeforeMm": 2,
+        "props": { "text": "Nobody submitted this run: the Worker started it at the scheduled time. The report type and branch are the trigger's fixed starting data.", "style": { "fontSizePt": 10 } } }
+    ]
+  },
+  "footer": {
+    "heightMm": 10,
+    "elements": [
+      { "id": "footer-text", "type": "text", "xMm": 0, "yMm": 2, "widthMm": 178, "heightMm": 6,
+        "props": { "text": "Page {{page}} of {{pages}}", "style": { "fontSizePt": 8, "color": "#66727E", "align": "center" } } }
+    ]
+  }
+}

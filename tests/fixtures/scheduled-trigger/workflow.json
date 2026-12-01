@@ -1,0 +1,16 @@
+{
+  "_comment": "Synthetic sample for the Scheduled trigger (ADR 0026). __CRON__, __TZ__ and __TEMPLATE_ID__ are replaced, and the trigger's starting data is set, by tools/samples/load-scheduled-trigger-demo.ps1.",
+  "nodes": [
+    { "id": "trigger", "type": "scheduled-trigger", "title": "Every few minutes", "position": { "x": 0, "y": 80 },
+      "config": { "cron": "__CRON__", "tz": "__TZ__", "enabled": true, "data": "" } },
+    { "id": "pdf", "type": "generate-pdf", "title": "Scheduled report PDF", "position": { "x": 260, "y": 80 },
+      "config": { "templateId": "__TEMPLATE_ID__", "templateVersion": "latest-published", "fileName": "scheduled-report.pdf" } },
+    { "id": "archive", "type": "archive", "title": "Archive", "position": { "x": 520, "y": 80 },
+      "config": { "folderPattern": "scheduled-trigger-demo", "retention": "1y",
+                  "metadata": [ { "key": "ScheduledFor", "value": "{{schedule.scheduledFor}}" }, { "key": "ReportType", "value": "{{reportType}}" } ] } }
+  ],
+  "edges": [
+    { "id": "e1", "source": "trigger", "sourcePort": "out", "target": "pdf", "targetPort": "in" },
+    { "id": "e2", "source": "pdf", "sourcePort": "success", "target": "archive", "targetPort": "in" }
+  ]
+}

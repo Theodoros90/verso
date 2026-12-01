@@ -108,6 +108,22 @@ public static class DependencyInjection
 
         services.AddSingleton(input);
         services.AddScoped<Application.Ingestion.DatabasePolling>();
+
+        // The Scheduled trigger (ADR 0026, section ScheduledTrigger): retry interval after a run could not be started, and the lease.
+        var scheduleSection = configuration.GetSection(Application.Ingestion.ScheduledTriggerOptions.Section);
+        var schedule = new Application.Ingestion.ScheduledTriggerOptions();
+        if (TimeSpan.TryParse(scheduleSection[nameof(schedule.RetryInterval)], CultureInfo.InvariantCulture, out var scheduleRetry) && scheduleRetry > TimeSpan.Zero)
+        {
+            schedule.RetryInterval = scheduleRetry;
+        }
+
+        if (TimeSpan.TryParse(scheduleSection[nameof(schedule.Lease)], CultureInfo.InvariantCulture, out var scheduleLease) && scheduleLease > TimeSpan.Zero)
+        {
+            schedule.Lease = scheduleLease;
+        }
+
+        services.AddSingleton(schedule);
+        services.AddScoped<Application.Ingestion.ScheduledTriggerPolling>();
         return services;
     }
 
