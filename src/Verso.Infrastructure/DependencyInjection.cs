@@ -168,7 +168,7 @@ public static class DependencyInjection
         return services;
     }
 
-    /// <summary>Worker only: calls the HTTP APIs an administrator creates in Configuration: "Test connection" (ADR 0017) and the GET of the Fetch from API step. Optional <c>ApiConnections:AllowedHosts</c> limits the hosts.</summary>
+    /// <summary>Worker only: calls the HTTP APIs an administrator creates in Configuration: "Test connection" (ADR 0017), the GET of the Fetch from API step and the model call of the Extract fields step (ADR 0027). Optional <c>ApiConnections:AllowedHosts</c> limits the hosts.</summary>
     public static IServiceCollection AddVersoApiConnections(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddSingleton(new Application.Connections.ApiConnectionOptions
@@ -179,6 +179,10 @@ public static class DependencyInjection
         // The Fetch from API step (one GET per run step); the service is scoped because it reads the connection through the scoped db context.
         services.AddSingleton<Application.Connections.IApiFetchSender>(new Connections.HttpApiFetchSender());
         services.AddScoped<Application.Connections.IApiFetch, Application.Connections.ApiFetchService>();
+        // The Extract fields step (ADR 0027): one chat-completions POST to a model server behind an API connection. The service also needs an IPdfTextReader,
+        // which the Worker registers (PdfPig, Verso.Rendering.PdfCombine).
+        services.AddSingleton<Application.Connections.IAiChatSender>(new Connections.HttpAiChatSender());
+        services.AddScoped<Application.Connections.IAiExtract, Application.Connections.AiExtractService>();
         return services;
     }
 

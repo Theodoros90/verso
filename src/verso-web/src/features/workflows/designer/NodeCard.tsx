@@ -1,5 +1,5 @@
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
-import { Archive, ArrowLeftRight, CalendarClock, Circle, CloudDownload, Clock, CopyCheck, Database, DatabaseZap, ClipboardList, FileCode, Files, FilePenLine, Folders, FileSignature, FileText, LayoutTemplate, FolderInput, FolderSync, GitBranch, GitFork, GitMerge, Inbox, Merge, Mail, MessageSquareText, MousePointerClick, PencilLine, Printer, Repeat, Send, Server, Shuffle, ShieldCheck, Search, Split, TableProperties, Upload, UserCheck, Webhook, type LucideIcon } from 'lucide-react'
+import { Archive, ArrowLeftRight, CalendarClock, Circle, CloudDownload, Clock, CopyCheck, Database, DatabaseZap, ClipboardList, FileCode, Files, FilePenLine, Folders, FileSignature, FileText, LayoutTemplate, FolderInput, FolderSync, GitBranch, GitFork, GitMerge, Inbox, Merge, Mail, MessageSquareText, MousePointerClick, PencilLine, Printer, Repeat, ScanText, Send, Server, Shuffle, ShieldCheck, Search, Split, TableProperties, Upload, UserCheck, Webhook, type LucideIcon } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 import type { NodeTypeDto, WorkflowIssueDto } from '@/lib/api/generated'
@@ -64,6 +64,14 @@ export const NODE_ICONS: Record<string, LucideIcon> = {
   'deliver-api': Send,
   'request-signature': FileSignature,
   archive: Archive,
+  'ai-extract': ScanText,
+}
+
+/** The one-line summary of an Extract fields step: its model and how many fields it asks for (ADR 0027). */
+export function extractSummary(config: Record<string, unknown>): string {
+  const model = typeof config.model === 'string' && config.model.trim() ? config.model.trim() : '(no model)'
+  const fields = typeof config.fields === 'string' ? config.fields.split('\n').filter((l) => l.trim()).length : 0
+  return `extract: ${model} · ${fields} field${fields === 1 ? '' : 's'}`
 }
 
 /** An output's name on the card and on its connection. An If / else step lets its author rename the Yes and No paths, a For each its loop and empty paths. */
@@ -151,6 +159,12 @@ export function NodeCard({ data, selected }: NodeProps<VersoFlowNode>) {
       )}
       {node.type === 'fetch-api' && (
         <div className="truncate px-2.5 pb-1.5 font-mono text-[11px] text-ink-3">{fetchSummary(node.config)}</div>
+      )}
+      {node.type === 'ai-extract' && (
+        <div className="flex items-center gap-1.5 px-2.5 pb-1.5">
+          <span className="inline-flex items-center rounded-full bg-surface-2 px-1.5 py-px text-[11px] font-medium text-ink-2">Checked by Verso</span>
+          <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-3">{extractSummary(node.config)}</span>
+        </div>
       )}
       {node.type === 'write-database' && (
         <div className="flex items-center gap-1.5 px-2.5 pb-1.5">

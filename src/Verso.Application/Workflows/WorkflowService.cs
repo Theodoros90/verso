@@ -387,6 +387,18 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                     .Items.Select(i => i.Name).ToList(),
             })
             .ToList();
+        // Extract fields steps (ADR 0027): which model server and model will read which run's document, and the field NAMES asked for.
+        var aiExtractions = parsed.Nodes.Where(n => n.Type == NodeCatalog.AiExtract)
+            .Select(n => new
+            {
+                nodeId = n.Id,
+                connection = n.Config.TryGetProperty("connection", out var connection) && connection.ValueKind == JsonValueKind.String ? connection.GetString() : null,
+                model = n.Config.TryGetProperty("model", out var model) && model.ValueKind == JsonValueKind.String ? model.GetString() : null,
+                source = n.Config.TryGetProperty("source", out var source) && source.ValueKind == JsonValueKind.String ? source.GetString() : null,
+                fields = Executions.ExtractFieldsStep.ParseFields(n.Config.TryGetProperty("fields", out var fields) && fields.ValueKind == JsonValueKind.String ? fields.GetString() : null)
+                    .Items.Select(f => f.Name).ToList(),
+            })
+            .ToList();
         // Send SMS steps: the connection key and the number and text TEMPLATES (placeholders and fixed words); a data value never exists at design time.
         var smsSends = parsed.Nodes.Where(n => n.Type == NodeCatalog.SendSms)
             .Select(n => new
@@ -453,6 +465,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (apiFetches.Count > 0)
         {
             details["apiFetches"] = apiFetches;
+        }
+
+        if (aiExtractions.Count > 0)
+        {
+            details["aiExtractions"] = aiExtractions;
         }
 
         if (smsSends.Count > 0)

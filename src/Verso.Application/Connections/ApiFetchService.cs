@@ -1,4 +1,3 @@
-using Microsoft.EntityFrameworkCore;
 using Verso.Application.Mail;
 
 namespace Verso.Application.Connections;
@@ -30,23 +29,11 @@ public sealed class ApiFetchService(IVersoDbContext db, ISecretProtector secrets
             return ApiFetchResult.Failure("api.bad_request", retryable: false);
         }
 
-        var key = request.ConnectionKey;
-        var connection = await db.ApiConnections.AsNoTracking().SingleOrDefaultAsync(c => c.Key == key, ct);
-        if (connection is null || !connection.IsActive)
+        // Active, stored addresses valid (the token endpoint receives the client id and secret), hosts allowed (shared with Extract fields, ADR 0027).
+        var (connection, problem) = await ApiConnectionResolver.FindAsync(db, options, request.ConnectionKey, ct);
+        if (connection is null)
         {
-            return ApiFetchResult.Failure("api.connection_unavailable", retryable: false);
-        }
-
-        // A stored address the save rules would refuse is never used, whatever AllowedHosts says (the token endpoint receives the client id and secret).
-        if (!ApiUrls.IsValidBaseUrl(connection.BaseUrl)
-            || (connection.AuthType == ApiAuthTypes.OAuthClientCredentials && !ApiUrls.IsValidTokenUrl(connection.TokenUrl)))
-        {
-            return ApiFetchResult.Failure("api.bad_request", retryable: false);
-        }
-
-        if (!HostsAllowed(connection))
-        {
-            return ApiFetchResult.Failure("api.host_not_allowed", retryable: false);
+            return ApiFetchResult.Failure(problem!, retryable: false);
         }
 
         if (connection.AuthType == ApiAuthTypes.ApiKeyQuery && request.Query.Any(p => string.Equals(p.Key, connection.AuthName, StringComparison.OrdinalIgnoreCase)))
@@ -55,18 +42,12 @@ public sealed class ApiFetchService(IVersoDbContext db, ISecretProtector secrets
         }
 
         // Only now, with the host known to be allowed, is the secret decrypted (in memory only).
-        var secret = "";
-        if (connection.SecretProtected is not null)
+        var (settings, secretProblem) = ApiConnectionResolver.Settings(connection, secrets, timeout);
+        if (settings is null)
         {
-            secret = secrets.Unprotect(connection.SecretProtected, ApiConnectionContexts.For(connection.Key)) ?? "";
-            if (secret.Length == 0)
-            {
-                return ApiFetchResult.Failure("api.secret_unreadable", retryable: false);
-            }
+            return ApiFetchResult.Failure(secretProblem!, retryable: false);
         }
 
-        var settings = new ApiConnectionSettings(
-            connection.BaseUrl, connection.TestPath, connection.AuthType, connection.AuthName, secret, connection.TokenUrl, connection.Scope, timeout);
         try
         {
             return await sender.SendAsync(settings, request, ct);
@@ -97,20 +78,4 @@ public sealed class ApiFetchService(IVersoDbContext db, ISecretProtector secrets
 
     private static bool IsValidQuery(IReadOnlyList<KeyValuePair<string, string>>? query) =>
         query is not null && query.Count <= MaxQueryValues && query.All(p => !string.IsNullOrEmpty(p.Key) && p.Value is not null);
-
-    private bool HostsAllowed(Domain.Connections.ApiConnection connection)
-    {
-        if (options.AllowedHosts.Length == 0)
-        {
-            return true;
-        }
-
-        var hosts = new[] { ApiUrls.HostOf(connection.BaseUrl), connection.AuthType == ApiAuthTypes.OAuthClientCredentials ? ApiUrls.HostOf(connection.TokenUrl) : null };
-        if (connection.AuthType == ApiAuthTypes.OAuthClientCredentials && hosts[1] is null)
-        {
-            return false; // OAuth without a valid token address: nothing to allow
-        }
-
-        return hosts.Where(h => h is not null).All(h => options.AllowedHosts.Contains(h!, StringComparer.OrdinalIgnoreCase));
-    }
 }

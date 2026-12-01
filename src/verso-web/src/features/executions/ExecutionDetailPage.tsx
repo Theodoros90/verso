@@ -280,6 +280,31 @@ function EmailInboxResult({ result }: { result: unknown }) {
   )
 }
 
+/**
+ * What an Extract fields step accepted (ADR 0027): each field and the value Verso kept after its own checks ("not found" when the model gave none or the value
+ * failed a check; the issues list says why). A person reviewing the run at an Approval step reads the values here. The document's text is never in the result.
+ */
+function ExtractFieldsResult({ result }: { result: unknown }) {
+  const r = result as { fields?: Record<string, unknown>; model?: string; truncated?: boolean } | null
+  const fields = r?.fields && typeof r.fields === 'object' ? Object.entries(r.fields) : null
+  if (!fields) return null
+  return (
+    <div className="mt-1 text-xs text-ink-2">
+      <dl aria-label="Extracted values" className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5">
+        {fields.map(([name, value]) => (
+          <div key={name} className="contents">
+            <dt className="font-mono text-ink-3">{name}</dt>
+            <dd className={cn('m-0', value === null || value === undefined ? 'text-ink-3 italic' : 'font-medium text-ink')}>
+              {value === null || value === undefined ? 'not found' : String(value)}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {r?.model && <p className="m-0 mt-0.5 text-ink-3">Read by {r.model}{r.truncated ? ' (only the start of a long document)' : ''}</p>}
+    </div>
+  )
+}
+
 function Step({ step: s, executionId, onChanged }: { step: ExecutionStepDto; executionId: string; onChanged: () => void }) {
   const { icon: Icon, className } = STEP_ICON[s.status] ?? { icon: CircleDashed, className: 'text-ink-3' }
   const result = s.result as { issues?: ResultIssue[]; warnings?: string[]; fileName?: string; folderPath?: string; size?: number } | null
@@ -312,6 +337,7 @@ function Step({ step: s, executionId, onChanged }: { step: ExecutionStepDto; exe
           </p>
         )}
         {s.type === 'email-inbox' && <EmailInboxResult result={s.result} />}
+        {s.type === 'ai-extract' && <ExtractFieldsResult result={s.result} />}
         {issues.length > 0 && (
           <ul aria-label={`Problems found in ${s.title}`} className="mt-1.5 flex flex-col gap-0.5 rounded-md bg-warn-soft px-2.5 py-1.5 text-xs text-ink">
             {issues.map((i, n) => (

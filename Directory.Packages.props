@@ -46,7 +46,7 @@
     <PackageVersion Include="xunit" Version="2.9.3" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.4" />
     <PackageVersion Include="coverlet.collector" Version="6.0.4" />
-    <!-- PDF text extraction in tests only (Apache-2.0), 0.1.16 published 2026-08-22. Approved for M5. -->
+    <!-- PDF text extraction (Apache-2.0), 0.1.16 published 2026-08-22. Approved for tests in M5; for the Worker (Verso.Rendering.PdfCombine, Extract fields step) on 2026-12-01, ADR 0027. -->
     <PackageVersion Include="PdfPig" Version="0.1.16" />
   </ItemGroup>
 </Project>

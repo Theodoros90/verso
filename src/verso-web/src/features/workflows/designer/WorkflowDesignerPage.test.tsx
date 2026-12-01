@@ -452,7 +452,26 @@ interface Call {
   ifMatch?: string
 }
 
-function mockApi(opts: { issues?: WorkflowIssueDto[]; publish?: 'ok' | 'invalid'; inactive?: boolean } = {}) {
+const extractFieldsType: NodeTypeDto = {
+  type: 'ai-extract', label: 'Extract fields', category: 'ai', description: 'Reads values from the run\'s PDF or text file with an AI model on the bank\'s own model server.',
+  inputs: [{ id: 'in', label: 'In', required: true }],
+  outputs: [{ id: 'extracted', label: 'Extracted', required: true }, { id: 'needs-review', label: 'Needs review', required: false }, { id: 'failed', label: 'Failed', required: false }],
+  configSchema: {
+    type: 'object',
+    properties: {
+      connection: { type: 'string', title: 'Model server (API connection)', 'x-widget': 'api-connection' },
+      model: { type: 'string', title: 'Model', 'x-widget': 'mono' },
+      source: { type: 'string', title: 'Document', enum: ['upload', 'attachment'], 'x-enumLabels': ['The uploaded file', 'An email attachment'] },
+      attachment: { type: 'integer', title: 'Which attachment', minimum: 1, maximum: 20, 'x-showWhen': { field: 'source', equals: 'attachment' } },
+      fields: { type: 'string', title: 'Fields (one per line)', 'x-widget': 'multiline' },
+      resultName: { type: 'string', title: 'Result name', 'x-widget': 'mono' },
+    },
+    required: ['connection', 'model', 'source', 'fields', 'resultName'],
+  },
+  defaults: { connection: '', model: '', source: 'upload', attachment: 1, fields: 'invoiceNumber: text required\ninvoiceDate: date required\ntotal: number required', resultName: 'extracted' },
+}
+
+function mockApi(opts: { issues?: WorkflowIssueDto[]; publish?: 'ok' | 'invalid'; inactive?: boolean; extraTypes?: NodeTypeDto[] } = {}) {
   const calls: Call[] = []
   let active = !opts.inactive
   const json = (b: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json', ...headers } })
@@ -464,7 +483,7 @@ function mockApi(opts: { issues?: WorkflowIssueDto[]; publish?: 'ok' | 'invalid'
       const headers = Object.fromEntries(new Headers(init.headers).entries()) // lower-case names
       calls.push({ method, url, body: init.body ? JSON.parse(String(init.body)) : undefined, ifMatch: headers['if-match'] })
       if (url === '/api/health') return json({ status: 'Healthy', totalDurationMs: 1, checks: [] })
-      if (url === '/api/v1/node-types') return json(nodeTypes)
+      if (url === '/api/v1/node-types') return json([...nodeTypes, ...(opts.extraTypes ?? [])])
       if (url === '/api/v1/database-connection-options') return json([{ key: 'core-db', name: 'Core DB', provider: 'SqlServer', allowsWrites: false }, { key: 'ledger', name: 'Ledger', provider: 'Oracle', allowsWrites: true }])
       if (url === '/api/v1/api-connection-options') return json([{ key: 'rates', name: 'Exchange rates', host: 'rates.example.test' }])
       if (url === '/api/v1/sms-connection-options') return json([{ key: 'notices', name: 'Customer notices', messageType: 'transactional', allowsSending: true }, { key: 'alerts', name: 'Card alerts', messageType: 'transactional', allowsSending: false }])
@@ -602,6 +621,26 @@ describe('Workflow designer', { timeout: 20_000 }, () => {
     await user.type(screen.getByRole('searchbox', { name: 'Search steps' }), 'classify')
     expect(screen.getByRole('button', { name: 'Classify document (coming soon)' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Draft text/ })).not.toBeInTheDocument()
+  })
+
+  it('offers Extract fields as a real AI step when the catalog has it, next to the remaining previews', async () => {
+    mockApi({ extraTypes: [extractFieldsType] })
+    await open()
+    const user = userEvent.setup()
+
+    const group = screen.getByTestId('ai-preview-group')
+    expect(within(group).queryByText('Coming soon')).not.toBeInTheDocument() // one AI step is real now
+    expect(within(group).getByText('(5)')).toBeInTheDocument() // Extract fields + four previews, never listed twice
+    await user.click(screen.getByRole('button', { name: /^AI assistance/ }))
+    expect(screen.queryByRole('button', { name: 'Extract fields (coming soon)' })).not.toBeInTheDocument()
+    for (const label of ['Suggest mappings', 'Classify document', 'Draft text', 'Human review']) {
+      expect(screen.getByRole('button', { name: `${label} (coming soon)` })).toBeDisabled()
+    }
+
+    await user.click(screen.getByRole('button', { name: 'Add Extract fields' }))
+    expect(await screen.findByText('extract: (no model) · 3 fields')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Extract fields', level: 3 })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Which attachment')).not.toBeInTheDocument() // shown only for an email attachment
   })
 
   it('adds steps from the palette, and allows only one trigger', async () => {

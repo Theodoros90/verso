@@ -265,6 +265,29 @@ describe('Execution detail', () => {
     expect(screen.getByText(/Not kept:/).textContent).toBe('Not kept: run-me.exe (upload.type_not_allowed)')
   })
 
+  it('lists the values an Extract fields step kept, marks the ones not found, and shows why', async () => {
+    stubApi(
+      execution('Rejected', [
+        step('extract', 'ai-extract', 'Succeeded', {
+          title: 'Extract fields',
+          outputPort: 'needs-review',
+          result: {
+            connection: 'model-server', model: 'qwen2.5:7b-instruct', durationMs: 900, characters: 120, pages: 1, truncated: false,
+            fields: { invoiceNumber: 'INV-1001', total: 1250.5, invoiceDate: null },
+            issues: [{ field: 'invoiceDate', code: 'not_a_date', message: "The value found for 'invoiceDate' is not a date written YYYY-MM-DD." }],
+          } as never,
+        }),
+      ]),
+      [],
+    )
+    open()
+
+    const list = await screen.findByLabelText('Extracted values')
+    expect(list.textContent).toBe('invoiceNumberINV-1001total1250.5invoiceDatenot found')
+    expect(screen.getByText('Read by qwen2.5:7b-instruct')).toBeInTheDocument()
+    expect(screen.getByRole('list', { name: 'Problems found in Extract fields' }).textContent).toContain("not_a_date: The value found for 'invoiceDate' is not a date")
+  })
+
   it('shows nothing extra for a simulated Email inbox step', async () => {
     stubApi(execution('Succeeded', [step('trigger', 'email-inbox', 'Succeeded', { title: 'Email inbox', outputPort: 'out', result: null })]), [])
     open()

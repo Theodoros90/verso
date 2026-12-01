@@ -360,6 +360,21 @@ internal sealed class ExecutionTestKit(VersoApiFactory factory, HttpClient clien
         return key;
     }
 
+    /// <summary>Creates a workflow, saves <paramref name="definition"/> as its draft and publishes it; returns the key.</summary>
+    public async Task<string> PublishDefinitionAsync(JsonNode definition, string name = "Test workflow")
+    {
+        var key = "wf-" + Guid.NewGuid().ToString("N")[..12];
+        using var create = await client.PostAsJsonAsync(new Uri("/api/v1/workflows", UriKind.Relative), new { key, name });
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        var workflowId = (await ReadAsync(create)).GetProperty("id").GetGuid();
+        using var draft = await client.GetAsync(new Uri($"/api/v1/workflows/{workflowId}/draft", UriKind.Relative));
+        using var save = await SendAsync(HttpMethod.Put, $"/api/v1/workflows/{workflowId}/draft", draft.Headers.ETag!.ToString(), new JsonObject { ["definition"] = definition.DeepClone() });
+        Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+        using var publish = await SendAsync(HttpMethod.Post, $"/api/v1/workflows/{workflowId}/draft/publish", save.Headers.ETag!.ToString());
+        Assert.True(publish.StatusCode == HttpStatusCode.OK, await publish.Content.ReadAsStringAsync());
+        return key;
+    }
+
     public async Task<Guid> PublishInvoiceTemplateAsync(Guid? categoryId = null)
     {
         var key = "X" + Guid.NewGuid().ToString("N")[..12].ToUpperInvariant();
@@ -411,13 +426,13 @@ internal sealed class ExecutionTestKit(VersoApiFactory factory, HttpClient clien
     }
 
     /// <summary>One job run of the execution, as the Worker's Hangfire job would do it.</summary>
-    public async Task RunEngineAsync(Guid executionId, IPdfPrinter printer, IDocumentStore store, RecordingExecutionJobs jobs, IDocxWriter? docx = null, IPdfCombiner? combiner = null, IEmailSender? email = null, IPrintSpooler? spooler = null, IDatabaseQuery? query = null, IDatabaseWrite? write = null, IApiFetch? apiFetch = null, ISmsSend? sms = null, bool captureLogs = false, CancellationToken ct = default)
+    public async Task RunEngineAsync(Guid executionId, IPdfPrinter printer, IDocumentStore store, RecordingExecutionJobs jobs, IDocxWriter? docx = null, IPdfCombiner? combiner = null, IEmailSender? email = null, IPrintSpooler? spooler = null, IDatabaseQuery? query = null, IDatabaseWrite? write = null, IApiFetch? apiFetch = null, ISmsSend? sms = null, IAiExtract? aiExtract = null, bool captureLogs = false, CancellationToken ct = default)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<VersoDbContext>();
         // captureLogs: the engine logs through the host's logger, so the test host's capture (factory.Logs) sees every line.
         var logger = captureLogs ? scope.ServiceProvider.GetRequiredService<ILogger<ExecutionEngine>>() : NullLogger<ExecutionEngine>.Instance;
-        await new ExecutionEngine(db, printer, docx ?? new FakeDocxWriter(), combiner ?? new FakePdfCombiner(), email ?? new FakeEmailSender(), spooler ?? new FakePrintSpooler(), query ?? new FakeDatabaseQuery(), write ?? new FakeDatabaseWrite(), apiFetch ?? new FakeApiFetch(), sms ?? new FakeSmsSend(), store, jobs, TimeProvider.System, logger).RunAsync(executionId, ct);
+        await new ExecutionEngine(db, printer, docx ?? new FakeDocxWriter(), combiner ?? new FakePdfCombiner(), email ?? new FakeEmailSender(), spooler ?? new FakePrintSpooler(), query ?? new FakeDatabaseQuery(), write ?? new FakeDatabaseWrite(), apiFetch ?? new FakeApiFetch(), aiExtract ?? new FakeAiExtract(), sms ?? new FakeSmsSend(), store, jobs, TimeProvider.System, logger).RunAsync(executionId, ct);
     }
 
     public async Task<T> WithDbAsync<T>(Func<VersoDbContext, Task<T>> action)
