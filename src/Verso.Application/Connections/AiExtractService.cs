@@ -1,0 +1,140 @@
+using System.Text;
+using System.Text.Json;
+using Verso.Application.Executions;
+using Verso.Application.Mail;
+using Verso.Rendering;
+
+namespace Verso.Application.Connections;
+
+/// <summary>
+/// Worker side of the Extract fields step (ADR 0027). <see cref="ReadText"/> turns a staged file into text (PDF through <see cref="IPdfTextReader"/>, text
+/// files as strict UTF-8; images are not supported). <see cref="RunAsync"/> resolves the API connection exactly as Fetch from API does (active, stored addresses
+/// valid, hosts allowed, secret decrypted last), posts one chat-completions request and returns the model's JSON object. Failures are results with a code, never
+/// exceptions (except cancellation); nothing here logs the text, the answer or the secret.
+/// </summary>
+public sealed class AiExtractService(IVersoDbContext db, ISecretProtector secrets, IAiChatSender sender, IPdfTextReader pdf, ApiConnectionOptions options) : IAiExtract
+{
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    public DocumentText ReadText(byte[] content, string extension)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        string text;
+        var pages = 0;
+        switch (extension.ToLowerInvariant())
+        {
+            case ".pdf":
+                var read = pdf.Read(content, ExtractFieldsStep.MaxPdfPages);
+                if (read.Problem is not null || read.Text is null)
+                {
+                    return new DocumentText(null, read.Pages, 0, false, read.Problem == PdfText.NoText ? "extract.no_text" : "extract.unreadable");
+                }
+
+                text = read.Text;
+                pages = read.Pages;
+                break;
+            case ".txt" or ".csv" or ".xml" or ".json":
+                try
+                {
+                    var bytes = content.AsSpan();
+                    if (bytes.StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]))
+                    {
+                        bytes = bytes[3..];
+                    }
+
+                    text = StrictUtf8.GetString(bytes);
+                }
+                catch (DecoderFallbackException)
+                {
+                    return new DocumentText(null, 0, 0, false, "extract.unreadable");
+                }
+
+                break;
+            default:
+                return new DocumentText(null, 0, 0, false, "extract.unsupported_type");
+        }
+
+        if (text.Trim().Length == 0)
+        {
+            return new DocumentText(null, pages, 0, false, "extract.no_text");
+        }
+
+        var (limited, truncated) = ExtractFieldsStep.Limit(text);
+        return new DocumentText(limited, pages, text.Length, truncated, null);
+    }
+
+    public async Task<AiExtractResult> RunAsync(AiExtractRequest request, CancellationToken ct)
+    {
+        var timeout = TimeSpan.FromSeconds(Math.Clamp(request.Timeout.TotalSeconds, ExtractFieldsStep.MinTimeoutSeconds, ExtractFieldsStep.MaxTimeoutSeconds));
+        if (request.Fields.Count is 0 or > ExtractFieldsStep.MaxFields || request.DocumentText.Length > ExtractFieldsStep.MaxDocumentChars
+            || !System.Text.RegularExpressions.Regex.IsMatch(request.Model, ExtractFieldsStep.ModelPattern))
+        {
+            return AiExtractResult.Failure("api.bad_request", retryable: false);
+        }
+
+        var (connection, problem) = await ApiConnectionResolver.FindAsync(db, options, request.ConnectionKey, ct);
+        if (connection is null)
+        {
+            return AiExtractResult.Failure(problem!, retryable: false);
+        }
+
+        var (settings, secretProblem) = ApiConnectionResolver.Settings(connection, secrets, timeout);
+        if (settings is null)
+        {
+            return AiExtractResult.Failure(secretProblem!, retryable: false);
+        }
+
+        var body = ExtractFieldsStep.RequestBody(request.Model, request.Fields, request.DocumentText);
+        ApiFetchResult answered;
+        try
+        {
+            answered = await sender.PostAsync(settings, ExtractFieldsStep.ChatPath, body, ExtractFieldsStep.MaxResponseBytes, timeout, ct);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return AiExtractResult.Failure("api.timeout", retryable: true);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return AiExtractResult.Failure("api.unreachable", retryable: true); // a sender should not throw; if it does, say nothing about why
+        }
+
+        if (!answered.Ok)
+        {
+            return AiExtractResult.Failure(answered.Code!, answered.Retryable, answered.DurationMs);
+        }
+
+        if (answered.HttpStatus == 404)
+        {
+            return AiExtractResult.Failure("ai.endpoint_not_found", retryable: false, answered.DurationMs);
+        }
+
+        return Interpret(answered.Body, answered.DurationMs);
+    }
+
+    /// <summary>
+    /// The OpenAI chat-completions answer: <c>choices[0].message.content</c> must hold a JSON object; <c>finish_reason: "length"</c> means it was cut off.
+    /// </summary>
+    internal static AiExtractResult Interpret(JsonElement? body, long durationMs)
+    {
+        if (body is not { ValueKind: JsonValueKind.Object } root
+            || !root.TryGetProperty("choices", out var choices) || choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() == 0
+            || choices[0] is not { ValueKind: JsonValueKind.Object } choice)
+        {
+            return AiExtractResult.Failure("ai.bad_answer", retryable: false, durationMs);
+        }
+
+        if (choice.TryGetProperty("finish_reason", out var finish) && finish.ValueKind == JsonValueKind.String && finish.GetString() == "length")
+        {
+            return AiExtractResult.Failure("ai.answer_truncated", retryable: false, durationMs);
+        }
+
+        var content = choice.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.Object
+            && message.TryGetProperty("content", out var c) && c.ValueKind == JsonValueKind.String
+                ? c.GetString()
+                : null;
+        return ExtractFieldsStep.ParseAnswer(content) is { } answer
+            ? AiExtractResult.Success(answer, durationMs)
+            : AiExtractResult.Failure("ai.bad_answer", retryable: false, durationMs);
+    }
+}

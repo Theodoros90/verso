@@ -40,6 +40,7 @@ public sealed class QueryDatabaseWiringTests
         services.AddSingleton<IPdfPrinter, FakePdfPrinter>();
         services.AddSingleton<IDocxWriter, FakeDocxWriter>();
         services.AddSingleton<IPdfCombiner, FakePdfCombiner>();
+        services.AddSingleton<IPdfTextReader, FakePdfTextReader>(); // Extract fields (ADR 0027): PdfPig in the Worker
         services.AddSingleton<IEmailSender, FakeEmailSender>();
         services.AddSingleton<IPrintSpooler, FakePrintSpooler>();
         services.AddSingleton<IDocumentStore, TestDocumentStore>();
@@ -118,6 +119,37 @@ public sealed class QueryDatabaseWiringTests
         Assert.Contains(nameof(ISmsSend), ex.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Worker_DI_resolves_the_engine_with_IAiExtract()
+    {
+        // Extract fields step (ADR 0027): the engine needs IAiExtract. With the Worker's registrations (AddVersoApiConnections plus the Worker's IPdfTextReader)
+        // it resolves the real, scoped AiExtractService; without IAiExtract or without a PDF text reader it does not. Resolving sends nothing.
+        using (var provider = WorkerServices().BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true }))
+        using (var scope = provider.CreateScope())
+        {
+            Assert.NotNull(scope.ServiceProvider.GetRequiredService<ExecutionEngine>());
+            Assert.IsType<AiExtractService>(scope.ServiceProvider.GetRequiredService<IAiExtract>());
+        }
+
+        var withoutExtract = WorkerServices();
+        withoutExtract.RemoveAll<IAiExtract>();
+        using var broken = withoutExtract.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        using var brokenScope = broken.CreateScope();
+        var ex = Assert.Throws<InvalidOperationException>(() => brokenScope.ServiceProvider.GetRequiredService<ExecutionEngine>());
+        Assert.Contains(nameof(IAiExtract), ex.Message, StringComparison.Ordinal);
+
+        var withoutReader = WorkerServices();
+        withoutReader.RemoveAll<IPdfTextReader>();
+        using var noReader = withoutReader.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        using var noReaderScope = noReader.CreateScope();
+        Assert.Throws<InvalidOperationException>(() => noReaderScope.ServiceProvider.GetRequiredService<IAiExtract>());
+    }
+
+    private sealed class FakePdfTextReader : IPdfTextReader
+    {
+        public PdfText Read(byte[] pdf, int maxPages) => new("text", 1, null);
+    }
+
     /// <summary>The Worker's registrations (src/Verso.Worker/Program.cs) relevant to the engine, with fakes for what needs Chromium, files or Hangfire. Nothing connects.</summary>
     private static ServiceCollection WorkerServices()
     {
@@ -136,6 +168,7 @@ public sealed class QueryDatabaseWiringTests
         services.AddSingleton<IPdfPrinter, FakePdfPrinter>();
         services.AddSingleton<IDocxWriter, FakeDocxWriter>();
         services.AddSingleton<IPdfCombiner, FakePdfCombiner>();
+        services.AddSingleton<IPdfTextReader, FakePdfTextReader>(); // Extract fields (ADR 0027): PdfPig in the Worker
         services.AddSingleton<IEmailSender, FakeEmailSender>();
         services.AddSingleton<IPrintSpooler, FakePrintSpooler>();
         services.AddSingleton<IDocumentStore, TestDocumentStore>();

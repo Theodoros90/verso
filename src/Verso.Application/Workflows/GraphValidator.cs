@@ -293,6 +293,11 @@ public static class GraphValidator
             {
                 issues.AddRange(FolderRules(node, locations));
             }
+
+            if (type.Type == NodeCatalog.AiExtract && ExtractSourceProblem(definition, node) is { } sourceProblem)
+            {
+                issues.Add(new(Error, "config.invalid", sourceProblem, NodeId: node.Id, Field: "source"));
+            }
         }
 
         return new WorkflowValidationDto(issues.All(i => i.Severity != Error), issues);
@@ -305,8 +310,32 @@ public static class GraphValidator
             .Select(n => Guid.TryParse(n.Config.GetProperty("templateId").GetString(), out var g) && templates.TryGetValue(g, out var template) ? template : null)
             .FirstOrDefault(t => t is not null);
 
+    /// <summary>
+    /// Extract fields (ADR 0027) reads the file its workflow's trigger staged: the uploaded file needs a File upload trigger, an email attachment an Email inbox
+    /// trigger. Null when the trigger fits, or when there is no single trigger yet (reported elsewhere) or the source is invalid (the schema reports it).
+    /// </summary>
+    private static string? ExtractSourceProblem(ParsedDefinition definition, WorkflowNode node)
+    {
+        var triggers = definition.Nodes.Where(n => NodeCatalog.Find(n.Type)?.Category == "input").ToList();
+        if (triggers.Count != 1)
+        {
+            return null;
+        }
+
+        return Setting(node.Config, "source") switch
+        {
+            Executions.ExtractFieldsStep.SourceUpload when triggers[0].Type != NodeCatalog.FileUpload =>
+                "The uploaded file needs a workflow that starts with a File upload step. Choose an email attachment, or change the trigger.",
+            Executions.ExtractFieldsStep.SourceAttachment when triggers[0].Type != NodeCatalog.EmailInbox =>
+                "An email attachment needs a workflow that starts with an Email inbox step. Choose the uploaded file, or change the trigger.",
+            _ => null,
+        };
+    }
+
     private static string UnconnectedOptional(NodeTypeDto type, PortDto port) => (type.Type, port.Id) switch
     {
+        (NodeCatalog.AiExtract, "needs-review") => "A document whose values are missing or doubtful will end the run as Rejected. Connect it to an Approval step so a person checks them.",
+        (NodeCatalog.AiExtract, "failed") => "A document that can't be read (no file, a scan without text, an unsupported type) will end the run as Rejected.",
         (NodeCatalog.Validate, "invalid") => "Invalid records will end the run as Rejected.",
         (NodeCatalog.ParseContent, "failed") => "Content that can't be parsed will end the run as Rejected.",
         (NodeCatalog.MapFields, "failed") => "A value that can't be transformed will end the run as Rejected.",
@@ -546,6 +575,22 @@ public static class GraphValidator
                 if (!hasConnection && !hasMailbox)
                 {
                     yield return new(Error, "config.invalid", "Choose a mailbox connection, or type the mailbox address of a simulated step.", NodeId: node.Id, Field: "connection");
+                }
+
+                break;
+
+            case NodeCatalog.AiExtract:
+                // Connection key, model, source and limits are checked by the schema; whether the connection exists is not checked here; the trigger by ExtractSourceProblem.
+                if (c.TryGetProperty("resultName", out var extractResult) && extractResult.ValueKind == JsonValueKind.String && extractResult.GetString() == "iteration")
+                {
+                    yield return new(Error, "config.invalid", "'iteration' is reserved for For each loops; choose another result name.", NodeId: node.Id, Field: "resultName");
+                }
+
+                var extractFields = c.TryGetProperty("fields", out var extractFieldsElement) && extractFieldsElement.ValueKind == JsonValueKind.String ? extractFieldsElement.GetString()! : "";
+                if (extractFields.Trim().Length > 0 && extractFields.Length <= Executions.ExtractFieldsStep.MaxFieldsText
+                    && Executions.ExtractFieldsStep.ParseFields(extractFields).Problem is { } fieldsProblem)
+                {
+                    yield return new(Error, "config.invalid", fieldsProblem, NodeId: node.Id, Field: "fields"); // blank or too long: reported once, by the schema check
                 }
 
                 break;

@@ -127,7 +127,7 @@ public sealed class HttpApiFetchSender(Func<HttpMessageHandler>? handlerFactory 
     }
 
     /// <summary>A 2xx: empty is a success without a body; otherwise JSON only, at most <paramref name="max"/> bytes, read no further than one byte past it.</summary>
-    private static async Task<ApiFetchResult> ReadJsonAsync(HttpResponseMessage response, int status, int max, Stopwatch clock, CancellationToken ct)
+    internal static async Task<ApiFetchResult> ReadJsonAsync(HttpResponseMessage response, int status, int max, Stopwatch clock, CancellationToken ct)
     {
         var declared = response.Content.Headers.ContentLength;
         if (declared == 0)

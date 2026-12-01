@@ -33,6 +33,9 @@ builder.Services.AddSingleton<IDocxWriter, DocxWriter>();
 // Combine PDFs: joins PDFs Verso generated itself (PDFsharp; no browser, no scripting).
 builder.Services.AddSingleton<IPdfCombiner, PdfSharpCombiner>();
 
+// Extract fields: reads the text layer of uploaded or emailed PDFs (PdfPig; nothing in the PDF runs; ADR 0027).
+builder.Services.AddSingleton<IPdfTextReader, PdfPigTextReader>();
+
 // Send email: the bank's SMTP relay from the Email section (ADR 0006); credentials only from the environment or a secret store.
 builder.Services.AddVersoEmail(builder.Configuration);
 builder.Services.AddVersoDatabaseConnections(builder.Configuration);

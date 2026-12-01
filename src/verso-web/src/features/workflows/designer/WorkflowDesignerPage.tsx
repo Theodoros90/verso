@@ -480,10 +480,53 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
       return next
     })
   const allCollapsed = expanded.size === 0
+  // AI assistance: the steps the catalog offers for real (Extract fields, ADR 0027) are added like any step; the rest stay disabled previews.
+  const aiReal = visibleGroups.find(([c]) => c === AI_PREVIEW_CATEGORY)?.[1] ?? []
+  const otherGroups = visibleGroups.filter(([c]) => c !== AI_PREVIEW_CATEGORY)
   const aiSteps = useMemo(() => {
     const q = stepSearch.trim().toLowerCase()
-    return q ? AI_PREVIEW_STEPS.filter((s) => `${s.label} ${s.description}`.toLowerCase().includes(q)) : AI_PREVIEW_STEPS
-  }, [stepSearch])
+    const previews = AI_PREVIEW_STEPS.filter((s) => !nodeTypes.some((t) => t.type === s.type))
+    return q ? previews.filter((s) => `${s.label} ${s.description}`.toLowerCase().includes(q)) : previews
+  }, [stepSearch, nodeTypes])
+
+  const paletteButton = (t: NodeTypeDto) => {
+    const Icon = NODE_ICONS[t.type] ?? CircleAlert
+    const notAvailable = NOT_AVAILABLE_TYPES.has(t.type)
+    const disabled = readOnly || notAvailable || (t.category === 'input' && hasTrigger)
+    return (
+      <Tooltip
+        key={t.type}
+        title={t.label}
+        content={
+          <>
+            {t.description}
+            {notAvailable && (
+              <span className="mt-1.5 block border-t border-line pt-1.5 text-ink-3">Not available yet: this integration is not connected.</span>
+            )}
+            {!notAvailable && t.category === 'input' && hasTrigger && (
+              <span className="mt-1.5 block border-t border-line pt-1.5 text-ink-3">A workflow has exactly one trigger.</span>
+            )}
+          </>
+        }
+      >
+        <button
+          type="button"
+          disabled={disabled}
+          draggable={!disabled}
+          onDragStart={(e) => {
+            e.dataTransfer.setData('application/x-verso-node', t.type)
+            e.dataTransfer.effectAllowed = 'copy'
+          }}
+          onClick={() => addType(t)}
+          aria-label={`Add ${t.label}`}
+          className="flex w-full items-center gap-2 rounded-lg border border-line bg-surface-2 px-2.5 py-2 text-left text-[12.5px] font-medium hover:border-cyan hover:text-cyan-strong disabled:cursor-default disabled:opacity-50 disabled:hover:border-line disabled:hover:text-ink"
+        >
+          <Icon className="size-4 flex-none" style={{ color: CATEGORY_COLORS[t.category] }} strokeWidth={1.75} aria-hidden="true" />
+          <span className="min-w-0">{t.label}</span>
+        </button>
+      </Tooltip>
+    )
+  }
 
   return (
     <div className="grid h-full min-h-0 grid-cols-1 lg:grid-cols-[220px_minmax(0,1fr)_300px] xl:grid-cols-[240px_minmax(0,1fr)_320px]">
@@ -513,7 +556,7 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
             </button>
           </div>
           {searching && visibleGroups.length === 0 && aiSteps.length === 0 && <p className="text-[12.5px] text-ink-3">No steps match “{stepSearch.trim()}”.</p>}
-          {visibleGroups.map(([category, types]) => (
+          {otherGroups.map(([category, types]) => (
             <div key={category} className="mb-3">
               <button
                 type="button"
@@ -528,48 +571,11 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
                 <ChevronDown className={cn('ml-auto size-3.5 transition-transform', !searching && !expanded.has(category) && '-rotate-90')} aria-hidden="true" />
               </button>
               <div className="flex flex-col gap-1.5">
-                {(searching || expanded.has(category)) && types.map((t) => {
-                  const Icon = NODE_ICONS[t.type] ?? CircleAlert
-                  const notAvailable = NOT_AVAILABLE_TYPES.has(t.type)
-                  const disabled = readOnly || notAvailable || (t.category === 'input' && hasTrigger)
-                  return (
-                    <Tooltip
-                      key={t.type}
-                      title={t.label}
-                      content={
-                        <>
-                          {t.description}
-                          {notAvailable && (
-                            <span className="mt-1.5 block border-t border-line pt-1.5 text-ink-3">Not available yet: this integration is not connected.</span>
-                          )}
-                          {!notAvailable && t.category === 'input' && hasTrigger && (
-                            <span className="mt-1.5 block border-t border-line pt-1.5 text-ink-3">A workflow has exactly one trigger.</span>
-                          )}
-                        </>
-                      }
-                    >
-                      <button
-                        type="button"
-                        disabled={disabled}
-                        draggable={!disabled}
-                        onDragStart={(e) => {
-                          e.dataTransfer.setData('application/x-verso-node', t.type)
-                          e.dataTransfer.effectAllowed = 'copy'
-                        }}
-                        onClick={() => addType(t)}
-                        aria-label={`Add ${t.label}`}
-                        className="flex w-full items-center gap-2 rounded-lg border border-line bg-surface-2 px-2.5 py-2 text-left text-[12.5px] font-medium hover:border-cyan hover:text-cyan-strong disabled:cursor-default disabled:opacity-50 disabled:hover:border-line disabled:hover:text-ink"
-                      >
-                        <Icon className="size-4 flex-none" style={{ color: CATEGORY_COLORS[t.category] }} strokeWidth={1.75} aria-hidden="true" />
-                        <span className="min-w-0">{t.label}</span>
-                      </button>
-                    </Tooltip>
-                  )
-                })}
+                {(searching || expanded.has(category)) && types.map(paletteButton)}
               </div>
             </div>
           ))}
-          {aiSteps.length > 0 && (
+          {aiReal.length + aiSteps.length > 0 && (
             <div className="mb-3" data-testid="ai-preview-group">
               <button
                 type="button"
@@ -580,11 +586,12 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
               >
                 <span className="size-2 rounded-full" style={{ background: CATEGORY_COLORS.ai }} aria-hidden="true" />
                 {CATEGORY_LABELS.ai}
-                <span className="text-ink-3/70">({aiSteps.length})</span>
-                <span className="rounded bg-surface-2 px-1.5 py-px text-[10.5px]">Coming soon</span>
+                <span className="text-ink-3/70">({aiReal.length + aiSteps.length})</span>
+                {aiReal.length === 0 && <span className="rounded bg-surface-2 px-1.5 py-px text-[10.5px]">Coming soon</span>}
                 <ChevronDown className={cn('ml-auto size-3.5 transition-transform', !searching && !expanded.has(AI_PREVIEW_CATEGORY) && '-rotate-90')} aria-hidden="true" />
               </button>
               <div className="flex flex-col gap-1.5">
+                {(searching || expanded.has(AI_PREVIEW_CATEGORY)) && aiReal.map(paletteButton)}
                 {(searching || expanded.has(AI_PREVIEW_CATEGORY)) && aiSteps.map((s) => (
                   <Tooltip
                     key={s.type}

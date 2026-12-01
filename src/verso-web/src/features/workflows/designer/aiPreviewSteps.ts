@@ -3,6 +3,7 @@ import { PenLine, ScanEye, ScanText, Sparkles, Tags, type LucideIcon } from 'luc
 /**
  * AI assistance steps shown in the palette as a preview only (frontend-only, no backend type).
  * They cannot be added to a workflow: AI features are deferred (CLAUDE.md). Labels and descriptions follow the prototype.
+ * A preview whose type the node catalog offers for real is not shown: the real step is (Extract fields, `ai-extract`, ADR 0027).
  */
 export interface AiPreviewStep {
   type: string

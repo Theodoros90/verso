@@ -33,7 +33,7 @@ public sealed class StepException(string code, string message, bool retryable) :
 /// Hangfire's own retry is off for this job); data problems end the run as Rejected.
 /// </summary>
 public sealed partial class ExecutionEngine(
-    IVersoDbContext db, IPdfPrinter printer, IDocxWriter docx, IPdfCombiner combiner, IEmailSender email, IPrintSpooler spooler, IDatabaseQuery query, IDatabaseWrite write, IApiFetch apiFetch, ISmsSend sms, IDocumentStore store, IExecutionJobs jobs, TimeProvider clock, ILogger<ExecutionEngine> logger)
+    IVersoDbContext db, IPdfPrinter printer, IDocxWriter docx, IPdfCombiner combiner, IEmailSender email, IPrintSpooler spooler, IDatabaseQuery query, IDatabaseWrite write, IApiFetch apiFetch, IAiExtract aiExtract, ISmsSend sms, IDocumentStore store, IExecutionJobs jobs, TimeProvider clock, ILogger<ExecutionEngine> logger)
 {
     /// <summary>Attempts per step (plan §6.3), within one execution attempt.</summary>
     public const int MaxStepAttempts = 3;
@@ -303,7 +303,7 @@ public sealed partial class ExecutionEngine(
             {
                 await RestoreAsync(run, node, step, shutdown);
             }
-            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.FetchApi)
+            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.FetchApi or NodeCatalog.AiExtract)
             {
                 // A query read again (or an API fetched again) on resume can fail for reasons outside the run (the database is down, the row is gone). The step stays Succeeded
                 // (it did succeed); the run fails technically, so an operator retry resumes here and reads again.
@@ -382,6 +382,7 @@ public sealed partial class ExecutionEngine(
         (NodeCatalog.Validate, "invalid") or (NodeCatalog.ParseContent, "failed") or (NodeCatalog.MapFields, "failed")
         or (NodeCatalog.TransformData, "failed") or (NodeCatalog.MergeData, "failed") or (NodeCatalog.GeneratePdf or NodeCatalog.GenerateDocx or NodeCatalog.GenerateEmail or NodeCatalog.CombinePdfs or NodeCatalog.SendEmail, "failed")
         or (NodeCatalog.QueryDatabase, "failed") or (NodeCatalog.WriteDatabase, "failed") or (NodeCatalog.FetchApi, "failed") or (NodeCatalog.SendSms, "failed") or (NodeCatalog.EmailInbox, "failed")
+        or (NodeCatalog.AiExtract, "failed" or "needs-review")
         or (NodeCatalog.ApprovalStep, Approval.Rejected);
 
     private sealed record Outcome(string? Port, object? Result, Func<Task>? AfterSave = null);
@@ -513,6 +514,7 @@ public sealed partial class ExecutionEngine(
         NodeCatalog.WriteDatabase => WriteDatabaseAsync(run, node, ct),
         NodeCatalog.SendSms => SendSmsAsync(run, node, ct),
         NodeCatalog.FetchApi => FetchApiAsync(run, node, ct),
+        NodeCatalog.AiExtract => ExtractFieldsAsync(run, node, ct),
         NodeCatalog.PrintQueue => PrintQueueAsync(run, node, ct),
         NodeCatalog.UploadSftp => Task.FromResult(UploadSftp(node)),
         NodeCatalog.DeliverApi => Task.FromResult(DeliverApi(node)),
@@ -1339,6 +1341,152 @@ public sealed partial class ExecutionEngine(
     }
 
     /// <summary>
+    /// Extract fields (ADR 0027): reads the file the trigger staged (the uploaded file or the n-th accepted email attachment), turns it into text (PDF text layer,
+    /// or a text file), asks the model on the step's API connection for the declared fields, and checks every value itself (text must occur in the document,
+    /// numbers and dates must parse). The accepted values (null for the rest) are merged into the data under the result name. No issue: 'extracted'; a missing
+    /// or doubtful value, or a document cut to the size limit: 'needs-review' (the run ends Rejected unless handled). No file, a scan without text, an
+    /// unsupported or unreadable file: 'failed' (the data's fault; nothing is sent). A failure of the call is technical: retried when it may pass.
+    /// The result holds the accepted values and the issues (they come from the run's own file and the approver needs them); never the text or the raw answer.
+    /// </summary>
+    private async Task<Outcome> ExtractFieldsAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        var (fields, problem) = ExtractFieldsStep.ParseFields(QuerySetting(node, "fields"));
+        if (problem is not null)
+        {
+            throw new StepException("extract.bad_fields", problem, retryable: false); // checked at publish: only a definition changed outside Verso gets here
+        }
+
+        EnsureRecord(run.Data, "extract.data_not_object");
+        var source = await ExtractSourceAsync(run, node, ct);
+        if (source.Issue is { } missing)
+        {
+            return new Outcome("failed", new { issues = new[] { missing } });
+        }
+
+        var document = aiExtract.ReadText(source.Content!, source.Extension!);
+        if (document.Problem is { } unreadable)
+        {
+            return new Outcome("failed", new { issues = new[] { new ExtractIssue(null, unreadable, ExtractTextMessage(unreadable)) } });
+        }
+
+        var connection = QuerySetting(node, "connection");
+        var model = QuerySetting(node, "model");
+        var timeout = TimeSpan.FromSeconds(Math.Clamp(QueryNumber(node, "timeoutSeconds", ExtractFieldsStep.DefaultTimeoutSeconds), ExtractFieldsStep.MinTimeoutSeconds, ExtractFieldsStep.MaxTimeoutSeconds));
+        AiExtractResult answered;
+        try
+        {
+            answered = await aiExtract.RunAsync(new AiExtractRequest(connection, model, fields, document.Text!, timeout), ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new StepException("api.unreachable", AiExtractMessages.For("api.unreachable"), retryable: false); // unexpected; its text is not kept
+        }
+
+        if (!answered.Ok)
+        {
+            throw new StepException(answered.Code!, answered.Message ?? AiExtractMessages.For(answered.Code!), answered.Retryable);
+        }
+
+        var (values, issues) = ExtractFieldsStep.Check(fields, answered.Answer!.Value, document.Text!);
+        if (document.Truncated)
+        {
+            issues.Add(new ExtractIssue(null, "truncated", ExtractFieldsStep.MessageFor(null, "truncated")));
+        }
+
+        run.Data = WithResult(run.Data, QuerySetting(node, "resultName"), values.DeepClone(), "extract.data_not_object");
+        return new Outcome(issues.Count == 0 ? "extracted" : "needs-review", new
+        {
+            connection, model, durationMs = answered.DurationMs, characters = document.Characters, pages = document.Pages, truncated = document.Truncated,
+            fields = values, issues,
+        });
+    }
+
+    private static string ExtractTextMessage(string code) => code switch
+    {
+        "extract.no_text" => "The document has no text to read (a scanned page or an image). Scanned documents are not supported.",
+        "extract.unsupported_type" => "The document's type can't be read: use a PDF with text, or a TXT, CSV, XML or JSON file.",
+        _ => "The document can't be read (it is damaged, encrypted, or not valid text).",
+    };
+
+    /// <summary>The values a Succeeded Extract fields step accepted, from its result (see <see cref="ExtractFieldsAsync"/>); null when the result has none.</summary>
+    private static JsonNode? StoredExtraction(ExecutionStep step)
+    {
+        if (step.Result is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonNode.Parse(step.Result) is JsonObject result && result["fields"] is JsonObject fields ? fields.DeepClone() : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private sealed record ExtractSource(byte[]? Content, string? Extension, ExtractIssue? Issue);
+
+    /// <summary>
+    /// The bytes the trigger staged for this run (File upload: its staging key; Email inbox: the attachment's staging key), checked against the staged row's
+    /// SHA-256. A run without the file the step names is the data's fault (an issue). Missing or changed bytes are technical (retried, like Combine PDFs).
+    /// </summary>
+    private async Task<ExtractSource> ExtractSourceAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        var execution = run.Execution;
+        var trigger = run.Plan.Trigger;
+        string key, sha256, extension;
+        if (QuerySetting(node, "source") == ExtractFieldsStep.SourceAttachment)
+        {
+            var position = Math.Clamp(QueryNumber(node, "attachment", 1), 1, ExtractFieldsStep.MaxAttachment);
+            var references = trigger.Type == NodeCatalog.EmailInbox && run.Data.TryGetProperty("attachments", out var list) && list.ValueKind == JsonValueKind.Array
+                ? list.EnumerateArray().ToList()
+                : [];
+            if (references.Count < position || references[position - 1] is not { ValueKind: JsonValueKind.Object } reference
+                || !reference.TryGetProperty("id", out var idValue) || idValue.ValueKind != JsonValueKind.String || !Guid.TryParse(idValue.GetString(), out var id))
+            {
+                return NoSource($"The email has no accepted attachment number {position}.");
+            }
+
+            var row = await db.MailAttachments.AsNoTracking().SingleOrDefaultAsync(a => a.Id == id, ct);
+            if (row is null || row.WorkflowId != execution.WorkflowId || row.RunKey != execution.IdempotencyKey)
+            {
+                return NoSource($"The email's attachment number {position} was not found for this run.");
+            }
+
+            (key, sha256, extension) = (DocumentKeys.Staging(execution.Id, $"{trigger.Id}-a{row.Position}", 0, row.Extension), row.Sha256, row.Extension);
+        }
+        else
+        {
+            if (trigger.Type != NodeCatalog.FileUpload || !run.Data.TryGetProperty("upload", out var reference) || reference.ValueKind != JsonValueKind.Object
+                || !reference.TryGetProperty("id", out var idValue) || idValue.ValueKind != JsonValueKind.String || !Guid.TryParse(idValue.GetString(), out var id))
+            {
+                return NoSource("The run has no uploaded file.");
+            }
+
+            var upload = await db.Uploads.AsNoTracking().SingleOrDefaultAsync(u => u.Id == id, ct);
+            if (upload is null || upload.WorkflowId != execution.WorkflowId || execution.IdempotencyKey != Uploads.UploadService.KeyPrefix + upload.Id.ToString("N"))
+            {
+                return NoSource("The run's uploaded file was not found.");
+            }
+
+            (key, sha256, extension) = (DocumentKeys.Staging(execution.Id, trigger.Id, 0, upload.Extension), upload.Sha256, upload.Extension);
+        }
+
+        var content = await store.ReadAsync(key, ct)
+            ?? throw new StepException("extract.source_missing", $"Step '{node.Title}' can't find the stored copy of the run's file.", retryable: true);
+        if (DocumentKeys.Sha256Hex(content) != sha256)
+        {
+            throw new StepException("storage.integrity", $"Step '{node.Title}' found that the stored copy of the run's file doesn't match its recorded SHA-256.", retryable: true);
+        }
+
+        return new ExtractSource(content, extension, null);
+
+        static ExtractSource NoSource(string message) => new(null, null, new ExtractIssue(null, "extract.no_source", message));
+    }
+
+    /// <summary>
     /// Write to database: runs the step's one INSERT, UPDATE or DELETE on the named Database connection (writes must be switched on for it), its @parameters bound
     /// from the run data with the same rules as Query database. A parameter whose path has no value, or holds an object or a list, is the data's fault: port 'failed'
     /// (the run ends Rejected unless handled) and the database is not called. Every failure of the write itself ends the run Failed and is never retried
@@ -1770,6 +1918,14 @@ public sealed partial class ExecutionEngine(
                 throw new StepException("fetch.restore", $"Step '{node.Title}' found an answer before, but the new answer can't be added to the data: {ex.Message}", retryable: false);
             }
         }
+        else if (node.Type == NodeCatalog.AiExtract && step.OutputPort is "extracted" or "needs-review")
+        {
+            // The model is never asked twice (ADR 0027): the values Verso accepted are in the step's result, so a resumed run (after the Approval on 'Needs
+            // review', a retry or a Worker restart) merges exactly what the approver saw.
+            run.Data = WithResult(run.Data, QuerySetting(node, "resultName"), StoredExtraction(step)
+                ?? throw new StepException("extract.restore", $"Step '{node.Title}' extracted values before, but they can't be found in its result.", retryable: false),
+                "extract.data_not_object");
+        }
 
     }
 
@@ -1847,6 +2003,15 @@ public sealed partial class ExecutionEngine(
                 break;
             case (NodeCatalog.FetchApi, "failed"):
                 execution.Reject("data.fetch_invalid", $"The data can't make a valid request in step '{last.Title}' (see its issues).", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
+            case (NodeCatalog.AiExtract, "failed"):
+                execution.Reject("data.extract_invalid", $"The document can't be read in step '{last.Title}' (see its issues).", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
+            case (NodeCatalog.AiExtract, "needs-review"):
+                // Never a success: values a person has not checked must not flow on (ADR 0027). Connect 'Needs review' to an Approval step.
+                execution.Reject("data.extract_needs_review", $"Some values extracted in step '{last.Title}' are missing or doubtful and need a person's review (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
             case (NodeCatalog.CombinePdfs, "failed"):
