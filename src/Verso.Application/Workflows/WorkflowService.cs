@@ -417,7 +417,19 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
             .Where(p => p.Settings is not null)
             .Select(p => new { nodeId = p.Node.Id, connection = p.Settings!.Connection, sql = p.Settings.Sql, keyColumn = p.Settings.KeyColumn, cron = p.Settings.Cron, tz = p.Settings.TimeZone })
             .ToList();
+        // Scheduled triggers that are switched on (ADR 0026): when the Worker will start runs by itself (the starting data's values are not recorded).
+        var scheduledRuns = parsed.Nodes
+            .Where(n => n.Type == NodeCatalog.ScheduledTrigger)
+            .Select(n => (Node: n, Settings: Ingestion.ScheduledTriggerSettings.Parse(n.Config)))
+            .Where(p => p.Settings is not null)
+            .Select(p => new { nodeId = p.Node.Id, cron = p.Settings!.Cron, tz = p.Settings.TimeZone })
+            .ToList();
         var details = new Dictionary<string, object?> { ["versionId"] = published.Id, ["versionNumber"] = published.VersionNumber, ["contentHash"] = published.ContentHash };
+        if (scheduledRuns.Count > 0)
+        {
+            details["scheduledRuns"] = scheduledRuns;
+        }
+
         if (databasePolls.Count > 0)
         {
             details["databasePolls"] = databasePolls;

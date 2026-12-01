@@ -374,6 +374,25 @@ public static class GraphValidator
 
                 break;
 
+            case NodeCatalog.ScheduledTrigger when Ingestion.ScheduledTriggerSettings.Parse(c) is { } scheduled:
+                // Switched on (ADR 0026): the schedule must be one the Worker can evaluate, and the starting data a JSON object. A step that is off stays as before.
+                if (Ingestion.CronSchedule.Parse(scheduled.Cron) is { Problem: { } scheduleProblem })
+                {
+                    yield return new(Error, "config.invalid", scheduleProblem, NodeId: node.Id, Field: "cron");
+                }
+                else if (Ingestion.CronSchedule.Zone(scheduled.TimeZone) is { } scheduleZone
+                         && Ingestion.CronSchedule.Parse(scheduled.Cron).Schedule!.Next(DateTimeOffset.UtcNow, scheduleZone) is null)
+                {
+                    yield return new(Error, "config.invalid", "This schedule never comes round (for example 31 February).", NodeId: node.Id, Field: "cron");
+                }
+
+                if (Ingestion.ScheduledTriggerSettings.ParseData(scheduled.Data).Problem is { } dataProblem)
+                {
+                    yield return new(Error, "config.invalid", dataProblem, NodeId: node.Id, Field: "data");
+                }
+
+                break;
+
             case NodeCatalog.DatabaseQuery when Ingestion.DatabaseInputSettings.Parse(c) is not null:
                 foreach (var issue in DatabaseInputRules(node))
                 {

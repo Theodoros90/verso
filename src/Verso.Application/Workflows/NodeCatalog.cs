@@ -481,17 +481,21 @@ public static class NodeCatalog
             """{ "name": "Agreement request", "access": "staff", "sample": "{\"customerId\":\"C-001\",\"documentType\":\"Agreement\"}" }"""),
 
         Node(ScheduledTrigger, "Scheduled trigger", "input",
-            "Runs at fixed times. Simulated: nothing in Verso runs on a schedule yet, so runs are submitted to POST /api/v1/workflows/{key}/executions.",
+            "Runs at fixed times. When switched on, the Worker starts one run at each scheduled time (ADR 0026); missed times are not caught up. Switched off, it is simulated and runs are submitted to POST /api/v1/workflows/{key}/executions.",
             [], [new PortDto("out", "Out", true)],
             $$"""
             { "type": "object",
               "properties": {
                 "cron": { "type": "string", "title": "Cron expression", "minLength": 1, "maxLength": 100, "pattern": "{{Escape(CronPattern)}}", "x-widget": "mono",
                   "description": "Five fields: minute, hour, day of month, month, day of week. For example 0 1 * * * runs every night at 01:00." },
-                "tz": { "type": "string", "title": "Time zone", "enum": {{JsonSerializer.Serialize(TimeZones.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(TimeZones.Values)}} } },
+                "tz": { "type": "string", "title": "Time zone", "enum": {{JsonSerializer.Serialize(TimeZones.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(TimeZones.Values)}} },
+                "enabled": { "type": "boolean", "title": "Start runs on this schedule",
+                  "description": "Off: nothing fires and runs are submitted to the API. On: the Worker starts one run at each scheduled time, with the time it fired in data.schedule." },
+                "data": { "type": "string", "title": "Starting data (JSON, optional)", "maxLength": {{Ingestion.ScheduledTriggerSettings.MaxDataChars}}, "x-widget": "json",
+                  "description": "Fixed values copied into every run, such as {\"reportType\":\"monthly\"}. A JSON object; never put secrets here." } },
               "required": ["cron", "tz"] }
             """,
-            """{ "cron": "0 1 * * *", "tz": "Europe/Nicosia" }"""),
+            """{ "cron": "0 1 * * *", "tz": "Europe/Nicosia", "enabled": true }"""),
 
         Node(ManualTrigger, "Manual trigger", "input",
             "Someone starts a run from Verso. Simulated: there is no Run button yet, so runs are submitted to POST /api/v1/workflows/{key}/executions.",

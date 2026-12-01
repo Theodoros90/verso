@@ -178,3 +178,17 @@ internal sealed class DatabaseWatchConfiguration : IEntityTypeConfiguration<Data
         builder.Property(w => w.LastCode).HasMaxLength(64);
     }
 }
+
+internal sealed class ScheduleWatchConfiguration : IEntityTypeConfiguration<ScheduleWatch>
+{
+    public void Configure(EntityTypeBuilder<ScheduleWatch> builder)
+    {
+        // ADR 0026. The workflow id references another schema by value, no foreign key (plan section 3).
+        builder.ToTable("ScheduleWatches", Schemas.Ingestion);
+        builder.HasKey(w => w.WorkflowId);
+        builder.Property(w => w.WorkflowId).ValueGeneratedNever();
+        builder.Property(w => w.WorkflowKey).HasMaxLength(100).IsRequired();
+        builder.Property(w => w.Schedule).HasMaxLength(ScheduleWatch.MaxScheduleLength).IsRequired();
+        builder.Property(w => w.LastCode).HasMaxLength(64);
+    }
+}

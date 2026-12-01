@@ -60,6 +60,7 @@ builder.Services.AddHostedService<FolderInputService>();
 // File upload retention (ADR 0023): hourly, expires or removes staged uploads no run took within Uploads:Retention (options come from AddVersoPersistence).
 builder.Services.AddHostedService<UploadRetentionService>();
 builder.Services.AddHostedService<MailboxPollingService>(); // Email inbox: reads the mailboxes of Email inbox steps (ADR 0024)
+builder.Services.AddHostedService<ScheduledTriggerService>(); // Scheduled trigger: starts a run at the times of an enabled trigger's cron (ADR 0026)
 builder.Services.AddHostedService<DatabasePollingService>(); // Database query input: runs the scheduled SELECT of Database query inputs (ADR 0025)
 
 var host = builder.Build();

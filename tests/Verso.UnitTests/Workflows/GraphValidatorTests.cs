@@ -460,6 +460,42 @@ public sealed class GraphValidatorTests
     }
 
     [Theory]
+    [InlineData("0 1 * * *", "{\"reportType\":\"monthly\"}", true)]
+    [InlineData("0 1 * * *", "", true)]
+    [InlineData("0 1 * * *", "{\"schedule\":1}", false)] // reserved for the fire time
+    [InlineData("0 1 * * *", "[1]", false)]
+    [InlineData("0 1 * * *", "{ not json", false)]
+    [InlineData("0 0 31 2 *", "", false)]                // never comes round
+    [InlineData("0 25 * * *", "", false)]                // an hour that doesn't exist
+    public void ScheduledTrigger_SwitchedOn_NeedsASchedulableCronAndJsonObjectData(string cron, string data, bool valid)
+    {
+        var definition = InvoiceStandard(TemplateId);
+        definition["nodes"]![0] = new JsonObject
+        {
+            ["id"] = "trigger", ["type"] = "scheduled-trigger", ["title"] = "Scheduled trigger", ["position"] = new JsonObject { ["x"] = 0, ["y"] = 80 },
+            ["config"] = new JsonObject { ["cron"] = cron, ["tz"] = "UTC", ["enabled"] = true, ["data"] = data },
+        };
+
+        var result = Validate(definition);
+
+        Assert.Equal(valid, !result.Issues.Any(i => i.NodeId == "trigger" && i.Severity == GraphValidator.Error));
+    }
+
+    [Fact]
+    public void ScheduledTrigger_SwitchedOff_KeepsTheOldRules()
+    {
+        // A step stored before ADR 0026 (no "enabled") is not checked further, so existing drafts still validate.
+        var definition = InvoiceStandard(TemplateId);
+        definition["nodes"]![0] = new JsonObject
+        {
+            ["id"] = "trigger", ["type"] = "scheduled-trigger", ["title"] = "Scheduled trigger", ["position"] = new JsonObject { ["x"] = 0, ["y"] = 80 },
+            ["config"] = new JsonObject { ["cron"] = "0 0 31 2 *", ["tz"] = "UTC" },
+        };
+
+        Assert.DoesNotContain(Validate(definition).Issues, i => i.NodeId == "trigger" && i.Severity == GraphValidator.Error);
+    }
+
+    [Theory]
     [InlineData("template-leads", "Invoice number", true)]
     [InlineData("workspace", "", true)]                // "ask" is optional
     [InlineData("credit-control", null, true)]
