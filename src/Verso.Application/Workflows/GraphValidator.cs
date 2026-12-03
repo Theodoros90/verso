@@ -294,7 +294,7 @@ public static class GraphValidator
                 issues.AddRange(FolderRules(node, locations));
             }
 
-            if (type.Type == NodeCatalog.AiExtract && ExtractSourceProblem(definition, node) is { } sourceProblem)
+            if (type.Type is NodeCatalog.AiExtract or NodeCatalog.AiClassify && ExtractSourceProblem(definition, node) is { } sourceProblem)
             {
                 issues.Add(new(Error, "config.invalid", sourceProblem, NodeId: node.Id, Field: "source"));
             }
@@ -335,6 +335,9 @@ public static class GraphValidator
     private static string UnconnectedOptional(NodeTypeDto type, PortDto port) => (type.Type, port.Id) switch
     {
         (NodeCatalog.AiExtract, "needs-review") => "A document whose values are missing or doubtful will end the run as Rejected. Connect it to an Approval step so a person checks them.",
+        (NodeCatalog.AiClassify, "unsure") => "A document the model can't sort will end the run as Rejected. Connect it to an Approval step or another path.",
+        (NodeCatalog.AiClassify, "failed") => "A document that can't be read (no file, a scan without text, an unsupported type) will end the run as Rejected.",
+        (NodeCatalog.AiClassify, _) => $"Documents sorted as '{port.Label}' end the run here.",
         (NodeCatalog.AiExtract, "failed") => "A document that can't be read (no file, a scan without text, an unsupported type) will end the run as Rejected.",
         (NodeCatalog.Validate, "invalid") => "Invalid records will end the run as Rejected.",
         (NodeCatalog.ParseContent, "failed") => "Content that can't be parsed will end the run as Rejected.",
@@ -575,6 +578,22 @@ public static class GraphValidator
                 if (!hasConnection && !hasMailbox)
                 {
                     yield return new(Error, "config.invalid", "Choose a mailbox connection, or type the mailbox address of a simulated step.", NodeId: node.Id, Field: "connection");
+                }
+
+                break;
+
+            case NodeCatalog.AiClassify:
+                // Connection key, model, source and limits are checked by the schema; the trigger by ExtractSourceProblem; the outputs come from the categories.
+                if (c.TryGetProperty("resultName", out var classifyResult) && classifyResult.ValueKind == JsonValueKind.String && classifyResult.GetString() == "iteration")
+                {
+                    yield return new(Error, "config.invalid", "'iteration' is reserved for For each loops; choose another result name.", NodeId: node.Id, Field: "resultName");
+                }
+
+                var categoryText = c.TryGetProperty("categories", out var categoriesElement) && categoriesElement.ValueKind == JsonValueKind.String ? categoriesElement.GetString()! : "";
+                if (categoryText.Trim().Length > 0 && categoryText.Length <= Executions.ClassifyDocumentStep.MaxCategoriesText
+                    && Executions.ClassifyDocumentStep.ParseCategories(categoryText).Problem is { } categoriesProblem)
+                {
+                    yield return new(Error, "config.invalid", categoriesProblem, NodeId: node.Id, Field: "categories"); // blank or too long: reported once, by the schema check
                 }
 
                 break;

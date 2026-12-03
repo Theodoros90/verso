@@ -66,6 +66,33 @@ internal sealed class FakeAiExtract : IAiExtract
         }
     }
 
+    /// <summary>Every Classify document request, in order (ADR 0028).</summary>
+    public List<AiClassifyRequest> ClassifyRequests { get; } = [];
+
+    /// <summary>The model's answer to every Classify document call; failures use <see cref="Failure"/> / <see cref="FailTimes"/> like extraction.</summary>
+    public AiExtractResult ClassifyResult { get; set; } = Answer("""{ "category": "invoice" }""");
+
+    public Task<AiExtractResult> ClassifyAsync(AiClassifyRequest request, CancellationToken ct)
+    {
+        lock (_requests)
+        {
+            ClassifyRequests.Add(request);
+        }
+
+        if (Throw is not null)
+        {
+            throw Throw;
+        }
+
+        if (Failure is not null && _failed < FailTimes)
+        {
+            _failed++;
+            return Task.FromResult(Failure);
+        }
+
+        return Task.FromResult(ClassifyResult);
+    }
+
     public Task<AiExtractResult> RunAsync(AiExtractRequest request, CancellationToken ct)
     {
         lock (_requests)

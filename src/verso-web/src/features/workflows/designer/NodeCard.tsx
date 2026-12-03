@@ -1,5 +1,5 @@
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
-import { Archive, ArrowLeftRight, CalendarClock, Circle, CloudDownload, Clock, CopyCheck, Database, DatabaseZap, ClipboardList, FileCode, Files, FilePenLine, Folders, FileSignature, FileText, LayoutTemplate, FolderInput, FolderSync, GitBranch, GitFork, GitMerge, Inbox, Merge, Mail, MessageSquareText, MousePointerClick, PencilLine, Printer, Repeat, ScanText, Send, Server, Shuffle, ShieldCheck, Search, Split, TableProperties, Upload, UserCheck, Webhook, type LucideIcon } from 'lucide-react'
+import { Archive, ArrowLeftRight, CalendarClock, Circle, CloudDownload, Clock, CopyCheck, Database, DatabaseZap, ClipboardList, FileCode, Files, FilePenLine, Folders, FileSignature, FileText, LayoutTemplate, FolderInput, FolderSync, GitBranch, GitFork, GitMerge, Inbox, Merge, Mail, MessageSquareText, MousePointerClick, PencilLine, Printer, Repeat, ScanText, Send, Server, Shuffle, ShieldCheck, Search, Split, TableProperties, Tags, Upload, UserCheck, Webhook, type LucideIcon } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 import type { NodeTypeDto, WorkflowIssueDto } from '@/lib/api/generated'
@@ -65,6 +65,14 @@ export const NODE_ICONS: Record<string, LucideIcon> = {
   'request-signature': FileSignature,
   archive: Archive,
   'ai-extract': ScanText,
+  'ai-classify': Tags,
+}
+
+/** The one-line summary of a Classify document step: its model and how many categories it sorts into (ADR 0028). */
+export function classifySummary(config: Record<string, unknown>): string {
+  const model = typeof config.model === 'string' && config.model.trim() ? config.model.trim() : '(no model)'
+  const categories = typeof config.categories === 'string' ? config.categories.split('\n').filter((l) => l.trim()).length : 0
+  return `classify: ${model} · ${categories} categor${categories === 1 ? 'y' : 'ies'}`
 }
 
 /** The one-line summary of an Extract fields step: its model and how many fields it asks for (ADR 0027). */
@@ -164,6 +172,12 @@ export function NodeCard({ data, selected }: NodeProps<VersoFlowNode>) {
         <div className="flex items-center gap-1.5 px-2.5 pb-1.5">
           <span className="inline-flex items-center rounded-full bg-surface-2 px-1.5 py-px text-[11px] font-medium text-ink-2">Checked by Verso</span>
           <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-3">{extractSummary(node.config)}</span>
+        </div>
+      )}
+      {node.type === 'ai-classify' && (
+        <div className="flex items-center gap-1.5 px-2.5 pb-1.5">
+          <span className="inline-flex items-center rounded-full bg-surface-2 px-1.5 py-px text-[11px] font-medium text-ink-2">Checked by Verso</span>
+          <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-3">{classifySummary(node.config)}</span>
         </div>
       )}
       {node.type === 'write-database' && (

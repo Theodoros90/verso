@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { NodeTypeDto } from '@/lib/api/generated'
 
-import { addNode, asDefinition, connect, moveNode, nextPosition, outputPorts, removeEdges, removeNodes, switchPorts, updateNode, type WorkflowDefinition } from './definition'
+import { addNode, asDefinition, classifyPorts, connect, moveNode, nextPosition, outputPorts, removeEdges, removeNodes, switchPorts, updateNode, type WorkflowDefinition } from './definition'
 
 const validateType: NodeTypeDto = {
   type: 'validate',
@@ -119,5 +119,43 @@ describe('Switch outputs', () => {
     expect(noOther.edges.map((e) => e.id)).toEqual(['e1', 'e3'])
 
     expect(updateNode(def, 'route', { title: 'Route' }).edges).toEqual(def.edges) // a title change touches nothing
+  })
+})
+
+describe('Classify document outputs', () => {
+  const config = { categories: 'invoice: a supplier invoice\nstatement\n\nother: anything else' }
+
+  it('are one per category, then Unsure and Failed', () => {
+    expect(classifyPorts(config)).toEqual([
+      { id: 'invoice', label: 'invoice', required: false },
+      { id: 'statement', label: 'statement', required: false },
+      { id: 'other', label: 'other', required: false },
+      { id: 'unsure', label: 'Unsure', required: false },
+      { id: 'failed', label: 'Failed', required: false },
+    ])
+    expect(outputPorts(undefined, { type: 'ai-classify', config }).map((p) => p.id)).toEqual(['invoice', 'statement', 'other', 'unsure', 'failed'])
+  })
+
+  it('are only Unsure and Failed while the list is invalid', () => {
+    for (const categories of ['invoice', 'invoice\nInvoice', 'invoice\nunsure', 'a\na', 'my invoice\nb', '']) {
+      expect(classifyPorts({ categories }).map((p) => p.id)).toEqual(['unsure', 'failed'])
+    }
+    expect(classifyPorts({ categories: Array.from({ length: 13 }, (_, i) => `c${i}`).join('\n') }).map((p) => p.id)).toEqual(['unsure', 'failed'])
+  })
+
+  it('take their connections with them when a category is removed', () => {
+    const def: WorkflowDefinition = {
+      nodes: [
+        { id: 'sort', type: 'ai-classify', title: 'Classify', position: { x: 0, y: 0 }, config },
+        { id: 'a', type: 'validate', title: 'A', position: { x: 0, y: 0 }, config: {} },
+      ],
+      edges: [
+        { id: 'e1', source: 'sort', sourcePort: 'invoice', target: 'a', targetPort: 'in' },
+        { id: 'e2', source: 'sort', sourcePort: 'unsure', target: 'a', targetPort: 'in' },
+      ],
+    }
+
+    expect(updateNode(def, 'sort', { config: { categories: 'statement\nother' } }).edges.map((e) => e.id)).toEqual(['e2'])
+    expect(updateNode(def, 'sort', { config: { categories: 'invoice: new words\nother' } }).edges.map((e) => e.id)).toEqual(['e1', 'e2'])
   })
 })

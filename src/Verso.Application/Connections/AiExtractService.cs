@@ -73,6 +73,28 @@ public sealed class AiExtractService(IVersoDbContext db, ISecretProtector secret
             return AiExtractResult.Failure("api.bad_request", retryable: false);
         }
 
+        return await AskAsync(request.ConnectionKey, ExtractFieldsStep.RequestBody(request.Model, request.Fields, request.DocumentText), timeout, ct);
+    }
+
+    public async Task<AiExtractResult> ClassifyAsync(AiClassifyRequest request, CancellationToken ct)
+    {
+        var timeout = TimeSpan.FromSeconds(Math.Clamp(request.Timeout.TotalSeconds, ExtractFieldsStep.MinTimeoutSeconds, ExtractFieldsStep.MaxTimeoutSeconds));
+        if (request.Categories.Count is < ClassifyDocumentStep.MinCategories or > ClassifyDocumentStep.MaxCategories
+            || request.DocumentText.Length > ExtractFieldsStep.MaxDocumentChars
+            || !System.Text.RegularExpressions.Regex.IsMatch(request.Model, ExtractFieldsStep.ModelPattern))
+        {
+            return AiExtractResult.Failure("api.bad_request", retryable: false);
+        }
+
+        return await AskAsync(request.ConnectionKey, ClassifyDocumentStep.RequestBody(request.Model, request.Categories, request.DocumentText), timeout, ct);
+    }
+
+    /// <summary>
+    /// What every AI step shares: the connection (or, in Development, the local model server), one chat-completions POST of <paramref name="body"/>, and the
+    /// answer's message content read as a JSON object. Failures are codes; the body and the answer are never logged.
+    /// </summary>
+    private async Task<AiExtractResult> AskAsync(string connectionKey, string body, TimeSpan timeout, CancellationToken ct)
+    {
         ApiConnectionSettings settings;
         if (devModel is not null)
         {
@@ -81,7 +103,7 @@ public sealed class AiExtractService(IVersoDbContext db, ISecretProtector secret
         }
         else
         {
-            var (connection, problem) = await ApiConnectionResolver.FindAsync(db, options, request.ConnectionKey, ct);
+            var (connection, problem) = await ApiConnectionResolver.FindAsync(db, options, connectionKey, ct);
             if (connection is null)
             {
                 return AiExtractResult.Failure(problem!, retryable: false);
@@ -96,7 +118,6 @@ public sealed class AiExtractService(IVersoDbContext db, ISecretProtector secret
             settings = resolved;
         }
 
-        var body = ExtractFieldsStep.RequestBody(request.Model, request.Fields, request.DocumentText);
         ApiFetchResult answered;
         try
         {

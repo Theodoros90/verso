@@ -104,6 +104,29 @@ public sealed class AiExtractServiceTests(MigratedDatabaseFixture fixture)
     }
 
     [Fact]
+    public async Task Classify_posts_an_enum_schema_of_the_categories_through_the_same_connection()
+    {
+        var key = await CreateConnectionAsync();
+        var handler = new ApiFetchTests.FakeHandler((_, _) => Task.FromResult(Json(Completion("""{ "category": "statement" }"""))));
+        using var scope = fixture.Factory.Services.CreateScope();
+        var categories = ClassifyDocumentStep.ParseCategories("invoice: a supplier invoice\nstatement").Items;
+
+        var result = await Service(scope, handler).ClassifyAsync(new AiClassifyRequest(key, "qwen2.5:1.5b", categories, "Account statement, November", TimeSpan.FromSeconds(20)), CancellationToken.None);
+
+        Assert.True(result.Ok, result.Code);
+        Assert.Equal("statement", ClassifyDocumentStep.Read(categories, result.Answer!.Value));
+        Assert.Equal($"{BaseUrl}/chat/completions", Assert.Single(handler.Uris));
+        Assert.Equal(Secret, Assert.Single(handler.Requests).Headers.Authorization!.Parameter);
+        using var body = JsonDocument.Parse(Assert.Single(handler.Bodies));
+        var schema = body.RootElement.GetProperty("response_format").GetProperty("json_schema").GetProperty("schema");
+        Assert.Equal(["invoice", "statement", "unsure"], schema.GetProperty("properties").GetProperty("category").GetProperty("enum").EnumerateArray().Select(e => e.GetString()));
+
+        var one = await Service(scope, handler).ClassifyAsync(new AiClassifyRequest(key, "m", categories.Take(1).ToList(), "x", TimeSpan.FromSeconds(5)), CancellationToken.None);
+        Assert.Equal("api.bad_request", one.Code); // fewer than two categories: nothing sent
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
     public async Task A_code_fenced_answer_is_read_and_prose_or_a_cut_answer_is_refused()
     {
         var key = await CreateConnectionAsync();
