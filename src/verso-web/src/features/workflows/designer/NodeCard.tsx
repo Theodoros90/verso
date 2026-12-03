@@ -1,5 +1,5 @@
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
-import { Archive, ArrowLeftRight, CalendarClock, Circle, CloudDownload, Clock, CopyCheck, Database, DatabaseZap, ClipboardList, FileCode, Files, FilePenLine, Folders, FileSignature, FileText, LayoutTemplate, FolderInput, FolderSync, GitBranch, GitFork, GitMerge, Inbox, Merge, Mail, MessageSquareText, MousePointerClick, PencilLine, Printer, Repeat, ScanText, Send, Server, Shuffle, ShieldCheck, Search, Split, TableProperties, Tags, Upload, UserCheck, Webhook, type LucideIcon } from 'lucide-react'
+import { Archive, ArrowLeftRight, CalendarClock, Circle, CloudDownload, Clock, CopyCheck, Database, DatabaseZap, ClipboardList, FileCode, Files, FilePenLine, Folders, FileSignature, FileText, LayoutTemplate, FolderInput, FolderSync, GitBranch, GitFork, GitMerge, Inbox, Merge, Mail, MessageSquareText, MousePointerClick, PencilLine, Printer, Repeat, ScanEye, ScanText, Send, Server, Shuffle, ShieldCheck, Search, Split, TableProperties, Tags, Upload, UserCheck, Webhook, type LucideIcon } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 import type { NodeTypeDto, WorkflowIssueDto } from '@/lib/api/generated'
@@ -66,6 +66,7 @@ export const NODE_ICONS: Record<string, LucideIcon> = {
   archive: Archive,
   'ai-extract': ScanText,
   'ai-classify': Tags,
+  'human-review': ScanEye,
 }
 
 /** The one-line summary of a Classify document step: its model and how many categories it sorts into (ADR 0028). */

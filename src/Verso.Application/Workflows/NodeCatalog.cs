@@ -21,7 +21,7 @@ public sealed record NodeTypeDto(
 
 /// <summary>
 /// The node catalog is code, not data (plan §4). Types: api-trigger, erp-connector, file-upload, sftp-folder, email-inbox, database-query, form-submission, scheduled-trigger and manual-trigger (simulated),
-/// folder-input (real: the Worker reads approved folders, see Ingestion), parse (real: JSON/XML/CSV text in a field of the data), map-fields (real: copies and transforms fields), transform (real: calculates and reshapes values with fixed rules), lookup-enrich (simulated: configures a keyed lookup, nothing is looked up), deduplicate (simulated: the outcome is the one chosen in the step, nothing is stored), merge-data (real: joins the data with a lookup table typed into the step), query-database (real: one SELECT typed into the step, run by the Worker on a Database connection, ADR 0019), if-else (real: sends the run down a yes or no path by comparing one field), switch (real: routes the run by a field's value into one of several branches), for-each (real: repeats the steps after it once per item of a list), parallel-branches (real: runs two paths one after the other, ADR 0009), wait-branches (real: the join of the two paths, ADR 0009), wait-event (simulated: nothing is awaited), approval (real: pauses the run until a person approves or declines, ADR 0002), validate, generate-pdf, generate-docx (real, ADR 0003), generate-email (real: an HTML email body built from the step's own text, ADR 0004; never sent), combine-pdfs (real: joins the PDFs the run generated into one, ADR 0005), send-email (real: SMTP through the relay in the Worker's configuration, ADR 0006), print-queue (real: PDF and job file into a configured spool folder, ADR 0007), ai-extract (real: a model on the bank's model server reads named values from the run's document, Verso checks them, ADR 0027), ai-classify (real: the same model sorts the run's document into one of the author's categories, one output per category, ADR 0028), request-signature (simulated: nothing is sent to a signing provider), assemble-pack (simulated: nothing is assembled), archive.
+/// folder-input (real: the Worker reads approved folders, see Ingestion), parse (real: JSON/XML/CSV text in a field of the data), map-fields (real: copies and transforms fields), transform (real: calculates and reshapes values with fixed rules), lookup-enrich (simulated: configures a keyed lookup, nothing is looked up), deduplicate (simulated: the outcome is the one chosen in the step, nothing is stored), merge-data (real: joins the data with a lookup table typed into the step), query-database (real: one SELECT typed into the step, run by the Worker on a Database connection, ADR 0019), if-else (real: sends the run down a yes or no path by comparing one field), switch (real: routes the run by a field's value into one of several branches), for-each (real: repeats the steps after it once per item of a list), parallel-branches (real: runs two paths one after the other, ADR 0009), wait-branches (real: the join of the two paths, ADR 0009), wait-event (simulated: nothing is awaited), approval (real: pauses the run until a person approves or declines, ADR 0002), validate, generate-pdf, generate-docx (real, ADR 0003), generate-email (real: an HTML email body built from the step's own text, ADR 0004; never sent), combine-pdfs (real: joins the PDFs the run generated into one, ADR 0005), send-email (real: SMTP through the relay in the Worker's configuration, ADR 0006), print-queue (real: PDF and job file into a configured spool folder, ADR 0007), ai-extract (real: a model on the bank's model server reads named values from the run's document, Verso checks them, ADR 0027), ai-classify (real: the same model sorts the run's document into one of the author's categories, one output per category, ADR 0028), human-review (real: pauses the run until a person corrects and approves the values under one field, next to the run's document, ADR 0029), request-signature (simulated: nothing is sent to a signing provider), assemble-pack (simulated: nothing is assembled), archive.
 /// Adding a type here (with a handler in M7) needs no schema change.
 /// </summary>
 public static class NodeCatalog
@@ -46,6 +46,7 @@ public static class NodeCatalog
     public const string SendSms = "send-sms";
     public const string AiExtract = "ai-extract";
     public const string AiClassify = "ai-classify";
+    public const string HumanReviewStep = "human-review";
     public const string LookupEnrich = "lookup-enrich";
     public const string Deduplicate = "deduplicate";
     public const string IfElse = "if-else";
@@ -1100,6 +1101,25 @@ public static class NodeCatalog
               "required": ["connection", "model", "source", "categories", "resultName"] }
             """,
             """{ "connection": "", "model": "", "source": "upload", "attachment": 1, "categories": "invoice: a supplier invoice asking for payment\nstatement: an account statement listing transactions\nother: anything else", "resultName": "classification", "timeoutSeconds": 60 }"""),
+        Node(HumanReviewStep, "Human review", "ai",
+            "Pauses the run until someone holding the chosen role checks the values under one field of the data (such as what Extract fields read), next to the run's document, corrects them if needed and approves, or declines. Approved continues with the corrected values; declined takes the Declined path, or ends the run as Rejected when that isn't connected.",
+            [In], [new PortDto(Executions.HumanReview.Approved, "Approved", true), new PortDto(Executions.HumanReview.Rejected, "Declined", false)],
+            $$"""
+            { "type": "object",
+              "properties": {
+                "field": { "type": "string", "title": "Values to review", "minLength": 1, "maxLength": 30, "pattern": "{{Escape(Executions.DatabaseQueryStep.ResultNamePattern)}}", "x-widget": "mono",
+                  "description": "The field of the data whose values the person checks, such as extracted (the result name of an Extract fields step). It must hold plain values: text, numbers, yes / no." },
+                "reviewer": { "type": "string", "title": "Reviewer", "enum": {{JsonSerializer.Serialize(Executions.Approval.Approvers.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.Approval.ApproverLabels)}},
+                  "description": "Anyone with this role can review (administrators always can)." },
+                "escalateAfter": { "type": "string", "title": "Escalate after", "enum": {{JsonSerializer.Serialize(Executions.Approval.Escalations.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.Approval.EscalationLabels)}},
+                  "description": "After this long the review is shown as overdue. Nothing is sent or reassigned automatically." },
+                "instructions": { "type": "string", "title": "Instructions for the reviewer (optional)", "maxLength": {{Executions.HumanReview.MaxInstructionsLength}}, "x-widget": "multiline",
+                  "description": "Shown above the values, such as: compare the total with the PDF." },
+                "attachment": { "type": "integer", "title": "Which email attachment to show", "minimum": 1, "maximum": {{Executions.ExtractFieldsStep.MaxAttachment}},
+                  "description": "Only for a workflow that starts with an Email inbox step: 1 is the email's first accepted attachment. A File upload workflow shows the uploaded file." } },
+              "required": ["field", "reviewer", "escalateAfter"] }
+            """,
+            $$"""{ "field": "extracted", "reviewer": "{{Executions.Approval.DefaultApprover}}", "escalateAfter": "{{Executions.Approval.DefaultEscalation}}", "instructions": "", "attachment": 1 }"""),
     ];
 
     public static NodeTypeDto? Find(string type) => All.FirstOrDefault(t => t.Type == type);

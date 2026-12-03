@@ -345,6 +345,7 @@ public static class GraphValidator
         (NodeCatalog.TransformData, "failed") => "A rule that can't be applied will end the run as Rejected.",
         (NodeCatalog.MergeData, "failed") => "A record that can't be merged will end the run as Rejected.",
         (NodeCatalog.ApprovalStep, "rejected") => "A declined approval will end the run as Rejected.",
+        (NodeCatalog.HumanReviewStep, "rejected") => "A declined review will end the run as Rejected.",
         (NodeCatalog.ForEach, "empty") => "An empty list ends the run here: nothing is repeated.",
         (NodeCatalog.Deduplicate, "duplicate") => "Duplicate records end the run here.",
         (NodeCatalog.WaitEvent, "timeout") => "A wait that times out ends the run here.",
@@ -578,6 +579,15 @@ public static class GraphValidator
                 if (!hasConnection && !hasMailbox)
                 {
                     yield return new(Error, "config.invalid", "Choose a mailbox connection, or type the mailbox address of a simulated step.", NodeId: node.Id, Field: "connection");
+                }
+
+                break;
+
+            case NodeCatalog.HumanReviewStep:
+                // The field pattern, the reviewer and the escalation are checked by the schema; whether the data holds plain values there is checked when the run arrives.
+                if (c.TryGetProperty("field", out var reviewField) && reviewField.ValueKind == JsonValueKind.String && reviewField.GetString() == "iteration")
+                {
+                    yield return new(Error, "config.invalid", "'iteration' is the For each loop's item number, not values to review; choose the field to review.", NodeId: node.Id, Field: "field");
                 }
 
                 break;

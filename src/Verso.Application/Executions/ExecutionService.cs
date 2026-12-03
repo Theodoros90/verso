@@ -37,6 +37,15 @@ public sealed partial class ExecutionService(IVersoDbContext db, IExecutionJobs 
         public const string ApprovalRequested = "ExecutionApprovalRequested";
         public const string ApprovalDecided = "ExecutionApprovalDecided";
 
+        /// <summary>A Human review step started waiting (ADR 0029): <c>{ nodeId, step, reviewer, field, iteration }</c>, never a value.</summary>
+        public const string ReviewRequested = "ExecutionReviewRequested";
+
+        /// <summary>A person decided a Human review: <c>{ nodeId, decision, reviewer, changedFields: [names], iteration, hasComment }</c>, never a value.</summary>
+        public const string ReviewDecided = "ExecutionReviewDecided";
+
+        /// <summary>A reviewer opened the run's document from the review: <c>{ nodeId, fileName, iteration }</c>.</summary>
+        public const string ReviewDocumentOpened = "ExecutionReviewDocumentOpened";
+
         /// <summary>A Write to database step committed its statement (by the Worker): <c>{ executionId, nodeId, iteration, connection, rowsAffected }</c>, never a value or the SQL.</summary>
         public const string DatabaseWriteExecuted = "DatabaseWriteExecuted";
 
@@ -294,6 +303,103 @@ public sealed partial class ExecutionService(IVersoDbContext db, IExecutionJobs 
         db.ExecutionEvents.Add(ExecutionEvent.Record(execution.Id, ExecutionEventTypes.ApprovalDecided, now, nodeId,
             JsonSerializer.Serialize(new { decision, decidedBy = user.Name, iteration = iteration > 0 ? iteration : (int?)null })));
         Audit(Actions.ApprovalDecided, execution, now, new { nodeId, decision, approver, iteration, hasComment = !string.IsNullOrEmpty(comment) });
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return AppError.Conflict("execution.changed", "The execution changed while deciding; read it again.");
+        }
+
+        Dispatch(execution.Id);
+        return await GetAsync(id, ct);
+    }
+
+    /// <summary>
+    /// Approves (with corrections) or declines the Human review step waiting in an execution (ADR 0029), then queues the run to continue. Only a person holding
+    /// the step's reviewer role (or an administrator) may decide. Corrections are checked against the values shown (<see cref="HumanReview.Correct"/>). The
+    /// step keeps the original values, the corrected ones and the names of the fields changed; the audit and the event record only the names.
+    /// </summary>
+    public async Task<Result<ExecutionDto>> ReviewAsync(Guid id, string nodeId, DecideReviewRequest? request, CancellationToken ct)
+    {
+        var decision = request?.Decision?.Trim().ToLowerInvariant();
+        if (decision is not ("approved" or "declined"))
+        {
+            return Invalid("validation", "decision", "One of: approved, declined.");
+        }
+
+        var comment = request?.Comment?.Trim();
+        if (comment is { Length: > Approval.MaxCommentLength })
+        {
+            return Invalid("validation", "comment", $"At most {Approval.MaxCommentLength} characters.");
+        }
+
+        var execution = await db.Executions.Include(e => e.Steps).SingleOrDefaultAsync(e => e.Id == id, ct);
+        if (execution is null)
+        {
+            return NotFound(id);
+        }
+
+        var iteration = request?.Iteration ?? 0;
+        var step = execution.Steps.SingleOrDefault(s => s.NodeId == nodeId && s.Iteration == iteration && s.NodeType == NodeCatalog.HumanReviewStep);
+        if (step is null)
+        {
+            return AppError.NotFound("review.not_found", $"Execution {id} has no review step '{nodeId}'.");
+        }
+
+        if (execution.Status != ExecutionStatus.AwaitingApproval || step.Status != StepStatus.Waiting)
+        {
+            return AppError.Conflict("review.not_waiting", "This review isn't waiting for a decision (it may already have been decided).");
+        }
+
+        var waiting = System.Text.Json.Nodes.JsonNode.Parse(step.Result ?? "{}")!.AsObject();
+        var reviewer = waiting["reviewer"]?.GetValue<string>() ?? Approval.DefaultApprover;
+        if (!Approval.CanDecide(user, reviewer))
+        {
+            var label = Approval.Approvers.TryGetValue(reviewer, out var entry) ? entry.Label.ToLowerInvariant() : reviewer;
+            return new AppError(ErrorKind.Forbidden, "forbidden", $"This review is for {label} (or an administrator).");
+        }
+
+        var shown = waiting["values"] as System.Text.Json.Nodes.JsonObject ?? [];
+        var changed = new List<string>();
+        if (decision == "approved")
+        {
+            var (corrected, fieldsChanged, problems) = HumanReview.Correct(shown, request?.Values);
+            if (problems is not null)
+            {
+                return AppError.Validation(problems);
+            }
+
+            changed = fieldsChanged;
+            waiting["original"] = shown.DeepClone();
+            waiting["values"] = corrected;
+            waiting["changed"] = new System.Text.Json.Nodes.JsonArray([.. changed.Select(c => (System.Text.Json.Nodes.JsonNode)c)]);
+        }
+
+        var now = clock.GetUtcNow();
+        waiting["decision"] = decision;
+        waiting["decidedBy"] = user.Id;
+        waiting["decidedByName"] = user.Name;
+        waiting["decidedAt"] = now;
+        if (!string.IsNullOrEmpty(comment))
+        {
+            waiting["comment"] = comment;
+        }
+
+        var port = decision == "approved" ? HumanReview.Approved : HumanReview.Rejected;
+        try
+        {
+            execution.Decide(nodeId, iteration, port, waiting.ToJsonString(), now);
+        }
+        catch (DomainRuleException ex)
+        {
+            return AppError.Conflict(ex.Code, ex.Message);
+        }
+
+        db.ExecutionEvents.Add(ExecutionEvent.Record(execution.Id, ExecutionEventTypes.ApprovalDecided, now, nodeId,
+            JsonSerializer.Serialize(new { decision, decidedBy = user.Name, kind = "review", changed = changed.Count, iteration = iteration > 0 ? iteration : (int?)null })));
+        Audit(Actions.ReviewDecided, execution, now, new { nodeId, decision, reviewer, changedFields = changed, iteration, hasComment = !string.IsNullOrEmpty(comment) });
         try
         {
             await db.SaveChangesAsync(ct);

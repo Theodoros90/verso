@@ -1,0 +1,217 @@
+import { Check, FileText, X } from 'lucide-react'
+import { useEffect, useState } from 'react'
+
+import { Button } from '@/components/ui/button'
+import { Dialog } from '@/components/ui/dialog'
+import { requestBlob } from '@/lib/api/client'
+import { executionsApi } from '@/lib/api/executions'
+import type { ExecutionStepDto } from '@/lib/api/generated'
+import { cn } from '@/lib/utils'
+
+import { formatDateTime } from './format'
+
+type Value = string | number | boolean | null
+
+interface ReviewResult {
+  reviewer?: string
+  dueAt?: string | null
+  field?: string
+  instructions?: string
+  document?: boolean
+  values?: Record<string, Value>
+  original?: Record<string, Value>
+  changed?: string[]
+  decision?: string
+  decidedByName?: string
+  decidedAt?: string
+  comment?: string
+}
+
+const REVIEWER_LABELS: Record<string, string> = {
+  operator: 'operators',
+  'workflow-author': 'workflow authors',
+  'template-author': 'template authors',
+  auditor: 'auditors',
+}
+
+/** A value as typed in its box: numbers stay numbers, an empty box is null, yes / no stays a boolean. */
+function parseValue(original: Value, text: string): { value?: Value; error?: string } {
+  const trimmed = text.trim()
+  if (trimmed === '') return { value: null }
+  if (typeof original === 'number') {
+    return /^[+-]?\d+(\.\d+)?$/.test(trimmed) ? { value: Number(trimmed) } : { error: 'A number, such as 1250.50' }
+  }
+  return { value: trimmed }
+}
+
+function show(value: Value | undefined): string {
+  if (value === null || value === undefined) return ''
+  return String(value)
+}
+
+/**
+ * Human review (ADR 0029): while the run waits, the values to check (editable), the reviewer's instructions, the run's document in a dialog, and Approve /
+ * Decline; once decided, who decided, and which fields were changed from what the earlier step found.
+ */
+export function ReviewPanel({ step: s, executionId, onChanged }: { step: ExecutionStepDto; executionId: string; onChanged: () => void }) {
+  const result = (s.result ?? {}) as ReviewResult
+  const shown = result.values ?? {}
+  const [texts, setTexts] = useState<Record<string, string>>(() => Object.fromEntries(Object.entries(shown).map(([k, v]) => [k, show(v)])))
+  const [flags, setFlags] = useState<Record<string, boolean>>(() =>
+    Object.fromEntries(Object.entries(shown).filter(([, v]) => typeof v === 'boolean').map(([k, v]) => [k, v as boolean])),
+  )
+  const [comment, setComment] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [docOpen, setDocOpen] = useState(false)
+
+  if (s.status !== 'Waiting') {
+    if (!result.decision) return null
+    const changed = result.changed ?? []
+    return (
+      <div className="mt-1.5 rounded-md bg-surface-2 px-2.5 py-1.5 text-xs text-ink-2" data-testid="review-decided">
+        <p className="m-0">
+          {result.decision === 'approved' ? 'Approved' : 'Declined'} by {result.decidedByName}
+          {result.decidedAt && <> on {formatDateTime(result.decidedAt)}</>}
+          {result.comment && <>: “{result.comment}”</>}
+        </p>
+        {result.decision === 'approved' && (
+          <p className="m-0 mt-0.5">
+            {changed.length === 0 ? 'No value was changed.' : <>Corrected: {changed.map((c) => <span key={c} className="font-mono text-ink">{c} </span>)}</>}
+          </p>
+        )}
+      </div>
+    )
+  }
+
+  const errors: Record<string, string> = {}
+  const values: Record<string, Value> = {}
+  for (const [key, original] of Object.entries(shown)) {
+    if (typeof original === 'boolean') {
+      values[key] = flags[key] ?? original
+      continue
+    }
+    const parsed = parseValue(original, texts[key] ?? '')
+    if (parsed.error) errors[key] = parsed.error
+    else values[key] = parsed.value ?? null
+  }
+
+  const overdue = result.dueAt != null && new Date(result.dueAt).getTime() < Date.now()
+  const decide = async (decision: 'approved' | 'declined') => {
+    setBusy(true)
+    setError(null)
+    try {
+      await executionsApi.review(executionId, s.nodeId, decision, values, comment, s.iteration)
+      onChanged()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save the review.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="mt-2 rounded-md border border-warn/30 bg-warn-soft px-3 py-2.5 text-xs text-ink" data-testid="review-panel">
+      <p className="m-0">
+        Waiting for {REVIEWER_LABELS[result.reviewer ?? ''] ?? 'a reviewer'} (or an administrator) to check the values in{' '}
+        <span className="font-mono">{result.field}</span>.
+        {result.dueAt && (
+          <span className={cn('ml-1', overdue && 'font-semibold text-warn')}>
+            {overdue ? 'Overdue since' : 'Due by'} {formatDateTime(result.dueAt)}.
+          </span>
+        )}
+      </p>
+      {result.instructions && <p className="m-0 mt-1 text-ink-2">{result.instructions}</p>}
+      {result.document && (
+        <Button className="mt-2" onClick={() => setDocOpen(true)}>
+          <FileText /> Open the document
+        </Button>
+      )}
+      <div className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5">
+        {Object.entries(shown).map(([key, original]) => (
+          <div key={key} className="contents">
+            <span className="font-mono text-ink-2" aria-hidden="true">
+              {key}
+            </span>
+            {typeof original === 'boolean' ? (
+              <input type="checkbox" aria-label={key} checked={flags[key] ?? original} onChange={(ev) => setFlags((f) => ({ ...f, [key]: ev.target.checked }))} className="size-4 justify-self-start" />
+            ) : (
+              <span>
+                <input
+                  aria-label={key}
+                  aria-describedby={errors[key] ? `review-error-${key}` : undefined}
+                  value={texts[key] ?? ''}
+                  inputMode={typeof original === 'number' ? 'decimal' : undefined}
+                  placeholder={original === null ? 'not found: type it, or leave empty' : undefined}
+                  onChange={(ev) => setTexts((t) => ({ ...t, [key]: ev.target.value }))}
+                  aria-invalid={errors[key] ? true : undefined}
+                  className={cn('block w-full rounded-md border bg-surface px-2 py-1 text-[13px]', errors[key] ? 'border-err' : 'border-line')}
+                />
+                {errors[key] && (
+                  <span id={`review-error-${key}`} className="text-err">
+                    {errors[key]}
+                  </span>
+                )}
+              </span>
+            )}
+          </div>
+        ))}
+      </div>
+      <label className="mt-2 block">
+        <span className="text-ink-3">Comment (optional)</span>
+        <textarea value={comment} maxLength={500} rows={2} onChange={(ev) => setComment(ev.target.value)} className="mt-1 block w-full rounded-md border border-line bg-surface px-2 py-1.5 text-[13px]" />
+      </label>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <Button variant="primary" onClick={() => decide('approved')} disabled={busy || Object.keys(errors).length > 0}>
+          <Check /> Approve values
+        </Button>
+        <Button onClick={() => decide('declined')} disabled={busy}>
+          <X /> Decline
+        </Button>
+        {error && (
+          <span role="alert" className="text-[13px] text-err">
+            {error}
+          </span>
+        )}
+      </div>
+      {docOpen && <ReviewDocumentDialog executionId={executionId} step={s} onClose={() => setDocOpen(false)} />}
+    </div>
+  )
+}
+
+type DocState = { kind: 'loading' } | { kind: 'ready'; url: string } | { kind: 'error'; message: string }
+
+/** The run's document in a dialog, fetched with the user's token and shown from a blob URL (the API checks the SHA-256 and audits the opening). */
+function ReviewDocumentDialog({ executionId, step, onClose }: { executionId: string; step: ExecutionStepDto; onClose: () => void }) {
+  const [state, setState] = useState<DocState>({ kind: 'loading' })
+
+  useEffect(() => {
+    const controller = new AbortController()
+    let objectUrl: string | null = null
+    requestBlob(executionsApi.reviewDocumentUrl(executionId, step.nodeId, step.iteration), controller.signal)
+      .then((blob) => {
+        objectUrl = URL.createObjectURL(blob)
+        setState({ kind: 'ready', url: objectUrl })
+      })
+      .catch((e: unknown) => {
+        if (e instanceof DOMException && e.name === 'AbortError') return
+        setState({ kind: 'error', message: e instanceof Error ? e.message : 'The document could not be opened.' })
+      })
+    return () => {
+      controller.abort()
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [executionId, step.nodeId, step.iteration])
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()} title="The run's document" className="h-[90vh] max-w-4xl" footer={<Button onClick={onClose}>Close</Button>}>
+      {state.kind === 'loading' && <p className="text-[13px] text-ink-2">Loading the document…</p>}
+      {state.kind === 'error' && (
+        <p role="alert" className="text-[13px] text-err">
+          {state.message}
+        </p>
+      )}
+      {state.kind === 'ready' && <iframe title="The run's document" src={state.url} className="h-[70vh] w-full border-0" />}
+    </Dialog>
+  )
+}
