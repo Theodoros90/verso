@@ -109,6 +109,40 @@ public static class ExecutionEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
+        // Decide a waiting Human review (ADR 0029): approve with corrected values, or decline. As for approvals, the reviewer role is checked in the service.
+        group.MapPost("/{id:guid}/reviews/{nodeId}", async (Guid id, string nodeId, DecideReviewRequest? request, ExecutionService service, CancellationToken ct) =>
+            {
+                var result = await service.ReviewAsync(id, nodeId, request, ct);
+                return result.IsSuccess
+                    ? Results.Accepted($"/api/v1/executions/{id}", result.Value)
+                    : result.Error!.ToProblem();
+            })
+            .WithName("DecideReview")
+            .Produces<ExecutionDto>(StatusCodes.Status202Accepted)
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        // The run's document for a Human review: only for someone who may decide it (checked in the service); never cached, never sniffed.
+        group.MapGet("/{id:guid}/reviews/{nodeId}/document", async (Guid id, string nodeId, int? iteration, ReviewDocumentService service, HttpContext http, CancellationToken ct) =>
+            {
+                var result = await service.OpenAsync(id, nodeId, iteration ?? 0, ct);
+                if (!result.IsSuccess)
+                {
+                    return result.Error!.ToProblem();
+                }
+
+                http.Response.Headers.CacheControl = "no-store";
+                http.Response.Headers.XContentTypeOptions = "nosniff";
+                return Results.File(result.Value!.Bytes, result.Value.ContentType, result.Value.FileName);
+            })
+            .WithName("GetReviewDocument")
+            .Produces(StatusCodes.Status200OK, contentType: "application/pdf", additionalContentTypes: ["text/plain", "text/csv", "application/xml", "application/json", "image/png", "image/jpeg"])
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
         return app;
     }
 }

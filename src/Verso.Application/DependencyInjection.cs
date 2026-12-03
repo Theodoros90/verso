@@ -34,6 +34,7 @@ public static class DependencyInjection
         services.AddScoped<Uploads.UploadService>();
         services.AddScoped<ExecutionQueries>();
         services.AddScoped<DocumentService>();
+        services.AddScoped<Executions.ReviewDocumentService>(); // the run's document for a Human review (ADR 0029)
         services.AddScoped<AuditQueries>();
         services.AddScoped<FolderInputQueries>();
         services.AddScoped<FolderAccessTests>();

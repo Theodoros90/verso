@@ -10,6 +10,9 @@ public sealed record SubmitExecutionRequest(JsonElement? Data);
 /// <summary>Body of an approval decision: <c>approved</c> or <c>declined</c>, an optional comment, and the loop item (0 outside a For each).</summary>
 public sealed record DecideApprovalRequest(string? Decision, string? Comment, int? Iteration);
 
+/// <summary>A Human review decision (ADR 0029): <c>approved</c> with the corrected values (fields left out keep the value shown) or <c>declined</c>.</summary>
+public sealed record DecideReviewRequest(string? Decision, JsonElement? Values, string? Comment, int? Iteration);
+
 /// <summary>Response of a submission (202 for a new run, 200 for an idempotent replay).</summary>
 public sealed record SubmissionDto(Guid ExecutionId, string Status, string WorkflowKey, int WorkflowVersion, string CorrelationId);
 

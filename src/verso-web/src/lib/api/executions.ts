@@ -43,6 +43,20 @@ export const executionsApi = {
   /** Approves or declines the Approval step waiting in a run. 403 unless the user holds the step's approver role (or is an administrator). */
   decide: (id: string, nodeId: string, decision: 'approved' | 'declined', comment: string, iteration = 0) =>
     request<ExecutionDto>(`/api/v1/executions/${id}/approvals/${encodeURIComponent(nodeId)}`, { method: 'POST', body: { decision, comment: comment.trim() || undefined, iteration } }).then((r) => r.body),
+
+  /**
+   * Approves (with the corrected values) or declines the Human review waiting in a run (ADR 0029). 403 unless the user holds the step's reviewer role (or is
+   * an administrator); 400 with `values.<field>` errors when a value has the wrong type.
+   */
+  review: (id: string, nodeId: string, decision: 'approved' | 'declined', values: Record<string, unknown> | undefined, comment: string, iteration = 0) =>
+    request<ExecutionDto>(`/api/v1/executions/${id}/reviews/${encodeURIComponent(nodeId)}`, {
+      method: 'POST',
+      body: { decision, values: decision === 'approved' ? values : undefined, comment: comment.trim() || undefined, iteration },
+    }).then((r) => r.body),
+
+  /** The run's document for a Human review, fetched with the user's token (only for someone who may decide the review; every opening is audited). */
+  reviewDocumentUrl: (id: string, nodeId: string, iteration = 0) =>
+    `/api/v1/executions/${id}/reviews/${encodeURIComponent(nodeId)}/document${iteration ? `?iteration=${iteration}` : ''}`,
 }
 
 export const documentsApi = {

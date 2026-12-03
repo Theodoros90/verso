@@ -11,6 +11,7 @@ import type { ExecutionDocumentDto, ExecutionDto, ExecutionEventDto, ExecutionIn
 import { formatRetention } from '@/lib/retention'
 import { cn } from '@/lib/utils'
 
+import { ReviewPanel } from './ReviewPanel'
 import { DownloadButton } from './DownloadButton'
 import { formatBytes, formatDate, formatDateTime, formatDuration, runDuration, shortId, statusLabel, statusTone } from './format'
 import { useExecutionLive } from './useExecutionLive'
@@ -330,6 +331,7 @@ function Step({ step: s, executionId, onChanged }: { step: ExecutionStepDto; exe
         </small>
         {s.error && <p className="mt-1 text-xs text-err">{s.error}</p>}
         {s.type === 'approval' && <ApprovalPanel step={s} executionId={executionId} onChanged={onChanged} />}
+        {s.type === 'human-review' && <ReviewPanel step={s} executionId={executionId} onChanged={onChanged} />}
         {s.type === 'file-upload' && result?.fileName && (
           <p className="mt-1 text-xs text-ink-2">
             Uploaded file: <span className="font-medium text-ink">{result.fileName}</span>

@@ -111,6 +111,10 @@ function stubApi(initial: ExecutionDto, events: ExecutionEventDto[]): Api {
     vi.fn(async (url: string, init?: RequestInit) => {
       api.requested.push(url)
       if (url === '/api/health') return json({ status: 'Healthy', totalDurationMs: 1, checks: [] })
+      if (url.startsWith('/api/v1/executions/x1/reviews/') && init?.method === 'POST') {
+        api.decisions.push({ url, body: JSON.parse(String(init?.body)) })
+        return json(api.current, 202)
+      }
       if (url.startsWith('/api/v1/executions/x1/approvals/')) {
         api.decisions.push({ url, body: JSON.parse(String(init?.body)) })
         return json(api.current, 202)
@@ -413,6 +417,57 @@ describe('Execution detail', () => {
     })
   })
 
+  it('shows a waiting Human review with editable values and sends the corrected, typed values', async () => {
+    const api = stubApi(
+      execution('AwaitingApproval', [
+        step('trigger', 'file-upload', 'Succeeded', { outputPort: 'out' }),
+        step('review', 'human-review', 'Waiting', {
+          title: 'Check the invoice',
+          result: { reviewer: 'operator', dueAt: '2099-01-01T00:00:00Z', field: 'extracted', instructions: 'Type the total from the PDF.', document: true, values: { invoiceNumber: 'INV-1001', total: null, amount: 12 } } as never,
+        }),
+      ]),
+      [],
+    )
+    open()
+    const user = userEvent.setup()
+
+    const panel = await screen.findByTestId('review-panel')
+    expect(panel).toHaveTextContent('Waiting for operators')
+    expect(panel).toHaveTextContent('Type the total from the PDF.')
+    expect(within(panel).getByRole('button', { name: /Open the document/ })).toBeInTheDocument()
+    expect(within(panel).getByLabelText('invoiceNumber')).toHaveValue('INV-1001')
+
+    await user.type(within(panel).getByLabelText('total'), '1300.50')
+    await user.clear(within(panel).getByLabelText('amount'))
+    await user.type(within(panel).getByLabelText('amount'), 'twelve')
+    expect(within(panel).getByText('A number, such as 1250.50')).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: /Approve values/ })).toBeDisabled()
+    await user.clear(within(panel).getByLabelText('amount'))
+    await user.type(within(panel).getByLabelText('amount'), '15')
+    await user.click(within(panel).getByRole('button', { name: /Approve values/ }))
+
+    await waitFor(() => expect(api.decisions).toHaveLength(1))
+    expect(api.decisions[0]!.url).toBe('/api/v1/executions/x1/reviews/review')
+    expect(api.decisions[0]!.body).toEqual({ decision: 'approved', values: { invoiceNumber: 'INV-1001', total: '1300.50', amount: 15 }, iteration: 0 })
+  })
+
+  it('shows who decided a Human review and which values were corrected', async () => {
+    stubApi(
+      execution('Succeeded', [
+        step('review', 'human-review', 'Succeeded', {
+          title: 'Check the invoice',
+          outputPort: 'approved',
+          result: { reviewer: 'operator', field: 'extracted', values: { total: 1300 }, original: { total: null }, changed: ['total'], decision: 'approved', decidedByName: 'Dev Operator', decidedAt: '2026-12-03T10:00:00Z' } as never,
+        }),
+      ]),
+      [],
+    )
+    open()
+
+    const decided = await screen.findByTestId('review-decided')
+    expect(decided).toHaveTextContent('Approved by Dev Operator')
+    expect(decided).toHaveTextContent('Corrected: total')
+  })
   it('asks for a decision while an approval waits, and sends it with the comment', async () => {
     const api = stubApi(
       execution('AwaitingApproval', [

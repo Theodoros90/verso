@@ -174,6 +174,13 @@ export interface DecideApprovalRequest {
   iteration: number | null
 }
 
+export interface DecideReviewRequest {
+  decision: string | null
+  values: null | JsonElement
+  comment: string | null
+  iteration: number | null
+}
+
 export interface DevUserDto {
   id: string
   name: string

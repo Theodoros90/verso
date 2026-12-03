@@ -328,6 +328,20 @@ public sealed partial class ExecutionEngine(
             return null; // the run stops until a person decides (the decision queues it again)
         }
 
+        if (node.Type == NodeCatalog.HumanReviewStep)
+        {
+            try
+            {
+                await RequestReviewAsync(run, node, step, shutdown);
+            }
+            catch (StepException ex)
+            {
+                await FailRestoreAsync(run, node, step, ex); // nothing to review: the run fails with the step's code (an author's mistake, not retryable)
+            }
+
+            return null; // the run stops until a person reviews (the decision queues it again)
+        }
+
         var outcome = await RunStepAsync(run, node, step, timeoutToken, shutdown);
         return outcome is null ? null : new StepResult(outcome.Port, step);
     }
@@ -358,6 +372,53 @@ public sealed partial class ExecutionEngine(
         await SaveAsync(execution, shutdown);
     }
 
+    /// <summary>
+    /// Parks the run at a Human review (ADR 0029), as an Approval does, with the values to review in the waiting request: the values under the step's field
+    /// (plain values only), the reviewer role, the due time, the instructions, and whether the run has a document to show (a File upload or Email inbox
+    /// trigger). Nothing to review is a <see cref="StepException"/> (<c>review.not_reviewable</c>). The audit records the field, never a value.
+    /// </summary>
+    private async Task RequestReviewAsync(Run run, Workflows.WorkflowNode node, ExecutionStep step, CancellationToken shutdown)
+    {
+        var execution = run.Execution;
+        if (step.Status == StepStatus.Waiting)
+        {
+            return; // already asked (a re-delivered job); nothing to do
+        }
+
+        var field = QuerySetting(node, "field");
+        var (values, problem) = HumanReview.Reviewable(run.Data, field);
+        if (values is null)
+        {
+            throw new StepException("review.not_reviewable", problem!, retryable: false);
+        }
+
+        var now = clock.GetUtcNow();
+        var config = node.Config;
+        string Text(string name, string fallback) =>
+            config.ValueKind == JsonValueKind.Object && config.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : fallback;
+        var reviewer = Text("reviewer", Approval.DefaultApprover);
+        var escalation = Text("escalateAfter", Approval.DefaultEscalation);
+        var instructions = Text("instructions", "").Trim();
+        var dueAt = Approval.Escalations.TryGetValue(escalation, out var e) ? now + e.After : (DateTimeOffset?)null;
+        var document = run.Plan.Trigger.Type is NodeCatalog.FileUpload or NodeCatalog.EmailInbox;
+        var request = new JsonObject
+        {
+            ["reviewer"] = reviewer, ["escalateAfter"] = escalation, ["requestedAt"] = now, ["dueAt"] = dueAt, ["field"] = field,
+            ["instructions"] = instructions.Length > HumanReview.MaxInstructionsLength ? instructions[..HumanReview.MaxInstructionsLength] : instructions,
+            ["attachment"] = Math.Clamp(QueryNumber(node, "attachment", 1), 1, ExtractFieldsStep.MaxAttachment), ["document"] = document, ["values"] = values,
+        };
+
+        step.Start(now);
+        step.Wait(request.ToJsonString());
+        execution.AwaitApproval();
+        Event(execution, ExecutionEventTypes.StepStarted, now, node.Id, Data(step, ("attempt", step.Attempt)));
+        Event(execution, ExecutionEventTypes.ApprovalRequested, now, node.Id, Data(step, ("approver", reviewer), ("dueAt", dueAt), ("kind", "review")));
+        db.AuditEntries.Add(AuditEntry.Record(
+            ExecutionService.Actions.ReviewRequested, ExecutionService.EntityType, execution.Id.ToString(), ActorId, ActorName, now,
+            JsonSerializer.Serialize(new { nodeId = node.Id, step = node.Title, reviewer, field, iteration = run.Iteration }), execution.CorrelationId));
+        await SaveAsync(execution, shutdown);
+    }
+
     private sealed record StepResult(string? Port, ExecutionStep Step);
 
     /// <summary>Event data: the given values, plus the loop item when the step runs inside a For each.</summary>
@@ -384,7 +445,8 @@ public sealed partial class ExecutionEngine(
         or (NodeCatalog.QueryDatabase, "failed") or (NodeCatalog.WriteDatabase, "failed") or (NodeCatalog.FetchApi, "failed") or (NodeCatalog.SendSms, "failed") or (NodeCatalog.EmailInbox, "failed")
         or (NodeCatalog.AiExtract, "failed" or "needs-review")
         or (NodeCatalog.AiClassify, ClassifyDocumentStep.Failed or ClassifyDocumentStep.Unsure)
-        or (NodeCatalog.ApprovalStep, Approval.Rejected);
+        or (NodeCatalog.ApprovalStep, Approval.Rejected)
+        or (NodeCatalog.HumanReviewStep, HumanReview.Rejected);
 
     private sealed record Outcome(string? Port, object? Result, Func<Task>? AfterSave = null);
 
@@ -1973,6 +2035,14 @@ public sealed partial class ExecutionEngine(
                 throw new StepException("fetch.restore", $"Step '{node.Title}' found an answer before, but the new answer can't be added to the data: {ex.Message}", retryable: false);
             }
         }
+        else if (node.Type == NodeCatalog.HumanReviewStep && step.OutputPort == HumanReview.Approved)
+        {
+            // The values the reviewer approved (corrected or not) are in the step's result: later steps get exactly those (ADR 0029).
+            var values = step.Result is null ? null : JsonNode.Parse(step.Result)?["values"]?.DeepClone();
+            run.Data = WithResult(run.Data, QuerySetting(node, "field"), values as JsonObject
+                ?? throw new StepException("review.restore", $"Step '{node.Title}' was approved, but its values can't be found in its result.", retryable: false),
+                "review.data_not_object");
+        }
         else if (node.Type == NodeCatalog.AiClassify && step.OutputPort is { } chosen && chosen != ClassifyDocumentStep.Failed)
         {
             // The model is never asked twice (ADR 0028): the chosen category is the step's output, kept in its result; a resumed run merges it again.
@@ -2031,6 +2101,10 @@ public sealed partial class ExecutionEngine(
                 break;
             case (NodeCatalog.MergeData, "failed"):
                 execution.Reject("data.unmergeable", $"The data couldn't be merged in step '{last.Title}' (see its issues).", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
+            case (NodeCatalog.HumanReviewStep, HumanReview.Rejected):
+                execution.Reject("review.declined", $"The review in step '{last.Title}' was declined.", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
             case (NodeCatalog.ApprovalStep, Approval.Rejected):

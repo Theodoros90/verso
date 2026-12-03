@@ -1,0 +1,245 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Verso.Application;
+using Verso.Application.Executions;
+using Verso.Application.Uploads;
+using Verso.Infrastructure.Persistence;
+
+namespace Verso.Api.Tests;
+
+/// <summary>
+/// The Human review step in a real run (ADR 0029): after Extract fields leaves by Needs review, the run waits; a person holding the reviewer role corrects a
+/// value through <c>POST …/reviews/{nodeId}</c> and approves; the resumed run continues with the corrected value. Declined ends Rejected; the wrong role is
+/// 403; a wrong type is 400; the run's document is served to the reviewer only, checked and audited; nothing to review fails the run. The model is a
+/// <see cref="FakeAiExtract"/>; the Worker's document store is the test store, which the API host shares here.
+/// </summary>
+[Collection(ApiTestGroup.Name)]
+public sealed class HumanReviewExecutionTests(MigratedDatabaseFixture fixture) : IDisposable
+{
+    private readonly HttpClient _client = fixture.Factory.CreateClient();
+    private readonly FakePdfPrinter _printer = new();
+    private readonly RecordingExecutionJobs _jobs = new();
+    private readonly FakeAiExtract _model = new()
+    {
+        PdfText = "Synthetic Supplier Ltd\nInvoice number: INV-1001\nTotal due: see the statement",
+        Result = FakeAiExtract.Answer("""{ "invoiceNumber": "INV-1001", "total": null }"""),
+    };
+
+    private ExecutionTestKit Kit => new(fixture.Factory, _client);
+
+    public void Dispose() => _client.Dispose();
+
+    private sealed class Operator : ICurrentUser
+    {
+        public string Id => "synthetic.operator";
+        public string Name => "Synthetic Operator";
+        public IReadOnlyCollection<string> Roles => [Verso.Application.Roles.Operator];
+    }
+
+    private static JsonObject Position(int x, int y) => new() { ["x"] = x, ["y"] = y };
+
+    /// <summary>File upload → extract (extracted → big; needs-review → review) → review (approved → big); big is an If / else on extracted.total > 1000.</summary>
+    private static JsonObject Definition(string field = "extracted", string reviewer = "operator") => new()
+    {
+        ["nodes"] = new JsonArray(
+            new JsonObject { ["id"] = "trigger", ["type"] = "file-upload", ["title"] = "File upload", ["position"] = Position(0, 80), ["config"] = new JsonObject { ["accept"] = "PDF", ["maxSize"] = "1mb", ["who"] = "staff" } },
+            new JsonObject
+            {
+                ["id"] = "extract", ["type"] = "ai-extract", ["title"] = "Extract", ["position"] = Position(260, 80),
+                ["config"] = new JsonObject
+                {
+                    ["connection"] = "model-server", ["model"] = "qwen2.5:1.5b", ["source"] = "upload", ["attachment"] = 1,
+                    ["fields"] = "invoiceNumber: text required\ntotal: number required", ["resultName"] = "extracted", ["timeoutSeconds"] = 30,
+                },
+            },
+            new JsonObject
+            {
+                ["id"] = "review", ["type"] = "human-review", ["title"] = "Check the invoice", ["position"] = Position(260, 240),
+                ["config"] = new JsonObject { ["field"] = field, ["reviewer"] = reviewer, ["escalateAfter"] = "24h", ["instructions"] = "Type the total from the PDF.", ["attachment"] = 1 },
+            },
+            new JsonObject
+            {
+                ["id"] = "big", ["type"] = "if-else", ["title"] = "Large invoice?", ["position"] = Position(520, 80),
+                ["config"] = JsonNode.Parse("""{ "conditions": [ { "join": "and", "field": "extracted.total", "op": "greater-than", "compare": "value", "value": "1000" } ], "yesLabel": "Yes", "noLabel": "No" }"""),
+            }),
+        ["edges"] = new JsonArray(
+            JsonNode.Parse("""{ "id": "e1", "source": "trigger", "sourcePort": "out", "target": "extract", "targetPort": "in" }"""),
+            JsonNode.Parse("""{ "id": "e2", "source": "extract", "sourcePort": "extracted", "target": "big", "targetPort": "in" }"""),
+            JsonNode.Parse("""{ "id": "e3", "source": "extract", "sourcePort": "needs-review", "target": "review", "targetPort": "in" }"""),
+            JsonNode.Parse("""{ "id": "e4", "source": "review", "sourcePort": "approved", "target": "big", "targetPort": "in" }""")),
+    };
+
+    private static byte[] SyntheticPdf() => Encoding.ASCII.GetBytes($"%PDF-1.7\n% synthetic invoice {Guid.NewGuid():N}\n%%EOF\n");
+
+    private async Task<Guid> UploadAsync(string key, byte[] content)
+    {
+        await using var scope = fixture.Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<VersoDbContext>();
+        var user = new Operator();
+        var service = new UploadService(db, new ExecutionService(db, _jobs, user, TimeProvider.System, NullLogger<ExecutionService>.Instance),
+            user, TimeProvider.System, Options.Create(new UploadOptions()), NullLogger<UploadService>.Instance);
+        var result = await service.AcceptAsync(key, "invoice.pdf", content, null, CancellationToken.None);
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        return result.Value!.Execution.ExecutionId;
+    }
+
+    /// <summary>The engine with the API host's own document store, so the review document endpoint reads what the Worker staged.</summary>
+    private Task RunEngineAsync(Guid id) =>
+        Kit.RunEngineAsync(id, _printer, fixture.Factory.Services.GetRequiredService<Verso.Application.Documents.IDocumentStore>(), _jobs, aiExtract: _model);
+
+    private async Task<(Guid Id, byte[] Pdf)> WaitingReviewAsync(string field = "extracted", string reviewer = "operator")
+    {
+        var key = await Kit.PublishDefinitionAsync(Definition(field, reviewer));
+        var pdf = SyntheticPdf();
+        var id = await UploadAsync(key, pdf);
+        await RunEngineAsync(id);
+        return (id, pdf);
+    }
+
+    private async Task<HttpResponseMessage> DecideAsync(Guid id, object body, string user = "dev.operator")
+    {
+        using var client = fixture.Factory.CreateClientAs(user);
+        return await client.PostAsJsonAsync(new Uri($"/api/v1/executions/{id}/reviews/review", UriKind.Relative), body);
+    }
+
+    private static JsonElement Step(JsonElement execution, string nodeId) =>
+        execution.GetProperty("steps").EnumerateArray().Single(s => s.GetProperty("nodeId").GetString() == nodeId);
+
+    [Fact]
+    public async Task A_reviewer_corrects_a_value_and_the_run_continues_with_it()
+    {
+        var (id, _) = await WaitingReviewAsync();
+
+        var waiting = await Kit.GetExecutionAsync(id);
+        Assert.Equal("AwaitingApproval", waiting.GetProperty("status").GetString());
+        var request = Step(waiting, "review");
+        Assert.Equal("Waiting", request.GetProperty("status").GetString());
+        var result = request.GetProperty("result");
+        Assert.Equal("extracted", result.GetProperty("field").GetString());
+        Assert.Equal("Type the total from the PDF.", result.GetProperty("instructions").GetString());
+        Assert.True(result.GetProperty("document").GetBoolean());
+        Assert.Equal("INV-1001", result.GetProperty("values").GetProperty("invoiceNumber").GetString());
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("values").GetProperty("total").ValueKind);
+
+        using (var decided = await DecideAsync(id, new { decision = "approved", values = new { total = 1300.0 }, comment = "total from page 1" }))
+        {
+            Assert.Equal(HttpStatusCode.Accepted, decided.StatusCode);
+        }
+
+        await RunEngineAsync(id);
+
+        var done = await Kit.GetExecutionAsync(id);
+        Assert.Equal("Succeeded", done.GetProperty("status").GetString());
+        Assert.Equal("yes", Step(done, "big").GetProperty("outputPort").GetString()); // 1300 > 1000: the corrected value reached the next step
+        var review = Step(done, "review").GetProperty("result");
+        Assert.Equal("approved", review.GetProperty("decision").GetString());
+        Assert.Equal(1300, review.GetProperty("values").GetProperty("total").GetDecimal());
+        Assert.Equal(JsonValueKind.Null, review.GetProperty("original").GetProperty("total").ValueKind);
+        Assert.Equal(["total"], review.GetProperty("changed").EnumerateArray().Select(c => c.GetString()));
+        Assert.Equal(1, _model.CallCount); // the model is not asked again on resume
+
+        var audit = await Kit.WithDbAsync(db => db.AuditEntries.Where(a => a.EntityId == id.ToString() && a.Action == ExecutionService.Actions.ReviewDecided).Select(a => a.Details!).SingleAsync());
+        using var details = JsonDocument.Parse(audit);
+        Assert.Equal(["total"], details.RootElement.GetProperty("changedFields").EnumerateArray().Select(c => c.GetString()));
+        Assert.DoesNotContain("1300", audit, StringComparison.Ordinal); // names, never values
+        Assert.DoesNotContain("INV-1001", audit, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_declined_review_rejects_the_run_when_unconnected()
+    {
+        var (id, _) = await WaitingReviewAsync();
+
+        using (var decided = await DecideAsync(id, new { decision = "declined", values = new { total = 5 } }))
+        {
+            Assert.Equal(HttpStatusCode.Accepted, decided.StatusCode);
+        }
+
+        await RunEngineAsync(id);
+
+        var done = await Kit.GetExecutionAsync(id);
+        Assert.Equal("Rejected", done.GetProperty("status").GetString());
+        Assert.Equal("review.declined", done.GetProperty("failureCode").GetString());
+        Assert.False(Step(done, "review").GetProperty("result").TryGetProperty("original", out _)); // a decline applies no corrections
+    }
+
+    [Fact]
+    public async Task Only_the_reviewer_role_or_an_admin_may_decide()
+    {
+        var (id, _) = await WaitingReviewAsync(reviewer: "auditor");
+
+        using (var forbidden = await DecideAsync(id, new { decision = "approved" }, user: "dev.operator"))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        }
+
+        using var admin = await DecideAsync(id, new { decision = "approved" }, user: "dev.admin");
+        Assert.Equal(HttpStatusCode.Accepted, admin.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_wrong_type_is_refused_and_the_run_keeps_waiting()
+    {
+        var (id, _) = await WaitingReviewAsync();
+
+        // invoiceNumber was shown as text, so a number is refused; iban was not part of the review. (A value shown empty takes text or a number.)
+        using var bad = await DecideAsync(id, new { decision = "approved", values = new { invoiceNumber = 7, iban = "x" } });
+
+        Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+        var problem = await bad.Content.ReadAsStringAsync();
+        Assert.Contains("values.invoiceNumber", problem, StringComparison.Ordinal);
+        Assert.Contains("values.iban", problem, StringComparison.Ordinal);
+        Assert.Equal("AwaitingApproval", (await Kit.GetExecutionAsync(id)).GetProperty("status").GetString());
+
+        using var again = await DecideAsync(id, new { decision = "approved", values = new { total = 10 } });
+        Assert.Equal(HttpStatusCode.Accepted, again.StatusCode);
+        using var twice = await DecideAsync(id, new { decision = "approved" });
+        Assert.Equal(HttpStatusCode.Conflict, twice.StatusCode); // already decided
+    }
+
+    [Fact]
+    public async Task The_reviewer_can_open_the_runs_document_and_others_cannot()
+    {
+        var (id, pdf) = await WaitingReviewAsync();
+
+        using (var reviewer = fixture.Factory.CreateClientAs("dev.operator"))
+        using (var response = await reviewer.GetAsync(new Uri($"/api/v1/executions/{id}/reviews/review/document", UriKind.Relative)))
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("application/pdf", response.Content.Headers.ContentType!.MediaType);
+            Assert.Equal(pdf, await response.Content.ReadAsByteArrayAsync());
+            Assert.Equal("no-store", response.Headers.CacheControl!.ToString());
+        }
+
+        using (var viewer = fixture.Factory.CreateClientAs("dev.viewer"))
+        using (var refused = await viewer.GetAsync(new Uri($"/api/v1/executions/{id}/reviews/review/document", UriKind.Relative)))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        }
+
+        using (var none = await _client.GetAsync(new Uri($"/api/v1/executions/{id}/reviews/nope/document", UriKind.Relative)))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, none.StatusCode);
+        }
+
+        var opened = await Kit.WithDbAsync(db => db.AuditEntries.CountAsync(a => a.EntityId == id.ToString() && a.Action == ExecutionService.Actions.ReviewDocumentOpened));
+        Assert.Equal(1, opened);
+    }
+
+    [Fact]
+    public async Task Nothing_to_review_fails_the_run_with_a_clear_code()
+    {
+        var (id, _) = await WaitingReviewAsync(field: "missing");
+
+        var done = await Kit.GetExecutionAsync(id);
+        Assert.Equal("Failed", done.GetProperty("status").GetString());
+        Assert.Equal("review.not_reviewable", done.GetProperty("failureCode").GetString());
+    }
+}
