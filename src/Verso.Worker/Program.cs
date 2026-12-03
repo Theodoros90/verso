@@ -40,6 +40,8 @@ builder.Services.AddSingleton<IPdfTextReader, PdfPigTextReader>();
 builder.Services.AddVersoEmail(builder.Configuration);
 builder.Services.AddVersoDatabaseConnections(builder.Configuration);
 builder.Services.AddVersoApiConnections(builder.Configuration);
+// Development only: Extract fields may use a model server on this machine (AiExtract:DevModelUrl, ADR 0027 addendum 1); set outside Development, the Worker stops here.
+var devModelUrl = builder.Services.AddVersoAiExtractDevModel(builder.Configuration, builder.Environment.IsDevelopment());
 builder.Services.AddVersoSmsConnections(builder.Configuration);
 builder.Services.AddVersoDatabaseDrivers(); // PostgreSQL, MySQL / MariaDB, Oracle probes (Verso.Databases)
 builder.Services.AddVersoMailboxConnections(builder.Configuration); // MailboxConnections:AllowedServers
@@ -67,4 +69,9 @@ builder.Services.AddHostedService<ScheduledTriggerService>(); // Scheduled trigg
 builder.Services.AddHostedService<DatabasePollingService>(); // Database query input: runs the scheduled SELECT of Database query inputs (ADR 0025)
 
 var host = builder.Build();
+if (devModelUrl is not null)
+{
+    AiExtractDevModelLog.UsingLocalModel(host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Verso.Worker.AiExtract"), devModelUrl);
+}
+
 host.Run();

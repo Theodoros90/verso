@@ -186,6 +186,30 @@ public static class DependencyInjection
         return services;
     }
 
+    /// <summary>
+    /// Worker only, Development only (ADR 0027 addendum 1): when <c>AiExtract:DevModelUrl</c> is set, the Extract fields step sends its request to that local
+    /// model server (loopback only) instead of the step's API connection. Outside Development a set value is an error: the Worker must not start.
+    /// Returns the address in use (for a startup warning), or null when the setting is empty.
+    /// </summary>
+    public static string? AddVersoAiExtractDevModel(this IServiceCollection services, IConfiguration configuration, bool isDevelopment)
+    {
+        var url = configuration.GetSection(Application.Connections.AiExtractDevModel.Section)[Application.Connections.AiExtractDevModel.Key];
+        var (model, problem) = Application.Connections.AiExtractDevModel.Create(url, isDevelopment);
+        if (problem is not null)
+        {
+            throw new InvalidOperationException(problem);
+        }
+
+        if (model is null)
+        {
+            return null;
+        }
+
+        services.AddSingleton(model);
+        services.AddSingleton<Application.Connections.IAiChatSender>(new Connections.LocalDevChatSender()); // replaces the guarded sender for this one step
+        return model.ToString();
+    }
+
     /// <summary>Worker only: sends the one real SMS of "Test connection" and of the Send SMS step through the SMS connections an administrator creates in Configuration (ADR 0018). Optional <c>SmsConnections:AllowedHosts</c> limits the hosts.</summary>
     public static IServiceCollection AddVersoSmsConnections(this IServiceCollection services, IConfiguration configuration)
     {
