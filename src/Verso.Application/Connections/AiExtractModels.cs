@@ -19,6 +19,16 @@ public sealed record AiExtractRequest(string ConnectionKey, string Model, IReadO
     }
 }
 
+/// <summary>One model call of the Classify document step (ADR 0028): same rules as <see cref="AiExtractRequest"/>, the answer is a category.</summary>
+public sealed record AiClassifyRequest(string ConnectionKey, string Model, IReadOnlyList<DocumentCategory> Categories, string DocumentText, TimeSpan Timeout)
+{
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append(CultureInfo.InvariantCulture, $"ConnectionKey = {ConnectionKey}, Model = {Model}, Categories = {Categories?.Count ?? 0}, DocumentText = [{DocumentText?.Length ?? 0} characters redacted], Timeout = {Timeout}");
+        return true;
+    }
+}
+
 /// <summary>
 /// The outcome of a model call. <see cref="Answer"/> is the model's JSON object (not yet checked by Verso): callers check it and never log it.
 /// <see cref="Message"/> is Verso's own wording for <see cref="Code"/>, never the server's text, the address or a secret.
@@ -49,13 +59,16 @@ public sealed record DocumentText(string? Text, int Pages, int Characters, bool 
     }
 }
 
-/// <summary>Worker side of the Extract fields step: reads the document's text and asks the model (Worker only).</summary>
+/// <summary>Worker side of the AI steps (Extract fields, ADR 0027; Classify document, ADR 0028): reads the document's text and asks the model (Worker only).</summary>
 public interface IAiExtract
 {
     /// <summary>The text of a staged file by its canonical extension (.pdf, .txt, .csv, .xml, .json); images and anything else are unsupported.</summary>
     DocumentText ReadText(byte[] content, string extension);
 
     Task<AiExtractResult> RunAsync(AiExtractRequest request, CancellationToken ct);
+
+    /// <summary>Asks the model for one category; the result's answer is the model's JSON object (read with <see cref="ClassifyDocumentStep.Read"/>).</summary>
+    Task<AiExtractResult> ClassifyAsync(AiClassifyRequest request, CancellationToken ct);
 }
 
 /// <summary>Posts one JSON body with <c>HttpClient</c> (Infrastructure, Worker only) through the guards of every API call: https only, no redirects, no blocked addresses.</summary>

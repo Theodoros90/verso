@@ -303,7 +303,7 @@ public sealed partial class ExecutionEngine(
             {
                 await RestoreAsync(run, node, step, shutdown);
             }
-            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.FetchApi or NodeCatalog.AiExtract)
+            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.FetchApi or NodeCatalog.AiExtract or NodeCatalog.AiClassify)
             {
                 // A query read again (or an API fetched again) on resume can fail for reasons outside the run (the database is down, the row is gone). The step stays Succeeded
                 // (it did succeed); the run fails technically, so an operator retry resumes here and reads again.
@@ -383,6 +383,7 @@ public sealed partial class ExecutionEngine(
         or (NodeCatalog.TransformData, "failed") or (NodeCatalog.MergeData, "failed") or (NodeCatalog.GeneratePdf or NodeCatalog.GenerateDocx or NodeCatalog.GenerateEmail or NodeCatalog.CombinePdfs or NodeCatalog.SendEmail, "failed")
         or (NodeCatalog.QueryDatabase, "failed") or (NodeCatalog.WriteDatabase, "failed") or (NodeCatalog.FetchApi, "failed") or (NodeCatalog.SendSms, "failed") or (NodeCatalog.EmailInbox, "failed")
         or (NodeCatalog.AiExtract, "failed" or "needs-review")
+        or (NodeCatalog.AiClassify, ClassifyDocumentStep.Failed or ClassifyDocumentStep.Unsure)
         or (NodeCatalog.ApprovalStep, Approval.Rejected);
 
     private sealed record Outcome(string? Port, object? Result, Func<Task>? AfterSave = null);
@@ -515,6 +516,7 @@ public sealed partial class ExecutionEngine(
         NodeCatalog.SendSms => SendSmsAsync(run, node, ct),
         NodeCatalog.FetchApi => FetchApiAsync(run, node, ct),
         NodeCatalog.AiExtract => ExtractFieldsAsync(run, node, ct),
+        NodeCatalog.AiClassify => ClassifyDocumentAsync(run, node, ct),
         NodeCatalog.PrintQueue => PrintQueueAsync(run, node, ct),
         NodeCatalog.UploadSftp => Task.FromResult(UploadSftp(node)),
         NodeCatalog.DeliverApi => Task.FromResult(DeliverApi(node)),
@@ -1401,6 +1403,59 @@ public sealed partial class ExecutionEngine(
         });
     }
 
+    /// <summary>
+    /// Classify document (ADR 0028): reads the file the trigger staged, exactly as Extract fields does, asks the model on the step's API connection for one of the
+    /// author's categories, and leaves by that category's output; by 'unsure' when the model can't tell or names something not on the list (the run ends
+    /// Rejected unless handled). No file, a scan without text, an unsupported or unreadable file: 'failed' (nothing is sent). The chosen category is merged
+    /// into the data as { category } under the result name and kept in the step result; never the text or the raw answer.
+    /// </summary>
+    private async Task<Outcome> ClassifyDocumentAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        var (categories, problem) = ClassifyDocumentStep.ParseCategories(QuerySetting(node, "categories"));
+        if (problem is not null)
+        {
+            throw new StepException("classify.bad_categories", problem, retryable: false); // checked at publish: only a definition changed outside Verso gets here
+        }
+
+        EnsureRecord(run.Data, "classify.data_not_object");
+        var source = await ExtractSourceAsync(run, node, ct);
+        if (source.Issue is { } missing)
+        {
+            return new Outcome(ClassifyDocumentStep.Failed, new { issues = new[] { missing } });
+        }
+
+        var document = aiExtract.ReadText(source.Content!, source.Extension!);
+        if (document.Problem is { } unreadable)
+        {
+            return new Outcome(ClassifyDocumentStep.Failed, new { issues = new[] { new ExtractIssue(null, unreadable, ExtractTextMessage(unreadable)) } });
+        }
+
+        var connection = QuerySetting(node, "connection");
+        var model = QuerySetting(node, "model");
+        var timeout = TimeSpan.FromSeconds(Math.Clamp(QueryNumber(node, "timeoutSeconds", ExtractFieldsStep.DefaultTimeoutSeconds), ExtractFieldsStep.MinTimeoutSeconds, ExtractFieldsStep.MaxTimeoutSeconds));
+        AiExtractResult answered;
+        try
+        {
+            answered = await aiExtract.ClassifyAsync(new AiClassifyRequest(connection, model, categories, document.Text!, timeout), ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new StepException("api.unreachable", AiExtractMessages.For("api.unreachable"), retryable: false); // unexpected; its text is not kept
+        }
+
+        if (!answered.Ok)
+        {
+            throw new StepException(answered.Code!, answered.Message ?? AiExtractMessages.For(answered.Code!), answered.Retryable);
+        }
+
+        var category = ClassifyDocumentStep.Read(categories, answered.Answer!.Value);
+        run.Data = WithResult(run.Data, QuerySetting(node, "resultName"), new JsonObject { ["category"] = category }, "classify.data_not_object");
+        return new Outcome(category, new
+        {
+            connection, model, category, durationMs = answered.DurationMs, characters = document.Characters, pages = document.Pages, truncated = document.Truncated,
+        });
+    }
+
     private static string ExtractTextMessage(string code) => code switch
     {
         "extract.no_text" => "The document has no text to read (a scanned page or an image). Scanned documents are not supported.",
@@ -1918,6 +1973,11 @@ public sealed partial class ExecutionEngine(
                 throw new StepException("fetch.restore", $"Step '{node.Title}' found an answer before, but the new answer can't be added to the data: {ex.Message}", retryable: false);
             }
         }
+        else if (node.Type == NodeCatalog.AiClassify && step.OutputPort is { } chosen && chosen != ClassifyDocumentStep.Failed)
+        {
+            // The model is never asked twice (ADR 0028): the chosen category is the step's output, kept in its result; a resumed run merges it again.
+            run.Data = WithResult(run.Data, QuerySetting(node, "resultName"), new JsonObject { ["category"] = chosen }, "classify.data_not_object");
+        }
         else if (node.Type == NodeCatalog.AiExtract && step.OutputPort is "extracted" or "needs-review")
         {
             // The model is never asked twice (ADR 0027): the values Verso accepted are in the step's result, so a resumed run (after the Approval on 'Needs
@@ -2012,6 +2072,15 @@ public sealed partial class ExecutionEngine(
             case (NodeCatalog.AiExtract, "needs-review"):
                 // Never a success: values a person has not checked must not flow on (ADR 0027). Connect 'Needs review' to an Approval step.
                 execution.Reject("data.extract_needs_review", $"Some values extracted in step '{last.Title}' are missing or doubtful and need a person's review (see its issues).", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
+            case (NodeCatalog.AiClassify, ClassifyDocumentStep.Failed):
+                execution.Reject("data.classify_invalid", $"The document can't be read in step '{last.Title}' (see its issues).", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
+            case (NodeCatalog.AiClassify, ClassifyDocumentStep.Unsure):
+                // Never a success: a document nobody could sort must not flow on unnoticed (ADR 0028). Connect 'Unsure' to an Approval or another path.
+                execution.Reject("data.classify_unsure", $"Step '{last.Title}' could not tell which category the document belongs to.", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
             case (NodeCatalog.CombinePdfs, "failed"):

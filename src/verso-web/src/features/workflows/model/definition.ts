@@ -112,17 +112,45 @@ export function switchPorts(config: Record<string, unknown>): OutputPort[] {
   return ports
 }
 
-/** The outputs of one node: the catalog's, except for a Switch. */
-export function outputPorts(nodeType: NodeTypeDto | undefined, node: Pick<DefNode, 'type' | 'config'>): OutputPort[] {
-  return node.type === 'switch' ? switchPorts(node.config) : (nodeType?.outputs ?? [])
+const CATEGORY_KEY = /^[a-z][a-z0-9-]{0,29}$/
+
+/**
+ * A Classify document step's outputs (ADR 0028): one per category line (`key` or `key: description`), then Unsure and Failed.
+ * Mirrors ClassifyDocumentStep.Ports on the server: a list that does not parse (a bad or repeated key, a reserved name, fewer than 2 or more than 12)
+ * gives only Unsure and Failed, and the settings show the error.
+ */
+export function classifyPorts(config: Record<string, unknown>): OutputPort[] {
+  const fixed: OutputPort[] = [
+    { id: 'unsure', label: 'Unsure', required: false },
+    { id: 'failed', label: 'Failed', required: false },
+  ]
+  const text = typeof config.categories === 'string' ? config.categories : ''
+  const keys: string[] = []
+  for (const raw of text.split('\n')) {
+    const line = raw.trim()
+    if (!line) continue
+    const colon = line.indexOf(':')
+    const key = (colon < 0 ? line : line.slice(0, colon)).trim()
+    if (!CATEGORY_KEY.test(key) || key === 'unsure' || key === 'failed' || keys.includes(key)) return fixed
+    keys.push(key)
+  }
+  if (keys.length < 2 || keys.length > 12) return fixed
+  return [...keys.map((k) => ({ id: k, label: k, required: false })), ...fixed]
 }
 
-/** Changes a node. Connections from a Switch output that no longer exists (a removed branch, "Other" turned off) go with it. */
+/** The outputs of one node: the catalog's, except for a Switch and a Classify document step, whose outputs come from their settings. */
+export function outputPorts(nodeType: NodeTypeDto | undefined, node: Pick<DefNode, 'type' | 'config'>): OutputPort[] {
+  if (node.type === 'switch') return switchPorts(node.config)
+  if (node.type === 'ai-classify') return classifyPorts(node.config)
+  return nodeType?.outputs ?? []
+}
+
+/** Changes a node. Connections from an output that no longer exists (a removed Switch branch or category, "Other" turned off) go with it. */
 export function updateNode(def: WorkflowDefinition, id: string, patch: Partial<Pick<DefNode, 'title' | 'config'>>): WorkflowDefinition {
   const nodes = def.nodes.map((n) => (n.id === id ? { ...n, ...patch } : n))
   const updated = nodes.find((n) => n.id === id)
-  if (!patch.config || updated?.type !== 'switch') return { ...def, nodes }
-  const ports = new Set(switchPorts(updated.config).map((p) => p.id))
+  if (!patch.config || (updated?.type !== 'switch' && updated?.type !== 'ai-classify')) return { ...def, nodes }
+  const ports = new Set((updated.type === 'switch' ? switchPorts(updated.config) : classifyPorts(updated.config)).map((p) => p.id))
   return { nodes, edges: def.edges.filter((e) => e.source !== id || ports.has(e.sourcePort)) }
 }
 

@@ -338,6 +338,12 @@ function Step({ step: s, executionId, onChanged }: { step: ExecutionStepDto; exe
         )}
         {s.type === 'email-inbox' && <EmailInboxResult result={s.result} />}
         {s.type === 'ai-extract' && <ExtractFieldsResult result={s.result} />}
+        {s.type === 'ai-classify' && typeof (s.result as { category?: unknown } | null)?.category === 'string' && (
+          <p className="mt-1 text-xs text-ink-2">
+            Sorted as: <span className="font-medium text-ink">{(s.result as { category: string }).category}</span>
+            {typeof (s.result as { model?: unknown }).model === 'string' && <span className="text-ink-3"> · read by {(s.result as { model: string }).model}</span>}
+          </p>
+        )}
         {issues.length > 0 && (
           <ul aria-label={`Problems found in ${s.title}`} className="mt-1.5 flex flex-col gap-0.5 rounded-md bg-warn-soft px-2.5 py-1.5 text-xs text-ink">
             {issues.map((i, n) => (

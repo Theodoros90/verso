@@ -399,6 +399,18 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                     .Items.Select(f => f.Name).ToList(),
             })
             .ToList();
+        // Classify document steps (ADR 0028): which model server and model will sort which run's document, and the category NAMES (its outputs).
+        var aiClassifications = parsed.Nodes.Where(n => n.Type == NodeCatalog.AiClassify)
+            .Select(n => new
+            {
+                nodeId = n.Id,
+                connection = n.Config.TryGetProperty("connection", out var connection) && connection.ValueKind == JsonValueKind.String ? connection.GetString() : null,
+                model = n.Config.TryGetProperty("model", out var model) && model.ValueKind == JsonValueKind.String ? model.GetString() : null,
+                source = n.Config.TryGetProperty("source", out var source) && source.ValueKind == JsonValueKind.String ? source.GetString() : null,
+                categories = Executions.ClassifyDocumentStep.ParseCategories(n.Config.TryGetProperty("categories", out var categories) && categories.ValueKind == JsonValueKind.String ? categories.GetString() : null)
+                    .Items.Select(i => i.Key).ToList(),
+            })
+            .ToList();
         // Send SMS steps: the connection key and the number and text TEMPLATES (placeholders and fixed words); a data value never exists at design time.
         var smsSends = parsed.Nodes.Where(n => n.Type == NodeCatalog.SendSms)
             .Select(n => new
@@ -470,6 +482,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (aiExtractions.Count > 0)
         {
             details["aiExtractions"] = aiExtractions;
+        }
+
+        if (aiClassifications.Count > 0)
+        {
+            details["aiClassifications"] = aiClassifications;
         }
 
         if (smsSends.Count > 0)

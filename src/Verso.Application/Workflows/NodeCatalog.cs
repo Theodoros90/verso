@@ -21,7 +21,7 @@ public sealed record NodeTypeDto(
 
 /// <summary>
 /// The node catalog is code, not data (plan §4). Types: api-trigger, erp-connector, file-upload, sftp-folder, email-inbox, database-query, form-submission, scheduled-trigger and manual-trigger (simulated),
-/// folder-input (real: the Worker reads approved folders, see Ingestion), parse (real: JSON/XML/CSV text in a field of the data), map-fields (real: copies and transforms fields), transform (real: calculates and reshapes values with fixed rules), lookup-enrich (simulated: configures a keyed lookup, nothing is looked up), deduplicate (simulated: the outcome is the one chosen in the step, nothing is stored), merge-data (real: joins the data with a lookup table typed into the step), query-database (real: one SELECT typed into the step, run by the Worker on a Database connection, ADR 0019), if-else (real: sends the run down a yes or no path by comparing one field), switch (real: routes the run by a field's value into one of several branches), for-each (real: repeats the steps after it once per item of a list), parallel-branches (real: runs two paths one after the other, ADR 0009), wait-branches (real: the join of the two paths, ADR 0009), wait-event (simulated: nothing is awaited), approval (real: pauses the run until a person approves or declines, ADR 0002), validate, generate-pdf, generate-docx (real, ADR 0003), generate-email (real: an HTML email body built from the step's own text, ADR 0004; never sent), combine-pdfs (real: joins the PDFs the run generated into one, ADR 0005), send-email (real: SMTP through the relay in the Worker's configuration, ADR 0006), print-queue (real: PDF and job file into a configured spool folder, ADR 0007), ai-extract (real: a model on the bank's model server reads named values from the run's document, Verso checks them, ADR 0027), request-signature (simulated: nothing is sent to a signing provider), assemble-pack (simulated: nothing is assembled), archive.
+/// folder-input (real: the Worker reads approved folders, see Ingestion), parse (real: JSON/XML/CSV text in a field of the data), map-fields (real: copies and transforms fields), transform (real: calculates and reshapes values with fixed rules), lookup-enrich (simulated: configures a keyed lookup, nothing is looked up), deduplicate (simulated: the outcome is the one chosen in the step, nothing is stored), merge-data (real: joins the data with a lookup table typed into the step), query-database (real: one SELECT typed into the step, run by the Worker on a Database connection, ADR 0019), if-else (real: sends the run down a yes or no path by comparing one field), switch (real: routes the run by a field's value into one of several branches), for-each (real: repeats the steps after it once per item of a list), parallel-branches (real: runs two paths one after the other, ADR 0009), wait-branches (real: the join of the two paths, ADR 0009), wait-event (simulated: nothing is awaited), approval (real: pauses the run until a person approves or declines, ADR 0002), validate, generate-pdf, generate-docx (real, ADR 0003), generate-email (real: an HTML email body built from the step's own text, ADR 0004; never sent), combine-pdfs (real: joins the PDFs the run generated into one, ADR 0005), send-email (real: SMTP through the relay in the Worker's configuration, ADR 0006), print-queue (real: PDF and job file into a configured spool folder, ADR 0007), ai-extract (real: a model on the bank's model server reads named values from the run's document, Verso checks them, ADR 0027), ai-classify (real: the same model sorts the run's document into one of the author's categories, one output per category, ADR 0028), request-signature (simulated: nothing is sent to a signing provider), assemble-pack (simulated: nothing is assembled), archive.
 /// Adding a type here (with a handler in M7) needs no schema change.
 /// </summary>
 public static class NodeCatalog
@@ -45,6 +45,7 @@ public static class NodeCatalog
     public const string FetchApi = "fetch-api";
     public const string SendSms = "send-sms";
     public const string AiExtract = "ai-extract";
+    public const string AiClassify = "ai-classify";
     public const string LookupEnrich = "lookup-enrich";
     public const string Deduplicate = "deduplicate";
     public const string IfElse = "if-else";
@@ -1077,6 +1078,28 @@ public static class NodeCatalog
               "required": ["connection", "model", "source", "fields", "resultName"] }
             """,
             """{ "connection": "", "model": "", "source": "upload", "attachment": 1, "fields": "invoiceNumber: text required\ninvoiceDate: date required\ntotal: number required", "resultName": "extracted", "timeoutSeconds": 60 }"""),
+        Node(AiClassify, "Classify document", "ai",
+            "Sorts the run's PDF or text file into one of the categories you list, with an AI model on the bank's own model server (through an API connection). The run continues down the output of that category; 'Unsure' when the model can't tell or names something not on the list. Scanned images are not supported.",
+            [In], [],
+            $$"""
+            { "type": "object",
+              "properties": {
+                "connection": { "type": "string", "title": "Model server (API connection)", "minLength": 2, "maxLength": 64, "pattern": "{{Escape(Connections.DatabaseServers.KeyPattern)}}", "x-widget": "api-connection",
+                  "description": "The API connection of the bank's model server; its base address is the server's OpenAI-compatible root, such as https://ai.bank.internal/v1." },
+                "model": { "type": "string", "title": "Model", "minLength": 1, "maxLength": 100, "pattern": "{{Escape(Executions.ExtractFieldsStep.ModelPattern)}}", "x-widget": "mono",
+                  "description": "The model name the server knows, such as qwen2.5:7b-instruct." },
+                "source": { "type": "string", "title": "Document", "enum": {{JsonSerializer.Serialize(Executions.ExtractFieldsStep.Sources.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.ExtractFieldsStep.Sources.Values)}},
+                  "description": "The uploaded file needs a File upload trigger; an email attachment needs an Email inbox trigger. PDF (with text, not scanned), TXT, CSV, XML or JSON." },
+                "attachment": { "type": "integer", "title": "Which attachment", "minimum": 1, "maximum": {{Executions.ExtractFieldsStep.MaxAttachment}}, "x-showWhen": { "field": "source", "equals": "attachment" },
+                  "description": "1 is the email's first accepted attachment." },
+                "categories": { "type": "string", "title": "Categories (one per line)", "minLength": 1, "maxLength": {{Executions.ClassifyDocumentStep.MaxCategoriesText}}, "x-widget": "multiline",
+                  "description": "One line per category, as name: what it looks like, such as invoice: a supplier invoice asking for payment. Names are lower-case letters, digits and -; each becomes an output. {{Executions.ClassifyDocumentStep.MinCategories}} to {{Executions.ClassifyDocumentStep.MaxCategories}}." },
+                "resultName": { "type": "string", "title": "Result name", "minLength": 1, "maxLength": 30, "pattern": "{{Escape(Executions.DatabaseQueryStep.ResultNamePattern)}}", "x-widget": "mono",
+                  "description": "The field of the data the chosen category is stored in, as { category }, such as classification." },
+                "timeoutSeconds": { "type": "integer", "title": "Time limit (seconds)", "minimum": {{Executions.ExtractFieldsStep.MinTimeoutSeconds}}, "maximum": {{Executions.ExtractFieldsStep.MaxTimeoutSeconds}} } },
+              "required": ["connection", "model", "source", "categories", "resultName"] }
+            """,
+            """{ "connection": "", "model": "", "source": "upload", "attachment": 1, "categories": "invoice: a supplier invoice asking for payment\nstatement: an account statement listing transactions\nother: anything else", "resultName": "classification", "timeoutSeconds": 60 }"""),
     ];
 
     public static NodeTypeDto? Find(string type) => All.FirstOrDefault(t => t.Type == type);
@@ -1089,6 +1112,7 @@ public static class NodeCatalog
     {
         SwitchRoute => Executions.Switch.Ports(config),
         ForEach => Executions.ForEach.Ports(config),
+        AiClassify => Executions.ClassifyDocumentStep.Ports(config),
         _ => type.Outputs,
     };
 
