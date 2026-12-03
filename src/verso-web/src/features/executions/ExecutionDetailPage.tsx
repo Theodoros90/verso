@@ -340,6 +340,12 @@ function Step({ step: s, executionId, onChanged }: { step: ExecutionStepDto; exe
         )}
         {s.type === 'email-inbox' && <EmailInboxResult result={s.result} />}
         {s.type === 'ai-extract' && <ExtractFieldsResult result={s.result} />}
+        {s.type === 'ai-draft' && typeof (s.result as { text?: unknown } | null)?.text === 'string' && (
+          <div className="mt-1 text-xs text-ink-2">
+            <p className="m-0 text-ink-3">Draft{(s.result as { truncated?: boolean }).truncated ? ' (cut at the word limit)' : ''}, to be reviewed by a person:</p>
+            <p className="m-0 mt-0.5 whitespace-pre-wrap rounded-md bg-surface-2 px-2 py-1.5 text-ink">{(s.result as { text: string }).text}</p>
+          </div>
+        )}
         {s.type === 'ai-classify' && typeof (s.result as { category?: unknown } | null)?.category === 'string' && (
           <p className="mt-1 text-xs text-ink-2">
             Sorted as: <span className="font-medium text-ink">{(s.result as { category: string }).category}</span>

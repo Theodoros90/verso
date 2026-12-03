@@ -127,6 +127,27 @@ public sealed class AiExtractServiceTests(MigratedDatabaseFixture fixture)
     }
 
     [Fact]
+    public async Task Draft_posts_the_instructions_and_facts_through_the_same_connection()
+    {
+        var key = await CreateConnectionAsync();
+        var handler = new ApiFetchTests.FakeHandler((_, _) => Task.FromResult(Json(Completion("""{ "text": "Dear customer, your invoice is attached." }"""))));
+        using var scope = fixture.Factory.Services.CreateScope();
+        var facts = new[] { new DraftFact("customer", "Kestrel Logistics Ltd") };
+
+        var result = await Service(scope, handler).DraftAsync(new AiDraftRequest(key, "qwen2.5:1.5b", "A short cover note.", facts, 60, TimeSpan.FromSeconds(20)), CancellationToken.None);
+
+        Assert.True(result.Ok, result.Code);
+        Assert.Equal("Dear customer, your invoice is attached.", DraftTextStep.Read(result.Answer!.Value, 60).Text);
+        Assert.Equal($"{BaseUrl}/chat/completions", Assert.Single(handler.Uris));
+        using var body = JsonDocument.Parse(Assert.Single(handler.Bodies));
+        Assert.Contains("<facts>\ncustomer: Kestrel Logistics Ltd\n</facts>", body.RootElement.GetProperty("messages")[1].GetProperty("content").GetString(), StringComparison.Ordinal);
+
+        var noInstructions = await Service(scope, handler).DraftAsync(new AiDraftRequest(key, "m", "  ", facts, 60, TimeSpan.FromSeconds(5)), CancellationToken.None);
+        Assert.Equal("api.bad_request", noInstructions.Code);
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
     public async Task A_code_fenced_answer_is_read_and_prose_or_a_cut_answer_is_refused()
     {
         var key = await CreateConnectionAsync();

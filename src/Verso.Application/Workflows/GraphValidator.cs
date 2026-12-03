@@ -298,6 +298,11 @@ public static class GraphValidator
             {
                 issues.Add(new(Error, "config.invalid", sourceProblem, NodeId: node.Id, Field: "source"));
             }
+
+            if (type.Type == NodeCatalog.AiDraft && DraftReviewProblem(definition, node) is { } reviewProblem)
+            {
+                issues.Add(new(Error, "draft.review_required", reviewProblem, NodeId: node.Id, Port: Executions.DraftTextStep.Drafted));
+            }
         }
 
         return new WorkflowValidationDto(issues.All(i => i.Severity != Error), issues);
@@ -332,6 +337,30 @@ public static class GraphValidator
         };
     }
 
+    /// <summary>
+    /// Draft text (ADR 0030): generated text must be read by a person before anything uses it, so its 'Drafted' output must lead straight to a Human review
+    /// whose field is the draft's result name. Null when it does, or when 'Drafted' is not connected yet (reported as an unconnected required output).
+    /// </summary>
+    private static string? DraftReviewProblem(ParsedDefinition definition, WorkflowNode node)
+    {
+        var edge = definition.Edges.FirstOrDefault(e => e.Source == node.Id && e.SourcePort == Executions.DraftTextStep.Drafted);
+        if (edge is null)
+        {
+            return null;
+        }
+
+        var target = definition.Nodes.FirstOrDefault(n => n.Id == edge.Target);
+        var resultName = Setting(node.Config, "resultName");
+        if (target?.Type != NodeCatalog.HumanReviewStep)
+        {
+            return "A draft must be read by a person before it is used: connect 'Drafted' straight to a Human review step.";
+        }
+
+        return Setting(target.Config, "field") == resultName
+            ? null
+            : $"The Human review after this step must review the draft: set its 'Values to review' to '{resultName}'.";
+    }
+
     private static string UnconnectedOptional(NodeTypeDto type, PortDto port) => (type.Type, port.Id) switch
     {
         (NodeCatalog.AiExtract, "needs-review") => "A document whose values are missing or doubtful will end the run as Rejected. Connect it to an Approval step so a person checks them.",
@@ -346,6 +375,7 @@ public static class GraphValidator
         (NodeCatalog.MergeData, "failed") => "A record that can't be merged will end the run as Rejected.",
         (NodeCatalog.ApprovalStep, "rejected") => "A declined approval will end the run as Rejected.",
         (NodeCatalog.HumanReviewStep, "rejected") => "A declined review will end the run as Rejected.",
+        (NodeCatalog.AiDraft, "failed") => "Data that can't give a fact (a missing value, a list or a group) will end the run as Rejected.",
         (NodeCatalog.ForEach, "empty") => "An empty list ends the run here: nothing is repeated.",
         (NodeCatalog.Deduplicate, "duplicate") => "Duplicate records end the run here.",
         (NodeCatalog.WaitEvent, "timeout") => "A wait that times out ends the run here.",
@@ -579,6 +609,21 @@ public static class GraphValidator
                 if (!hasConnection && !hasMailbox)
                 {
                     yield return new(Error, "config.invalid", "Choose a mailbox connection, or type the mailbox address of a simulated step.", NodeId: node.Id, Field: "connection");
+                }
+
+                break;
+
+            case NodeCatalog.AiDraft:
+                // Connection key, model, lengths and limits are checked by the schema; the review after it by DraftReviewProblem.
+                if (c.TryGetProperty("resultName", out var draftResult) && draftResult.ValueKind == JsonValueKind.String && draftResult.GetString() == "iteration")
+                {
+                    yield return new(Error, "config.invalid", "'iteration' is reserved for For each loops; choose another result name.", NodeId: node.Id, Field: "resultName");
+                }
+
+                var factsText = c.TryGetProperty("facts", out var factsElement) && factsElement.ValueKind == JsonValueKind.String ? factsElement.GetString()! : "";
+                if (factsText.Trim().Length > 0 && Executions.DraftTextStep.ParseFacts(factsText).Problem is { } factsProblem)
+                {
+                    yield return new(Error, "config.invalid", factsProblem, NodeId: node.Id, Field: "facts"); // blank: reported once, by the schema check
                 }
 
                 break;

@@ -89,6 +89,19 @@ public sealed class AiExtractService(IVersoDbContext db, ISecretProtector secret
         return await AskAsync(request.ConnectionKey, ClassifyDocumentStep.RequestBody(request.Model, request.Categories, request.DocumentText), timeout, ct);
     }
 
+    public async Task<AiExtractResult> DraftAsync(AiDraftRequest request, CancellationToken ct)
+    {
+        var timeout = TimeSpan.FromSeconds(Math.Clamp(request.Timeout.TotalSeconds, ExtractFieldsStep.MinTimeoutSeconds, ExtractFieldsStep.MaxTimeoutSeconds));
+        if (request.Facts.Count is 0 or > DraftTextStep.MaxFacts || request.Instructions.Trim().Length is 0 or > DraftTextStep.MaxInstructionsLength
+            || request.MaxWords is < DraftTextStep.MinWords or > DraftTextStep.MaxWords
+            || !System.Text.RegularExpressions.Regex.IsMatch(request.Model, ExtractFieldsStep.ModelPattern))
+        {
+            return AiExtractResult.Failure("api.bad_request", retryable: false);
+        }
+
+        return await AskAsync(request.ConnectionKey, DraftTextStep.RequestBody(request.Model, request.Instructions, request.Facts, request.MaxWords), timeout, ct);
+    }
+
     /// <summary>
     /// What every AI step shares: the connection (or, in Development, the local model server), one chat-completions POST of <paramref name="body"/>, and the
     /// answer's message content read as a JSON object. Failures are codes; the body and the answer are never logged.

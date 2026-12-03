@@ -445,6 +445,7 @@ public sealed partial class ExecutionEngine(
         or (NodeCatalog.QueryDatabase, "failed") or (NodeCatalog.WriteDatabase, "failed") or (NodeCatalog.FetchApi, "failed") or (NodeCatalog.SendSms, "failed") or (NodeCatalog.EmailInbox, "failed")
         or (NodeCatalog.AiExtract, "failed" or "needs-review")
         or (NodeCatalog.AiClassify, ClassifyDocumentStep.Failed or ClassifyDocumentStep.Unsure)
+        or (NodeCatalog.AiDraft, DraftTextStep.Failed)
         or (NodeCatalog.ApprovalStep, Approval.Rejected)
         or (NodeCatalog.HumanReviewStep, HumanReview.Rejected);
 
@@ -579,6 +580,7 @@ public sealed partial class ExecutionEngine(
         NodeCatalog.FetchApi => FetchApiAsync(run, node, ct),
         NodeCatalog.AiExtract => ExtractFieldsAsync(run, node, ct),
         NodeCatalog.AiClassify => ClassifyDocumentAsync(run, node, ct),
+        NodeCatalog.AiDraft => DraftTextAsync(run, node, ct),
         NodeCatalog.PrintQueue => PrintQueueAsync(run, node, ct),
         NodeCatalog.UploadSftp => Task.FromResult(UploadSftp(node)),
         NodeCatalog.DeliverApi => Task.FromResult(DeliverApi(node)),
@@ -1518,6 +1520,56 @@ public sealed partial class ExecutionEngine(
         });
     }
 
+    /// <summary>
+    /// Draft text (ADR 0030): reads the step's facts from the run data (only those, never the rest), asks the model on the step's API connection for a short plain
+    /// text following the author's instructions, and keeps Verso's version of it (plain text, at most the word limit). The draft is merged as { text } under
+    /// the result name and kept in the step result (a person reviews it next: the 'drafted' output always leads to a Human review). A fact the data can't give
+    /// is the data's fault: 'failed', nothing is sent. Call failures are those of the other AI steps.
+    /// </summary>
+    private async Task<Outcome> DraftTextAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        var (items, problem) = DraftTextStep.ParseFacts(QuerySetting(node, "facts"));
+        if (problem is not null)
+        {
+            throw new StepException("draft.bad_facts", problem, retryable: false); // checked at publish: only a definition changed outside Verso gets here
+        }
+
+        EnsureRecord(run.Data, "draft.data_not_object");
+        var (facts, issues) = DraftTextStep.ResolveFacts(items, run.Data);
+        if (issues.Count > 0)
+        {
+            return new Outcome(DraftTextStep.Failed, new { issues });
+        }
+
+        var connection = QuerySetting(node, "connection");
+        var model = QuerySetting(node, "model");
+        var maxWords = Math.Clamp(QueryNumber(node, "maxWords", DraftTextStep.DefaultWords), DraftTextStep.MinWords, DraftTextStep.MaxWords);
+        var timeout = TimeSpan.FromSeconds(Math.Clamp(QueryNumber(node, "timeoutSeconds", ExtractFieldsStep.DefaultTimeoutSeconds), ExtractFieldsStep.MinTimeoutSeconds, ExtractFieldsStep.MaxTimeoutSeconds));
+        AiExtractResult answered;
+        try
+        {
+            answered = await aiExtract.DraftAsync(new AiDraftRequest(connection, model, QuerySetting(node, "instructions"), facts, maxWords, timeout), ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new StepException("api.unreachable", AiExtractMessages.For("api.unreachable"), retryable: false); // unexpected; its text is not kept
+        }
+
+        if (!answered.Ok)
+        {
+            throw new StepException(answered.Code!, answered.Message ?? AiExtractMessages.For(answered.Code!), answered.Retryable);
+        }
+
+        var (text, words, truncated) = DraftTextStep.Read(answered.Answer!.Value, maxWords);
+        if (text is null)
+        {
+            throw new StepException("ai.bad_answer", AiExtractMessages.For("ai.bad_answer"), retryable: false);
+        }
+
+        run.Data = WithResult(run.Data, QuerySetting(node, "resultName"), new JsonObject { ["text"] = text }, "draft.data_not_object");
+        return new Outcome(DraftTextStep.Drafted, new { connection, model, words, truncated, durationMs = answered.DurationMs, facts = facts.Select(f => f.Label), text });
+    }
+
     private static string ExtractTextMessage(string code) => code switch
     {
         "extract.no_text" => "The document has no text to read (a scanned page or an image). Scanned documents are not supported.",
@@ -2035,6 +2087,16 @@ public sealed partial class ExecutionEngine(
                 throw new StepException("fetch.restore", $"Step '{node.Title}' found an answer before, but the new answer can't be added to the data: {ex.Message}", retryable: false);
             }
         }
+        else if (node.Type == NodeCatalog.AiDraft && step.OutputPort == DraftTextStep.Drafted)
+        {
+            // The model is never asked twice (ADR 0030): the draft is in the step's result; a resumed run (after the Human review, a retry, a restart) merges it
+            // again, and the Human review then merges the person's version over it.
+            var text = step.Result is null ? null : JsonNode.Parse(step.Result)?["text"]?.GetValue<string>();
+            run.Data = WithResult(run.Data, QuerySetting(node, "resultName"), new JsonObject
+            {
+                ["text"] = text ?? throw new StepException("draft.restore", $"Step '{node.Title}' drafted a text before, but it can't be found in its result.", retryable: false),
+            }, "draft.data_not_object");
+        }
         else if (node.Type == NodeCatalog.HumanReviewStep && step.OutputPort == HumanReview.Approved)
         {
             // The values the reviewer approved (corrected or not) are in the step's result: later steps get exactly those (ADR 0029).
@@ -2146,6 +2208,10 @@ public sealed partial class ExecutionEngine(
             case (NodeCatalog.AiExtract, "needs-review"):
                 // Never a success: values a person has not checked must not flow on (ADR 0027). Connect 'Needs review' to an Approval step.
                 execution.Reject("data.extract_needs_review", $"Some values extracted in step '{last.Title}' are missing or doubtful and need a person's review (see its issues).", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
+            case (NodeCatalog.AiDraft, DraftTextStep.Failed):
+                execution.Reject("data.draft_invalid", $"The data can't give the facts step '{last.Title}' needs (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
             case (NodeCatalog.AiClassify, ClassifyDocumentStep.Failed):
