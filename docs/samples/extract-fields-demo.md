@@ -2,6 +2,20 @@
 
 A supplier invoice arrives as a PDF. An operator uploads it from the workflow list; a model on the bank's own model server reads the invoice number, date and total; Verso checks the values; anything doubtful waits for a person. Synthetic data only: make the PDF yourself (the text below printed to PDF from any editor), never use a real invoice. This sample is a recipe to build in the designer; there is no loader script. Uses the Extract fields step ([ADR 0027](../adr/0027-extract-fields-step.md)), the File upload step ([ADR 0023](../adr/0023-file-upload-step.md)), an API connection ([ADR 0017](../adr/0017-api-connections.md)) and an Approval step ([ADR 0002](../adr/0002-approval-step.md)).
 
+## Quick start on a developer machine (Ollama, about 10 minutes)
+
+1. Install Ollama from https://ollama.com/download (Windows installer; it starts a local server on `http://localhost:11434`, no internet needed after the model download).
+2. Pull a small instruct model once: `ollama pull qwen2.5:1.5b` (about 1 GB; it loads in about 1.5 GB of free memory). `qwen2.5:3b` or `qwen2.5:7b` read better but need about 2.5 / 5 GB free; pass `-Model qwen2.5:3b` to the script. If `ollama pull` keeps timing out, the network may be failing on IPv6: download over IPv4 instead (any machine with `curl -4` and the registry at `https://registry.ollama.ai`).
+3. Run the Worker in Development: `src/Verso.Worker/appsettings.Development.json` already sets `AiExtract:DevModelUrl` to `http://localhost:11434/v1` ([ADR 0027 addendum 1](../adr/0027-extract-fields-step.md)), so the step talks to Ollama directly; no API connection is needed. The Worker logs a warning saying so when it starts. Restart it after changing the setting.
+4. With the API and Worker running: `powershell -ExecutionPolicy Bypass -File tools/samples/load-extract-fields-demo.ps1 -Upload clean`
+   - it checks Ollama and the model and warms the model up,
+   - writes three synthetic invoices to `tests/fixtures/extract-fields` (`invoice-clean.pdf`, `invoice-review.pdf` without a total, `invoice-scan.pdf` without text),
+   - publishes the workflow `Upload an invoice → Extract invoice fields → Large invoice?` (Needs review → an Approval),
+   - uploads the chosen invoice and prints what the step kept.
+5. Try `-Upload review` (the run waits for an Approval; approve it under Jobs) and `-Upload scan` (Failed, Rejected `data.extract_invalid`). Without `-Upload` it only publishes; then upload from the workflow list (**Upload file…**).
+
+The rest of this page is the setup for a shared, non-development environment.
+
 ## The model server (once, on a non-production machine)
 
 Any OpenAI-compatible server works if it supports `response_format` with a JSON schema: vLLM, llama.cpp's `llama-server`, or Ollama. It must:

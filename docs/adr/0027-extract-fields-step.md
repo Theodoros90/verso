@@ -50,6 +50,15 @@ Documents reach runs today through the File upload step (ADR 0023) and the Email
 - **Speed**: on a CPU-only server one extraction can take tens of seconds; the 120-second limit and the 5-minute run limit bound it.
 - **Not built:** OCR or vision models for scanned documents and images, Human review with corrections, per-field confidence, the other four AI steps, any cloud AI provider.
 
+## Addendum 1 (2026-12-01): a local model server on a developer machine
+
+Owner decision the same day ("Real local model (Ollama)"): a developer must be able to try the step against a model on their own machine, which normally answers on plain `http://localhost`, an address every API connection refuses (ADR 0017: https only, loopback blocked). Instead of loosening those rules for every API call:
+
+1. **One Worker setting, Development only:** `AiExtract:DevModelUrl` (such as `http://localhost:11434/v1` for Ollama). When it is set, the Extract fields step sends its request there **instead of** the step's API connection: the connection key is not looked up, no secret is decrypted, no authentication is sent.
+2. **Loopback only:** the value must be an `http` or `https` address on `localhost`, `127.0.0.1` or `[::1]`, with no user info, query or fragment (`AiExtractDevModel.Create`); the sender used in this mode (`LocalDevChatSender`) re-checks the finished address and refuses anything else before sending, never follows redirects and does not use a proxy.
+3. **Never outside Development:** if the setting is filled in any other environment the Worker **does not start** (`AddVersoAiExtractDevModel` throws). In Development the Worker logs a warning at startup naming the address.
+4. Every other API call (Test connection, Fetch from API, Extract fields without the setting) keeps the ADR 0017 rules unchanged. `src/Verso.Worker/appsettings.Development.json` sets it to Ollama's default address; the sample `tools/samples/load-extract-fields-demo.ps1` checks Ollama, writes synthetic invoices and publishes a demo workflow.
+
 ## Unverified
 
 **Nothing is verified against a live model server.** The tests use a fake HTTP handler (request body, answer parsing, size and deadline rules) and a fake extract service (the engine's ports, checks, rejection, resume). PdfPig text reading is tested on PDFs the test generates. The first real check is manual, on a non-production machine: start an OpenAI-compatible server with an instruction model on a host with an https certificate the Worker trusts, create an API connection to `https://<host>/v1` (authentication none or bearer), and run the sample `docs/samples/extract-fields-demo.md`.

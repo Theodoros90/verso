@@ -12,7 +12,8 @@ namespace Verso.Application.Connections;
 /// valid, hosts allowed, secret decrypted last), posts one chat-completions request and returns the model's JSON object. Failures are results with a code, never
 /// exceptions (except cancellation); nothing here logs the text, the answer or the secret.
 /// </summary>
-public sealed class AiExtractService(IVersoDbContext db, ISecretProtector secrets, IAiChatSender sender, IPdfTextReader pdf, ApiConnectionOptions options) : IAiExtract
+/// <remarks>With <paramref name="devModel"/> (Development only, ADR 0027 addendum 1) the step's connection is not used: the request goes to the developer's local server.</remarks>
+public sealed class AiExtractService(IVersoDbContext db, ISecretProtector secrets, IAiChatSender sender, IPdfTextReader pdf, ApiConnectionOptions options, AiExtractDevModel? devModel = null) : IAiExtract
 {
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
@@ -72,16 +73,27 @@ public sealed class AiExtractService(IVersoDbContext db, ISecretProtector secret
             return AiExtractResult.Failure("api.bad_request", retryable: false);
         }
 
-        var (connection, problem) = await ApiConnectionResolver.FindAsync(db, options, request.ConnectionKey, ct);
-        if (connection is null)
+        ApiConnectionSettings settings;
+        if (devModel is not null)
         {
-            return AiExtractResult.Failure(problem!, retryable: false);
+            // Development only: the developer's local model server, no authentication, no stored connection or secret involved.
+            settings = new ApiConnectionSettings(devModel.BaseUrl.ToString(), "", ApiAuthTypes.None, "", "", "", "", timeout);
         }
-
-        var (settings, secretProblem) = ApiConnectionResolver.Settings(connection, secrets, timeout);
-        if (settings is null)
+        else
         {
-            return AiExtractResult.Failure(secretProblem!, retryable: false);
+            var (connection, problem) = await ApiConnectionResolver.FindAsync(db, options, request.ConnectionKey, ct);
+            if (connection is null)
+            {
+                return AiExtractResult.Failure(problem!, retryable: false);
+            }
+
+            var (resolved, secretProblem) = ApiConnectionResolver.Settings(connection, secrets, timeout);
+            if (resolved is null)
+            {
+                return AiExtractResult.Failure(secretProblem!, retryable: false);
+            }
+
+            settings = resolved;
         }
 
         var body = ExtractFieldsStep.RequestBody(request.Model, request.Fields, request.DocumentText);

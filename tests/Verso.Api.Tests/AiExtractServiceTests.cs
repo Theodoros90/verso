@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Verso.Application;
 using Verso.Application.Connections;
@@ -191,6 +192,62 @@ public sealed class AiExtractServiceTests(MigratedDatabaseFixture fixture)
         Assert.Equal("extract.unreadable", Service(scope, handler, pdf: new StubPdf(new PdfText(null, 0, PdfText.Unreadable))).ReadText([1], ".pdf").Problem);
         var pdf = Service(scope, handler, pdf: new StubPdf(new PdfText("Page one", 3, null))).ReadText([1], ".pdf");
         Assert.Equal(("Page one", 3), (pdf.Text, pdf.Pages));
+    }
+
+    [Fact]
+    public async Task With_a_dev_model_the_request_goes_to_the_local_server_without_any_connection()
+    {
+        var (model, _) = AiExtractDevModel.Create("http://localhost:11434/v1", isDevelopment: true);
+        var handler = new ApiFetchTests.FakeHandler((_, _) => Task.FromResult(Json(Completion("""{ "invoiceNumber": "INV-1001" }"""))));
+        using var scope = fixture.Factory.Services.CreateScope();
+        var service = new AiExtractService(scope.ServiceProvider.GetRequiredService<IVersoDbContext>(), Protector, new LocalDevChatSender(() => handler),
+            new StubPdf(new PdfText("x", 1, null)), new ApiConnectionOptions(), model);
+
+        // The connection key names nothing: in dev mode it is not looked up.
+        var result = await service.RunAsync(new AiExtractRequest("no-such-connection", "qwen2.5:3b", Fields, "Invoice INV-1001", TimeSpan.FromSeconds(20)), CancellationToken.None);
+
+        Assert.True(result.Ok, result.Code);
+        Assert.Equal("http://localhost:11434/v1/chat/completions", Assert.Single(handler.Uris));
+        Assert.Null(Assert.Single(handler.Requests).Headers.Authorization);
+    }
+
+    [Theory]
+    [InlineData("http://ai.bank.internal/v1")]
+    [InlineData("http://192.168.10.1:11434/v1")]
+    [InlineData("http://user:pw@localhost:11434/v1")]
+    public async Task The_local_dev_sender_never_sends_off_this_machine(string baseUrl)
+    {
+        var handler = new ApiFetchTests.FakeHandler((_, _) => Task.FromResult(Json(Completion("{}"))));
+        var settings = new ApiConnectionSettings(baseUrl, "", "None", "", "", "", "", TimeSpan.FromSeconds(5));
+
+        var result = await new LocalDevChatSender(() => handler).PostAsync(settings, ExtractFieldsStep.ChatPath, "{}", 1024, TimeSpan.FromSeconds(5), CancellationToken.None);
+
+        Assert.Equal("api.bad_request", result.Code);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public void The_dev_model_is_registered_only_in_development_and_refused_elsewhere()
+    {
+        var configuration = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["AiExtract:DevModelUrl"] = "http://localhost:11434/v1" }).Build();
+
+        var dev = new ServiceCollection();
+        dev.AddSingleton<IAiChatSender>(new HttpAiChatSender());
+        Assert.Equal("http://localhost:11434/v1", Verso.Infrastructure.DependencyInjection.AddVersoAiExtractDevModel(dev, configuration, isDevelopment: true)?.TrimEnd('/'));
+        using (var provider = dev.BuildServiceProvider())
+        {
+            Assert.IsType<LocalDevChatSender>(provider.GetRequiredService<IAiChatSender>()); // the last registration wins
+            Assert.NotNull(provider.GetService<AiExtractDevModel>());
+        }
+
+        var production = new ServiceCollection();
+        var ex = Assert.Throws<InvalidOperationException>(() => { Verso.Infrastructure.DependencyInjection.AddVersoAiExtractDevModel(production, configuration, isDevelopment: false); });
+        Assert.Contains("Development", ex.Message, StringComparison.Ordinal);
+
+        var off = new ServiceCollection();
+        Assert.Null(Verso.Infrastructure.DependencyInjection.AddVersoAiExtractDevModel(off, new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(), isDevelopment: true));
+        Assert.Empty(off);
     }
 
     [Fact]
