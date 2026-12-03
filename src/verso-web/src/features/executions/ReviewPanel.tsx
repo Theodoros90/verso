@@ -137,6 +137,16 @@ export function ReviewPanel({ step: s, executionId, onChanged }: { step: Executi
               <input type="checkbox" aria-label={key} checked={flags[key] ?? original} onChange={(ev) => setFlags((f) => ({ ...f, [key]: ev.target.checked }))} className="size-4 justify-self-start" />
             ) : (
               <span>
+                {typeof original === 'string' && (original.length > 60 || original.includes('\n')) ? (
+                  // A long text (such as a Draft text step's draft, ADR 0030) gets a box tall enough to read and edit it.
+                  <textarea
+                    aria-label={key}
+                    value={texts[key] ?? ''}
+                    rows={Math.min(12, Math.max(3, Math.ceil(original.length / 70) + original.split('\n').length))}
+                    onChange={(ev) => setTexts((t) => ({ ...t, [key]: ev.target.value }))}
+                    className="block w-full rounded-md border border-line bg-surface px-2 py-1 text-[13px] leading-snug"
+                  />
+                ) : (
                 <input
                   aria-label={key}
                   aria-describedby={errors[key] ? `review-error-${key}` : undefined}
@@ -147,6 +157,8 @@ export function ReviewPanel({ step: s, executionId, onChanged }: { step: Executi
                   aria-invalid={errors[key] ? true : undefined}
                   className={cn('block w-full rounded-md border bg-surface px-2 py-1 text-[13px]', errors[key] ? 'border-err' : 'border-line')}
                 />
+                )}
+
                 {errors[key] && (
                   <span id={`review-error-${key}`} className="text-err">
                     {errors[key]}

@@ -93,6 +93,33 @@ internal sealed class FakeAiExtract : IAiExtract
         return Task.FromResult(ClassifyResult);
     }
 
+    /// <summary>Every Draft text request, in order (ADR 0030).</summary>
+    public List<AiDraftRequest> DraftRequests { get; } = [];
+
+    /// <summary>The model's answer to every Draft text call; failures use <see cref="Failure"/> / <see cref="FailTimes"/>.</summary>
+    public AiExtractResult DraftResult { get; set; } = Answer("""{ "text": "Dear customer, your invoice is attached." }""");
+
+    public Task<AiExtractResult> DraftAsync(AiDraftRequest request, CancellationToken ct)
+    {
+        lock (_requests)
+        {
+            DraftRequests.Add(request);
+        }
+
+        if (Throw is not null)
+        {
+            throw Throw;
+        }
+
+        if (Failure is not null && _failed < FailTimes)
+        {
+            _failed++;
+            return Task.FromResult(Failure);
+        }
+
+        return Task.FromResult(DraftResult);
+    }
+
     public Task<AiExtractResult> RunAsync(AiExtractRequest request, CancellationToken ct)
     {
         lock (_requests)

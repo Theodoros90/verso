@@ -29,6 +29,16 @@ public sealed record AiClassifyRequest(string ConnectionKey, string Model, IRead
     }
 }
 
+/// <summary>One model call of the Draft text step (ADR 0030): the author's instructions and the facts read from the run data; the answer is a draft.</summary>
+public sealed record AiDraftRequest(string ConnectionKey, string Model, string Instructions, IReadOnlyList<DraftFact> Facts, int MaxWords, TimeSpan Timeout)
+{
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append(CultureInfo.InvariantCulture, $"ConnectionKey = {ConnectionKey}, Model = {Model}, Facts = [{Facts?.Count ?? 0} redacted], MaxWords = {MaxWords}, Timeout = {Timeout}");
+        return true;
+    }
+}
+
 /// <summary>
 /// The outcome of a model call. <see cref="Answer"/> is the model's JSON object (not yet checked by Verso): callers check it and never log it.
 /// <see cref="Message"/> is Verso's own wording for <see cref="Code"/>, never the server's text, the address or a secret.
@@ -69,6 +79,9 @@ public interface IAiExtract
 
     /// <summary>Asks the model for one category; the result's answer is the model's JSON object (read with <see cref="ClassifyDocumentStep.Read"/>).</summary>
     Task<AiExtractResult> ClassifyAsync(AiClassifyRequest request, CancellationToken ct);
+
+    /// <summary>Asks the model for a draft; the result's answer is the model's JSON object (read with <see cref="DraftTextStep.Read"/>).</summary>
+    Task<AiExtractResult> DraftAsync(AiDraftRequest request, CancellationToken ct);
 }
 
 /// <summary>Posts one JSON body with <c>HttpClient</c> (Infrastructure, Worker only) through the guards of every API call: https only, no redirects, no blocked addresses.</summary>

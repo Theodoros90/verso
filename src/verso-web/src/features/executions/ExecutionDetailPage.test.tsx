@@ -451,6 +451,23 @@ describe('Execution detail', () => {
     expect(api.decisions[0]!.body).toEqual({ decision: 'approved', values: { invoiceNumber: 'INV-1001', total: '1300.50', amount: 15 }, iteration: 0 })
   })
 
+  it("shows a Draft text step's draft and gives a long draft a multi-line box in the review", async () => {
+    const draft = 'Dear Kestrel Logistics Ltd, invoice INV-1001 for EUR 1,250.00 is attached and is due on 30 December 2026.'
+    stubApi(
+      execution('AwaitingApproval', [
+        step('draft', 'ai-draft', 'Succeeded', { title: 'Draft the note', outputPort: 'drafted', result: { model: 'qwen2.5:1.5b', words: 17, truncated: false, text: draft } as never }),
+        step('review', 'human-review', 'Waiting', { title: 'Read the note', result: { reviewer: 'operator', field: 'draft', values: { text: draft } } as never }),
+      ]),
+      [],
+    )
+    open()
+
+    expect(await screen.findByText(/to be reviewed by a person/)).toBeInTheDocument()
+    expect(screen.getAllByText(draft)[0]).toBeInTheDocument()
+    const box = within(screen.getByTestId('review-panel')).getByLabelText('text')
+    expect(box.tagName).toBe('TEXTAREA')
+    expect(box).toHaveValue(draft)
+  })
   it('shows who decided a Human review and which values were corrected', async () => {
     stubApi(
       execution('Succeeded', [

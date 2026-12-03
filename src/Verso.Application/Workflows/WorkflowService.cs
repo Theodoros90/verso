@@ -411,6 +411,18 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                     .Items.Select(i => i.Key).ToList(),
             })
             .ToList();
+        // Draft text steps (ADR 0030): which model server and model will write from which facts, and the author's instructions (no data value exists at design time).
+        var aiDrafts = parsed.Nodes.Where(n => n.Type == NodeCatalog.AiDraft)
+            .Select(n => new
+            {
+                nodeId = n.Id,
+                connection = n.Config.TryGetProperty("connection", out var connection) && connection.ValueKind == JsonValueKind.String ? connection.GetString() : null,
+                model = n.Config.TryGetProperty("model", out var model) && model.ValueKind == JsonValueKind.String ? model.GetString() : null,
+                instructions = n.Config.TryGetProperty("instructions", out var instructions) && instructions.ValueKind == JsonValueKind.String ? instructions.GetString() : null,
+                facts = Executions.DraftTextStep.ParseFacts(n.Config.TryGetProperty("facts", out var facts) && facts.ValueKind == JsonValueKind.String ? facts.GetString() : null)
+                    .Items.Select(f => new { name = f.Name, path = f.Path }).ToList(),
+            })
+            .ToList();
         // Send SMS steps: the connection key and the number and text TEMPLATES (placeholders and fixed words); a data value never exists at design time.
         var smsSends = parsed.Nodes.Where(n => n.Type == NodeCatalog.SendSms)
             .Select(n => new
@@ -487,6 +499,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (aiClassifications.Count > 0)
         {
             details["aiClassifications"] = aiClassifications;
+        }
+
+        if (aiDrafts.Count > 0)
+        {
+            details["aiDrafts"] = aiDrafts;
         }
 
         if (smsSends.Count > 0)

@@ -1,5 +1,5 @@
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
-import { Archive, ArrowLeftRight, CalendarClock, Circle, CloudDownload, Clock, CopyCheck, Database, DatabaseZap, ClipboardList, FileCode, Files, FilePenLine, Folders, FileSignature, FileText, LayoutTemplate, FolderInput, FolderSync, GitBranch, GitFork, GitMerge, Inbox, Merge, Mail, MessageSquareText, MousePointerClick, PencilLine, Printer, Repeat, ScanEye, ScanText, Send, Server, Shuffle, ShieldCheck, Search, Split, TableProperties, Tags, Upload, UserCheck, Webhook, type LucideIcon } from 'lucide-react'
+import { Archive, ArrowLeftRight, CalendarClock, Circle, CloudDownload, Clock, CopyCheck, Database, DatabaseZap, ClipboardList, FileCode, Files, FilePenLine, Folders, FileSignature, FileText, LayoutTemplate, FolderInput, FolderSync, GitBranch, GitFork, GitMerge, Inbox, Merge, Mail, MessageSquareText, MousePointerClick, PencilLine, PenLine, Printer, Repeat, ScanEye, ScanText, Send, Server, Shuffle, ShieldCheck, Search, Split, TableProperties, Tags, Upload, UserCheck, Webhook, type LucideIcon } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 import type { NodeTypeDto, WorkflowIssueDto } from '@/lib/api/generated'
@@ -67,6 +67,7 @@ export const NODE_ICONS: Record<string, LucideIcon> = {
   'ai-extract': ScanText,
   'ai-classify': Tags,
   'human-review': ScanEye,
+  'ai-draft': PenLine,
 }
 
 /** The one-line summary of a Classify document step: its model and how many categories it sorts into (ADR 0028). */
@@ -173,6 +174,14 @@ export function NodeCard({ data, selected }: NodeProps<VersoFlowNode>) {
         <div className="flex items-center gap-1.5 px-2.5 pb-1.5">
           <span className="inline-flex items-center rounded-full bg-surface-2 px-1.5 py-px text-[11px] font-medium text-ink-2">Checked by Verso</span>
           <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-3">{extractSummary(node.config)}</span>
+        </div>
+      )}
+      {node.type === 'ai-draft' && (
+        <div className="flex items-center gap-1.5 px-2.5 pb-1.5">
+          <span className="inline-flex items-center rounded-full bg-warn-soft px-1.5 py-px text-[11px] font-medium text-warn">Reviewed by a person</span>
+          <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-3">
+            draft: {typeof node.config.model === 'string' && node.config.model.trim() ? node.config.model.trim() : '(no model)'}
+          </span>
         </div>
       )}
       {node.type === 'ai-classify' && (
