@@ -18,7 +18,8 @@ Lookup / enrich data has been a simulated step since 2026-11-13: it names a conn
 6. **Result and history.** The step result is `{ source, matched, rows, columns, durationMs, connection }` (database) or `{ source, matched, status, durationMs, responseBytes, connection }` (API), or `{ issues }` on `failed`: never the key, a row value, the path or the answer.
 7. **Resume.** The record is not stored, so a resumed run (after an Approval, a retry, a restart) looks it up again; a step that matched nothing and continued only empties its field again. A record that is gone or a lookup that fails now ends the run Failed `lookup.restore` (retryable when the failure was), the step staying Succeeded, as `query.restore` and `fetch.restore`.
 8. **Audit.** `WorkflowPublished` carries `lookups: [ { nodeId, source, connection, sql } | { nodeId, source, connection, path } ]` for steps with a source; never the key's data path.
-9. **Design-time checks** (`config.invalid`): the chosen source's connection, table, match column, columns or path; a simulated step still needs its connection name.
+9. **Design-time checks** (`config.invalid`): the chosen source's connection, table, match column, columns or path; a name that is one of SqlGuard's command words (such as `Open`, `Lock`, `Set`), which the guard would refuse unquoted, is reported at publish; names and the path are trimmed both when checked and when run. A simulated step still needs its connection name. The designer shows a step saved without `source` as None (simulated) (the schema's `default`).
+10. **Loops and parallel paths.** Inside a For each loop or a Parallel branches path, an unconnected `failed` or `missing` ends the run Rejected exactly as on the main path; a connected one continues down it.
 
 ## Consequences
 

@@ -193,8 +193,8 @@ public sealed partial class ExecutionEngine(
                 }
 
                 var next = step.Port is null ? null : run.Plan.Next(current.Id, step.Port);
-                // A declined approval with a path connected continues down it; every other rejecting output ends the run.
-                if (Rejects(current.Type, step.Port) && (current.Type != NodeCatalog.ApprovalStep || next is null))
+                // A declined approval or a Lookup / enrich miss or failure with a path connected continues down it; every other rejecting output ends the run.
+                if (Rejects(current.Type, step.Port) && (current.Type is not (NodeCatalog.ApprovalStep or NodeCatalog.LookupEnrich) || next is null))
                 {
                     await FinishAsync(run, current, step, shutdown);
                     return false;
@@ -244,8 +244,8 @@ public sealed partial class ExecutionEngine(
                 }
 
                 var next = step.Port is null ? null : run.Plan.Next(current.Id, step.Port);
-                // A declined approval with a path connected continues down it; every other rejecting output ends the run.
-                if (Rejects(current.Type, step.Port) && (current.Type != NodeCatalog.ApprovalStep || next is null))
+                // A declined approval or a Lookup / enrich miss or failure with a path connected continues down it; every other rejecting output ends the run.
+                if (Rejects(current.Type, step.Port) && (current.Type is not (NodeCatalog.ApprovalStep or NodeCatalog.LookupEnrich) || next is null))
                 {
                     await FinishAsync(run, current, step, shutdown);
                     return (false, null);
@@ -446,6 +446,7 @@ public sealed partial class ExecutionEngine(
         or (NodeCatalog.AiExtract, "failed" or "needs-review")
         or (NodeCatalog.AiClassify, ClassifyDocumentStep.Failed or ClassifyDocumentStep.Unsure)
         or (NodeCatalog.AiDraft, DraftTextStep.Failed)
+        or (NodeCatalog.LookupEnrich, "failed" or "missing")
         or (NodeCatalog.ApprovalStep, Approval.Rejected)
         or (NodeCatalog.HumanReviewStep, HumanReview.Rejected);
 
@@ -1903,8 +1904,8 @@ public sealed partial class ExecutionEngine(
         if (source == LookupEnrichStep.SourceDatabase)
         {
             // All checked when the workflow was published, so only a definition changed outside Verso gets here: the author's mistake, not the data's.
-            var table = QuerySetting(node, "table");
-            var matchColumn = QuerySetting(node, "matchColumn");
+            var table = QuerySetting(node, "table").Trim(); // trimmed as the publish check trims it
+            var matchColumn = QuerySetting(node, "matchColumn").Trim();
             var (columns, columnsProblem) = LookupEnrichStep.ParseColumns(QuerySetting(node, "columns"));
             if ((LookupEnrichStep.ValidateTable(table) ?? LookupEnrichStep.ValidateColumn(matchColumn) ?? columnsProblem) is { } problem)
             {
@@ -1942,7 +1943,7 @@ public sealed partial class ExecutionEngine(
             return new LookupRead(false, true, record, result);
         }
 
-        var template = QuerySetting(node, "path");
+        var template = QuerySetting(node, "path").Trim(); // trimmed as the publish check trims it
         if (ApiPathTemplate.Validate(template) is { } pathProblem)
         {
             throw new StepException("lookup.bad_settings", pathProblem, retryable: false);

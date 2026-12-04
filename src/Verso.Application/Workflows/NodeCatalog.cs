@@ -615,7 +615,7 @@ public static class NodeCatalog
             $$"""
             { "type": "object",
               "properties": {
-                "source": { "type": "string", "title": "Look up in", "enum": {{JsonSerializer.Serialize(LookupSources.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(LookupSources.Values)}} },
+                "source": { "type": "string", "title": "Look up in", "enum": {{JsonSerializer.Serialize(LookupSources.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(LookupSources.Values)}}, "default": "{{Executions.LookupEnrichStep.SourceNone}}" },
                 "conn": { "type": "string", "title": "Connection name (simulated)", "maxLength": 100, "x-showWhen": { "field": "source", "equals": "{{Executions.LookupEnrichStep.SourceNone}}" },
                   "description": "The name of a shared connection, such as Microsoft Dynamics 365. Nothing is looked up." },
                 "databaseConnection": { "type": "string", "title": "Database connection", "maxLength": 64, "pattern": "{{Escape("^$|" + Connections.DatabaseServers.KeyPattern)}}", "x-widget": "database-connection", "x-showWhen": { "field": "source", "equals": "{{Executions.LookupEnrichStep.SourceDatabase}}" },

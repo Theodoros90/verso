@@ -26,14 +26,27 @@ public static partial class LookupEnrichStep
     public static string? ValidateTable(string table)
     {
         var parts = table.Split('.');
-        return parts.Length <= 2 && parts.All(p => Identifier().IsMatch(p))
-            ? null
-            : $"'{table}' isn't a table name Verso can use: write it as name or schema.name, with letters, digits and _ only (no spaces, quotes or brackets).";
+        if (parts.Length > 2 || !parts.All(p => Identifier().IsMatch(p)))
+        {
+            return $"'{table}' isn't a table name Verso can use: write it as name or schema.name, with letters, digits and _ only (no spaces, quotes or brackets).";
+        }
+
+        return parts.FirstOrDefault(SqlGuard.IsForbiddenWord) is { } word ? ForbiddenName(word) : null;
     }
 
-    /// <summary>Null when <paramref name="column"/> is one name of letters, digits and _ (not starting with a digit, at most 128).</summary>
-    public static string? ValidateColumn(string column) =>
-        Identifier().IsMatch(column) ? null : $"'{column}' isn't a column name Verso can use: letters, digits and _ only (no spaces, quotes or brackets).";
+    /// <summary>Null when <paramref name="column"/> is one name of letters, digits and _ (not starting with a digit, at most 128) that the SQL check allows.</summary>
+    public static string? ValidateColumn(string column)
+    {
+        if (!Identifier().IsMatch(column))
+        {
+            return $"'{column}' isn't a column name Verso can use: letters, digits and _ only (no spaces, quotes or brackets).";
+        }
+
+        return SqlGuard.IsForbiddenWord(column) ? ForbiddenName(column) : null;
+    }
+
+    private static string ForbiddenName(string word) =>
+        $"'{word}' is a SQL command word, and Verso writes names without quotes, so its read-only check would refuse the lookup. Use a Query database step with the name quoted instead.";
 
     /// <summary>The columns to bring back, separated by commas or lines; 1..<see cref="MaxColumns"/>, each a valid name, none twice.</summary>
     public static (IReadOnlyList<string> Columns, string? Problem) ParseColumns(string? text)

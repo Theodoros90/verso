@@ -633,6 +633,10 @@ public sealed class GraphValidatorTests
     [InlineData("""{ "source": "database", "databaseConnection": "core-db", "table": "dbo.Customers", "matchColumn": "CustomerId", "columns": "" }""", "columns")]
     [InlineData("""{ "source": "database", "databaseConnection": "core-db", "table": "dbo.Customers", "matchColumn": "CustomerId", "columns": "Name, [x]" }""", "columns")]
     [InlineData("""{ "source": "database", "databaseConnection": "core-db", "table": "dbo.Customers", "matchColumn": "CustomerId", "columns": "Name, Email" }""", null)]
+    // Review finding 4: a name SqlGuard refuses (such as Open or Lock) is reported at publish, not on every run.
+    [InlineData("""{ "source": "database", "databaseConnection": "core-db", "table": "dbo.Customers", "matchColumn": "CustomerId", "columns": "Name, Open" }""", "columns")]
+    [InlineData("""{ "source": "database", "databaseConnection": "core-db", "table": "dbo.Customers", "matchColumn": "Lock", "columns": "Name" }""", "matchColumn")]
+    [InlineData("""{ "source": "database", "databaseConnection": "core-db", "table": "dbo.Commit", "matchColumn": "CustomerId", "columns": "Name" }""", "table")]
     [InlineData("""{ "source": "api", "path": "/customers/{{customer.id}}" }""", "apiConnection")]
     [InlineData("""{ "source": "api", "apiConnection": "crm-api", "path": "customers" }""", "path")]
     [InlineData("""{ "source": "api", "apiConnection": "crm-api", "path": "" }""", "path")]

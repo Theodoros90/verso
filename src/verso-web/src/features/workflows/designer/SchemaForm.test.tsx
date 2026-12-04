@@ -48,3 +48,29 @@ describe('SchemaForm x-showWhen filled', () => {
     expect(screen.queryByLabelText('Connection name (simulated)')).not.toBeInTheDocument()
   })
 })
+
+// Lookup / enrich (ADR 0032): a step saved before `source` existed must open as None (simulated), with its connection name shown.
+const lookupSchema: FieldSchema = {
+  type: 'object',
+  properties: {
+    source: { type: 'string', title: 'Look up in', enum: ['none', 'database', 'api'], 'x-enumLabels': ['None (simulated)', 'Database table', 'API'], default: 'none' },
+    conn: { type: 'string', title: 'Connection name (simulated)', 'x-showWhen': { field: 'source', equals: 'none' } },
+    table: { type: 'string', title: 'Table or view', 'x-widget': 'mono', 'x-showWhen': { field: 'source', equals: 'database' } },
+  },
+  required: [],
+}
+
+describe('SchemaForm x-showWhen equals with a default', () => {
+  it('treats a missing setting as its default: an old Lookup step shows its connection name and None (simulated)', () => {
+    render(<SchemaForm schema={lookupSchema} value={{ conn: 'Core banking' }} onChange={() => {}} ctx={ctx} />)
+    expect(screen.getByLabelText('Connection name (simulated)')).toHaveValue('Core banking')
+    expect(screen.getByLabelText('Look up in')).toHaveValue('none')
+    expect(screen.queryByLabelText('Table or view')).not.toBeInTheDocument()
+  })
+
+  it('shows the chosen source once one is set', () => {
+    render(<SchemaForm schema={lookupSchema} value={{ source: 'database', table: 'dbo.Customers' }} onChange={() => {}} ctx={ctx} />)
+    expect(screen.getByLabelText('Table or view')).toHaveValue('dbo.Customers')
+    expect(screen.queryByLabelText('Connection name (simulated)')).not.toBeInTheDocument()
+  })
+})

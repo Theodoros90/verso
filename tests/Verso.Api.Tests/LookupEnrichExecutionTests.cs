@@ -129,6 +129,20 @@ public sealed class LookupEnrichExecutionTests(MigratedDatabaseFixture fixture) 
         AssertNoValues(done);
     }
 
+    // Review finding 3: the publish check trims names, so the run must too (otherwise every run fails lookup.bad_settings).
+    [Fact]
+    public async Task Names_with_spaces_around_them_run_as_published()
+    {
+        var config = FromDatabase();
+        config["table"] = " dbo.Customers ";
+        config["matchColumn"] = "PoNumber ";
+
+        var done = await RunAsync(config);
+
+        Assert.Equal("Succeeded", done.GetProperty("status").GetString());
+        Assert.Equal("SELECT name, address FROM dbo.Customers WHERE PoNumber = @key", Assert.Single(_query.Requests).Sql);
+    }
+
     [Fact]
     public async Task Database_two_rows_fail_not_unique_and_reject()
     {
@@ -277,6 +291,42 @@ public sealed class LookupEnrichExecutionTests(MigratedDatabaseFixture fixture) 
         Assert.True(result.GetProperty("simulated").GetBoolean());
         Assert.False(result.GetProperty("lookedUp").GetBoolean());
         Assert.Contains("Kestrel Logistics Ltd", Assert.Single(_printer.Bodies), StringComparison.Ordinal);
+    }
+
+    // Review finding 1: inside a For each loop or a Parallel branches path, an unconnected 'failed' or 'missing' must end the run as on the main path,
+    // and a connected one must continue there.
+    [Theory]
+    [InlineData("in-loop", "rows2", "data.lookup_invalid")]
+    [InlineData("in-loop", "none", "data.lookup_not_found")]
+    [InlineData("branch-b", "rows2", "data.lookup_invalid")]
+    [InlineData("branch-b", "none", "data.lookup_not_found")]
+    public async Task Inside_a_loop_or_branch_an_unconnected_failed_or_missing_rejects(string at, string rows, string code)
+    {
+        _query.Rows = rows == "none" ? [] : [FakeDatabaseQuery.Row(("name", "A")), FakeDatabaseQuery.Row(("name", "B"))];
+        var key = at == "in-loop"
+            ? await Kit.PublishInvoiceWorkflowAsync(lookupConfig: FromDatabase("fail"), lookupAt: at, forEachConfig: new JsonObject { ["field"] = "lines", ["mode"] = "each", ["item"] = "line" })
+            : await Kit.PublishInvoiceWorkflowAsync(lookupConfig: FromDatabase("fail"), lookupAt: at, parallelBranches: true, joinBranches: true);
+        var id = await Kit.SubmitNewAsync(key, Data(KeyMarker));
+
+        await RunEngineAsync(id);
+
+        var done = await Kit.GetExecutionAsync(id);
+        Assert.Equal("Rejected", done.GetProperty("status").GetString());
+        Assert.Equal(code, done.GetProperty("failureCode").GetString());
+    }
+
+    [Fact]
+    public async Task Inside_a_loop_a_connected_not_found_continues_there()
+    {
+        _query.Rows = [];
+        var key = await Kit.PublishInvoiceWorkflowAsync(lookupConfig: FromDatabase("fail"), lookupAt: "in-loop", lookupMissingToPdf: true,
+            forEachConfig: new JsonObject { ["field"] = "lines", ["mode"] = "each", ["item"] = "line" });
+        var id = await Kit.SubmitNewAsync(key, Data(KeyMarker));
+
+        await RunEngineAsync(id);
+
+        Assert.Equal("Succeeded", (await Kit.GetExecutionAsync(id)).GetProperty("status").GetString());
+        Assert.Equal(3, _printer.Bodies.Count);
     }
 
     private async Task<Guid> AwaitingApprovalAsync()
