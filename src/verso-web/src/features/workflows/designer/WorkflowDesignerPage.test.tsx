@@ -643,6 +643,25 @@ describe('Workflow designer', { timeout: 20_000 }, () => {
     expect(screen.queryByLabelText('Which attachment')).not.toBeInTheDocument() // shown only for an email attachment
   })
 
+  it('lists steps that are not available yet (ERP connector, SFTP folder, Form submission) at the bottom of their group, disabled', async () => {
+    mockApi()
+    await open()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Expand all' }))
+
+    const inputs = ['API submission', 'ERP connector', 'File upload', 'SFTP folder', 'Email inbox', 'Database query', 'Form submission', 'Scheduled trigger', 'Manual trigger']
+    const order = screen
+      .getAllByRole('button', { name: /^Add / })
+      .map((b) => b.getAttribute('aria-label')?.replace(/^Add /, '') ?? '')
+      .filter((label) => inputs.includes(label))
+    expect(order.slice(-3)).toEqual(['ERP connector', 'SFTP folder', 'Form submission']) // stable: the placeholders keep their own order
+    expect(order.slice(0, -3)).toEqual(['API submission', 'File upload', 'Email inbox', 'Database query', 'Scheduled trigger', 'Manual trigger'])
+    expect(screen.getByRole('button', { name: 'Add Form submission' })).toBeDisabled()
+
+    await user.hover(screen.getByRole('button', { name: 'Add Form submission' }).parentElement!)
+    expect(await screen.findByText('Not available yet: this integration is not connected.')).toBeInTheDocument()
+  })
+
   it('adds steps from the palette, and allows only one trigger', async () => {
     const calls = mockApi()
     await open()
