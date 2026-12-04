@@ -669,6 +669,14 @@ public static class GraphValidator
 
                 break;
 
+            case NodeCatalog.LookupEnrich:
+                foreach (var issue in LookupRules(node, c))
+                {
+                    yield return issue;
+                }
+
+                break;
+
             case NodeCatalog.FetchApi:
                 // Connection key shape, resultName pattern and the limits are checked by the schema; whether the connection exists is not checked here.
                 if (c.TryGetProperty("resultName", out var fetchResult) && fetchResult.ValueKind == JsonValueKind.String && fetchResult.GetString() == "iteration")
@@ -843,6 +851,78 @@ public static class GraphValidator
                  && Ingestion.CronSchedule.Parse(settings.Cron).Schedule!.Next(DateTimeOffset.UtcNow, zone) is null)
         {
             yield return new(Error, "config.invalid", "This schedule never comes round (for example 31 February).", NodeId: node.Id, Field: "cron");
+        }
+    }
+
+    /// <summary>
+    /// Lookup / enrich (ADR 0032): the settings the chosen source needs. The schema only checks shapes, because each source's settings are optional for
+    /// the others. A step without a source (saved before ADR 0032) is simulated and needs its connection name, as before.
+    /// </summary>
+    private static IEnumerable<WorkflowIssueDto> LookupRules(WorkflowNode node, JsonElement c)
+    {
+        string Text(string name) => c.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()!.Trim() : "";
+        WorkflowIssueDto Issue(string field, string message) => new(Error, "config.invalid", message, NodeId: node.Id, Field: field);
+
+        switch (Executions.LookupEnrichStep.Source(c))
+        {
+            case Executions.LookupEnrichStep.SourceDatabase:
+                if (Text("databaseConnection").Length == 0)
+                {
+                    yield return Issue("databaseConnection", "Choose the database connection to look the record up in.");
+                }
+
+                var table = Text("table");
+                if (table.Length == 0)
+                {
+                    yield return Issue("table", "Type the table or view to look the record up in.");
+                }
+                else if (Executions.LookupEnrichStep.ValidateTable(table) is { } tableProblem)
+                {
+                    yield return Issue("table", tableProblem);
+                }
+
+                var matchColumn = Text("matchColumn");
+                if (matchColumn.Length == 0)
+                {
+                    yield return Issue("matchColumn", "Type the column that must equal the lookup key.");
+                }
+                else if (Executions.LookupEnrichStep.ValidateColumn(matchColumn) is { } columnProblem)
+                {
+                    yield return Issue("matchColumn", columnProblem);
+                }
+
+                if (Executions.LookupEnrichStep.ParseColumns(Text("columns")).Problem is { } columnsProblem)
+                {
+                    yield return Issue("columns", columnsProblem);
+                }
+
+                break;
+
+            case Executions.LookupEnrichStep.SourceApi:
+                if (Text("apiConnection").Length == 0)
+                {
+                    yield return Issue("apiConnection", "Choose the API connection to look the record up through.");
+                }
+
+                var path = Text("path");
+                if (path.Length == 0)
+                {
+                    yield return Issue("path", "Type the path to read, such as /customers/{{customer.id}}.");
+                }
+                else if (Executions.ApiPathTemplate.Validate(path) is { } pathProblem)
+                {
+                    yield return Issue("path", pathProblem);
+                }
+
+                break;
+
+            default:
+                if (Text("conn").Length == 0)
+                {
+                    yield return Issue("conn", "Type the name of the connection this simulated step describes, or choose where to look the record up.");
+                }
+
+                break;
         }
     }
 
