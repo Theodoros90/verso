@@ -32,8 +32,8 @@ import { backEdges, canConnect } from '../model/loops'
 import { sampleLists, sampleValue, sourceFields } from '../model/sourceFields'
 import { AI_PREVIEW_CATEGORY, AI_PREVIEW_STEPS } from './aiPreviewSteps'
 
-/** Steps the palette shows but cannot add: placeholders until an ADR approves a real integration (ERP connector, SFTP folder). */
-const NOT_AVAILABLE_TYPES: ReadonlySet<string> = new Set(['erp-connector', 'sftp-folder'])
+/** Steps the palette shows but cannot add: placeholders until an ADR approves a real integration (ERP connector, SFTP folder, Form submission). */
+const NOT_AVAILABLE_TYPES: ReadonlySet<string> = new Set(['erp-connector', 'sftp-folder', 'form-submission'])
 import { CATEGORY_COLORS, CATEGORY_LABELS, NODE_ICONS, NodeCard, portLabel, type VersoFlowNode } from './NodeCard'
 import { parseJsonObject } from '../model/payloadSchema'
 import { ApiTriggerSettings, type TemplateSample } from './ApiTriggerSettings'
@@ -459,7 +459,9 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
   const selected = def.nodes.find((n) => n.id === state.selection)
   const byCategory = useMemo(() => {
     const groups = new Map<string, NodeTypeDto[]>()
-    for (const t of nodeTypes) groups.set(t.category, [...(groups.get(t.category) ?? []), t])
+    // Placeholders that cannot be added go to the bottom of their category (stable sort keeps the rest in order).
+    const ordered = [...nodeTypes].sort((a, b) => Number(NOT_AVAILABLE_TYPES.has(a.type)) - Number(NOT_AVAILABLE_TYPES.has(b.type)))
+    for (const t of ordered) groups.set(t.category, [...(groups.get(t.category) ?? []), t])
     return [...groups.entries()]
   }, [nodeTypes])
   const hasTrigger = def.nodes.some((n) => typeOf.get(n.type)?.category === 'input')
