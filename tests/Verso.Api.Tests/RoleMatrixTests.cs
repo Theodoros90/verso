@@ -80,6 +80,8 @@ public sealed class RoleMatrixTests(MigratedDatabaseFixture fixture)
         { "POST", "/api/v1/api-connections/{id:guid}/activate", $"/api/v1/api-connections/{Id}/activate", "X" },
         { "POST", "/api/v1/api-connections/{id:guid}/tests", $"/api/v1/api-connections/{Id}/tests", "X" },
         { "GET", "/api/v1/api-connections/tests/{testId:guid}", $"/api/v1/api-connections/tests/{Id}", "X" },
+        { "POST", "/api/v1/mapping-suggestions/", "/api/v1/mapping-suggestions", "WX" },
+        { "GET", "/api/v1/mapping-suggestions/{id:guid}", $"/api/v1/mapping-suggestions/{Id}", "WX" },
         { "GET", "/api/v1/mailbox-connection-options", "/api/v1/mailbox-connection-options", "WX" },
         { "GET", "/api/v1/mailbox-connections/", "/api/v1/mailbox-connections", "X" },
         { "POST", "/api/v1/mailbox-connections/", "/api/v1/mailbox-connections", "X" },

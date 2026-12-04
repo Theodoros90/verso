@@ -164,3 +164,26 @@ internal sealed class MailboxConnectionTestConfiguration : IEntityTypeConfigurat
         builder.HasIndex(t => t.RequestedAt).HasDatabaseName("IX_MailboxConnectionTests_RequestedAt"); // cleanup
     }
 }
+
+/// <summary>Suggest mappings requests (ADR 0031): field names only, deleted after 24 hours.</summary>
+internal sealed class MappingSuggestionConfiguration : IEntityTypeConfiguration<MappingSuggestion>
+{
+    public void Configure(EntityTypeBuilder<MappingSuggestion> builder)
+    {
+        builder.ToTable("MappingSuggestions", Schemas.Connections);
+        builder.HasKey(s => s.Id);
+        builder.Property(s => s.Id).ValueGeneratedNever();
+        builder.Property(s => s.ConnectionKey).HasMaxLength(64).IsRequired();
+        builder.Property(s => s.Model).HasMaxLength(100).IsRequired();
+        builder.Property(s => s.SourceFields).IsRequired();
+        builder.Property(s => s.TargetFields).IsRequired();
+        builder.Property(s => s.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(s => s.Code).HasMaxLength(64);
+        builder.Property(s => s.Message).HasMaxLength(MappingSuggestion.MaxMessageLength);
+        builder.Property(s => s.RequestedBy).HasMaxLength(200).IsRequired();
+        builder.HasIndex(s => s.RequestedAt).HasDatabaseName("IX_MappingSuggestions_RequestedAt"); // cleanup
+        builder.HasIndex(s => new { s.RequestedBy, s.Status }).HasDatabaseName("IX_MappingSuggestions_RequestedBy_Status"); // one request at a time per person
+    }
+}
+
+

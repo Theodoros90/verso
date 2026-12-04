@@ -486,6 +486,26 @@ export interface MailboxConnectionTestDto {
   completedAt: string | null
 }
 
+export interface MappingSuggestionDto {
+  id: string
+  connection: string
+  model: string
+  status: string
+  code: string | null
+  message: string | null
+  suggestions: MappingSuggestionRowDto[]
+  dropped: number | null
+  durationMs: number | null
+  requestedAt: string
+  completedAt: string | null
+}
+
+export interface MappingSuggestionRowDto {
+  from: string
+  to: string
+  transform: string
+}
+
 export interface MarginsDto {
   top: number
   right: number
@@ -620,6 +640,13 @@ export interface RenderIssueDto {
   message: string
   elementId: string
   path: string | null
+}
+
+export interface RequestMappingSuggestionsRequest {
+  connection: string | null
+  model: string | null
+  sourceFields: string[] | null
+  targetFields: string[] | null
 }
 
 export interface RequestSmsConnectionTest {

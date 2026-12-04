@@ -391,6 +391,20 @@ HTTP API connections managed in Configuration, Connections (ADR [0017](adr/0017-
 - Errors: 400 `validation` (`key`, `name`, `baseUrl`, `testPath`, `authType`, `authName`, `tokenUrl`, `scope`, `timeoutSeconds`, `secret`; a secret is refused with a message naming `Secrets:MasterKey` when no master key is set), 403 for any other role, 404 `api_connection.not_found` / `api_connection_test.not_found`, 409 `api_connection.key_taken` / `api_connection.inactive`.
 - Audited (`entityType=ApiConnection`): `ApiConnectionCreated`, `ApiConnectionUpdated` (changed field names only), `ApiConnectionSecretChanged` (`set` or `cleared`), `ApiConnectionDeactivated`, `ApiConnectionActivated`; and `ApiConnectionTestRequested` (`entityType=ApiConnectionTest`). Repeating the same change writes nothing.
 
+## Mapping suggestions
+
+Suggest mappings in the Map fields step's settings ([ADR 0031](adr/0031-suggest-mappings.md)). **Workflow authors and administrators.** The API records the request and queues the Worker, which sends one chat-completions POST to the model server's API connection (or, in Development only, to `AiExtract:DevModelUrl`). Only field **names** are stored and sent, never values. Nothing is applied: the author ticks suggestions in the dialog, they are added as rows, and saving the workflow is still the author's.
+
+| Method | Path | Success | Purpose |
+|---|---|---|---|
+| POST | `/api/v1/mapping-suggestions` | 202 `MappingSuggestion`, `Location` | Ask. Body `{ connection, model, sourceFields, targetFields }` |
+| GET | `/api/v1/mapping-suggestions/{id}` | 200 `MappingSuggestion` | Poll. Only the person who asked sees a request; kept 24 hours (404 afterwards) |
+
+- `connection`: an API connection key; `model`: the name the server knows (letters, digits and `. _ : / -`, at most 100). `sourceFields` (1 to 300) and `targetFields` (1 to 100): field paths (`customer.name`), trimmed, repeats dropped, at most 200 characters each.
+- `MappingSuggestion`: `{ id, connection, model, status, code, message, suggestions: [ { from, to, transform } ], dropped, durationMs, requestedAt, completedAt }`; `status` is `Queued`, `Running`, `Succeeded` (suggestions maybe empty) or `Failed` (`code` and `message` are Verso's own, the `api.*` / `ai.*` codes of the Extract fields step, plus `ai.suggest_failed`). The model's answer is forced to a JSON schema whose values are enums of the sent names and the Map fields transforms; Verso checks it again and drops (and counts in `dropped`) any row with an unknown field or transform, or a template field already used. Never retried.
+- Errors: 400 `validation` (`connection`, `model`, `sourceFields`, `targetFields`), 403 for other roles, 404 `mapping_suggestion.not_found`, 409 `mapping_suggestion.busy` (one request at a time per person; a request older than 5 minutes no longer blocks).
+- Audited `MappingSuggestionRequested` (`entityType=MappingSuggestion`): connection, model and the two field counts, never the names.
+
 ## SMS connections
 
 SMS connections managed in Configuration, Connections (ADR [0018](adr/0018-sms-connections.md)). The provider is Brevo. **Administrators only** (the Admin role) for every endpoint below, including reading; the one exception is `sms-connection-options` (workflow authors and administrators). **"Test connection" sends one real SMS** to a number typed in the test. A connection can be used by the Send SMS workflow step (node `send-sms`, see the node table; ADR [0022](adr/0022-send-sms-step.md)) only when it is transactional, an administrator has switched `allowSending` on (off by default) and the number starts with one of its `allowedCountryPrefixes`.
