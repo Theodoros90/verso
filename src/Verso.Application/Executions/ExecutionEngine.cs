@@ -303,7 +303,7 @@ public sealed partial class ExecutionEngine(
             {
                 await RestoreAsync(run, node, step, shutdown);
             }
-            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.FetchApi or NodeCatalog.AiExtract or NodeCatalog.AiClassify)
+            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.FetchApi or NodeCatalog.LookupEnrich or NodeCatalog.AiExtract or NodeCatalog.AiClassify)
             {
                 // A query read again (or an API fetched again) on resume can fail for reasons outside the run (the database is down, the row is gone). The step stays Succeeded
                 // (it did succeed); the run fails technically, so an operator retry resumes here and reads again.
@@ -557,7 +557,7 @@ public sealed partial class ExecutionEngine(
             or NodeCatalog.ManualTrigger or NodeCatalog.FolderInput => Task.FromResult(new Outcome("out", null)),
         NodeCatalog.FileUpload => FileUploadAsync(run, node, ct),
         NodeCatalog.EmailInbox => EmailInboxAsync(run, node, ct),
-        NodeCatalog.LookupEnrich => Task.FromResult(LookupEnrich(node)),
+        NodeCatalog.LookupEnrich => LookupEnrichAsync(run, node, ct),
         NodeCatalog.Deduplicate => Task.FromResult(Deduplicate(node)),
         NodeCatalog.WaitBranches => Task.FromResult(new Outcome("out", new { branches = Fanout.Paths.Count })),
         NodeCatalog.WaitEvent => Task.FromResult(WaitEvent(node)),
@@ -1206,16 +1206,7 @@ public sealed partial class ExecutionEngine(
                 continue;
             }
 
-            object? scalar = value.ValueKind switch
-            {
-                JsonValueKind.String => value.GetString(),
-                JsonValueKind.True => true,
-                JsonValueKind.False => false,
-                JsonValueKind.Number when value.TryGetInt64(out var whole) => whole,
-                JsonValueKind.Number when value.TryGetDecimal(out var exact) => exact,
-                JsonValueKind.Number => value.GetDouble(),
-                _ => null,
-            };
+            var scalar = Scalar(value);
             if (scalar is null)
             {
                 issues.Add(new { code = "query.parameter_invalid", message = $"Parameter '{name}': '{path}' holds {(value.ValueKind == JsonValueKind.Array ? "a list" : "a group of fields")}; only text, a number or true/false can be passed.", field = path });
@@ -1228,11 +1219,26 @@ public sealed partial class ExecutionEngine(
         return (bound, issues);
     }
 
-    /// <summary>Runs the query. A failure becomes a technical <see cref="StepException"/> with Verso's own message (never the driver's text or a value).</summary>
-    private async Task<DatabaseQueryResult> RunQueryAsync(Workflows.WorkflowNode node, string connection, IReadOnlyDictionary<string, object?> bound, CancellationToken ct)
+    /// <summary>A value that can be passed as a database parameter: text, a number or true/false; null for anything else (a list, a group of fields, null).</summary>
+    private static object? Scalar(JsonElement value) => value.ValueKind switch
     {
-        var request = new DatabaseQueryRequest(connection, QuerySetting(node, "sql"), bound,
-            QueryNumber(node, "maxRows", 1), TimeSpan.FromSeconds(QueryNumber(node, "timeoutSeconds", 15)));
+        JsonValueKind.String => value.GetString(),
+        JsonValueKind.True => true,
+        JsonValueKind.False => false,
+        JsonValueKind.Number when value.TryGetInt64(out var whole) => whole,
+        JsonValueKind.Number when value.TryGetDecimal(out var exact) => exact,
+        JsonValueKind.Number => value.GetDouble(),
+        _ => null,
+    };
+
+    /// <summary>Runs the step's query. A failure becomes a technical <see cref="StepException"/> with Verso's own message (never the driver's text or a value).</summary>
+    private Task<DatabaseQueryResult> RunQueryAsync(Workflows.WorkflowNode node, string connection, IReadOnlyDictionary<string, object?> bound, CancellationToken ct) =>
+        RunQueryAsync(new DatabaseQueryRequest(connection, QuerySetting(node, "sql"), bound,
+            QueryNumber(node, "maxRows", 1), TimeSpan.FromSeconds(QueryNumber(node, "timeoutSeconds", 15))), ct);
+
+    /// <summary>Runs <paramref name="request"/> (Query database and Lookup / enrich), mapping failures as above.</summary>
+    private async Task<DatabaseQueryResult> RunQueryAsync(DatabaseQueryRequest request, CancellationToken ct)
+    {
         DatabaseQueryResult read;
         try
         {
@@ -1834,7 +1840,128 @@ public sealed partial class ExecutionEngine(
         return new Outcome(duplicate ? "duplicate" : "unique", new { simulated = true, checkedAgainstStore = false, outcome = duplicate ? "duplicate" : "unique", key = Text("key"), scope = Text("scope") });
     }
 
-    /// <summary>Lookup / enrich is simulated: nothing is looked up and the run's data is not changed. The step takes the 'found' path and its result says that nothing was looked up.</summary>
+    /// <summary>
+    /// Lookup / enrich (ADR 0032). With a source, looks one record up by the key at the 'key' path: in a database table with the SELECT Verso writes
+    /// (<see cref="LookupEnrichStep.BuildSql"/>, the key as @key, at most 2 rows so a key that isn't unique is seen) or through an API connection with one
+    /// GET. One record: stored at the result field, port 'found'. None: port 'missing' when it is connected; otherwise 'If no match' decides: continue with
+    /// the result field empty ('found'), or 'missing' (the run ends Rejected data.lookup_not_found). A key that is missing or not a single value, two rows,
+    /// or a path the data can't fill: port 'failed', nothing sent for the key (unconnected: Rejected data.lookup_invalid). Connection, SQL and HTTP failures
+    /// fail or retry the run as Query database and Fetch from API do. The result holds counts, status and the connection key, never a value. Without a
+    /// source (every step saved before ADR 0032) the step stays simulated.
+    /// </summary>
+    private async Task<Outcome> LookupEnrichAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        if (LookupEnrichStep.Source(node.Config) == LookupEnrichStep.SourceNone)
+        {
+            return LookupEnrich(node);
+        }
+
+        var read = await LookupReadAsync(run, node, ct);
+        if (read.Invalid)
+        {
+            return new Outcome("failed", read.Result);
+        }
+
+        var destination = QuerySetting(node, "destination");
+        if (read.Matched)
+        {
+            run.Data = LookupEnrichStep.WithValue(run.Data, destination, read.Record);
+            return new Outcome("found", read.Result);
+        }
+
+        if (run.Plan.Next(node.Id, "missing") is null && QuerySetting(node, "missing") == "continue")
+        {
+            run.Data = LookupEnrichStep.WithValue(run.Data, destination, null);
+            return new Outcome("found", read.Result);
+        }
+
+        return new Outcome("missing", read.Result);
+    }
+
+    /// <summary>What a lookup read: <see cref="Invalid"/> (the data can't make the lookup; <see cref="Result"/> holds the issues), or matched with the record, or no match.</summary>
+    private sealed record LookupRead(bool Invalid, bool Matched, JsonNode? Record, object Result);
+
+    private static LookupRead LookupInvalid(string code, string message, string? field = null) =>
+        new(true, false, null, new { issues = new List<object> { new { code, message, field } } });
+
+    /// <summary>Does the lookup of a step with a source (database or api); used by the step and by a resumed run.</summary>
+    private async Task<LookupRead> LookupReadAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        var source = LookupEnrichStep.Source(node.Config);
+        var keyPath = QuerySetting(node, "key");
+        if (!DataPath.TryResolve(run.Data, keyPath, out var keyValue))
+        {
+            return LookupInvalid("lookup.key_missing", $"The lookup key '{keyPath}' is missing or null in the data.", keyPath);
+        }
+
+        var key = Scalar(keyValue);
+        if (key is null)
+        {
+            return LookupInvalid("lookup.key_invalid", $"The lookup key '{keyPath}' holds {(keyValue.ValueKind == JsonValueKind.Array ? "a list" : "a group of fields")}; only text, a number or true/false can be looked up.", keyPath);
+        }
+
+        if (source == LookupEnrichStep.SourceDatabase)
+        {
+            // All checked when the workflow was published, so only a definition changed outside Verso gets here: the author's mistake, not the data's.
+            var table = QuerySetting(node, "table");
+            var matchColumn = QuerySetting(node, "matchColumn");
+            var (columns, columnsProblem) = LookupEnrichStep.ParseColumns(QuerySetting(node, "columns"));
+            if ((LookupEnrichStep.ValidateTable(table) ?? LookupEnrichStep.ValidateColumn(matchColumn) ?? columnsProblem) is { } problem)
+            {
+                throw new StepException("lookup.bad_settings", problem, retryable: false);
+            }
+
+            var connection = QuerySetting(node, "databaseConnection");
+            var read = await RunQueryAsync(new DatabaseQueryRequest(connection, LookupEnrichStep.BuildSql(table, matchColumn, columns),
+                new Dictionary<string, object?>(StringComparer.Ordinal) { ["key"] = key }, 2, TimeSpan.FromSeconds(15)), ct);
+            if (read.Rows.Count > 1)
+            {
+                return new LookupRead(true, false, null, new
+                {
+                    issues = new List<object> { new { code = "lookup.not_unique", message = "More than one row has this key, so Verso can't tell which record to use.", field = keyPath } },
+                    source, rows = read.Rows.Count, connection,
+                });
+            }
+
+            var result = new { source, matched = read.Rows.Count == 1, rows = read.Rows.Count, columns = read.Columns, durationMs = read.DurationMs, connection };
+            if (read.Rows.Count == 0)
+            {
+                return new LookupRead(false, false, null, result);
+            }
+
+            JsonNode? record;
+            try
+            {
+                record = JsonSerializer.SerializeToNode(read.Rows[0], Json);
+            }
+            catch (Exception ex) when (ex is NotSupportedException or JsonException or InvalidOperationException or ArgumentException)
+            {
+                throw new StepException("lookup.value_unsupported", "A column has a type that can't be added to the data. Bring back another column or use Query database with a CAST.", retryable: false);
+            }
+
+            return new LookupRead(false, true, record, result);
+        }
+
+        var template = QuerySetting(node, "path");
+        if (ApiPathTemplate.Validate(template) is { } pathProblem)
+        {
+            throw new StepException("lookup.bad_settings", pathProblem, retryable: false);
+        }
+
+        var (path, pathIssues) = ApiPathTemplate.Resolve(template, run.Data);
+        if (pathIssues.Count > 0 || path is null)
+        {
+            return new LookupRead(true, false, null, new { issues = pathIssues });
+        }
+
+        var apiConnection = QuerySetting(node, "apiConnection");
+        var fetched = await RunFetchAsync(new ApiFetchRequest(apiConnection, path, [], 64 * 1024, TimeSpan.FromSeconds(15)), ct);
+        var matched = HasAnswer(fetched);
+        return new LookupRead(false, matched, matched ? JsonNode.Parse(fetched.Body!.Value.GetRawText()) : null,
+            new { source, matched, status = fetched.HttpStatus, durationMs = fetched.DurationMs, responseBytes = fetched.ResponseBytes, connection = apiConnection });
+    }
+
+    /// <summary>Lookup / enrich without a source is simulated: nothing is looked up and the run's data is not changed. The step takes the 'found' path and its result says that nothing was looked up.</summary>
     private static Outcome LookupEnrich(Workflows.WorkflowNode node)
     {
         string Text(string name) => node.Config.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
@@ -2051,6 +2178,42 @@ public sealed partial class ExecutionEngine(
 
             run.Data = WithQueryResult(node, run.Data, read);
         }
+        else if (node.Type == NodeCatalog.LookupEnrich && step.OutputPort == "found" && LookupEnrichStep.Source(node.Config) != LookupEnrichStep.SourceNone)
+        {
+            // The record is never stored (step results are history every reader sees), so a resumed run looks it up again, as Query database and Fetch from
+            // API do (ADR 0032). A step that matched nothing and continued only emptied its result field: that is done again without a lookup. If the record
+            // is gone or the lookup fails now, the run can't continue as it was: lookup.restore, retryable as the failure was.
+            var destination = QuerySetting(node, "destination");
+            bool matchedBefore;
+            using (var before = JsonDocument.Parse(step.Result ?? "{}"))
+            {
+                matchedBefore = before.RootElement.TryGetProperty("matched", out var m) && m.ValueKind == JsonValueKind.True;
+            }
+
+            if (!matchedBefore)
+            {
+                run.Data = LookupEnrichStep.WithValue(run.Data, destination, null);
+            }
+            else
+            {
+                LookupRead read;
+                try
+                {
+                    read = await LookupReadAsync(run, node, ct);
+                }
+                catch (StepException ex)
+                {
+                    throw new StepException("lookup.restore", $"Step '{node.Title}' found a record before, but looking it up again failed: {ex.Message}", ex.Retryable);
+                }
+
+                if (read.Invalid || !read.Matched)
+                {
+                    throw new StepException("lookup.restore", $"Step '{node.Title}' found a record before, but looking it up again found {(read.Invalid ? "a problem with its key" : "none")}: the data or the source changed while the run waited.", retryable: false);
+                }
+
+                run.Data = LookupEnrichStep.WithValue(run.Data, destination, read.Record);
+            }
+        }
         else if (node.Type == NodeCatalog.FetchApi && step.OutputPort == "found")
         {
             // The answer is never stored (it is third-party data that may hold customer data, and step results are history every reader sees), so a resumed
@@ -2195,6 +2358,14 @@ public sealed partial class ExecutionEngine(
                 break;
             case (NodeCatalog.EmailInbox, "failed"):
                 execution.Reject("data.mail_no_attachment", $"The email has no accepted attachment, which step '{last.Title}' requires.", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
+            case (NodeCatalog.LookupEnrich, "failed"):
+                execution.Reject("data.lookup_invalid", $"The data can't make a valid lookup in step '{last.Title}' (see its issues).", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
+            case (NodeCatalog.LookupEnrich, "missing"):
+                execution.Reject("data.lookup_not_found", $"No record was found in step '{last.Title}'.", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
             case (NodeCatalog.FetchApi, "failed"):
