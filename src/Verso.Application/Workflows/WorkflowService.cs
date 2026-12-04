@@ -387,6 +387,21 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                     .Items.Select(i => i.Name).ToList(),
             })
             .ToList();
+        // Lookup / enrich steps with a source (ADR 0032): the connection and the SELECT Verso will run, or the path template it will GET; never the key's data path.
+        var lookups = parsed.Nodes.Where(n => n.Type == NodeCatalog.LookupEnrich && Executions.LookupEnrichStep.Source(n.Config) != Executions.LookupEnrichStep.SourceNone)
+            .Select(n =>
+            {
+                string Text(string name) => n.Config.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()!.Trim() : "";
+                var source = Executions.LookupEnrichStep.Source(n.Config);
+                return source == Executions.LookupEnrichStep.SourceDatabase
+                    ? (object)new
+                    {
+                        nodeId = n.Id, source, connection = Text("databaseConnection"),
+                        sql = Executions.LookupEnrichStep.BuildSql(Text("table"), Text("matchColumn"), Executions.LookupEnrichStep.ParseColumns(Text("columns")).Columns),
+                    }
+                    : new { nodeId = n.Id, source, connection = Text("apiConnection"), path = Text("path") };
+            })
+            .ToList();
         // Extract fields steps (ADR 0027): which model server and model will read which run's document, and the field NAMES asked for.
         var aiExtractions = parsed.Nodes.Where(n => n.Type == NodeCatalog.AiExtract)
             .Select(n => new
@@ -489,6 +504,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (apiFetches.Count > 0)
         {
             details["apiFetches"] = apiFetches;
+        }
+
+        if (lookups.Count > 0)
+        {
+            details["lookups"] = lookups;
         }
 
         if (aiExtractions.Count > 0)
