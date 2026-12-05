@@ -10,7 +10,8 @@ namespace Verso.Infrastructure.Ingestion;
 /// <summary>
 /// The Deduplicate step's key store (ADR 0033) in <c>ingestion.DedupKeys</c>. A claim is one conditional INSERT (key-range locked, so two claims of
 /// the same key at the same moment can't both insert; the unique index is the last word), written as SQL so the engine's tracked changes are never
-/// touched or saved by it. An expired row is removed first, so it counts as free. Only fingerprints are stored, never a value.
+/// touched or saved by it. An expired row is removed first, so it counts as free, but only once its run is over: a run still going (waiting days for
+/// an approval, say) keeps its key past the expiry. Only fingerprints are stored, never a value.
 /// </summary>
 internal sealed class DedupKeyStore(VersoDbContext db) : IDedupKeys
 {
@@ -18,8 +19,13 @@ internal sealed class DedupKeyStore(VersoDbContext db) : IDedupKeys
         "WorkflowId = @workflow AND KeyPath = @path AND KeyHash = @hash AND " +
         "(BatchExecutionId = @batch OR (BatchExecutionId IS NULL AND @batch IS NULL))";
 
+    /// <summary>The row's run is not over (a run with no row at all counts as over).</summary>
+    private const string RunGoing =
+        "EXISTS (SELECT 1 FROM [executions].[Executions] e WHERE e.Id = [ingestion].[DedupKeys].ExecutionId " +
+        "AND e.Status NOT IN ('Succeeded', 'Rejected', 'Failed'))";
+
     private const string ClaimSql =
-        "DELETE FROM [ingestion].[DedupKeys] WHERE " + SameKey + " AND ExpiresAt <= @now;\n" +
+        "DELETE FROM [ingestion].[DedupKeys] WHERE " + SameKey + " AND ExpiresAt <= @now AND NOT " + RunGoing + ";\n" +
         "INSERT INTO [ingestion].[DedupKeys] (Id, WorkflowId, KeyPath, KeyHash, BatchExecutionId, ExecutionId, NodeId, Iteration, ClaimedAt, ExpiresAt)\n" +
         "SELECT @id, @workflow, @path, @hash, @batch, @execution, @node, @iteration, @now, @expires\n" +
         "WHERE NOT EXISTS (SELECT 1 FROM [ingestion].[DedupKeys] WITH (UPDLOCK, HOLDLOCK) WHERE " + SameKey + ");";
@@ -46,7 +52,9 @@ internal sealed class DedupKeyStore(VersoDbContext db) : IDedupKeys
         db.DedupKeys.Where(k => k.ExecutionId == executionId && (!batchOnly || k.BatchExecutionId != null)).ExecuteDeleteAsync(ct);
 
     public Task<int> CleanupAsync(DateTimeOffset now, CancellationToken ct) =>
-        db.DedupKeys.Where(k => k.ExpiresAt <= now || db.Executions.Any(e => e.Id == k.ExecutionId
+        db.DedupKeys.Where(k => (k.ExpiresAt <= now && !db.Executions.Any(e => e.Id == k.ExecutionId
+                    && e.Status != ExecutionStatus.Succeeded && e.Status != ExecutionStatus.Rejected && e.Status != ExecutionStatus.Failed))
+            || db.Executions.Any(e => e.Id == k.ExecutionId
                 && (e.Status == ExecutionStatus.Rejected || e.Status == ExecutionStatus.Failed
                     || (k.BatchExecutionId != null && e.Status == ExecutionStatus.Succeeded))))
             .ExecuteDeleteAsync(ct);

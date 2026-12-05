@@ -251,6 +251,36 @@ public sealed class DeduplicateExecutionTests(MigratedDatabaseFixture fixture) :
         Assert.Equal(1, await KeysOfAsync(id));
     }
 
+    // Review finding 2: a run that fails on resume before its Deduplicate step is reached again must still give its key back at once,
+    // or the corrected resubmission is taken as a duplicate until the hourly clean-up.
+    [Fact]
+    public async Task A_run_that_fails_on_resume_before_reaching_the_step_gives_its_key_back()
+    {
+        var query = new FakeDatabaseQuery { Rows = [FakeDatabaseQuery.Row(("name", "Synthetic CRM row"))] };
+        var key = await Kit.PublishInvoiceWorkflowAsync(
+            queryConfig: new JsonObject
+            {
+                ["connection"] = "crm-db", ["sql"] = "SELECT name FROM customers WHERE po_number = @po", ["parameters"] = "po = invoice.poNumber",
+                ["resultName"] = "crm", ["maxRows"] = 1, ["timeoutSeconds"] = 20,
+            },
+            dedupConfig: Real(), dedupAt: "after-query",
+            approvalConfig: new JsonObject { ["approver"] = "operator", ["escalateAfter"] = "24h" });
+        var (data, _) = Invoice();
+        var id = await Kit.SubmitNewAsync(key, data);
+        await Kit.RunEngineAsync(id, _printer, _store, _jobs, query: query);
+        Assert.Equal("AwaitingApproval", (await Kit.GetExecutionAsync(id)).GetProperty("status").GetString());
+        Assert.Equal(1, await KeysOfAsync(id));
+
+        query.Rows = []; // the row is gone: reading it again on resume fails the run (query.restore) before the Deduplicate step is restored
+        await ApproveAsync(id);
+        await Kit.RunEngineAsync(id, _printer, _store, _jobs, query: query);
+
+        var done = await Kit.GetExecutionAsync(id);
+        Assert.Equal("Failed", done.GetProperty("status").GetString());
+        Assert.Equal("query.restore", done.GetProperty("failureCode").GetString());
+        Assert.Equal(0, await KeysOfAsync(id));
+    }
+
     [Fact]
     public async Task A_resumed_run_whose_key_another_run_took_fails_dedup_restore()
     {

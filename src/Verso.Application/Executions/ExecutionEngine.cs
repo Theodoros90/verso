@@ -52,15 +52,21 @@ public sealed partial class ExecutionEngine(
     /// <summary>Exponential backoff before attempt <paramref name="nextAttempt"/>: 5 s, then 10 s.</summary>
     public static TimeSpan RetryDelay(int nextAttempt) => TimeSpan.FromSeconds(5 * Math.Pow(2, Math.Max(0, nextAttempt - 2)));
 
-    /// <summary>Set when a real Deduplicate step of this run claimed (or claimed again) a key in this job, so the keys are released if the run is over.</summary>
-    private bool _dedupClaimed;
+    /// <summary>Set when the run's published workflow has a real Deduplicate step, so its keys are released when the run is over.</summary>
+    private bool _usesDedup;
 
     public async Task RunAsync(Guid executionId, CancellationToken ct)
     {
-        await WalkAsync(executionId, ct);
-        if (_dedupClaimed)
+        try
         {
-            await ReleaseDedupKeysAsync(executionId);
+            await WalkAsync(executionId, ct);
+        }
+        finally
+        {
+            if (_usesDedup)
+            {
+                await ReleaseDedupKeysAsync(executionId); // re-reads the status; never throws (logs instead)
+            }
         }
     }
 
@@ -125,6 +131,8 @@ public sealed partial class ExecutionEngine(
         var version = await db.WorkflowVersions.AsNoTracking().SingleAsync(v => v.Id == execution.WorkflowVersionId, ct);
         var plan = ExecutionPlan.Create(WorkflowDefinitionParser.Parse(version.Definition).Definition
             ?? throw new InvalidOperationException($"Published workflow version {version.Id} has an invalid definition."));
+        // ADR 0033: decided by the workflow, not by what this job reached, so a run that ends before its Deduplicate step is restored still gives its keys back.
+        _usesDedup = plan.Ordered.Any(n => n.Type == NodeCatalog.Deduplicate && DeduplicateStep.Mode(n.Config) == DeduplicateStep.ModeReal);
         using var input = JsonDocument.Parse(execution.InputPayload);
         var run = new Run(execution, plan, input.RootElement,
             JsonSerializer.Deserialize<Dictionary<string, Guid>>(execution.ResolvedTemplateVersions) ?? []);
@@ -1889,7 +1897,6 @@ public sealed partial class ExecutionEngine(
             return new Outcome("failed", new { mode = DeduplicateStep.ModeReal, scope, outcome = "failed", issues = new List<object> { issue! } });
         }
 
-        _dedupClaimed = true;
         var outcome = await dedup.ClaimAsync(claim, ct) ? "unique" : "duplicate";
         return new Outcome(outcome, new { mode = DeduplicateStep.ModeReal, scope, outcome });
     }
@@ -2306,7 +2313,6 @@ public sealed partial class ExecutionEngine(
             // ADR 0033: a resumed run claims its key again. Still its own (it waited for an approval, or a retry): unique, as before. Given back when the
             // run failed and taken by another run before this retry: the run can't continue as unique, dedup.restore (a person decides).
             var (claim, _) = DedupClaimFor(run, node);
-            _dedupClaimed |= claim is not null;
             if (claim is null || !await dedup.ClaimAsync(claim, ct))
             {
                 throw new StepException("dedup.restore", $"Step '{node.Title}' found the business key unique before, but another run has taken it since: the run can't continue as unique.", retryable: false);

@@ -48,6 +48,11 @@ public sealed class DedupKeyStoreTests(MigratedDatabaseFixture fixture)
 
         db.Executions.Add(execution);
         await db.SaveChangesAsync();
+        if (status == ExecutionStatus.AwaitingApproval)
+        {
+            await db.Executions.Where(e => e.Id == execution.Id).ExecuteUpdateAsync(s => s.SetProperty(e => e.Status, ExecutionStatus.AwaitingApproval));
+        }
+
         return execution.Id;
     });
 
@@ -116,6 +121,23 @@ public sealed class DedupKeyStoreTests(MigratedDatabaseFixture fixture)
 
         var owner = await WithStore((_, db) => db.DedupKeys.Where(k => k.WorkflowId == workflow).Select(k => k.ExecutionId).SingleAsync());
         Assert.Equal(next, owner);
+    }
+
+    // Review finding 1: a run that waits (an approval for days) must keep its key past the expiry, or a repeat passes as unique and the original fails on resume.
+    [Theory]
+    [InlineData(ExecutionStatus.Queued, false)]
+    [InlineData(ExecutionStatus.AwaitingApproval, false)]
+    [InlineData(ExecutionStatus.Succeeded, true)]
+    public async Task AnExpiredRowOfARunStillGoingIsKept_OnlyAFinishedRunsRowIsFree(ExecutionStatus status, bool free)
+    {
+        var workflow = Guid.NewGuid();
+        var hash = Fingerprint();
+        var run = await ExecutionAsync(workflow, status);
+        Assert.True(await ClaimAsync(Claim(workflow, hash, run, batch: null, now: Now.AddDays(-3), expires: Now.AddDays(-1))));
+
+        Assert.Equal(free, await ClaimAsync(Claim(workflow, hash, Guid.NewGuid())));
+        await WithStore((store, _) => store.CleanupAsync(Now, CancellationToken.None));
+        Assert.Equal(1, await RowsAsync(workflow)); // still the waiting run's, or the new claim's
     }
 
     [Fact]

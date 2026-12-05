@@ -371,7 +371,8 @@ internal sealed class ExecutionTestKit(VersoApiFactory factory, HttpClient clien
             var dedup = JsonNode.Parse("""{ "id": "dedup", "type": "deduplicate", "title": "Deduplicate", "position": { "x": 400, "y": 1280 }, "config": {} }""")!;
             dedup["config"] = dedupConfig.DeepClone();
             nodes.Add(dedup);
-            var before = edges.First(e => (string?)e!["id"] == (dedupAt == "in-loop" ? "e11" : "e2"))!;
+            // "after-query": query (found) → dedup → whatever the query led to.
+            var before = edges.First(e => (string?)e!["id"] == dedupAt switch { "in-loop" => "e11", "after-query" => "q1", _ => "e2" })!;
             var target = (string)before["target"]!;
             before["target"] = "dedup";
             edges.Add(JsonNode.Parse($$"""{ "id": "d1", "source": "dedup", "sourcePort": "unique", "target": "{{target}}", "targetPort": "in" }"""));
