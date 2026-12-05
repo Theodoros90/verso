@@ -88,6 +88,7 @@ public static class DependencyInjection
         services.AddSingleton<Application.Connections.IProviderProbe, Connections.SqlServerProbe>(); // SQL Server; the other providers come from Verso.Databases
         services.AddSingleton<Application.Connections.IDatabaseProbe, Connections.DatabaseProbeRouter>();
         services.AddSingleton<Application.Connections.IProviderQueryRunner, Connections.SqlServerQueryRunner>(); // Query database step; the other providers come from Verso.Databases
+        services.AddScoped<Application.Executions.IDedupKeys, DedupKeyStore>(); // scoped: it writes through the scoped context (ADR 0033)
         services.AddScoped<Application.Connections.IDatabaseQuery, Application.Connections.DatabaseQueryService>(); // scoped: it reads the database through the scoped context
         services.AddSingleton<Application.Connections.IProviderWriteRunner, Connections.SqlServerWriteRunner>(); // Write to database step; the other providers come from Verso.Databases
         services.AddScoped<Application.Connections.DatabaseConnectionResolver>(); // scoped: the scoped context

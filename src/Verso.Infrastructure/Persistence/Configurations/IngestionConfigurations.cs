@@ -192,3 +192,24 @@ internal sealed class ScheduleWatchConfiguration : IEntityTypeConfiguration<Sche
         builder.Property(w => w.LastCode).HasMaxLength(64);
     }
 }
+
+internal sealed class DedupKeyConfiguration : IEntityTypeConfiguration<DedupKey>
+{
+    public void Configure(EntityTypeBuilder<DedupKey> builder)
+    {
+        // ADR 0033. Workflow and run ids reference other schemas by value, no foreign key (plan section 3). In ingestion, not executions: the
+        // Worker deletes released and expired keys, and the executions schema denies DELETE.
+        builder.ToTable("DedupKeys", Schemas.Ingestion);
+        builder.HasKey(k => k.Id);
+        builder.Property(k => k.Id).ValueGeneratedNever();
+        builder.Property(k => k.KeyPath).HasMaxLength(DedupKey.MaxKeyPathLength).IsRequired();
+        builder.Property(k => k.KeyHash).HasMaxLength(64).IsFixedLength().IsUnicode(false).IsRequired();
+        builder.Property(k => k.NodeId).HasMaxLength(DedupKey.MaxNodeIdLength).IsRequired();
+
+        // The claim: one row per key, per batch run (null = across runs). No filter: SQL Server treats NULLs as equal in an unfiltered unique
+        // index, so across-runs keys are unique too (EF would otherwise filter out the nulls).
+        builder.HasIndex(k => new { k.WorkflowId, k.KeyPath, k.KeyHash, k.BatchExecutionId }).IsUnique().HasFilter(null).HasDatabaseName("UX_DedupKeys_Key");
+        builder.HasIndex(k => k.ExecutionId).HasDatabaseName("IX_DedupKeys_Execution");
+        builder.HasIndex(k => k.ExpiresAt).HasDatabaseName("IX_DedupKeys_Expires");
+    }
+}

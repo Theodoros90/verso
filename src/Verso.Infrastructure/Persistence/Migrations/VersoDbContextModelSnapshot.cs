@@ -1126,6 +1126,61 @@ namespace Verso.Infrastructure.Persistence.Migrations
                     b.ToTable("DatabaseWatches", "ingestion");
                 });
 
+            modelBuilder.Entity("Verso.Domain.Ingestion.DedupKey", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("BatchExecutionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("ClaimedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("ExecutionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("Iteration")
+                        .HasColumnType("int");
+
+                    b.Property<string>("KeyHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("char(64)")
+                        .IsFixedLength();
+
+                    b.Property<string>("KeyPath")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("NodeId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<Guid>("WorkflowId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ExecutionId")
+                        .HasDatabaseName("IX_DedupKeys_Execution");
+
+                    b.HasIndex("ExpiresAt")
+                        .HasDatabaseName("IX_DedupKeys_Expires");
+
+                    b.HasIndex("WorkflowId", "KeyPath", "KeyHash", "BatchExecutionId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_DedupKeys_Key");
+
+                    b.ToTable("DedupKeys", "ingestion");
+                });
+
             modelBuilder.Entity("Verso.Domain.Ingestion.FolderAccessTest", b =>
                 {
                     b.Property<Guid>("Id")
