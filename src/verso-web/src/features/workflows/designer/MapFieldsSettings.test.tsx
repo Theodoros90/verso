@@ -71,4 +71,12 @@ describe('MapFieldsSettings', () => {
     const panel = screen.getByRole('region', { name: 'Required template fields' })
     for (const b of within(panel).getAllByRole('button')) expect((b as HTMLButtonElement).disabled).toBe(true)
   })
+  it('offers Suggest mappings only while template fields are unmapped', () => {
+    const { unmount } = render(<MapFieldsSettings schema={schema} templateFields={REQUIRED} templateName="Statement" value={{ rows: [] }} onChange={vi.fn()} ctx={ctx()} />)
+    expect(screen.getByRole('button', { name: 'Suggest mappings' })).toBeEnabled()
+    unmount()
+    const rows = REQUIRED.map((to) => ({ from: `src.${to}`, to, transform: 'as-is' }))
+    render(<MapFieldsSettings schema={schema} templateFields={REQUIRED} templateName="Statement" value={{ rows }} onChange={vi.fn()} ctx={ctx()} />)
+    expect(screen.queryByRole('button', { name: 'Suggest mappings' })).toBeNull()
+  })
 })

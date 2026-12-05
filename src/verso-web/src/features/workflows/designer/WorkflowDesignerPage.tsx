@@ -791,6 +791,7 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
             templateSample={templateSample}
             templateFields={templateFields}
             templateName={templateName}
+            sourcePaths={sourcePaths}
             workflowId={workflow.id}
             published={workflow.latestPublishedVersion != null}
             canTest={canEdit}
@@ -831,6 +832,7 @@ function NodeSettings({
   templateSample,
   templateFields,
   templateName,
+  sourcePaths,
   workflowId,
   published,
   canTest,
@@ -849,6 +851,8 @@ function NodeSettings({
   templateSample?: TemplateSample
   templateFields?: string[]
   templateName?: string
+  /** What the data holds on arrival at the selected step (Map fields offers it to Suggest mappings). */
+  sourcePaths: string[]
   workflowId: string
   published: boolean
   canTest: boolean
@@ -909,6 +913,7 @@ function NodeSettings({
             schema={nodeType.configSchema as FieldSchema}
             templateFields={templateFields}
             templateName={templateName}
+            sourceFields={sourcePaths}
             value={node.config}
             onChange={(config, key) => onChange({ config }, key)}
             ctx={{ templates, dataPaths, errorsFor: fieldErrors, readOnly }}

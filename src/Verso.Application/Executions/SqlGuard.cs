@@ -125,6 +125,9 @@ public static class SqlGuard
     private const string NotWriteMessage = "Only an INSERT, UPDATE or DELETE statement is allowed.";
 
     /// <summary>Read mode, for the Query database step: one SELECT (or WITH ... SELECT) statement.</summary>
+    /// <summary>Whether <paramref name="word"/> is one of the statement verbs the guard refuses wherever it appears unquoted (Lookup / enrich checks its names with it, ADR 0032).</summary>
+    public static bool IsForbiddenWord(string word) => Forbidden.Contains(word);
+
     public static SqlCheck Check(string? sql)
     {
         var r = Scan(sql, write: false);

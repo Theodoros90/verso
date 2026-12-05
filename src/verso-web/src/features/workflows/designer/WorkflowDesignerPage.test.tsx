@@ -613,7 +613,7 @@ describe('Workflow designer', { timeout: 20_000 }, () => {
 
     expect(screen.queryByRole('button', { name: /Extract fields/ })).not.toBeInTheDocument() // starts collapsed
     await user.click(screen.getByRole('button', { name: /^AI assistance/ }))
-    for (const label of ['Extract fields', 'Suggest mappings', 'Classify document', 'Draft text', 'Human review']) {
+    for (const label of ['Extract fields', 'Classify document', 'Draft text', 'Human review']) {
       expect(screen.getByRole('button', { name: `${label} (coming soon)` })).toBeDisabled()
     }
     expect(screen.queryByRole('button', { name: /^Add (Extract fields|Human review)/ })).not.toBeInTheDocument()
@@ -630,10 +630,10 @@ describe('Workflow designer', { timeout: 20_000 }, () => {
 
     const group = screen.getByTestId('ai-preview-group')
     expect(within(group).queryByText('Coming soon')).not.toBeInTheDocument() // one AI step is real now
-    expect(within(group).getByText('(5)')).toBeInTheDocument() // Extract fields + four previews, never listed twice
+    expect(within(group).getByText('(4)')).toBeInTheDocument() // Extract fields + three previews, never listed twice
     await user.click(screen.getByRole('button', { name: /^AI assistance/ }))
     expect(screen.queryByRole('button', { name: 'Extract fields (coming soon)' })).not.toBeInTheDocument()
-    for (const label of ['Suggest mappings', 'Classify document', 'Draft text', 'Human review']) {
+    for (const label of ['Classify document', 'Draft text', 'Human review']) {
       expect(screen.getByRole('button', { name: `${label} (coming soon)` })).toBeDisabled()
     }
 

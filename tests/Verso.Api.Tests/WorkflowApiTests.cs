@@ -219,6 +219,58 @@ public sealed class WorkflowApiTests(MigratedDatabaseFixture fixture)
     }
 
     [Fact]
+    public async Task Publish_AuditsWhereEachRealLookupReads_NeverTheKeyPath()
+    {
+        var id = await CreateWorkflowAsync();
+        var definition = JsonNode.Parse("""
+            { "nodes": [
+                { "id": "trigger", "type": "api-trigger", "title": "API trigger", "position": { "x": 0, "y": 80 }, "config": { "path": "/hooks/x", "auth": "none" } },
+                { "id": "db", "type": "lookup-enrich", "title": "Customer from CRM", "position": { "x": 260, "y": 80 },
+                  "config": { "source": "database", "databaseConnection": "crm-db", "table": "dbo.Customers", "matchColumn": "CustomerId", "columns": "Name, Email",
+                              "key": "customer.crmKey", "destination": "customer.profile", "missing": "continue" } },
+                { "id": "api", "type": "lookup-enrich", "title": "Rating", "position": { "x": 520, "y": 80 },
+                  "config": { "source": "api", "apiConnection": "rating-api", "path": "/ratings/{{customer.number}}",
+                              "key": "customer.ratingKey", "destination": "customer.rating", "missing": "continue" } },
+                { "id": "sim", "type": "lookup-enrich", "title": "Simulated", "position": { "x": 780, "y": 80 },
+                  "config": { "conn": "Microsoft Dynamics 365", "key": "customer.id", "destination": "customer.x", "missing": "continue" } },
+                { "id": "archive", "type": "archive", "title": "Archive", "position": { "x": 1040, "y": 80 }, "config": { "folderPattern": "x", "retention": "7y", "metadata": [] } } ],
+              "edges": [
+                { "id": "e1", "source": "trigger", "sourcePort": "out", "target": "db", "targetPort": "in" },
+                { "id": "e2", "source": "db", "sourcePort": "found", "target": "api", "targetPort": "in" },
+                { "id": "e3", "source": "api", "sourcePort": "found", "target": "sim", "targetPort": "in" },
+                { "id": "e4", "source": "sim", "sourcePort": "found", "target": "archive", "targetPort": "in" } ] }
+            """)!;
+        var draft = await GetDraftAsync(id);
+        using (var save = await PutDraftAsync(id, draft.ETag, definition))
+        {
+            Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+        }
+
+        using var published = await PublishAsync(id, (await GetDraftAsync(id)).ETag);
+        Assert.Equal(HttpStatusCode.OK, published.StatusCode);
+
+        using var scope = fixture.Factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<Verso.Application.IVersoDbContext>();
+        var entry = Assert.Single(await db.AuditEntries.AsNoTracking().Where(a => a.EntityId == id.ToString() && a.Action == "WorkflowPublished").ToListAsync());
+        using var details = JsonDocument.Parse(entry.Details!);
+        var lookups = details.RootElement.GetProperty("lookups").EnumerateArray().ToList();
+        Assert.Equal(2, lookups.Count); // the simulated step reads nothing
+
+        var fromDb = lookups.Single(l => l.GetProperty("nodeId").GetString() == "db");
+        Assert.Equal("database", fromDb.GetProperty("source").GetString());
+        Assert.Equal("crm-db", fromDb.GetProperty("connection").GetString());
+        Assert.Equal("SELECT Name, Email FROM dbo.Customers WHERE CustomerId = @key", fromDb.GetProperty("sql").GetString());
+
+        var fromApi = lookups.Single(l => l.GetProperty("nodeId").GetString() == "api");
+        Assert.Equal("api", fromApi.GetProperty("source").GetString());
+        Assert.Equal("rating-api", fromApi.GetProperty("connection").GetString());
+        Assert.Equal("/ratings/{{customer.number}}", fromApi.GetProperty("path").GetString());
+
+        Assert.DoesNotContain("customer.crmKey", entry.Details, StringComparison.Ordinal);
+        Assert.DoesNotContain("customer.ratingKey", entry.Details, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Publish_AuditsTheConnectionAndTemplatesOfASendSmsStep_NeverAValue_AndOnlyOnPublish()
     {
         var id = await CreateWorkflowAsync();

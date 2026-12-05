@@ -41,6 +41,7 @@ public static class HangfireJobs
         services.AddScoped<Verso.Application.Connections.IApiConnectionTestJobs, HangfireApiConnectionTestJobs>();
         services.AddScoped<Verso.Application.Connections.ISmsConnectionTestJobs, HangfireSmsConnectionTestJobs>();
         services.AddScoped<Verso.Application.Mailboxes.IMailboxConnectionTestJobs, HangfireMailboxConnectionTestJobs>();
+        services.AddScoped<Verso.Application.Connections.IMappingSuggestionJobs, HangfireMappingSuggestionJobs>();
         return services;
     }
 
@@ -68,6 +69,8 @@ public static class HangfireJobs
         services.AddScoped<SmsConnectionTestCleanupJob>();
         services.AddScoped<MailboxConnectionTestJob>();
         services.AddScoped<MailboxConnectionTestCleanupJob>();
+        services.AddScoped<MappingSuggestionJob>();
+        services.AddScoped<MappingSuggestionCleanupJob>();
         return services;
     }
 
@@ -81,6 +84,7 @@ public static class HangfireJobs
         recurring.AddOrUpdate<ApiConnectionTestCleanupJob>(ApiConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<SmsConnectionTestCleanupJob>(SmsConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<MailboxConnectionTestCleanupJob>(MailboxConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
+        recurring.AddOrUpdate<MappingSuggestionCleanupJob>(MappingSuggestionCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<ExecutionDispatchJob>(ExecutionDispatchJobId, j => j.RunAsync(CancellationToken.None), Cron.Minutely());
     }
 
@@ -90,6 +94,7 @@ public static class HangfireJobs
     public const string ApiConnectionTestCleanupJobId = "api-connection-test-cleanup";
     public const string SmsConnectionTestCleanupJobId = "sms-connection-test-cleanup";
     public const string MailboxConnectionTestCleanupJobId = "mailbox-connection-test-cleanup";
+    public const string MappingSuggestionCleanupJobId = "mapping-suggestion-cleanup";
 
     /// <summary>The SQL that creates the Hangfire schema; used by the migration so the schema is versioned with ours.</summary>
     internal static string InstallScript() => SqlServerObjectsInstaller.GetInstallScript(Schemas.Jobs, enableHeavyMigrations: false);
@@ -241,6 +246,25 @@ public sealed class MailboxConnectionTestJob(Verso.Application.Mailboxes.Mailbox
 
 /// <summary>Hourly: deletes mailbox connection tests older than 24 hours.</summary>
 public sealed class MailboxConnectionTestCleanupJob(Verso.Application.Mailboxes.MailboxConnectionTestRunner runner)
+{
+    [AutomaticRetry(Attempts = 0)]
+    public Task RunAsync(CancellationToken cancellationToken) => runner.CleanupAsync(cancellationToken);
+}
+
+internal sealed class HangfireMappingSuggestionJobs(IBackgroundJobClient client) : Verso.Application.Connections.IMappingSuggestionJobs
+{
+    public void Enqueue(Guid suggestionId) => client.Enqueue<MappingSuggestionJob>(j => j.RunAsync(suggestionId, CancellationToken.None));
+}
+
+/// <summary>Hangfire entry point for Suggest mappings (ADR 0031): one model call as the Worker. Not retried (the author can ask again).</summary>
+public sealed class MappingSuggestionJob(Verso.Application.Connections.MappingSuggestionRunner runner)
+{
+    [AutomaticRetry(Attempts = 0)]
+    public Task RunAsync(Guid suggestionId, CancellationToken cancellationToken) => runner.RunAsync(suggestionId, cancellationToken);
+}
+
+/// <summary>Hourly: deletes mapping suggestion requests older than 24 hours.</summary>
+public sealed class MappingSuggestionCleanupJob(Verso.Application.Connections.MappingSuggestionRunner runner)
 {
     [AutomaticRetry(Attempts = 0)]
     public Task RunAsync(CancellationToken cancellationToken) => runner.CleanupAsync(cancellationToken);

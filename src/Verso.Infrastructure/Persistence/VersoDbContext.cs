@@ -42,6 +42,7 @@ public sealed class VersoDbContext(DbContextOptions<VersoDbContext> options) : D
     public DbSet<FolderWatch> FolderWatches => Set<FolderWatch>();
     public DbSet<FolderFile> FolderFiles => Set<FolderFile>();
     public DbSet<FolderAccessTest> FolderAccessTests => Set<FolderAccessTest>();
+    public DbSet<Verso.Domain.Connections.MappingSuggestion> MappingSuggestions => Set<Verso.Domain.Connections.MappingSuggestion>();
     public DbSet<Upload> Uploads => Set<Upload>();
     public DbSet<MailAttachment> MailAttachments => Set<MailAttachment>();
     public DbSet<MailboxWatch> MailboxWatches => Set<MailboxWatch>();

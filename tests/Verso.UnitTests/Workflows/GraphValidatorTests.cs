@@ -621,6 +621,54 @@ public sealed class GraphValidatorTests
         Assert.True(valid == (errors.Count == 0), string.Join("; ", errors));
     }
 
+    // ADR 0032: the rules of each place the step can look up. Each row: the config's extra settings, then the field that must be reported (null: valid).
+    [Theory]
+    [InlineData("""{ "source": "none", "conn": "" }""", "conn")]
+    [InlineData("""{ "source": "none", "conn": "Core banking" }""", null)]
+    [InlineData("""{ "conn": "Core banking" }""", null)] // saved before ADR 0032: no source
+    [InlineData("""{ "source": "database", "table": "dbo.Customers", "matchColumn": "CustomerId", "columns": "Name, Email" }""", "databaseConnection")]
+    [InlineData("""{ "source": "database", "databaseConnection": "core-db", "table": "dbo.Cust omers", "matchColumn": "CustomerId", "columns": "Name" }""", "table")]
+    [InlineData("""{ "source": "database", "databaseConnection": "core-db", "table": "", "matchColumn": "CustomerId", "columns": "Name" }""", "table")]
+    [InlineData("""{ "source": "database", "databaseConnection": "core-db", "table": "dbo.Customers", "matchColumn": "Customer Id", "columns": "Name" }""", "matchColumn")]
+    [InlineData("""{ "source": "database", "databaseConnection": "core-db", "table": "dbo.Customers", "matchColumn": "CustomerId", "columns": "" }""", "columns")]
+    [InlineData("""{ "source": "database", "databaseConnection": "core-db", "table": "dbo.Customers", "matchColumn": "CustomerId", "columns": "Name, [x]" }""", "columns")]
+    [InlineData("""{ "source": "database", "databaseConnection": "core-db", "table": "dbo.Customers", "matchColumn": "CustomerId", "columns": "Name, Email" }""", null)]
+    // Review finding 4: a name SqlGuard refuses (such as Open or Lock) is reported at publish, not on every run.
+    [InlineData("""{ "source": "database", "databaseConnection": "core-db", "table": "dbo.Customers", "matchColumn": "CustomerId", "columns": "Name, Open" }""", "columns")]
+    [InlineData("""{ "source": "database", "databaseConnection": "core-db", "table": "dbo.Customers", "matchColumn": "Lock", "columns": "Name" }""", "matchColumn")]
+    [InlineData("""{ "source": "database", "databaseConnection": "core-db", "table": "dbo.Commit", "matchColumn": "CustomerId", "columns": "Name" }""", "table")]
+    [InlineData("""{ "source": "api", "path": "/customers/{{customer.id}}" }""", "apiConnection")]
+    [InlineData("""{ "source": "api", "apiConnection": "crm-api", "path": "customers" }""", "path")]
+    [InlineData("""{ "source": "api", "apiConnection": "crm-api", "path": "" }""", "path")]
+    [InlineData("""{ "source": "api", "apiConnection": "crm-api", "path": "/customers/{{customer.id}}" }""", null)]
+    public void LookupEnrich_ChecksTheSettingsOfItsSource(string settings, string? reportedField)
+    {
+        var config = JsonNode.Parse(settings)!.AsObject();
+        config["key"] = "customer.id";
+        config["destination"] = "customer.profile";
+        config["missing"] = "continue";
+        var definition = InvoiceStandard(TemplateId);
+        definition["nodes"]!.AsArray().Add(new JsonObject
+        {
+            ["id"] = "lookup", ["type"] = "lookup-enrich", ["title"] = "Lookup / enrich data",
+            ["position"] = new JsonObject { ["x"] = 780, ["y"] = 260 }, ["config"] = config,
+        });
+        var edges = definition["edges"]!.AsArray();
+        edges.Single(e => (string?)e!["id"] == "e3")!["target"] = "lookup";
+        edges.Add(JsonNode.Parse("""{ "id": "e4", "source": "lookup", "sourcePort": "found", "target": "archive", "targetPort": "in" }"""));
+
+        var errors = Validate(definition).Issues.Where(i => i.Severity == GraphValidator.Error).ToList();
+
+        if (reportedField is null)
+        {
+            Assert.True(errors.Count == 0, string.Join("; ", errors.Select(e => $"{e.NodeId}:{e.Field}:{e.Message}")));
+        }
+        else
+        {
+            Assert.Contains(errors, e => e.NodeId == "lookup" && e.Field == reportedField);
+        }
+    }
+
     [Theory]
     [InlineData("invoice.number", "current-batch", "30d", "unique", true)]
     [InlineData("invoice.number", "across-runs", "90d", "duplicate", true)]
