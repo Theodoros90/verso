@@ -33,6 +33,7 @@ public static class DependencyInjection
             connectionString,
             sql => sql.UseCompatibilityLevel(SqlServerCompatibilityLevel)));
         services.AddScoped<IVersoDbContext>(sp => sp.GetRequiredService<VersoDbContext>());
+        services.AddScoped<Application.Executions.IDedupKeys, DedupKeyStore>(); // Deduplicate keys in Verso's own database (ADR 0033); used by the Worker's engine
 
         // Encrypts the passwords Verso stores (ADR 0015). The master key comes from the environment or a secret store, never from the database.
         services.AddSingleton<Application.Mail.ISecretProtector>(new Security.AesGcmSecretProtector(configuration["Secrets:MasterKey"]));
@@ -88,7 +89,6 @@ public static class DependencyInjection
         services.AddSingleton<Application.Connections.IProviderProbe, Connections.SqlServerProbe>(); // SQL Server; the other providers come from Verso.Databases
         services.AddSingleton<Application.Connections.IDatabaseProbe, Connections.DatabaseProbeRouter>();
         services.AddSingleton<Application.Connections.IProviderQueryRunner, Connections.SqlServerQueryRunner>(); // Query database step; the other providers come from Verso.Databases
-        services.AddScoped<Application.Executions.IDedupKeys, DedupKeyStore>(); // scoped: it writes through the scoped context (ADR 0033)
         services.AddScoped<Application.Connections.IDatabaseQuery, Application.Connections.DatabaseQueryService>(); // scoped: it reads the database through the scoped context
         services.AddSingleton<Application.Connections.IProviderWriteRunner, Connections.SqlServerWriteRunner>(); // Write to database step; the other providers come from Verso.Databases
         services.AddScoped<Application.Connections.DatabaseConnectionResolver>(); // scoped: the scoped context
