@@ -402,6 +402,14 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                     : new { nodeId = n.Id, source, connection = Text("apiConnection"), path = Text("path") };
             })
             .ToList();
+        // Real Deduplicate steps (ADR 0033): which key field each remembers, how widely and how long (a fingerprint of the value, never the value).
+        var deduplications = parsed.Nodes.Where(n => n.Type == NodeCatalog.Deduplicate && Executions.DeduplicateStep.Mode(n.Config) == Executions.DeduplicateStep.ModeReal)
+            .Select(n =>
+            {
+                string Text(string name) => n.Config.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()!.Trim() : "";
+                return new { nodeId = n.Id, key = Text("key"), scope = Text("scope"), retention = Text("retention") };
+            })
+            .ToList();
         // Extract fields steps (ADR 0027): which model server and model will read which run's document, and the field NAMES asked for.
         var aiExtractions = parsed.Nodes.Where(n => n.Type == NodeCatalog.AiExtract)
             .Select(n => new
@@ -509,6 +517,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (lookups.Count > 0)
         {
             details["lookups"] = lookups;
+        }
+
+        if (deduplications.Count > 0)
+        {
+            details["deduplications"] = deduplications;
         }
 
         if (aiExtractions.Count > 0)

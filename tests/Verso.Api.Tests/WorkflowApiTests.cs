@@ -271,6 +271,43 @@ public sealed class WorkflowApiTests(MigratedDatabaseFixture fixture)
     }
 
     [Fact]
+    public async Task Publish_AuditsWhatEachRealDeduplicateStepRemembers()
+    {
+        var id = await CreateWorkflowAsync();
+        var definition = JsonNode.Parse("""
+            { "nodes": [
+                { "id": "trigger", "type": "api-trigger", "title": "API trigger", "position": { "x": 0, "y": 80 }, "config": { "path": "/hooks/x", "auth": "none" } },
+                { "id": "real", "type": "deduplicate", "title": "Invoice seen?", "position": { "x": 260, "y": 80 },
+                  "config": { "mode": "real", "key": "invoice.number", "scope": "across-runs", "retention": "90d" } },
+                { "id": "sim", "type": "deduplicate", "title": "Simulated", "position": { "x": 520, "y": 80 },
+                  "config": { "key": "invoice.number", "scope": "current-batch", "retention": "30d", "preview": "unique" } },
+                { "id": "archive", "type": "archive", "title": "Archive", "position": { "x": 780, "y": 80 }, "config": { "folderPattern": "x", "retention": "7y", "metadata": [] } } ],
+              "edges": [
+                { "id": "e1", "source": "trigger", "sourcePort": "out", "target": "real", "targetPort": "in" },
+                { "id": "e2", "source": "real", "sourcePort": "unique", "target": "sim", "targetPort": "in" },
+                { "id": "e3", "source": "sim", "sourcePort": "unique", "target": "archive", "targetPort": "in" } ] }
+            """)!;
+        var draft = await GetDraftAsync(id);
+        using (var save = await PutDraftAsync(id, draft.ETag, definition))
+        {
+            Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+        }
+
+        using var published = await PublishAsync(id, (await GetDraftAsync(id)).ETag);
+        Assert.Equal(HttpStatusCode.OK, published.StatusCode);
+
+        using var scope = fixture.Factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<Verso.Application.IVersoDbContext>();
+        var entry = Assert.Single(await db.AuditEntries.AsNoTracking().Where(a => a.EntityId == id.ToString() && a.Action == "WorkflowPublished").ToListAsync());
+        using var details = JsonDocument.Parse(entry.Details!);
+        var dedup = Assert.Single(details.RootElement.GetProperty("deduplications").EnumerateArray()); // the simulated step remembers nothing
+        Assert.Equal("real", dedup.GetProperty("nodeId").GetString());
+        Assert.Equal("invoice.number", dedup.GetProperty("key").GetString());
+        Assert.Equal("across-runs", dedup.GetProperty("scope").GetString());
+        Assert.Equal("90d", dedup.GetProperty("retention").GetString());
+    }
+
+    [Fact]
     public async Task Publish_AuditsTheConnectionAndTemplatesOfASendSmsStep_NeverAValue_AndOnlyOnPublish()
     {
         var id = await CreateWorkflowAsync();

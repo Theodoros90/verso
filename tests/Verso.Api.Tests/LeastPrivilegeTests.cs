@@ -149,6 +149,41 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
 
 
     [Fact]
+    public async Task Deduplicate_ClaimsReleasesAndCleansUpUnderTheWorkerRole()
+    {
+        using var client = grants.Api.CreateClient();
+        var kit = new ExecutionTestKit(grants.BaseFactory, client);
+        var key = await kit.PublishInvoiceWorkflowAsync(dedupConfig: new JsonObject
+        {
+            ["mode"] = "real", ["key"] = "invoice.number", ["scope"] = "across-runs", ["retention"] = "30d",
+        });
+        var incomplete = ExecutionTestKit.Sample.DeepClone();
+        incomplete["customer"]!.AsObject().Remove("vatNumber"); // passes the step, then can't make a complete document
+
+        var rejected = await kit.SubmitNewAsync(key, incomplete);
+        await RunAsWorkerAsync(rejected);                                  // Worker: claim, then release (DELETE) when the run is Rejected
+        var first = await kit.SubmitNewAsync(key, ExecutionTestKit.Sample);
+        await RunAsWorkerAsync(first);                                     // Worker: claim again (the key was given back)
+        var second = await kit.SubmitNewAsync(key, ExecutionTestKit.Sample);
+        await RunAsWorkerAsync(second);                                    // Worker: duplicate
+        await using (var db = grants.WorkerDb())
+        {
+            await new Verso.Infrastructure.Ingestion.DedupKeyStore(db).CleanupAsync(DateTimeOffset.UtcNow, CancellationToken.None); // Worker: hourly clean-up
+        }
+
+        Assert.Equal("Rejected", (await kit.GetExecutionAsync(rejected)).GetProperty("status").GetString());
+        var outputs = new List<string?>();
+        foreach (var id in new[] { first, second })
+        {
+            var run = await kit.GetExecutionAsync(id);
+            Assert.Equal("Succeeded", run.GetProperty("status").GetString());
+            outputs.Add(run.GetProperty("steps").EnumerateArray().Single(s => s.GetProperty("nodeId").GetString() == "dedup").GetProperty("outputPort").GetString());
+        }
+
+        Assert.Equal(["unique", "duplicate"], outputs);
+    }
+
+    [Fact]
     public async Task ApiConnectionTest_RunsUnderTheApiAndWorkerRoles()
     {
         using var client = grants.Api.CreateClient();
@@ -468,6 +503,8 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
     [InlineData(LeastPrivilegeFixture.ApiUser, "UPDATE [ingestion].[FolderFiles] SET [Status] = N'Completed'")]      // only the Worker changes ingestion records
     [InlineData(LeastPrivilegeFixture.ApiUser, "INSERT INTO [ingestion].[FolderLocations] ([Key], [Name], [AllowInput], [AllowOutput], [Enabled], [ReportedBy], [UpdatedAt]) VALUES ('c-drive', N'C', 1, 1, 1, N'x', SYSDATETIMEOFFSET())")] // only the Worker reports locations
     [InlineData(LeastPrivilegeFixture.WorkerUser, "DELETE FROM [ingestion].[FolderLocations]")]
+    [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [ingestion].[DedupKeys]")] // only the Worker claims and releases Deduplicate keys (ADR 0033)
+    [InlineData(LeastPrivilegeFixture.ApiUser, "INSERT INTO [ingestion].[DedupKeys] ([Id], [WorkflowId], [KeyPath], [KeyHash], [ExecutionId], [NodeId], [Iteration], [ClaimedAt], [ExpiresAt]) VALUES (NEWID(), NEWID(), N'x', REPLICATE('0', 64), NEWID(), N'x', 0, SYSDATETIMEOFFSET(), SYSDATETIMEOFFSET())")]
     public async Task ForbiddenChanges_AreRefusedByTheDatabase(string user, string sql)
     {
         await using var db = grants.DbAs(user);
