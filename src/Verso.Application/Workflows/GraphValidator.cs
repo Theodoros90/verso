@@ -289,6 +289,11 @@ public static class GraphValidator
             }
 
             issues.AddRange(NodeRules(node, type, templates, MappingTarget(definition, templates)));
+            if (type.Type == NodeCatalog.Deduplicate && DedupBatchOutsideLoop(node, loops) is { } batchWarning)
+            {
+                issues.Add(batchWarning);
+            }
+
             if (type.Type == NodeCatalog.FolderInput)
             {
                 issues.AddRange(FolderRules(node, locations));
@@ -378,6 +383,7 @@ public static class GraphValidator
         (NodeCatalog.AiDraft, "failed") => "Data that can't give a fact (a missing value, a list or a group) will end the run as Rejected.",
         (NodeCatalog.ForEach, "empty") => "An empty list ends the run here: nothing is repeated.",
         (NodeCatalog.Deduplicate, "duplicate") => "Duplicate records end the run here.",
+        (NodeCatalog.Deduplicate, "failed") => "A missing key, a list or a group will end the run as Rejected.",
         (NodeCatalog.WaitEvent, "timeout") => "A wait that times out ends the run here.",
         (NodeCatalog.IfElse, "yes") => "Records that meet the condition end the run here.",
         (NodeCatalog.IfElse, "no") => "Records that don't meet the condition end the run here.",
@@ -669,6 +675,16 @@ public static class GraphValidator
 
                 break;
 
+            case NodeCatalog.Deduplicate:
+                // ADR 0033: only a simulated step (also one saved before, without a mode) takes the path in Preview outcome.
+                if (Executions.DeduplicateStep.Mode(c) == Executions.DeduplicateStep.ModeSimulated
+                    && !(c.TryGetProperty("preview", out var dedupPreview) && dedupPreview.ValueKind == JsonValueKind.String && dedupPreview.GetString()!.Length > 0))
+                {
+                    yield return new(Error, "config.invalid", "Choose the path a simulated check takes, or set Check to For real.", NodeId: node.Id, Field: "preview");
+                }
+
+                break;
+
             case NodeCatalog.LookupEnrich:
                 foreach (var issue in LookupRules(node, c))
                 {
@@ -852,6 +868,22 @@ public static class GraphValidator
         {
             yield return new(Error, "config.invalid", "This schedule never comes round (for example 31 February).", NodeId: node.Id, Field: "cron");
         }
+    }
+
+    /// <summary>
+    /// Deduplicate (ADR 0033): a real Current batch check compares the items of one run's For each loop; outside a loop a run has one item, so it
+    /// never finds a duplicate. A warning, not an error: the workflow still runs.
+    /// </summary>
+    private static WorkflowIssueDto? DedupBatchOutsideLoop(WorkflowNode node, IReadOnlyList<LoopInfo> loops)
+    {
+        var c = node.Config;
+        var batch = c.ValueKind == JsonValueKind.Object && c.TryGetProperty("scope", out var scope) && scope.ValueKind == JsonValueKind.String
+            && scope.GetString() == Executions.DeduplicateStep.ScopeBatch;
+        return Executions.DeduplicateStep.Mode(c) == Executions.DeduplicateStep.ModeReal && batch && !loops.Any(l => l.Body.Contains(node.Id))
+            ? new(Warning, "dedup.batch_outside_loop",
+                "This step isn't inside a For each loop, so Current batch never finds a duplicate. Put it in the loop, or choose Across runs.",
+                NodeId: node.Id, Field: "scope")
+            : null;
     }
 
     /// <summary>
