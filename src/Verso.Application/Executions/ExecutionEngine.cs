@@ -490,6 +490,7 @@ public sealed partial class ExecutionEngine(
         or (NodeCatalog.AiDraft, DraftTextStep.Failed)
         or (NodeCatalog.LookupEnrich, "failed" or "missing")
         or (NodeCatalog.Deduplicate, "failed")
+        or (NodeCatalog.AssemblePack, "failed")
         or (NodeCatalog.ApprovalStep, Approval.Rejected)
         or (NodeCatalog.HumanReviewStep, HumanReview.Rejected);
 
@@ -629,7 +630,7 @@ public sealed partial class ExecutionEngine(
         NodeCatalog.UploadSftp => Task.FromResult(UploadSftp(node)),
         NodeCatalog.DeliverApi => Task.FromResult(DeliverApi(node)),
         NodeCatalog.RequestSignature => Task.FromResult(RequestSignature(node)),
-        NodeCatalog.AssemblePack => Task.FromResult(AssemblePack(node)),
+        NodeCatalog.AssemblePack => AssemblePackStep.Mode(node.Config) == AssemblePackStep.ModeReal ? AssemblePackAsync(run, node, ct) : Task.FromResult(AssemblePack(node)),
         NodeCatalog.Archive => ArchiveAsync(run, node, ct),
         _ => throw new StepException("node.unsupported", $"Node type '{node.Type}' can't run in this version of Verso.", retryable: false),
     };
@@ -1103,6 +1104,149 @@ public sealed partial class ExecutionEngine(
             documents = sources.Count, pages = combined.PageCount,
             warnings = pattern.Missing.Select(p => $"fileName: no value for '{p}'"),
         });
+    }
+
+    /// <summary>
+    /// Assemble document pack for real (ADR 0035): the documents this run generated earlier (same execution and loop item, not this step's own), in the
+    /// order they were made, then, with 'received', the file the run started with (the File upload's file or every accepted Email inbox attachment), each
+    /// read back and checked against its recorded SHA-256. ZIP: every part as is. Combined PDF: the PDF parts only, joined by the ADR 0005 combiner, the
+    /// rest counted as skipped. Nothing to pack, too many parts or too many bytes is the data's fault: port 'failed' (Rejected pack.invalid when not
+    /// connected). The result holds counts and the new document's name, never content.
+    /// </summary>
+    private async Task<Outcome> AssemblePackAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        var execution = run.Execution;
+        var zip = QuerySetting(node, "format") != "pdf";
+        var includeReceived = node.Config.TryGetProperty("received", out var r) && r.ValueKind == JsonValueKind.True;
+        if (await FindDocumentAsync(execution.Id, node.Id, run.Iteration, ct) is { } existing)
+        {
+            run.Document = existing;
+            return new Outcome("success", new { mode = AssemblePackStep.ModeReal, documentId = existing.Id, fileName = existing.FileName, sizeBytes = existing.SizeBytes, sha256 = existing.Sha256, format = zip ? "zip" : "pdf" });
+        }
+
+        var generated = await db.Documents
+            .Where(d => d.ExecutionId == execution.Id && d.Iteration == run.Iteration && d.NodeId != node.Id)
+            .OrderBy(d => d.CreatedAt).ThenBy(d => d.Id)
+            .ToListAsync(ct);
+        var received = includeReceived ? await ReceivedFilesAsync(run, ct) : [];
+
+        var all = generated.Count + received.Count;
+        var chosenGenerated = zip ? generated : generated.Where(d => d.ContentType == Document.PdfContentType).ToList();
+        var chosenReceived = zip ? received : received.Where(f => f.Extension == DocumentNames.Pdf).ToList();
+        var count = chosenGenerated.Count + chosenReceived.Count;
+        Outcome Failed(string code, string message) => new("failed", new { mode = AssemblePackStep.ModeReal, issues = new[] { new { code, message } } });
+        if (count == 0)
+        {
+            return Failed("pack.no_documents", zip
+                ? "There is no document to pack: no document was generated earlier on this path and no received file was included."
+                : "There is no PDF to pack: no PDF was generated earlier on this path and no received PDF was included.");
+        }
+
+        if (count > AssemblePackStep.MaxParts)
+        {
+            return Failed("pack.too_many_documents", $"Found {count} files to pack; a pack holds at most {AssemblePackStep.MaxParts}.");
+        }
+
+        if (chosenGenerated.Sum(d => d.SizeBytes) + chosenReceived.Sum(f => (long)f.Content.Length) > AssemblePackStep.MaxBytes)
+        {
+            return Failed("pack.too_large", $"The files to pack are larger than {AssemblePackStep.MaxBytes / (1024 * 1024)} MB together.");
+        }
+
+        var parts = new List<PackPart>(count);
+        foreach (var source in chosenGenerated)
+        {
+            var bytes = await store.ReadAsync(source.StorageKey, ct)
+                ?? throw new StepException("pack.source_missing", $"The stored file of '{source.FileName}' is missing.", retryable: true);
+            if (DocumentKeys.Sha256Hex(bytes) != source.Sha256)
+            {
+                throw new StepException("storage.integrity", $"The stored file of '{source.FileName}' doesn't match its recorded SHA-256.", retryable: true);
+            }
+
+            parts.Add(new PackPart(source.FileName, bytes));
+        }
+
+        parts.AddRange(chosenReceived.Select(f => new PackPart(f.FileName, f.Content)));
+
+        byte[] content;
+        int? pages = null;
+        if (zip)
+        {
+            content = PackZip.Build(parts, clock.GetUtcNow());
+        }
+        else
+        {
+            try
+            {
+                var combined = combiner.Combine([.. parts.Select(p => new PdfPart(p.FileName, p.Content))], bookmarks: true);
+                (content, pages) = (combined.Content, combined.PageCount);
+            }
+            catch (PdfCombineException ex)
+            {
+                throw new StepException("pack.invalid_pdf", ex.Message, retryable: false);
+            }
+        }
+
+        var extension = zip ? DocumentNames.Zip : DocumentNames.Pdf;
+        var key = DocumentKeys.Staging(execution.Id, node.Id, run.Iteration, extension);
+        await store.WriteAsync(key, content, ct);
+
+        var pattern = PatternText.Resolve(QuerySetting(node, "filename"), run.Data);
+        var document = Document.Generate(
+            execution.Id, node.Id, templateVersionId: null, DocumentNames.FileName(pattern.Text, extension), content.LongLength,
+            DocumentKeys.Sha256Hex(content), store.Provider, key, clock.GetUtcNow(), iteration: run.Iteration,
+            contentType: zip ? Document.ZipContentType : Document.PdfContentType);
+        db.Documents.Add(document);
+        run.Document = document;
+        return new Outcome("success", new
+        {
+            mode = AssemblePackStep.ModeReal, documentId = document.Id, fileName = document.FileName, sizeBytes = document.SizeBytes, sha256 = document.Sha256,
+            format = zip ? "zip" : "pdf", documents = count, received = chosenReceived.Count, skipped = all - count, pages,
+            warnings = pattern.Missing.Select(p => $"filename: no value for '{p}'"),
+        });
+    }
+
+    private sealed record ReceivedFile(string FileName, string Extension, byte[] Content);
+
+    /// <summary>
+    /// The file the run started with, read back from where its trigger staged it and checked against the staged row's SHA-256: the File upload's file, or
+    /// every accepted Email inbox attachment in order. Another trigger (or a run whose reference doesn't match the staged row) has none.
+    /// </summary>
+    private async Task<List<ReceivedFile>> ReceivedFilesAsync(Run run, CancellationToken ct)
+    {
+        var execution = run.Execution;
+        var trigger = run.Plan.Trigger;
+        var staged = new List<(string Key, string Sha256, string Extension, string FileName)>();
+        if (trigger.Type == NodeCatalog.FileUpload && run.Data.TryGetProperty("upload", out var reference) && reference.ValueKind == JsonValueKind.Object
+            && reference.TryGetProperty("id", out var uploadId) && uploadId.ValueKind == JsonValueKind.String && Guid.TryParse(uploadId.GetString(), out var id))
+        {
+            var upload = await db.Uploads.AsNoTracking().SingleOrDefaultAsync(u => u.Id == id, ct);
+            if (upload is not null && upload.WorkflowId == execution.WorkflowId && execution.IdempotencyKey == Uploads.UploadService.KeyPrefix + upload.Id.ToString("N"))
+            {
+                staged.Add((DocumentKeys.Staging(execution.Id, trigger.Id, 0, upload.Extension), upload.Sha256, upload.Extension, upload.FileName));
+            }
+        }
+        else if (trigger.Type == NodeCatalog.EmailInbox)
+        {
+            var rows = await db.MailAttachments.AsNoTracking()
+                .Where(a => a.WorkflowId == execution.WorkflowId && a.RunKey == execution.IdempotencyKey)
+                .OrderBy(a => a.Position).ToListAsync(ct);
+            staged.AddRange(rows.Select(a => (DocumentKeys.Staging(execution.Id, $"{trigger.Id}-a{a.Position}", 0, a.Extension), a.Sha256, a.Extension, a.FileName)));
+        }
+
+        var files = new List<ReceivedFile>(staged.Count);
+        foreach (var (key, sha256, extension, fileName) in staged)
+        {
+            var bytes = await store.ReadAsync(key, ct)
+                ?? throw new StepException("pack.source_missing", $"The stored copy of the received file '{fileName}' is missing.", retryable: true);
+            if (DocumentKeys.Sha256Hex(bytes) != sha256)
+            {
+                throw new StepException("storage.integrity", $"The stored copy of the received file '{fileName}' doesn't match its recorded SHA-256.", retryable: true);
+            }
+
+            files.Add(new ReceivedFile(fileName, extension, bytes));
+        }
+
+        return files;
     }
 
     /// <summary>Largest file attached to an email (relays commonly refuse more).</summary>
@@ -2219,6 +2363,11 @@ public sealed partial class ExecutionEngine(
         {
             run.Document = await FindDocumentAsync(run.Execution.Id, node.Id, run.Iteration, ct);
         }
+        else if (node.Type == NodeCatalog.AssemblePack && await FindDocumentAsync(run.Execution.Id, node.Id, run.Iteration, ct) is { } pack)
+        {
+            // A real pack (ADR 0035) is the path's document from here on; a simulated one made none and leaves the earlier document in place.
+            run.Document = pack;
+        }
         else if (node.Type == NodeCatalog.MapFields && step.OutputPort == "success")
         {
             // Mapping is deterministic, like parsing: the data is rebuilt rather than stored again.
@@ -2500,6 +2649,10 @@ public sealed partial class ExecutionEngine(
             case (NodeCatalog.AiClassify, ClassifyDocumentStep.Unsure):
                 // Never a success: a document nobody could sort must not flow on unnoticed (ADR 0028). Connect 'Unsure' to an Approval or another path.
                 execution.Reject("data.classify_unsure", $"Step '{last.Title}' could not tell which category the document belongs to.", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
+            case (NodeCatalog.AssemblePack, "failed"):
+                execution.Reject(AssemblePackStep.RejectedCode, $"Step '{last.Title}' can't make its document pack (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
             case (NodeCatalog.CombinePdfs, "failed"):

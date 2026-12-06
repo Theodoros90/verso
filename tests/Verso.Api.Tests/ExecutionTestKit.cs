@@ -43,7 +43,7 @@ internal sealed class ExecutionTestKit(VersoApiFactory factory, HttpClient clien
     public static JsonNode Broken => JsonNode.Parse(Fixture("invoice/broken.json"))!;
 
     /// <summary>Publishes the invoice template (v1) and a workflow trigger → validate → generate-pdf → archive. Returns the workflow key.</summary>
-    public async Task<string> PublishInvoiceWorkflowAsync(JsonNode? rules = null, JsonNode? trigger = null, JsonNode? parseConfig = null, JsonNode? mapConfig = null, JsonNode? transformConfig = null, JsonNode? mergeConfig = null, JsonNode? ifConfig = null, JsonNode? switchConfig = null, string switchPort = "mid", JsonNode? forEachConfig = null, bool forEachBackEdge = false, JsonNode? approvalConfig = null, bool approvalDeclinedToPdf = false, string? docxEditing = null, JsonNode? emailConfig = null, JsonNode? combineConfig = null, JsonNode? sendConfig = null, JsonNode? printConfig = null, bool parallelBranches = false, bool joinBranches = false, Guid? templateCategoryId = null, bool archiveMatchInvoice = false, JsonNode? queryConfig = null, string queryAt = "after-validate", bool queryNotFoundToPdf = false, JsonNode? writeConfig = null, string writeAt = "after-validate", JsonNode? fetchConfig = null, string fetchAt = "after-validate", bool fetchNotFoundToPdf = false, JsonNode? secondFetchConfig = null, JsonNode? smsConfig = null, string smsAt = "after-validate", JsonNode? lookupConfig = null, bool lookupMissingToPdf = false, bool lookupFailedToPdf = false, string lookupAt = "after-validate", JsonNode? dedupConfig = null, string dedupAt = "after-validate", bool dedupDuplicateToPdf = false, bool dedupFailedToPdf = false)
+    public async Task<string> PublishInvoiceWorkflowAsync(JsonNode? rules = null, JsonNode? trigger = null, JsonNode? parseConfig = null, JsonNode? mapConfig = null, JsonNode? transformConfig = null, JsonNode? mergeConfig = null, JsonNode? ifConfig = null, JsonNode? switchConfig = null, string switchPort = "mid", JsonNode? forEachConfig = null, bool forEachBackEdge = false, JsonNode? approvalConfig = null, bool approvalDeclinedToPdf = false, string? docxEditing = null, JsonNode? emailConfig = null, JsonNode? combineConfig = null, JsonNode? sendConfig = null, JsonNode? printConfig = null, bool parallelBranches = false, bool joinBranches = false, Guid? templateCategoryId = null, bool archiveMatchInvoice = false, JsonNode? queryConfig = null, string queryAt = "after-validate", bool queryNotFoundToPdf = false, JsonNode? writeConfig = null, string writeAt = "after-validate", JsonNode? fetchConfig = null, string fetchAt = "after-validate", bool fetchNotFoundToPdf = false, JsonNode? secondFetchConfig = null, JsonNode? smsConfig = null, string smsAt = "after-validate", JsonNode? lookupConfig = null, bool lookupMissingToPdf = false, bool lookupFailedToPdf = false, string lookupAt = "after-validate", JsonNode? dedupConfig = null, string dedupAt = "after-validate", bool dedupDuplicateToPdf = false, bool dedupFailedToPdf = false, JsonNode? packConfig = null)
     {
         var templateId = await PublishInvoiceTemplateAsync(templateCategoryId);
         var key = "inv-" + Guid.NewGuid().ToString("N")[..12];
@@ -123,6 +123,27 @@ internal sealed class ExecutionTestKit(VersoApiFactory factory, HttpClient clien
             edges.Add(JsonNode.Parse("""{ "id": "e3", "source": "pdf", "sourcePort": "success", "target": "pdf2", "targetPort": "in" }"""));
             edges.Add(JsonNode.Parse("""{ "id": "e4", "source": "pdf2", "sourcePort": "success", "target": "combine", "targetPort": "in" }"""));
             edges.Add(JsonNode.Parse("""{ "id": "e5", "source": "combine", "sourcePort": "success", "target": "archive", "targetPort": "in" }"""));
+        }
+
+        if (packConfig is not null)
+        {
+            // trigger → validate → document → pdf2 → pack → archive: the first document step (a PDF, or Word with docxEditing), then always a PDF, then one pack.
+            var nodes = definition["nodes"]!.AsArray();
+            var edges = definition["edges"]!.AsArray();
+            var first = nodes.Single(n => (string?)n!["id"] == "pdf")!;
+            var second = first.DeepClone();
+            second["id"] = "pdf2";
+            second["type"] = "generate-pdf";
+            second["title"] = "Generate second PDF";
+            second["config"]!.AsObject().Remove("protect");
+            second["config"]!["fileName"] = "{{invoice.number}}-copy.pdf";
+            nodes.Add(second);
+            nodes.Add(JsonNode.Parse("""{ "id": "pack", "type": "assemble-pack", "title": "Assemble document pack", "position": { "x": 1040, "y": 80 }, "config": {} }""")!);
+            nodes.Single(n => (string?)n!["id"] == "pack")!["config"] = packConfig.DeepClone();
+            edges.Remove(edges.Single(e => (string?)e!["id"] == "e3"));
+            edges.Add(JsonNode.Parse("""{ "id": "e3", "source": "pdf", "sourcePort": "success", "target": "pdf2", "targetPort": "in" }"""));
+            edges.Add(JsonNode.Parse("""{ "id": "e4", "source": "pdf2", "sourcePort": "success", "target": "pack", "targetPort": "in" }"""));
+            edges.Add(JsonNode.Parse("""{ "id": "e5", "source": "pack", "sourcePort": "success", "target": "archive", "targetPort": "in" }"""));
         }
 
         if (archiveMatchInvoice)

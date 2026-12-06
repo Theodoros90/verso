@@ -397,6 +397,7 @@ public static class GraphValidator
         (NodeCatalog.FetchApi, "not-found") => "A request that finds nothing (HTTP 404, an empty answer or a JSON null) ends the run here.",
         (NodeCatalog.QueryDatabase, "not-found") => "A query that finds no row ends the run here.",
         (NodeCatalog.CombinePdfs, "failed") => "A run with fewer than two PDFs to combine ends here as Rejected.",
+        (NodeCatalog.AssemblePack, "failed") => "A run with nothing to pack, more than 20 files or more than 50 MB ends here as Rejected.",
         _ => $"'{port.Label}' isn't connected; the run ends there.",
     };
 
@@ -746,9 +747,15 @@ public static class GraphValidator
                 break;
 
             case NodeCatalog.AssemblePack:
-                var packFiles = (c.TryGetProperty("files", out var filesElement) && filesElement.ValueKind == JsonValueKind.String ? filesElement.GetString()! : "")
+                // ADR 0035: the example file list belongs to a simulated step (also one saved before, without a mode); a real one packs the run's documents.
+                var packSimulated = Executions.AssemblePackStep.Mode(c) == Executions.AssemblePackStep.ModeSimulated;
+                var packFiles = (packSimulated && c.TryGetProperty("files", out var filesElement) && filesElement.ValueKind == JsonValueKind.String ? filesElement.GetString()! : "")
                     .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                if (packFiles.Length > NodeCatalog.MaxPackFiles)
+                if (packSimulated && packFiles.Length == 0)
+                {
+                    yield return new(Error, "config.invalid", "List the example files of a simulated pack, or set Assemble to For real.", NodeId: node.Id, Field: "files");
+                }
+                else if (packFiles.Length > NodeCatalog.MaxPackFiles)
                 {
                     yield return new(Error, "config.invalid", $"A pack lists at most {NodeCatalog.MaxPackFiles} files.", NodeId: node.Id, Field: "files");
                 }

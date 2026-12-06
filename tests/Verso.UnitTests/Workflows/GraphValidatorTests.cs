@@ -958,6 +958,33 @@ public sealed class GraphValidatorTests
         Assert.True(valid == (errors.Count == 0), string.Join("; ", errors));
     }
 
+    [Theory]
+    [InlineData("real", "", "zip", "{{invoice.number}}-pack.zip", true)]        // for real: no example files needed, fields allowed in the name
+    [InlineData("real", "", "pdf", "{{invoice.number}}-pack.pdf", true)]
+    [InlineData("real", "", "zip", "{{invoice.number}}-pack.pdf", false)]      // the extension still matches the format
+    [InlineData("real", "", "zip", "{{invoice.number}}", false)]
+    [InlineData("simulated", "", "zip", "pack.zip", false)]                     // simulated still lists its example files
+    [InlineData(null, "", "zip", "pack.zip", false)]                            // a step saved before ADR 0035 is simulated
+    public void AssemblePack_ForReal_NeedsNoExampleFiles(string? mode, string files, string format, string filename, bool valid)
+    {
+        var definition = InvoiceStandard(TemplateId);
+        var config = new JsonObject { ["name"] = "Agreement pack", ["files"] = files, ["format"] = format, ["filename"] = filename, ["received"] = true };
+        if (mode is not null) config["mode"] = mode;
+        definition["nodes"]!.AsArray().Add(new JsonObject
+        {
+            ["id"] = "pack", ["type"] = "assemble-pack", ["title"] = "Assemble document pack", ["position"] = new JsonObject { ["x"] = 780, ["y"] = 260 },
+            ["config"] = config,
+        });
+        var edges = definition["edges"]!.AsArray();
+        edges.Single(e => (string?)e!["id"] == "e3")!["target"] = "pack";
+        edges.Add(JsonNode.Parse("""{ "id": "e4", "source": "pack", "sourcePort": "success", "target": "archive", "targetPort": "in" }"""));
+
+        var result = Validate(definition);
+
+        var errors = result.Issues.Where(i => i.Severity == GraphValidator.Error).Select(i => $"{i.NodeId}:{i.Code}:{i.Field}").ToList();
+        Assert.True(valid == (errors.Count == 0), string.Join("; ", errors));
+    }
+
     [Fact]
     public void AssemblePack_ListsAtMostTwentyFiles()
     {
