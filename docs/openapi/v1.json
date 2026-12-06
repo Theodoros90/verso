@@ -395,6 +395,52 @@
         }
       }
     },
+    "/api/v1/events": {
+      "post": {
+        "tags": [
+          "Executions"
+        ],
+        "operationId": "ReceiveEvent",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ReceiveEventRequest"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventReceivedDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/workflows/{key}/uploads": {
       "post": {
         "tags": [
@@ -6252,6 +6298,22 @@
           }
         }
       },
+      "EventReceivedDto": {
+        "required": [
+          "matched"
+        ],
+        "type": "object",
+        "properties": {
+          "matched": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
+        }
+      },
       "ExecutionDocumentDto": {
         "required": [
           "id",
@@ -8154,6 +8216,42 @@
             "type": [
               "null",
               "string"
+            ]
+          }
+        }
+      },
+      "ReceiveEventRequest": {
+        "required": [
+          "event",
+          "key",
+          "data"
+        ],
+        "type": "object",
+        "properties": {
+          "event": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "key": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/JsonElement"
+              }
+            ]
+          },
+          "data": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/JsonElement"
+              }
             ]
           }
         }

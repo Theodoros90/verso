@@ -524,6 +524,48 @@ describe('Execution detail', () => {
     expect(screen.queryByTestId('approval-panel')).not.toBeInTheDocument()
   })
 
+  it('says which event a waiting run waits for, and until when', async () => {
+    stubApi(
+      execution('AwaitingApproval', [
+        step('wait', 'wait-event', 'Waiting', {
+          title: 'Wait for signature',
+          result: { mode: 'real', event: 'signature.completed', timeout: '7d', requestedAt: '2026-12-06T10:00:00Z', dueAt: '2099-01-01T00:00:00Z' },
+        }),
+      ]),
+      [],
+    )
+    open()
+
+    const panel = await screen.findByTestId('event-wait-panel')
+    expect(panel).toHaveTextContent('Waiting for the event signature.completed')
+    expect(panel).toHaveTextContent('Times out')
+    expect(within(panel).queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('says when the event came, or that the wait timed out', async () => {
+    stubApi(
+      execution('Rejected', [
+        step('wait', 'wait-event', 'Succeeded', {
+          title: 'Wait for signature',
+          outputPort: 'received',
+          result: { mode: 'real', event: 'signature.completed', receivedAt: '2026-12-06T11:00:00Z', data: { status: 'completed' } },
+        }),
+        step('wait2', 'wait-event', 'Succeeded', {
+          title: 'Wait for payment',
+          outputPort: 'timeout',
+          result: { mode: 'real', event: 'payment.received', timedOutAt: '2026-12-13T10:00:00Z' },
+        }),
+      ]),
+      [],
+    )
+    open()
+
+    const outcomes = await screen.findAllByTestId('event-wait-outcome')
+    expect(outcomes[0]).toHaveTextContent(/signature\.completed received on/)
+    expect(outcomes[1]).toHaveTextContent(/No payment\.received event came: timed out on/)
+    expect(screen.queryByTestId('event-wait-panel')).not.toBeInTheDocument()
+  })
+
   it('says so when the execution does not exist', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => (url === '/api/health' ? json({ status: 'Healthy', totalDurationMs: 1, checks: [] }) : json({ code: 'execution.not_found' }, 404))))
     open()

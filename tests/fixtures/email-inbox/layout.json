@@ -1,0 +1,49 @@
+{
+  "layoutSchemaVersion": 1,
+  "header": {
+    "heightMm": 24,
+    "elements": [
+      { "id": "title", "type": "text", "xMm": 0, "yMm": 1, "widthMm": 120, "heightMm": 10,
+        "props": { "text": "Email received", "style": { "fontSizePt": 20, "bold": true, "font": "serif" } } },
+      { "id": "sub", "type": "text", "xMm": 0, "yMm": 12, "widthMm": 120, "heightMm": 6,
+        "props": { "text": "Started by the Email inbox step · synthetic sample", "style": { "fontSizePt": 9, "color": "#66727E" } } },
+      { "id": "header-rule", "type": "divider", "xMm": 0, "yMm": 21, "widthMm": 178, "heightMm": 1,
+        "props": { "thicknessPt": 0.75, "color": "#1A232C" } }
+    ]
+  },
+  "body": {
+    "blocks": [
+      { "id": "from", "type": "field", "props": { "label": "From", "binding": "mail.from", "style": { "bold": true } } },
+      { "id": "subject", "type": "field", "props": { "label": "Subject", "binding": "mail.subject" } },
+      { "id": "received", "type": "field", "props": { "label": "Received", "binding": "mail.receivedAt", "filter": "date" } },
+      { "id": "text-rule", "type": "divider", "spaceBeforeMm": 3, "props": { "thicknessPt": 0.5, "color": "#C9D1D9" } },
+      { "id": "text", "type": "text", "spaceBeforeMm": 2, "props": { "text": "{{mail.text}}", "style": { "fontSizePt": 10 } } },
+      { "id": "attachments", "type": "table", "spaceBeforeMm": 6,
+        "props": {
+          "binding": "attachments",
+          "emptyText": "No attachment was kept.",
+          "columns": [
+            { "header": "Attachment kept", "binding": "fileName", "widthPct": 50 },
+            { "header": "Type", "binding": "contentType", "widthPct": 30 },
+            { "header": "Bytes", "binding": "size", "filter": "number", "align": "right", "widthPct": 20 }
+          ]
+        } },
+      { "id": "rejected", "type": "table", "spaceBeforeMm": 4,
+        "props": {
+          "binding": "rejectedAttachments",
+          "emptyText": "No attachment was refused.",
+          "columns": [
+            { "header": "Attachment refused", "binding": "name", "widthPct": 60 },
+            { "header": "Reason", "binding": "reason", "widthPct": 40 }
+          ]
+        } }
+    ]
+  },
+  "footer": {
+    "heightMm": 10,
+    "elements": [
+      { "id": "footer-text", "type": "text", "xMm": 0, "yMm": 2, "widthMm": 178, "heightMm": 6,
+        "props": { "text": "Page {{page}} of {{pages}}", "style": { "fontSizePt": 8, "color": "#66727E", "align": "center" } } }
+    ]
+  }
+}

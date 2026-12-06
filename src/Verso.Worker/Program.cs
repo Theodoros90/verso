@@ -66,6 +66,7 @@ builder.Services.AddHostedService<FolderInputService>();
 builder.Services.AddHostedService<UploadRetentionService>();
 // Deduplicate keys (ADR 0033): hourly, removes expired keys and the keys runs gave back but could not delete.
 builder.Services.AddHostedService<DedupRetentionService>();
+builder.Services.AddHostedService<EventTimeoutService>(); // Wait for event: times out due waits every 30 seconds, removes old resolved ones (ADR 0036)
 builder.Services.AddHostedService<MailboxPollingService>(); // Email inbox: reads the mailboxes of Email inbox steps (ADR 0024)
 builder.Services.AddHostedService<ScheduledTriggerService>(); // Scheduled trigger: starts a run at the times of an enabled trigger's cron (ADR 0026)
 builder.Services.AddHostedService<DatabasePollingService>(); // Database query input: runs the scheduled SELECT of Database query inputs (ADR 0025)

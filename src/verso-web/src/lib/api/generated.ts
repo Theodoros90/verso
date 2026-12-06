@@ -244,6 +244,10 @@ export interface EntraConfigDto {
   scope: string
 }
 
+export interface EventReceivedDto {
+  matched: number
+}
+
 export interface ExecutionDocumentDto {
   id: string
   nodeId: string
@@ -633,6 +637,12 @@ export interface ProblemDetails {
   status?: number | null
   detail?: string | null
   instance?: string | null
+}
+
+export interface ReceiveEventRequest {
+  event: string | null
+  key: null | JsonElement
+  data: null | JsonElement
 }
 
 export interface RenameCategoryRequest {

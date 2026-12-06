@@ -118,6 +118,7 @@ public sealed class RoleMatrixTests(MigratedDatabaseFixture fixture)
         { "POST", "/api/v1/workflows/{key}/executions", "/api/v1/workflows/no-such-workflow/executions", "OX" },
         { "POST", "/api/v1/workflows/{key}/uploads", "/api/v1/workflows/no-such-workflow/uploads", "OX" },
         { "GET", "/api/v1/workflows/{key}/upload-settings", "/api/v1/workflows/no-such-workflow/upload-settings", "OX" },
+        { "POST", "/api/v1/events", "/api/v1/events", "OX" },
         { "GET", "/api/v1/executions/", "/api/v1/executions", AnyRole },
         { "GET", "/api/v1/executions/{id:guid}", $"/api/v1/executions/{Id}", AnyRole },
         { "GET", "/api/v1/executions/{id:guid}/events", $"/api/v1/executions/{Id}/events", AnyRole },

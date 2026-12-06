@@ -213,3 +213,25 @@ internal sealed class DedupKeyConfiguration : IEntityTypeConfiguration<DedupKey>
         builder.HasIndex(k => k.ExpiresAt).HasDatabaseName("IX_DedupKeys_Expires");
     }
 }
+
+internal sealed class EventWaitConfiguration : IEntityTypeConfiguration<EventWait>
+{
+    public void Configure(EntityTypeBuilder<EventWait> builder)
+    {
+        // ADR 0036. Workflow and run ids reference other schemas by value, no foreign key (plan section 3). In ingestion, not executions: the
+        // Worker removes resolved rows, and the executions schema denies DELETE.
+        builder.ToTable("EventWaits", Schemas.Ingestion);
+        builder.HasKey(w => w.Id);
+        builder.Property(w => w.Id).ValueGeneratedNever();
+        builder.Property(w => w.NodeId).HasMaxLength(EventWait.MaxNodeIdLength).IsRequired();
+        // Event names match exactly, as keys do (by fingerprint): case-sensitive, stated explicitly rather than left to the database default.
+        builder.Property(w => w.EventName).HasMaxLength(EventWait.MaxEventLength).IsRequired().UseCollation("Latin1_General_100_CS_AS");
+        builder.Property(w => w.KeyHash).HasMaxLength(64).IsFixedLength().IsUnicode(false).IsRequired();
+
+        // One wait per run, step and loop item (a redelivered job finds it); an arriving event looks up the unresolved waits by name and key.
+        builder.HasIndex(w => new { w.ExecutionId, w.NodeId, w.Iteration }).IsUnique().HasDatabaseName("UX_EventWaits_Step");
+        builder.HasIndex(w => new { w.EventName, w.KeyHash }).HasFilter("[ResolvedAt] IS NULL").HasDatabaseName("IX_EventWaits_Event");
+        builder.HasIndex(w => w.DueAt).HasFilter("[ResolvedAt] IS NULL").HasDatabaseName("IX_EventWaits_Due");
+        builder.HasIndex(w => w.ResolvedAt).HasDatabaseName("IX_EventWaits_Resolved");
+    }
+}

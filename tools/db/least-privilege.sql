@@ -39,6 +39,7 @@ GRANT SELECT                 ON SCHEMA::ingestion  TO verso_api;  -- approved lo
 GRANT INSERT, UPDATE         ON OBJECT::ingestion.FolderAccessTests TO verso_api;  -- "Test access" requests
 GRANT INSERT, UPDATE         ON OBJECT::ingestion.TypedFolderPaths       TO verso_api;  -- paths typed into Folder input steps (recorded when a workflow is published)
 GRANT INSERT, UPDATE, DELETE ON OBJECT::ingestion.Uploads                TO verso_api;  -- File upload: stage the file, link its run, drop it when the run can't start or it expired (ADR 0023)
+GRANT UPDATE                 ON OBJECT::ingestion.EventWaits             TO verso_api;  -- Wait for event: an arriving event resolves the waits it matches (ADR 0036)
 
 -- ----- Worker: runs executions and previews; never authors templates or workflows -----
 GRANT SELECT                 ON SCHEMA::templates  TO verso_worker;
@@ -56,6 +57,7 @@ GRANT DELETE                 ON OBJECT::ingestion.FolderFiles       TO verso_wor
 GRANT DELETE                 ON OBJECT::ingestion.FolderAccessTests TO verso_worker;  -- 24 h cleanup
 GRANT DELETE                 ON OBJECT::ingestion.Uploads           TO verso_worker;  -- retention removes uploads no run took (ADR 0023)
 GRANT DELETE                 ON OBJECT::ingestion.DedupKeys         TO verso_worker;  -- Deduplicate: released and expired keys (ADR 0033)
+GRANT DELETE                 ON OBJECT::ingestion.EventWaits        TO verso_worker;  -- Wait for event: resolved waits removed after 7 days (ADR 0036)
 GRANT UPDATE, DELETE         ON OBJECT::mail.EmailRelayTests        TO verso_worker;  -- runs the test and records the result; 24 h cleanup
 GRANT UPDATE, DELETE         ON OBJECT::connections.DatabaseConnectionTests TO verso_worker;  -- runs the test and records the result; 24 h cleanup
 GRANT UPDATE, DELETE         ON OBJECT::connections.ApiConnectionTests      TO verso_worker;  -- runs the test and records the result; 24 h cleanup

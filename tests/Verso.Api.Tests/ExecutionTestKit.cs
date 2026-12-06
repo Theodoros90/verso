@@ -43,7 +43,7 @@ internal sealed class ExecutionTestKit(VersoApiFactory factory, HttpClient clien
     public static JsonNode Broken => JsonNode.Parse(Fixture("invoice/broken.json"))!;
 
     /// <summary>Publishes the invoice template (v1) and a workflow trigger → validate → generate-pdf → archive. Returns the workflow key.</summary>
-    public async Task<string> PublishInvoiceWorkflowAsync(JsonNode? rules = null, JsonNode? trigger = null, JsonNode? parseConfig = null, JsonNode? mapConfig = null, JsonNode? transformConfig = null, JsonNode? mergeConfig = null, JsonNode? ifConfig = null, JsonNode? switchConfig = null, string switchPort = "mid", JsonNode? forEachConfig = null, bool forEachBackEdge = false, JsonNode? approvalConfig = null, bool approvalDeclinedToPdf = false, string? docxEditing = null, JsonNode? emailConfig = null, JsonNode? combineConfig = null, JsonNode? sendConfig = null, JsonNode? printConfig = null, bool parallelBranches = false, bool joinBranches = false, Guid? templateCategoryId = null, bool archiveMatchInvoice = false, JsonNode? queryConfig = null, string queryAt = "after-validate", bool queryNotFoundToPdf = false, JsonNode? writeConfig = null, string writeAt = "after-validate", JsonNode? fetchConfig = null, string fetchAt = "after-validate", bool fetchNotFoundToPdf = false, JsonNode? secondFetchConfig = null, JsonNode? smsConfig = null, string smsAt = "after-validate", JsonNode? lookupConfig = null, bool lookupMissingToPdf = false, bool lookupFailedToPdf = false, string lookupAt = "after-validate", JsonNode? dedupConfig = null, string dedupAt = "after-validate", bool dedupDuplicateToPdf = false, bool dedupFailedToPdf = false)
+    public async Task<string> PublishInvoiceWorkflowAsync(JsonNode? rules = null, JsonNode? trigger = null, JsonNode? parseConfig = null, JsonNode? mapConfig = null, JsonNode? transformConfig = null, JsonNode? mergeConfig = null, JsonNode? ifConfig = null, JsonNode? switchConfig = null, string switchPort = "mid", JsonNode? forEachConfig = null, bool forEachBackEdge = false, JsonNode? approvalConfig = null, bool approvalDeclinedToPdf = false, string? docxEditing = null, JsonNode? emailConfig = null, JsonNode? combineConfig = null, JsonNode? sendConfig = null, JsonNode? printConfig = null, bool parallelBranches = false, bool joinBranches = false, Guid? templateCategoryId = null, bool archiveMatchInvoice = false, JsonNode? queryConfig = null, string queryAt = "after-validate", bool queryNotFoundToPdf = false, JsonNode? writeConfig = null, string writeAt = "after-validate", JsonNode? fetchConfig = null, string fetchAt = "after-validate", bool fetchNotFoundToPdf = false, JsonNode? secondFetchConfig = null, JsonNode? smsConfig = null, string smsAt = "after-validate", JsonNode? lookupConfig = null, bool lookupMissingToPdf = false, bool lookupFailedToPdf = false, string lookupAt = "after-validate", JsonNode? dedupConfig = null, string dedupAt = "after-validate", bool dedupDuplicateToPdf = false, bool dedupFailedToPdf = false, JsonNode? waitConfig = null, string waitAt = "after-validate", bool waitTimeoutToPdf = false)
     {
         var templateId = await PublishInvoiceTemplateAsync(templateCategoryId);
         var key = "inv-" + Guid.NewGuid().ToString("N")[..12];
@@ -387,6 +387,25 @@ internal sealed class ExecutionTestKit(VersoApiFactory factory, HttpClient clien
             }
         }
 
+        if (waitConfig is not null)
+        {
+            // A Wait for event step (ADR 0036): validate (valid) → wait (received) → whatever validate led to; "in-loop": loop (each) → wait → pdf.
+            // With waitTimeoutToPdf its timeout output also goes to that next step; its failed output is left open (Rejected there).
+            var nodes = definition["nodes"]!.AsArray();
+            var edges = definition["edges"]!.AsArray();
+            var wait = JsonNode.Parse("""{ "id": "wait", "type": "wait-event", "title": "Wait for event", "position": { "x": 400, "y": 1440 }, "config": {} }""")!;
+            wait["config"] = waitConfig.DeepClone();
+            nodes.Add(wait);
+            var before = edges.First(e => (string?)e!["id"] == (waitAt == "in-loop" ? "e11" : "e2"))!;
+            var target = (string)before["target"]!;
+            before["target"] = "wait";
+            edges.Add(JsonNode.Parse($$"""{ "id": "w1", "source": "wait", "sourcePort": "received", "target": "{{target}}", "targetPort": "in" }"""));
+            if (waitTimeoutToPdf)
+            {
+                edges.Add(JsonNode.Parse($$"""{ "id": "w2", "source": "wait", "sourcePort": "timeout", "target": "{{target}}", "targetPort": "in" }"""));
+            }
+        }
+
         if (smsConfig is not null)
         {
             // A Send SMS step: by default validate (valid) → sms (sent) → whatever validate led to (the approval, the loop or pdf);
@@ -473,6 +492,14 @@ internal sealed class ExecutionTestKit(VersoApiFactory factory, HttpClient clien
         using var response = await client.GetAsync(new Uri($"/api/v1/executions/{id}", UriKind.Relative));
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return await ReadAsync(response);
+    }
+
+    /// <summary>The types of the execution's events, oldest first.</summary>
+    public async Task<List<string>> GetEventTypesAsync(Guid id)
+    {
+        using var response = await client.GetAsync(new Uri($"/api/v1/executions/{id}/events", UriKind.Relative));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await ReadAsync(response)).EnumerateArray().Select(e => e.GetProperty("type").GetString()!).ToList();
     }
 
     /// <summary>One job run of the execution, as the Worker's Hangfire job would do it.</summary>

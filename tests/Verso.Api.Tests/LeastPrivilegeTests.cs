@@ -184,6 +184,41 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
     }
 
     [Fact]
+    public async Task WaitForEvent_ParksResolvesTimesOutAndCleansUpUnderTheApiAndWorkerRoles()
+    {
+        using var client = grants.Api.CreateClient();
+        var kit = new ExecutionTestKit(grants.BaseFactory, client);
+        var eventName = $"lp.signed-{Guid.NewGuid():N}";
+        var key = await kit.PublishInvoiceWorkflowAsync(waitConfig: ExecutionWaitEventTests.Wait(eventName: eventName));
+
+        var received = await kit.SubmitNewAsync(key, ExecutionTestKit.Sample);
+        await RunAsWorkerAsync(received);                                                                // Worker: park the run (INSERT a wait)
+        using (var response = await client.PostAsJsonAsync(new Uri("/api/v1/events", UriKind.Relative), // API: resolve the wait, queue the run
+                   new { @event = eventName, key = "INV-2026-003901", data = new { status = "completed" } }))
+        {
+            Assert.Equal(1, (await ExecutionTestKit.ReadAsync(response)).GetProperty("matched").GetInt32());
+        }
+
+        await RunAsWorkerAsync(received);                                                                // Worker: continue down 'received'
+
+        var timedOut = await kit.SubmitNewAsync(key, ExecutionTestKit.Sample);
+        await RunAsWorkerAsync(timedOut);
+        await using (var db = grants.WorkerDb())
+        {
+            var events = new EventService(db, new RecordingExecutionJobs(), new Verso.Application.WorkerUser(), new ShiftedClock(TimeSpan.FromDays(8)), NullLogger<EventService>.Instance);
+            Assert.True(await events.TimeOutDueAsync(CancellationToken.None) >= 1);                       // Worker: resolve by 'timeout'
+            Assert.True(await events.CleanUpAsync(CancellationToken.None) >= 1);                          // Worker: remove resolved waits (DELETE)
+        }
+
+        await RunAsWorkerAsync(timedOut);
+
+        Assert.Equal("Succeeded", (await kit.GetExecutionAsync(received)).GetProperty("status").GetString());
+        var rejected = await kit.GetExecutionAsync(timedOut);
+        Assert.Equal("Rejected", rejected.GetProperty("status").GetString());
+        Assert.Equal("event.timed_out", rejected.GetProperty("failureCode").GetString());
+    }
+
+    [Fact]
     public async Task ApiConnectionTest_RunsUnderTheApiAndWorkerRoles()
     {
         using var client = grants.Api.CreateClient();
@@ -505,6 +540,8 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
     [InlineData(LeastPrivilegeFixture.WorkerUser, "DELETE FROM [ingestion].[FolderLocations]")]
     [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [ingestion].[DedupKeys]")] // only the Worker claims and releases Deduplicate keys (ADR 0033)
     [InlineData(LeastPrivilegeFixture.ApiUser, "INSERT INTO [ingestion].[DedupKeys] ([Id], [WorkflowId], [KeyPath], [KeyHash], [ExecutionId], [NodeId], [Iteration], [ClaimedAt], [ExpiresAt]) VALUES (NEWID(), NEWID(), N'x', REPLICATE('0', 64), NEWID(), N'x', 0, SYSDATETIMEOFFSET(), SYSDATETIMEOFFSET())")]
+    [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [ingestion].[EventWaits]")] // only the Worker parks runs and removes resolved waits (ADR 0036)
+    [InlineData(LeastPrivilegeFixture.ApiUser, "INSERT INTO [ingestion].[EventWaits] ([Id], [WorkflowId], [ExecutionId], [NodeId], [Iteration], [EventName], [KeyHash], [CreatedAt], [DueAt]) VALUES (NEWID(), NEWID(), NEWID(), N'x', 0, N'x', REPLICATE('0', 64), SYSDATETIMEOFFSET(), SYSDATETIMEOFFSET())")]
     public async Task ForbiddenChanges_AreRefusedByTheDatabase(string user, string sql)
     {
         await using var db = grants.DbAs(user);

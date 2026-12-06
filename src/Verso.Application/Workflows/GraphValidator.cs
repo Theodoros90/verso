@@ -276,11 +276,17 @@ public static class GraphValidator
                 continue;
             }
 
+            var realWait = type.Type == NodeCatalog.WaitEvent && Executions.WaitEventStep.Mode(node.Config) == Executions.WaitEventStep.ModeReal;
             foreach (var port in NodeCatalog.OutputsOf(type, node.Config).Where(p => !usedOutputs.Contains((node.Id, p.Id))))
             {
+                if (type.Type == NodeCatalog.WaitEvent && port.Id == Executions.WaitEventStep.Failed && !realWait)
+                {
+                    continue; // a simulated wait never takes Failed (ADR 0036)
+                }
+
                 issues.Add(port.Required
                     ? new(Error, "port.unconnected", $"Connect '{port.Label}' to the next step.", NodeId: node.Id, Port: port.Id)
-                    : new(Warning, "port.unconnected", UnconnectedOptional(type, port), NodeId: node.Id, Port: port.Id));
+                    : new(Warning, "port.unconnected", realWait ? UnconnectedRealWait(port) : UnconnectedOptional(type, port), NodeId: node.Id, Port: port.Id));
             }
 
             foreach (var e in ConfigSchemaValidator.Validate(type.ConfigSchema, node.Config))
@@ -365,6 +371,11 @@ public static class GraphValidator
             ? null
             : $"The Human review after this step must review the draft: set its 'Values to review' to '{resultName}'.";
     }
+
+    /// <summary>A real Wait for event (ADR 0036): a timeout or an unusable key ends the run as Rejected when its output is not connected.</summary>
+    private static string UnconnectedRealWait(PortDto port) => port.Id == Executions.WaitEventStep.Failed
+        ? "A missing key, a list or a group will end the run as Rejected."
+        : "A wait that times out ends the run here as Rejected.";
 
     private static string UnconnectedOptional(NodeTypeDto type, PortDto port) => (type.Type, port.Id) switch
     {
@@ -671,6 +682,16 @@ public static class GraphValidator
                     && Executions.ExtractFieldsStep.ParseFields(extractFields).Problem is { } fieldsProblem)
                 {
                     yield return new(Error, "config.invalid", fieldsProblem, NodeId: node.Id, Field: "fields"); // blank or too long: reported once, by the schema check
+                }
+
+                break;
+
+            case NodeCatalog.WaitEvent:
+                // ADR 0036: only a simulated step (also one saved before, without a mode) takes the path in Preview outcome.
+                if (Executions.WaitEventStep.Mode(c) == Executions.WaitEventStep.ModeSimulated
+                    && !(c.TryGetProperty("preview", out var waitPreview) && waitPreview.ValueKind == JsonValueKind.String && waitPreview.GetString()!.Length > 0))
+                {
+                    yield return new(Error, "config.invalid", "Choose the path a simulated wait takes, or set Wait to For real.", NodeId: node.Id, Field: "preview");
                 }
 
                 break;

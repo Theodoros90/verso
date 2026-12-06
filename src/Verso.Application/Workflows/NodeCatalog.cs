@@ -21,7 +21,7 @@ public sealed record NodeTypeDto(
 
 /// <summary>
 /// The node catalog is code, not data (plan §4). Types: api-trigger, erp-connector, file-upload, sftp-folder, email-inbox, database-query, form-submission and scheduled-trigger (simulated), manual-trigger (real: a Run… button submits the typed value, ADR 0034),
-/// folder-input (real: the Worker reads approved folders, see Ingestion), parse (real: JSON/XML/CSV text in a field of the data), map-fields (real: copies and transforms fields), transform (real: calculates and reshapes values with fixed rules), lookup-enrich (simulated: configures a keyed lookup, nothing is looked up), deduplicate (simulated: the outcome is the one chosen in the step, nothing is stored), merge-data (real: joins the data with a lookup table typed into the step), query-database (real: one SELECT typed into the step, run by the Worker on a Database connection, ADR 0019), if-else (real: sends the run down a yes or no path by comparing one field), switch (real: routes the run by a field's value into one of several branches), for-each (real: repeats the steps after it once per item of a list), parallel-branches (real: runs two paths one after the other, ADR 0009), wait-branches (real: the join of the two paths, ADR 0009), wait-event (simulated: nothing is awaited), approval (real: pauses the run until a person approves or declines, ADR 0002), validate, generate-pdf, generate-docx (real, ADR 0003), generate-email (real: an HTML email body built from the step's own text, ADR 0004; never sent), combine-pdfs (real: joins the PDFs the run generated into one, ADR 0005), send-email (real: SMTP through the relay in the Worker's configuration, ADR 0006), print-queue (real: PDF and job file into a configured spool folder, ADR 0007), ai-extract (real: a model on the bank's model server reads named values from the run's document, Verso checks them, ADR 0027), ai-classify (real: the same model sorts the run's document into one of the author's categories, one output per category, ADR 0028), human-review (real: pauses the run until a person corrects and approves the values under one field, next to the run's document, ADR 0029), ai-draft (real: the model drafts a short text from facts picked from the run data; its output must lead straight to a Human review, ADR 0030), request-signature (simulated: nothing is sent to a signing provider), assemble-pack (simulated: nothing is assembled), archive.
+/// folder-input (real: the Worker reads approved folders, see Ingestion), parse (real: JSON/XML/CSV text in a field of the data), map-fields (real: copies and transforms fields), transform (real: calculates and reshapes values with fixed rules), lookup-enrich (simulated: configures a keyed lookup, nothing is looked up), deduplicate (simulated: the outcome is the one chosen in the step, nothing is stored), merge-data (real: joins the data with a lookup table typed into the step), query-database (real: one SELECT typed into the step, run by the Worker on a Database connection, ADR 0019), if-else (real: sends the run down a yes or no path by comparing one field), switch (real: routes the run by a field's value into one of several branches), for-each (real: repeats the steps after it once per item of a list), parallel-branches (real: runs two paths one after the other, ADR 0009), wait-branches (real: the join of the two paths, ADR 0009), wait-event (simulated, or real: pauses the run until an event with the same key is posted to the API, ADR 0036), approval (real: pauses the run until a person approves or declines, ADR 0002), validate, generate-pdf, generate-docx (real, ADR 0003), generate-email (real: an HTML email body built from the step's own text, ADR 0004; never sent), combine-pdfs (real: joins the PDFs the run generated into one, ADR 0005), send-email (real: SMTP through the relay in the Worker's configuration, ADR 0006), print-queue (real: PDF and job file into a configured spool folder, ADR 0007), ai-extract (real: a model on the bank's model server reads named values from the run's document, Verso checks them, ADR 0027), ai-classify (real: the same model sorts the run's document into one of the author's categories, one output per category, ADR 0028), human-review (real: pauses the run until a person corrects and approves the values under one field, next to the run's document, ADR 0029), ai-draft (real: the model drafts a short text from facts picked from the run data; its output must lead straight to a Human review, ADR 0030), request-signature (simulated: nothing is sent to a signing provider), assemble-pack (simulated: nothing is assembled), archive.
 /// Adding a type here (with a handler in M7) needs no schema change.
 /// </summary>
 public static class NodeCatalog
@@ -193,6 +193,13 @@ public static class NodeCatalog
         ["30d"] = "30 days",
     };
 
+    /// <summary>Wait for event step (ADR 0036): simulated (the default, every step saved before) or for real.</summary>
+    public static readonly IReadOnlyDictionary<string, string> EventModes = new Dictionary<string, string>
+    {
+        [Executions.WaitEventStep.ModeSimulated] = "Simulated",
+        [Executions.WaitEventStep.ModeReal] = "For real",
+    };
+
     /// <summary>Wait for event step: the outcome the simulated step produces.</summary>
     public static readonly IReadOnlyDictionary<string, string> EventOutcomes = new Dictionary<string, string>
     {
@@ -273,7 +280,7 @@ public static class NodeCatalog
     /// <summary>A document reference such as agreement.pdf: a plain name, no path.</summary>
     private const string DocumentRefPattern = @"^[A-Za-z0-9][A-Za-z0-9._ -]*$";
 
-    private const string EventNamePattern = @"^[A-Za-z][A-Za-z0-9._-]*$";
+    public const string EventNamePattern = @"^[A-Za-z][A-Za-z0-9._-]*$";
 
     private const string MailboxPattern = @"^[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;]+$";
 
@@ -840,20 +847,27 @@ public static class NodeCatalog
             """{ "name": "Both paths done" }"""),
 
         Node(WaitEvent, "Wait for event", "logic",
-            "Waits for an event from another system, matched by a key in the data. Simulated: nothing is awaited and no listener or timer exists, so the step takes the path chosen in 'Preview outcome'.",
-            [In], [new PortDto("received", "Received", true), new PortDto("timeout", "Timed out", false)],
+            "Waits for an event from another system, matched by a key in the data. For real (ADR 0036), the run pauses until another system posts the event with the same key to Verso (POST /api/v1/events), then continues down Received with the event's data, or down Timed out after the maximum wait. Simulated: nothing is awaited and no listener or timer exists, so the step takes the path chosen in 'Preview outcome'.",
+            [In], [new PortDto(Executions.WaitEventStep.Received, "Received", true), new PortDto(Executions.WaitEventStep.TimedOut, "Timed out", false), new PortDto(Executions.WaitEventStep.Failed, "Failed", false)],
             $$"""
             { "type": "object",
               "properties": {
+                "mode": { "type": "string", "title": "Wait", "enum": {{JsonSerializer.Serialize(EventModes.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(EventModes.Values)}}, "default": "{{Executions.WaitEventStep.ModeSimulated}}",
+                  "description": "For real pauses the run until the event arrives. A missing key, a list or a group takes Failed, which ends the run as Rejected when not connected." },
                 "event": { "type": "string", "title": "Event name", "minLength": 1, "maxLength": 100, "pattern": "{{Escape(EventNamePattern)}}", "x-widget": "mono",
                   "description": "For example signature.completed." },
-                "correlation": { "type": "string", "title": "Correlation key field", "minLength": 1, "maxLength": 200, "pattern": "{{Escape(DataPathPattern)}}", "x-widget": "data-path" },
+                "correlation": { "type": "string", "title": "Correlation key field", "minLength": 1, "maxLength": 200, "pattern": "{{Escape(DataPathPattern)}}", "x-widget": "data-path",
+                  "description": "The event must carry the same value as its key: text, a number or true/false, matched exactly." },
                 "timeout": { "type": "string", "title": "Maximum wait", "enum": {{JsonSerializer.Serialize(EventWaits.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(EventWaits.Values)}} },
+                "resultName": { "type": "string", "title": "Result name", "maxLength": 30, "pattern": "^$|{{Escape(Executions.DatabaseQueryStep.ResultNamePattern)}}", "x-widget": "mono",
+                  "x-showWhen": { "field": "mode", "equals": "{{Executions.WaitEventStep.ModeReal}}" },
+                  "description": "Where the event's data goes in the run data. Empty: event." },
                 "preview": { "type": "string", "title": "Preview outcome", "enum": {{JsonSerializer.Serialize(EventOutcomes.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(EventOutcomes.Values)}},
+                  "x-showWhen": { "field": "mode", "equals": "{{Executions.WaitEventStep.ModeSimulated}}" },
                   "description": "The path every run takes while this step is simulated." } },
-              "required": ["event", "correlation", "timeout", "preview"] }
+              "required": ["event", "correlation", "timeout"] }
             """,
-            """{ "event": "signature.completed", "correlation": "document.id", "timeout": "7d", "preview": "received" }"""),
+            """{ "mode": "real", "event": "signature.completed", "correlation": "document.id", "timeout": "7d", "resultName": "event" }"""),
 
         Node(ForEach, "For each", "logic",
             "Repeats the steps after it for every item of a list in the data. Mode 'each' keeps the whole record and adds the current item; mode 'split' makes each item its own record. One step of the loop may connect back into this step to finish an item. An empty list leaves by 'No items'.",

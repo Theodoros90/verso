@@ -9,6 +9,7 @@ using Verso.Application.Workflows;
 using Verso.Domain.Audit;
 using Verso.Domain.Documents;
 using Verso.Domain.Executions;
+using Verso.Domain.Ingestion;
 using Verso.Rendering;
 using Verso.Rendering.Binding;
 using Verso.Rendering.Docx;
@@ -236,7 +237,7 @@ public sealed partial class ExecutionEngine(
 
                 var next = step.Port is null ? null : run.Plan.Next(current.Id, step.Port);
                 // A declined approval, a Lookup / enrich miss or failure or a Deduplicate failure with a path connected continues down it; every other rejecting output ends the run.
-                if (Rejects(current.Type, step.Port) && (current.Type is not (NodeCatalog.ApprovalStep or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate) || next is null))
+                if (Rejects(current, step.Port) && (current.Type is not (NodeCatalog.ApprovalStep or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.WaitEvent) || next is null))
                 {
                     await FinishAsync(run, current, step, shutdown);
                     return false;
@@ -287,7 +288,7 @@ public sealed partial class ExecutionEngine(
 
                 var next = step.Port is null ? null : run.Plan.Next(current.Id, step.Port);
                 // A declined approval, a Lookup / enrich miss or failure or a Deduplicate failure with a path connected continues down it; every other rejecting output ends the run.
-                if (Rejects(current.Type, step.Port) && (current.Type is not (NodeCatalog.ApprovalStep or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate) || next is null))
+                if (Rejects(current, step.Port) && (current.Type is not (NodeCatalog.ApprovalStep or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.WaitEvent) || next is null))
                 {
                     await FinishAsync(run, current, step, shutdown);
                     return (false, null);
@@ -368,6 +369,22 @@ public sealed partial class ExecutionEngine(
         {
             await RequestApprovalAsync(run, node, step, shutdown);
             return null; // the run stops until a person decides (the decision queues it again)
+        }
+
+        if (node.Type == NodeCatalog.WaitEvent && WaitEventStep.Mode(node.Config) == WaitEventStep.ModeReal)
+        {
+            if (step.Status == StepStatus.Waiting)
+            {
+                return null; // already waiting (a re-delivered job); the event or the timeout queues the run again
+            }
+
+            if (DataPath.TryResolve(run.Data, QuerySetting(node, "correlation").Trim(), out var keyValue) && WaitEventStep.KeyHash(keyValue) is { } keyHash)
+            {
+                await RequestEventAsync(run, node, step, keyHash, shutdown);
+                return null; // the run stops until the event arrives or the wait times out (ADR 0036)
+            }
+
+            // An unusable key: the step runs as an ordinary step and takes 'failed' (see WaitEventKeyInvalid).
         }
 
         if (node.Type == NodeCatalog.HumanReviewStep)
@@ -461,6 +478,41 @@ public sealed partial class ExecutionEngine(
         await SaveAsync(execution, shutdown);
     }
 
+    /// <summary>
+    /// Parks the run at a real Wait for event (ADR 0036), as an Approval does: the step waits, the execution becomes AwaitingApproval and releases its lock,
+    /// and a wait row records the event name, the fingerprint of the key (never the value) and the due time. An arriving event or the timeout queues the run.
+    /// </summary>
+    private async Task RequestEventAsync(Run run, Workflows.WorkflowNode node, ExecutionStep step, string keyHash, CancellationToken shutdown)
+    {
+        var execution = run.Execution;
+        var now = clock.GetUtcNow();
+        var eventName = QuerySetting(node, "event").Trim();
+        var timeout = QuerySetting(node, "timeout");
+        var dueAt = now + WaitEventStep.MaxWait(timeout);
+        step.Start(now);
+        step.Wait(JsonSerializer.Serialize(new { mode = WaitEventStep.ModeReal, @event = eventName, timeout, requestedAt = now, dueAt }, Json));
+        execution.AwaitApproval();
+        db.EventWaits.Add(EventWait.Create(execution.WorkflowId, execution.Id, node.Id, run.Iteration, eventName, keyHash, now, dueAt));
+        Event(execution, ExecutionEventTypes.StepStarted, now, node.Id, Data(step, ("attempt", step.Attempt)));
+        Event(execution, ExecutionEventTypes.EventAwaited, now, node.Id, Data(step, ("event", eventName), ("dueAt", dueAt)));
+        await SaveAsync(execution, shutdown);
+    }
+
+    /// <summary>
+    /// A real Wait for event whose key is missing, null, a list, a group or text longer than an event may carry: 'failed', nothing awaited
+    /// (unconnected: Rejected data.event_key_invalid).
+    /// </summary>
+    private static Outcome WaitEventKeyInvalid(Run run, Workflows.WorkflowNode node)
+    {
+        var path = QuerySetting(node, "correlation").Trim();
+        var (code, message) = !DataPath.TryResolve(run.Data, path, out var value) || value.ValueKind == JsonValueKind.Null
+            ? ("event.key_missing", $"The correlation key '{path}' is missing or null in the data.")
+            : WaitEventStep.IsTooLong(value)
+                ? ("event.key_too_long", $"The correlation key '{path}' is longer than {WaitEventStep.MaxKeyLength} characters; an event can't carry it, so the run could never be matched.")
+                : ("event.key_invalid", $"The correlation key '{path}' holds {(value.ValueKind == JsonValueKind.Array ? "a list" : "a group of fields")}; only text, a number or true/false can be matched.");
+        return new Outcome(WaitEventStep.Failed, new { mode = WaitEventStep.ModeReal, issues = new[] { new { code, message, field = path } } });
+    }
+
     private sealed record StepResult(string? Port, ExecutionStep Step);
 
     /// <summary>Event data: the given values, plus the loop item when the step runs inside a For each.</summary>
@@ -481,7 +533,7 @@ public sealed partial class ExecutionEngine(
     }
 
     /// <summary>Whether a path ending at this step by this output ends the run as Rejected (see <see cref="FinishAsync"/>).</summary>
-    private static bool Rejects(string nodeType, string? port) => (nodeType, port) is
+    private static bool Rejects(Workflows.WorkflowNode node, string? port) => RealWaitRejects(node, port) || (node.Type, port) is
         (NodeCatalog.Validate, "invalid") or (NodeCatalog.ParseContent, "failed") or (NodeCatalog.MapFields, "failed")
         or (NodeCatalog.TransformData, "failed") or (NodeCatalog.MergeData, "failed") or (NodeCatalog.GeneratePdf or NodeCatalog.GenerateDocx or NodeCatalog.GenerateEmail or NodeCatalog.CombinePdfs or NodeCatalog.SendEmail, "failed")
         or (NodeCatalog.QueryDatabase, "failed") or (NodeCatalog.WriteDatabase, "failed") or (NodeCatalog.FetchApi, "failed") or (NodeCatalog.SendSms, "failed") or (NodeCatalog.EmailInbox, "failed")
@@ -492,6 +544,10 @@ public sealed partial class ExecutionEngine(
         or (NodeCatalog.Deduplicate, "failed")
         or (NodeCatalog.ApprovalStep, Approval.Rejected)
         or (NodeCatalog.HumanReviewStep, HumanReview.Rejected);
+
+    /// <summary>A real Wait for event (ADR 0036): an unusable key or a timeout ends the run as Rejected when its output is not connected; a simulated one never does.</summary>
+    private static bool RealWaitRejects(Workflows.WorkflowNode node, string? port) =>
+        node.Type == NodeCatalog.WaitEvent && port is WaitEventStep.Failed or WaitEventStep.TimedOut && WaitEventStep.Mode(node.Config) == WaitEventStep.ModeReal;
 
     private sealed record Outcome(string? Port, object? Result, Func<Task>? AfterSave = null);
 
@@ -604,7 +660,7 @@ public sealed partial class ExecutionEngine(
         NodeCatalog.LookupEnrich => LookupEnrichAsync(run, node, ct),
         NodeCatalog.Deduplicate => DeduplicateAsync(run, node, ct),
         NodeCatalog.WaitBranches => Task.FromResult(new Outcome("out", new { branches = Fanout.Paths.Count })),
-        NodeCatalog.WaitEvent => Task.FromResult(WaitEvent(node)),
+        NodeCatalog.WaitEvent => Task.FromResult(WaitEventStep.Mode(node.Config) == WaitEventStep.ModeReal ? WaitEventKeyInvalid(run, node) : WaitEvent(node)),
         NodeCatalog.ParseContent =>Task.FromResult(Parse(run, node)),
         NodeCatalog.MapFields => Task.FromResult(Map(run, node)),
         NodeCatalog.TransformData => Task.FromResult(Transform(run, node)),
@@ -2219,6 +2275,13 @@ public sealed partial class ExecutionEngine(
         {
             run.Document = await FindDocumentAsync(run.Execution.Id, node.Id, run.Iteration, ct);
         }
+        else if (node.Type == NodeCatalog.WaitEvent && step.OutputPort == WaitEventStep.Received && WaitEventStep.Mode(node.Config) == WaitEventStep.ModeReal)
+        {
+            // The event's data lives only in the step result (ADR 0036): it is put back under the result name on every resume.
+            var received = step.Result is null ? null : JsonNode.Parse(step.Result)?["data"];
+            var name = QuerySetting(node, "resultName").Trim() is { Length: > 0 } n ? n : WaitEventStep.DefaultResultName;
+            run.Data = WithResult(run.Data, name, received?.DeepClone() ?? new JsonObject(), "event.data_not_object");
+        }
         else if (node.Type == NodeCatalog.MapFields && step.OutputPort == "success")
         {
             // Mapping is deterministic, like parsing: the data is rebuilt rather than stored again.
@@ -2466,6 +2529,14 @@ public sealed partial class ExecutionEngine(
                 break;
             case (NodeCatalog.LookupEnrich, "failed"):
                 execution.Reject("data.lookup_invalid", $"The data can't make a valid lookup in step '{last.Title}' (see its issues).", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
+            case (NodeCatalog.WaitEvent, WaitEventStep.Failed) when RealWaitRejects(last, finished.Port):
+                execution.Reject("data.event_key_invalid", $"The data has no usable correlation key for step '{last.Title}' (see its issues).", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
+            case (NodeCatalog.WaitEvent, WaitEventStep.TimedOut) when RealWaitRejects(last, finished.Port):
+                execution.Reject("event.timed_out", $"Step '{last.Title}' waited for its event until the maximum wait passed.", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
             case (NodeCatalog.Deduplicate, "failed"):
