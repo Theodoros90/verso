@@ -48,6 +48,7 @@ public sealed class VersoDbContext(DbContextOptions<VersoDbContext> options) : D
     public DbSet<MailboxWatch> MailboxWatches => Set<MailboxWatch>();
     public DbSet<DatabaseWatch> DatabaseWatches => Set<DatabaseWatch>();
     public DbSet<ScheduleWatch> ScheduleWatches => Set<ScheduleWatch>();
+    public DbSet<DedupKey> DedupKeys => Set<DedupKey>();
 
     public void SetOriginalRowVersion(TemplateVersion version, byte[] rowVersion) =>
         Entry(version).Property(v => v.RowVersion).OriginalValue = rowVersion;

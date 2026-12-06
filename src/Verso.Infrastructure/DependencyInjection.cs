@@ -33,6 +33,7 @@ public static class DependencyInjection
             connectionString,
             sql => sql.UseCompatibilityLevel(SqlServerCompatibilityLevel)));
         services.AddScoped<IVersoDbContext>(sp => sp.GetRequiredService<VersoDbContext>());
+        services.AddScoped<Application.Executions.IDedupKeys, DedupKeyStore>(); // Deduplicate keys in Verso's own database (ADR 0033); used by the Worker's engine
 
         // Encrypts the passwords Verso stores (ADR 0015). The master key comes from the environment or a secret store, never from the database.
         services.AddSingleton<Application.Mail.ISecretProtector>(new Security.AesGcmSecretProtector(configuration["Secrets:MasterKey"]));

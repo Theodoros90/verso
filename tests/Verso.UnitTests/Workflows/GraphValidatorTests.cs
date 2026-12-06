@@ -693,6 +693,62 @@ public sealed class GraphValidatorTests
         Assert.True(valid == (errors.Count == 0), string.Join("; ", errors));
     }
 
+    /// <summary>trigger → validate → pdf → dedup → archive with the given Deduplicate settings, optionally inside a For each loop over lines (ADR 0033).</summary>
+    private static List<WorkflowIssueDto> DedupIssues(string settings, bool inLoop = false)
+    {
+        var definition = InvoiceStandard(TemplateId);
+        var nodes = definition["nodes"]!.AsArray();
+        var edges = definition["edges"]!.AsArray();
+        nodes.Add(new JsonObject
+        {
+            ["id"] = "dedup", ["type"] = "deduplicate", ["title"] = "Deduplicate",
+            ["position"] = new JsonObject { ["x"] = 780, ["y"] = 260 }, ["config"] = JsonNode.Parse(settings),
+        });
+        edges.Single(e => (string?)e!["id"] == "e3")!["target"] = "dedup";
+        edges.Add(JsonNode.Parse("""{ "id": "e4", "source": "dedup", "sourcePort": "unique", "target": "archive", "targetPort": "in" }"""));
+        if (inLoop)
+        {
+            nodes.Add(JsonNode.Parse("""{ "id": "loop", "type": "for-each", "title": "For each line", "position": { "x": 130, "y": 200 }, "config": { "field": "lines", "mode": "each", "item": "item" } }"""));
+            edges.Single(e => (string?)e!["id"] == "e1")!["target"] = "loop";
+            edges.Add(JsonNode.Parse("""{ "id": "e9", "source": "loop", "sourcePort": "each", "target": "validate", "targetPort": "in" }"""));
+        }
+
+        return Validate(definition).Issues.Where(i => i.NodeId == "dedup").ToList();
+    }
+
+    [Theory]
+    [InlineData("""{ "mode": "real", "key": "invoice.number", "scope": "across-runs", "retention": "30d" }""", null)]       // real: no preview needed
+    [InlineData("""{ "mode": "simulated", "key": "invoice.number", "scope": "across-runs", "retention": "30d" }""", "preview")] // simulated: preview decides
+    [InlineData("""{ "key": "invoice.number", "scope": "across-runs", "retention": "30d", "preview": "unique" }""", null)]  // saved before ADR 0033
+    [InlineData("""{ "key": "invoice.number", "scope": "across-runs", "retention": "30d" }""", "preview")]
+    [InlineData("""{ "mode": "sometimes", "key": "invoice.number", "scope": "across-runs", "retention": "30d", "preview": "unique" }""", "mode")]
+    public void Deduplicate_NeedsAPreviewOnlyWhileSimulated(string settings, string? reportedField)
+    {
+        var errors = DedupIssues(settings).Where(i => i.Severity == GraphValidator.Error).ToList();
+
+        if (reportedField is null)
+        {
+            Assert.True(errors.Count == 0, string.Join("; ", errors.Select(e => $"{e.Field}:{e.Message}")));
+        }
+        else
+        {
+            Assert.Contains(errors, e => e.Field == reportedField);
+        }
+    }
+
+    [Theory]
+    [InlineData("real", "current-batch", false, true)]
+    [InlineData("real", "current-batch", true, false)]
+    [InlineData("real", "across-runs", false, false)]
+    [InlineData("simulated", "current-batch", false, false)]
+    public void Deduplicate_WarnsWhenARealCurrentBatchCheckIsOutsideAForEachLoop(string mode, string scope, bool inLoop, bool warned)
+    {
+        var issues = DedupIssues($$"""{ "mode": "{{mode}}", "key": "invoice.number", "scope": "{{scope}}", "retention": "30d", "preview": "unique" }""", inLoop);
+
+        Assert.Equal(warned, issues.Any(i => i.Code == "dedup.batch_outside_loop" && i.Severity == GraphValidator.Warning && i.Field == "scope"));
+        Assert.DoesNotContain(issues, i => i.Severity == GraphValidator.Error);
+    }
+
     /// <summary>trigger → validate → fork; Branch A → pdf → archive; Branch B → pdf2 → archive2 (or, when <paramref name="shareArchive"/>, → pdf2 → the same archive).</summary>
     private static JsonObject WithFork(bool shareArchive = false)
     {

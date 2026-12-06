@@ -216,6 +216,13 @@ public static class NodeCatalog
         ["90d"] = "90 days",
     };
 
+    /// <summary>Deduplicate step: whether it checks for real (ADR 0033); a step saved before has no mode and is simulated.</summary>
+    public static readonly IReadOnlyDictionary<string, string> DedupModes = new Dictionary<string, string>
+    {
+        [Executions.DeduplicateStep.ModeSimulated] = "Simulated",
+        [Executions.DeduplicateStep.ModeReal] = "For real",
+    };
+
     /// <summary>Deduplicate step: the outcome the simulated step produces.</summary>
     public static readonly IReadOnlyDictionary<string, string> DedupOutcomes = new Dictionary<string, string>
     {
@@ -639,20 +646,24 @@ public static class NodeCatalog
             """{ "source": "none", "conn": "Microsoft Dynamics 365", "key": "customer.id", "destination": "customer.profile", "missing": "continue" }"""),
 
         Node(Deduplicate, "Deduplicate", "process",
-            "Detects duplicate records by a business key and routes them. Simulated: nothing is stored or compared, so the step takes the path chosen in 'Preview outcome'.",
-            [In], [new PortDto("unique", "Unique", true), new PortDto("duplicate", "Duplicate", false)],
+            "Detects duplicate records by a business key and routes them. For real (ADR 0033), Verso remembers a fingerprint of each key (never the value) per workflow and key field: a key already seen takes Duplicate, and a run that ends Rejected or Failed gives its keys back. Simulated: nothing is stored or compared, so the step takes the path chosen in 'Preview outcome'.",
+            [In], [new PortDto("unique", "Unique", true), new PortDto("duplicate", "Duplicate", false), new PortDto("failed", "Failed", false)],
             $$"""
             { "type": "object",
               "properties": {
+                "mode": { "type": "string", "title": "Check", "enum": {{JsonSerializer.Serialize(DedupModes.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(DedupModes.Values)}}, "default": "{{Executions.DeduplicateStep.ModeSimulated}}",
+                  "description": "For real compares the key with the keys seen before. A missing key, a list or a group takes Failed, which ends the run as Rejected when not connected." },
                 "key": { "type": "string", "title": "Business key field", "minLength": 1, "maxLength": 200, "pattern": "{{Escape(DataPathPattern)}}", "x-widget": "data-path" },
-                "scope": { "type": "string", "title": "Scope", "enum": {{JsonSerializer.Serialize(DedupScopes.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(DedupScopes.Values)}} },
+                "scope": { "type": "string", "title": "Scope", "enum": {{JsonSerializer.Serialize(DedupScopes.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(DedupScopes.Values)}},
+                  "description": "Current batch: the items of one run's For each loop. Across runs: every run of this workflow." },
                 "retention": { "type": "string", "title": "Across-run retention", "enum": {{JsonSerializer.Serialize(DedupRetentions.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(DedupRetentions.Values)}},
-                  "description": "Applies only to Across runs. No deduplication store exists in this version." },
+                  "description": "Applies only to Across runs: how long a key is remembered." },
                 "preview": { "type": "string", "title": "Preview outcome", "enum": {{JsonSerializer.Serialize(DedupOutcomes.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(DedupOutcomes.Values)}},
+                  "x-showWhen": { "field": "mode", "equals": "{{Executions.DeduplicateStep.ModeSimulated}}" },
                   "description": "The path every run takes while this step is simulated." } },
-              "required": ["key", "scope", "retention", "preview"] }
+              "required": ["key", "scope", "retention"] }
             """,
-            """{ "key": "invoice.number", "scope": "current-batch", "retention": "30d", "preview": "unique" }"""),
+            """{ "mode": "simulated", "key": "invoice.number", "scope": "current-batch", "retention": "30d", "preview": "unique" }"""),
 
         Node(MergeData, "Merge data", "process",
             "Joins the data with a lookup table on a key: each record gets the fields of the lookup row whose key equals the record's. The lookup table is typed into the step (one list of records).",

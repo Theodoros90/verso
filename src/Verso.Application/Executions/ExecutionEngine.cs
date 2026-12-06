@@ -33,7 +33,7 @@ public sealed class StepException(string code, string message, bool retryable) :
 /// Hangfire's own retry is off for this job); data problems end the run as Rejected.
 /// </summary>
 public sealed partial class ExecutionEngine(
-    IVersoDbContext db, IPdfPrinter printer, IDocxWriter docx, IPdfCombiner combiner, IEmailSender email, IPrintSpooler spooler, IDatabaseQuery query, IDatabaseWrite write, IApiFetch apiFetch, IAiExtract aiExtract, ISmsSend sms, IDocumentStore store, IExecutionJobs jobs, TimeProvider clock, ILogger<ExecutionEngine> logger)
+    IVersoDbContext db, IPdfPrinter printer, IDocxWriter docx, IPdfCombiner combiner, IEmailSender email, IPrintSpooler spooler, IDatabaseQuery query, IDatabaseWrite write, IApiFetch apiFetch, IAiExtract aiExtract, ISmsSend sms, IDedupKeys dedup, IDocumentStore store, IExecutionJobs jobs, TimeProvider clock, ILogger<ExecutionEngine> logger)
 {
     /// <summary>Attempts per step (plan §6.3), within one execution attempt.</summary>
     public const int MaxStepAttempts = 3;
@@ -52,7 +52,47 @@ public sealed partial class ExecutionEngine(
     /// <summary>Exponential backoff before attempt <paramref name="nextAttempt"/>: 5 s, then 10 s.</summary>
     public static TimeSpan RetryDelay(int nextAttempt) => TimeSpan.FromSeconds(5 * Math.Pow(2, Math.Max(0, nextAttempt - 2)));
 
+    /// <summary>Set when the run's published workflow has a real Deduplicate step, so its keys are released when the run is over.</summary>
+    private bool _usesDedup;
+
     public async Task RunAsync(Guid executionId, CancellationToken ct)
+    {
+        try
+        {
+            await WalkAsync(executionId, ct);
+        }
+        finally
+        {
+            if (_usesDedup)
+            {
+                await ReleaseDedupKeysAsync(executionId); // re-reads the status; never throws (logs instead)
+            }
+        }
+    }
+
+    /// <summary>
+    /// ADR 0033: a run that is over gives keys back. Rejected or Failed: all its keys, so corrected data can be submitted again (an operator retry of a
+    /// Failed run claims them again on resume). Succeeded: its Current batch keys (they only count inside the run). The status is read again from the
+    /// database, as the walk may have stopped without finishing (a retry scheduled, an approval, a lost lock). A failure here is logged: the Worker's
+    /// hourly clean-up removes the same keys.
+    /// </summary>
+    private async Task ReleaseDedupKeysAsync(Guid executionId)
+    {
+        try
+        {
+            var status = await db.Executions.AsNoTracking().Where(e => e.Id == executionId).Select(e => e.Status).SingleAsync(CancellationToken.None);
+            if (status is ExecutionStatus.Rejected or ExecutionStatus.Failed or ExecutionStatus.Succeeded)
+            {
+                await dedup.ReleaseAsync(executionId, batchOnly: status == ExecutionStatus.Succeeded, CancellationToken.None);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LogDedupReleaseFailed(logger, executionId, ex);
+        }
+    }
+
+    private async Task WalkAsync(Guid executionId, CancellationToken ct)
     {
         var execution = await db.Executions.Include(e => e.Steps).SingleOrDefaultAsync(e => e.Id == executionId, ct);
         if (execution is null)
@@ -91,6 +131,8 @@ public sealed partial class ExecutionEngine(
         var version = await db.WorkflowVersions.AsNoTracking().SingleAsync(v => v.Id == execution.WorkflowVersionId, ct);
         var plan = ExecutionPlan.Create(WorkflowDefinitionParser.Parse(version.Definition).Definition
             ?? throw new InvalidOperationException($"Published workflow version {version.Id} has an invalid definition."));
+        // ADR 0033: decided by the workflow, not by what this job reached, so a run that ends before its Deduplicate step is restored still gives its keys back.
+        _usesDedup = plan.Ordered.Any(n => n.Type == NodeCatalog.Deduplicate && DeduplicateStep.Mode(n.Config) == DeduplicateStep.ModeReal);
         using var input = JsonDocument.Parse(execution.InputPayload);
         var run = new Run(execution, plan, input.RootElement,
             JsonSerializer.Deserialize<Dictionary<string, Guid>>(execution.ResolvedTemplateVersions) ?? []);
@@ -193,8 +235,8 @@ public sealed partial class ExecutionEngine(
                 }
 
                 var next = step.Port is null ? null : run.Plan.Next(current.Id, step.Port);
-                // A declined approval or a Lookup / enrich miss or failure with a path connected continues down it; every other rejecting output ends the run.
-                if (Rejects(current.Type, step.Port) && (current.Type is not (NodeCatalog.ApprovalStep or NodeCatalog.LookupEnrich) || next is null))
+                // A declined approval, a Lookup / enrich miss or failure or a Deduplicate failure with a path connected continues down it; every other rejecting output ends the run.
+                if (Rejects(current.Type, step.Port) && (current.Type is not (NodeCatalog.ApprovalStep or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate) || next is null))
                 {
                     await FinishAsync(run, current, step, shutdown);
                     return false;
@@ -244,8 +286,8 @@ public sealed partial class ExecutionEngine(
                 }
 
                 var next = step.Port is null ? null : run.Plan.Next(current.Id, step.Port);
-                // A declined approval or a Lookup / enrich miss or failure with a path connected continues down it; every other rejecting output ends the run.
-                if (Rejects(current.Type, step.Port) && (current.Type is not (NodeCatalog.ApprovalStep or NodeCatalog.LookupEnrich) || next is null))
+                // A declined approval, a Lookup / enrich miss or failure or a Deduplicate failure with a path connected continues down it; every other rejecting output ends the run.
+                if (Rejects(current.Type, step.Port) && (current.Type is not (NodeCatalog.ApprovalStep or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate) || next is null))
                 {
                     await FinishAsync(run, current, step, shutdown);
                     return (false, null);
@@ -303,7 +345,7 @@ public sealed partial class ExecutionEngine(
             {
                 await RestoreAsync(run, node, step, shutdown);
             }
-            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.FetchApi or NodeCatalog.LookupEnrich or NodeCatalog.AiExtract or NodeCatalog.AiClassify)
+            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.FetchApi or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.AiExtract or NodeCatalog.AiClassify)
             {
                 // A query read again (or an API fetched again) on resume can fail for reasons outside the run (the database is down, the row is gone). The step stays Succeeded
                 // (it did succeed); the run fails technically, so an operator retry resumes here and reads again.
@@ -447,6 +489,7 @@ public sealed partial class ExecutionEngine(
         or (NodeCatalog.AiClassify, ClassifyDocumentStep.Failed or ClassifyDocumentStep.Unsure)
         or (NodeCatalog.AiDraft, DraftTextStep.Failed)
         or (NodeCatalog.LookupEnrich, "failed" or "missing")
+        or (NodeCatalog.Deduplicate, "failed")
         or (NodeCatalog.ApprovalStep, Approval.Rejected)
         or (NodeCatalog.HumanReviewStep, HumanReview.Rejected);
 
@@ -559,7 +602,7 @@ public sealed partial class ExecutionEngine(
         NodeCatalog.FileUpload => FileUploadAsync(run, node, ct),
         NodeCatalog.EmailInbox => EmailInboxAsync(run, node, ct),
         NodeCatalog.LookupEnrich => LookupEnrichAsync(run, node, ct),
-        NodeCatalog.Deduplicate => Task.FromResult(Deduplicate(node)),
+        NodeCatalog.Deduplicate => DeduplicateAsync(run, node, ct),
         NodeCatalog.WaitBranches => Task.FromResult(new Outcome("out", new { branches = Fanout.Paths.Count })),
         NodeCatalog.WaitEvent => Task.FromResult(WaitEvent(node)),
         NodeCatalog.ParseContent =>Task.FromResult(Parse(run, node)),
@@ -1833,6 +1876,56 @@ public sealed partial class ExecutionEngine(
         return new Outcome(timedOut ? "timeout" : "received", new { simulated = true, waited = false, outcome = timedOut ? "timeout" : "received", @event = Text("event"), correlation = Text("correlation") });
     }
 
+    /// <summary>
+    /// Deduplicate (ADR 0033). For real: the SHA-256 fingerprint of the value at the 'key' path is claimed in the key store, per workflow and key path
+    /// (Current batch: per run, so only the items of its For each loop compare). Free, or already this run's for the same step and item (a retried or
+    /// resumed run): 'unique'. Held by another run, step or item: 'duplicate'. A key that is missing or not a single value: 'failed', nothing claimed
+    /// (unconnected: Rejected data.dedup_key_invalid). The result holds the scope and outcome, never the value. Without mode 'real' (every step saved
+    /// before ADR 0033) the step stays simulated.
+    /// </summary>
+    private async Task<Outcome> DeduplicateAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        if (DeduplicateStep.Mode(node.Config) != DeduplicateStep.ModeReal)
+        {
+            return Deduplicate(node);
+        }
+
+        var scope = QuerySetting(node, "scope");
+        var (claim, issue) = DedupClaimFor(run, node);
+        if (claim is null)
+        {
+            return new Outcome("failed", new { mode = DeduplicateStep.ModeReal, scope, outcome = "failed", issues = new List<object> { issue! } });
+        }
+
+        var outcome = await dedup.ClaimAsync(claim, ct) ? "unique" : "duplicate";
+        return new Outcome(outcome, new { mode = DeduplicateStep.ModeReal, scope, outcome });
+    }
+
+    /// <summary>The claim of a real Deduplicate step for the current item, or the issue that makes its key unusable (code, message and the key path).</summary>
+    private (DedupClaim? Claim, object? Issue) DedupClaimFor(Run run, Workflows.WorkflowNode node)
+    {
+        var keyPath = QuerySetting(node, "key").Trim();
+        if (!DataPath.TryResolve(run.Data, keyPath, out var value) || value.ValueKind == JsonValueKind.Null)
+        {
+            return (null, new { code = "dedup.key_missing", message = $"The business key '{keyPath}' is missing or null in the data.", field = keyPath });
+        }
+
+        if (DeduplicateStep.Canonical(value) is not { } canonical)
+        {
+            return (null, new
+            {
+                code = "dedup.key_invalid",
+                message = $"The business key '{keyPath}' holds {(value.ValueKind == JsonValueKind.Array ? "a list" : "a group of fields")}; only text, a number or true/false can be compared.",
+                field = keyPath,
+            });
+        }
+
+        var now = clock.GetUtcNow();
+        var batch = QuerySetting(node, "scope") == DeduplicateStep.ScopeBatch;
+        return (new DedupClaim(run.Execution.WorkflowId, keyPath, DeduplicateStep.Hash(canonical), batch ? run.Execution.Id : null, run.Execution.Id,
+            node.Id, run.Iteration, now, now + (batch ? DeduplicateStep.BatchExpiry : DeduplicateStep.Retention(QuerySetting(node, "retention")))), null);
+    }
+
     /// <summary>Deduplicate is simulated: nothing is stored or compared. The step takes the path chosen in 'preview' ('unique' unless set to 'duplicate').</summary>
     private static Outcome Deduplicate(Workflows.WorkflowNode node)
     {
@@ -2215,6 +2308,16 @@ public sealed partial class ExecutionEngine(
                 run.Data = LookupEnrichStep.WithValue(run.Data, destination, read.Record);
             }
         }
+        else if (node.Type == NodeCatalog.Deduplicate && step.OutputPort == "unique" && DeduplicateStep.Mode(node.Config) == DeduplicateStep.ModeReal)
+        {
+            // ADR 0033: a resumed run claims its key again. Still its own (it waited for an approval, or a retry): unique, as before. Given back when the
+            // run failed and taken by another run before this retry: the run can't continue as unique, dedup.restore (a person decides).
+            var (claim, _) = DedupClaimFor(run, node);
+            if (claim is null || !await dedup.ClaimAsync(claim, ct))
+            {
+                throw new StepException("dedup.restore", $"Step '{node.Title}' found the business key unique before, but another run has taken it since: the run can't continue as unique.", retryable: false);
+            }
+        }
         else if (node.Type == NodeCatalog.FetchApi && step.OutputPort == "found")
         {
             // The answer is never stored (it is third-party data that may hold customer data, and step results are history every reader sees), so a resumed
@@ -2365,6 +2468,10 @@ public sealed partial class ExecutionEngine(
                 execution.Reject("data.lookup_invalid", $"The data can't make a valid lookup in step '{last.Title}' (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
+            case (NodeCatalog.Deduplicate, "failed"):
+                execution.Reject("data.dedup_key_invalid", $"The data has no usable business key for step '{last.Title}' (see its issues).", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
             case (NodeCatalog.LookupEnrich, "missing"):
                 execution.Reject("data.lookup_not_found", $"No record was found in step '{last.Title}'.", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
@@ -2504,6 +2611,9 @@ public sealed partial class ExecutionEngine(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Execution {ExecutionId} running (attempt {Attempt})")]
     private static partial void LogRunStarted(ILogger logger, Guid executionId, int attempt);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The Deduplicate keys of execution {ExecutionId} could not be released; the hourly clean-up removes them")]
+    private static partial void LogDedupReleaseFailed(ILogger logger, Guid executionId, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Execution {ExecutionId} finished: {Status} {FailureCode}")]
     private static partial void LogRunFinished(ILogger logger, Guid executionId, ExecutionStatus status, string? failureCode);
