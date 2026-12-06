@@ -983,7 +983,7 @@ public static class NodeCatalog
             """{ "order": "generated", "bookmarks": true, "fileName": "{{invoice.number}}-pack.pdf" }"""),
 
         Node(AssemblePack, "Assemble document pack", "doc",
-            "Puts the documents this run made into one ZIP package or combined PDF. For real (ADR 0035): the documents generated earlier on this path, in the order they were made, plus the file the run started with when asked; the pack becomes the document the next steps archive or send. Simulated: the file names are examples, nothing is assembled and no file is made, so the step takes the 'Success' path and its result says so.",
+            "Puts the documents this run made into one ZIP package or combined PDF. For real (ADR 0035): the documents generated earlier in this run (also on another branch, and earlier packs or combined PDFs), in the order they were made, plus the file the run started with when asked; the pack becomes the document the next steps archive or send. Simulated: the file names are examples, nothing is assembled and no file is made, so the step takes the 'Success' path and its result says so.",
             [In], [new PortDto("success", "Success", true), new PortDto("failed", "Failed", false)],
             $$$"""
             { "type": "object",

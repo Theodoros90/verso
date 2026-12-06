@@ -22,3 +22,5 @@ Since 2026-11-14 the step lists example file names and makes nothing. Combine PD
 - No packs across the items of a For each loop, no folders inside the ZIP, no encryption, no order setting (Combine PDFs keeps its reverse order).
 - A ZIP can hold any received file type the upload or mailbox accepted; it is stored and downloaded, never opened by Verso.
 - The pack and its sources are all documents of the execution; only what Archive stores is archived.
+- "Earlier in this run" is the execution and loop item, not the path: like Combine PDFs, a pack also takes documents made on the other path of Parallel branches, a branch abandoned before a resume, and earlier packs or combined PDFs together with their sources.
+- Received files are read before the count and size checks; their size is bounded by the upload (25 MB) and mailbox (50 MB) limits.
