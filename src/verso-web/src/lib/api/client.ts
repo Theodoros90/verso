@@ -38,6 +38,8 @@ interface RequestOptions {
   method?: string
   body?: unknown
   ifMatch?: string
+  /** Sent as `Idempotency-Key` (run submissions). */
+  idempotencyKey?: string
   signal?: AbortSignal
 }
 
@@ -101,6 +103,7 @@ export async function request<T>(url: string, options: RequestOptions = {}): Pro
   const headers: Record<string, string> = {}
   if (options.body !== undefined) headers['Content-Type'] = 'application/json'
   if (options.ifMatch) headers['If-Match'] = options.ifMatch
+  if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey
 
   const response = await send(
     url,

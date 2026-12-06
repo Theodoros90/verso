@@ -14,6 +14,7 @@ import { workflowsApi } from '@/lib/api/workflows'
 
 import { DeactivateWorkflowDialog } from './DeactivateWorkflowDialog'
 import { DuplicateWorkflowDialog } from './DuplicateWorkflowDialog'
+import { RunWorkflowDialog } from './RunWorkflowDialog'
 import { UploadFileDialog } from './UploadFileDialog'
 import { buildStarterDefinition, STARTER_CATEGORIES, stepLabels, starters, type Starter } from './starters'
 
@@ -33,6 +34,7 @@ export function WorkflowListPage() {
   const [deactivating, setDeactivating] = useState<WorkflowSummaryDto | null>(null)
   const [duplicating, setDuplicating] = useState<WorkflowSummaryDto | null>(null)
   const [uploading, setUploading] = useState<WorkflowSummaryDto | null>(null)
+  const [running, setRunning] = useState<WorkflowSummaryDto | null>(null)
   const navigate = useNavigate()
   const permissions = usePermissions()
   const canCreate = permissions.workflowAuthoring
@@ -205,10 +207,12 @@ export function WorkflowListPage() {
                   <span className="rounded-lg border border-line px-3 py-1 text-[12px] text-ink">{w.hasDraft ? 'View draft' : 'Open'}</span>
                 </span>
               </Link>
-              {(canCreate || (canUpload && w.isActive && w.acceptsUpload)) && (
+              {(canCreate || (canUpload && w.isActive && (w.acceptsUpload || w.manualRun))) && (
                 <WorkflowMenu
                   workflow={w}
                   canEdit={canCreate}
+                  canRun={canUpload && w.isActive && Boolean(w.manualRun)}
+                  onRun={() => setRunning(w)}
                   canUpload={canUpload && w.isActive && w.acceptsUpload}
                   onUpload={() => setUploading(w)}
                   onDuplicate={() => setDuplicating(w)}
@@ -238,6 +242,9 @@ export function WorkflowListPage() {
         onOpenChange={(open) => !open && setStep('closed')}
         onSeedFailed={() => setReloads((n) => n + 1)}
       />
+      {running?.manualRun && (
+        <RunWorkflowDialog workflowKey={running.key} workflowName={running.name} manualRun={running.manualRun} open onOpenChange={(open) => !open && setRunning(null)} />
+      )}
       {uploading && <UploadFileDialog workflowKey={uploading.key} workflowName={uploading.name} open onOpenChange={(open) => !open && setUploading(null)} />}
       {duplicating && (
         <DuplicateWorkflowDialog
@@ -262,10 +269,12 @@ export function WorkflowListPage() {
   )
 }
 
-/** The “⋯” menu of a card: Upload file (operators, workflows that accept uploads), then for authors Duplicate, Deactivate (asks first) or Activate. */
+/** The “⋯” menu of a card: Run and Upload file (operators, workflows that start that way), then for authors Duplicate, Deactivate (asks first) or Activate. */
 function WorkflowMenu({
   workflow,
   canEdit,
+  canRun,
+  onRun,
   canUpload,
   onUpload,
   onDuplicate,
@@ -274,6 +283,8 @@ function WorkflowMenu({
 }: {
   workflow: WorkflowSummaryDto
   canEdit: boolean
+  canRun: boolean
+  onRun: () => void
   canUpload: boolean
   onUpload: () => void
   onDuplicate: () => void
@@ -290,6 +301,11 @@ function WorkflowMenu({
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content align="end" sideOffset={4} className="z-50 min-w-44 rounded-lg border border-line bg-surface p-1 shadow-lg">
+          {canRun && (
+            <DropdownMenu.Item className={item} onSelect={onRun}>
+              Run…
+            </DropdownMenu.Item>
+          )}
           {canUpload && (
             <DropdownMenu.Item className={item} onSelect={onUpload}>
               Upload file…
