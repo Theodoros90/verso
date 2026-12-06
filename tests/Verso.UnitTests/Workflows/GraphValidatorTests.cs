@@ -903,6 +903,55 @@ public sealed class GraphValidatorTests
     }
 
     [Theory]
+    [InlineData("real", null, "event", true)]           // for real: no preview needed
+    [InlineData("real", null, "signature", true)]
+    [InlineData("real", null, "", true)]                // result name optional (default event)
+    [InlineData("real", null, "sig nature", false)]     // a field name, not free text
+    [InlineData("simulated", null, "event", false)]     // simulated still chooses its preview path
+    [InlineData(null, null, "event", false)]            // a step saved before ADR 0036 is simulated
+    [InlineData(null, "received", null, true)]
+    public void WaitEvent_ForReal_NeedsNoPreview(string? mode, string? preview, string? resultName, bool valid)
+    {
+        var definition = InvoiceStandard(TemplateId);
+        var config = new JsonObject { ["event"] = "signature.completed", ["correlation"] = "invoice.number", ["timeout"] = "7d" };
+        if (mode is not null) config["mode"] = mode;
+        if (preview is not null) config["preview"] = preview;
+        if (resultName is not null) config["resultName"] = resultName;
+        definition["nodes"]!.AsArray().Add(new JsonObject
+        {
+            ["id"] = "wait", ["type"] = "wait-event", ["title"] = "Wait for event", ["position"] = new JsonObject { ["x"] = 780, ["y"] = 260 }, ["config"] = config,
+        });
+        var edges = definition["edges"]!.AsArray();
+        edges.Single(e => (string?)e!["id"] == "e3")!["target"] = "wait";
+        edges.Add(JsonNode.Parse("""{ "id": "e4", "source": "wait", "sourcePort": "received", "target": "archive", "targetPort": "in" }"""));
+
+        var result = Validate(definition);
+
+        var errors = result.Issues.Where(i => i.Severity == GraphValidator.Error).Select(i => $"{i.NodeId}:{i.Code}:{i.Field}").ToList();
+        Assert.True(valid == (errors.Count == 0), string.Join("; ", errors));
+    }
+
+    [Fact]
+    public void WaitEvent_ForReal_HasAFailedOutput_ThatWarnsWhenUnconnected()
+    {
+        var definition = InvoiceStandard(TemplateId);
+        definition["nodes"]!.AsArray().Add(JsonNode.Parse("""
+            { "id": "wait", "type": "wait-event", "title": "Wait for event", "position": { "x": 780, "y": 260 }, "config": { "mode": "real", "event": "signature.completed", "correlation": "invoice.number", "timeout": "7d" } }
+            """));
+        var edges = definition["edges"]!.AsArray();
+        edges.Single(e => (string?)e!["id"] == "e3")!["target"] = "wait";
+        edges.Add(JsonNode.Parse("""{ "id": "e4", "source": "wait", "sourcePort": "received", "target": "archive", "targetPort": "in" }"""));
+
+        var result = Validate(definition);
+
+        var failed = Assert.Single(result.Issues, i => i.NodeId == "wait" && i.Port == "failed");
+        Assert.Equal(GraphValidator.Warning, failed.Severity);
+        Assert.Contains("Rejected", failed.Message);
+        var timeout = Assert.Single(result.Issues, i => i.NodeId == "wait" && i.Port == "timeout");
+        Assert.Contains("Rejected", timeout.Message);
+    }
+
+    [Theory]
     [InlineData("Qualified e-signature", "agreement.pdf", "customer@example.com", "sequential", "7d", true)]
     [InlineData("Qualified e-signature", "terms v2.pdf", "a@example.com, b@example.com", "any", "30d", true)]
     [InlineData("", "agreement.pdf", "customer@example.com", "sequential", "7d", false)]          // provider is required

@@ -194,6 +194,13 @@ public static class NodeCatalog
     };
 
     /// <summary>Wait for event step: the outcome the simulated step produces.</summary>
+    /// <summary>Wait for event step (ADR 0036): simulated (the default, every step saved before) or for real.</summary>
+    public static readonly IReadOnlyDictionary<string, string> EventModes = new Dictionary<string, string>
+    {
+        [Executions.WaitEventStep.ModeSimulated] = "Simulated",
+        [Executions.WaitEventStep.ModeReal] = "For real",
+    };
+
     public static readonly IReadOnlyDictionary<string, string> EventOutcomes = new Dictionary<string, string>
     {
         ["received"] = "Received",
@@ -840,20 +847,27 @@ public static class NodeCatalog
             """{ "name": "Both paths done" }"""),
 
         Node(WaitEvent, "Wait for event", "logic",
-            "Waits for an event from another system, matched by a key in the data. Simulated: nothing is awaited and no listener or timer exists, so the step takes the path chosen in 'Preview outcome'.",
-            [In], [new PortDto("received", "Received", true), new PortDto("timeout", "Timed out", false)],
+            "Waits for an event from another system, matched by a key in the data. For real (ADR 0036), the run pauses until another system posts the event with the same key to Verso (POST /api/v1/events), then continues down Received with the event's data, or down Timed out after the maximum wait. Simulated: nothing is awaited and no listener or timer exists, so the step takes the path chosen in 'Preview outcome'.",
+            [In], [new PortDto(Executions.WaitEventStep.Received, "Received", true), new PortDto(Executions.WaitEventStep.TimedOut, "Timed out", false), new PortDto(Executions.WaitEventStep.Failed, "Failed", false)],
             $$"""
             { "type": "object",
               "properties": {
+                "mode": { "type": "string", "title": "Wait", "enum": {{JsonSerializer.Serialize(EventModes.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(EventModes.Values)}}, "default": "{{Executions.WaitEventStep.ModeSimulated}}",
+                  "description": "For real pauses the run until the event arrives. A missing key, a list or a group takes Failed, which ends the run as Rejected when not connected." },
                 "event": { "type": "string", "title": "Event name", "minLength": 1, "maxLength": 100, "pattern": "{{Escape(EventNamePattern)}}", "x-widget": "mono",
                   "description": "For example signature.completed." },
-                "correlation": { "type": "string", "title": "Correlation key field", "minLength": 1, "maxLength": 200, "pattern": "{{Escape(DataPathPattern)}}", "x-widget": "data-path" },
+                "correlation": { "type": "string", "title": "Correlation key field", "minLength": 1, "maxLength": 200, "pattern": "{{Escape(DataPathPattern)}}", "x-widget": "data-path",
+                  "description": "The event must carry the same value as its key: text, a number or true/false, matched exactly." },
                 "timeout": { "type": "string", "title": "Maximum wait", "enum": {{JsonSerializer.Serialize(EventWaits.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(EventWaits.Values)}} },
+                "resultName": { "type": "string", "title": "Result name", "maxLength": 30, "pattern": "^$|{{Escape(Executions.DatabaseQueryStep.ResultNamePattern)}}", "x-widget": "mono",
+                  "x-showWhen": { "field": "mode", "equals": "{{Executions.WaitEventStep.ModeReal}}" },
+                  "description": "Where the event's data goes in the run data. Empty: event." },
                 "preview": { "type": "string", "title": "Preview outcome", "enum": {{JsonSerializer.Serialize(EventOutcomes.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(EventOutcomes.Values)}},
+                  "x-showWhen": { "field": "mode", "equals": "{{Executions.WaitEventStep.ModeSimulated}}" },
                   "description": "The path every run takes while this step is simulated." } },
-              "required": ["event", "correlation", "timeout", "preview"] }
+              "required": ["event", "correlation", "timeout"] }
             """,
-            """{ "event": "signature.completed", "correlation": "document.id", "timeout": "7d", "preview": "received" }"""),
+            """{ "mode": "real", "event": "signature.completed", "correlation": "document.id", "timeout": "7d", "resultName": "event" }"""),
 
         Node(ForEach, "For each", "logic",
             "Repeats the steps after it for every item of a list in the data. Mode 'each' keeps the whole record and adds the current item; mode 'split' makes each item its own record. One step of the loop may connect back into this step to finish an item. An empty list leaves by 'No items'.",

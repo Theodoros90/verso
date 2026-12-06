@@ -505,6 +505,8 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
     [InlineData(LeastPrivilegeFixture.WorkerUser, "DELETE FROM [ingestion].[FolderLocations]")]
     [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [ingestion].[DedupKeys]")] // only the Worker claims and releases Deduplicate keys (ADR 0033)
     [InlineData(LeastPrivilegeFixture.ApiUser, "INSERT INTO [ingestion].[DedupKeys] ([Id], [WorkflowId], [KeyPath], [KeyHash], [ExecutionId], [NodeId], [Iteration], [ClaimedAt], [ExpiresAt]) VALUES (NEWID(), NEWID(), N'x', REPLICATE('0', 64), NEWID(), N'x', 0, SYSDATETIMEOFFSET(), SYSDATETIMEOFFSET())")]
+    [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [ingestion].[EventWaits]")] // only the Worker parks runs and removes resolved waits (ADR 0036)
+    [InlineData(LeastPrivilegeFixture.ApiUser, "INSERT INTO [ingestion].[EventWaits] ([Id], [WorkflowId], [ExecutionId], [NodeId], [Iteration], [EventName], [KeyHash], [CreatedAt], [DueAt]) VALUES (NEWID(), NEWID(), NEWID(), N'x', 0, N'x', REPLICATE('0', 64), SYSDATETIMEOFFSET(), SYSDATETIMEOFFSET())")]
     public async Task ForbiddenChanges_AreRefusedByTheDatabase(string user, string sql)
     {
         await using var db = grants.DbAs(user);

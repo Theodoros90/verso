@@ -1181,6 +1181,66 @@ namespace Verso.Infrastructure.Persistence.Migrations
                     b.ToTable("DedupKeys", "ingestion");
                 });
 
+            modelBuilder.Entity("Verso.Domain.Ingestion.EventWait", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset>("DueAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("EventName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<Guid>("ExecutionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Iteration")
+                        .HasColumnType("int");
+
+                    b.Property<string>("KeyHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("char(64)")
+                        .IsFixedLength();
+
+                    b.Property<string>("NodeId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTimeOffset?>("ResolvedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("WorkflowId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DueAt")
+                        .HasDatabaseName("IX_EventWaits_Due")
+                        .HasFilter("[ResolvedAt] IS NULL");
+
+                    b.HasIndex("ResolvedAt")
+                        .HasDatabaseName("IX_EventWaits_Resolved");
+
+                    b.HasIndex("EventName", "KeyHash")
+                        .HasDatabaseName("IX_EventWaits_Event")
+                        .HasFilter("[ResolvedAt] IS NULL");
+
+                    b.HasIndex("ExecutionId", "NodeId", "Iteration")
+                        .IsUnique()
+                        .HasDatabaseName("UX_EventWaits_Step");
+
+                    b.ToTable("EventWaits", "ingestion");
+                });
+
             modelBuilder.Entity("Verso.Domain.Ingestion.FolderAccessTest", b =>
                 {
                     b.Property<Guid>("Id")
