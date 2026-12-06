@@ -21,7 +21,7 @@ public sealed record NodeTypeDto(
 
 /// <summary>
 /// The node catalog is code, not data (plan §4). Types: api-trigger, erp-connector, file-upload, sftp-folder, email-inbox, database-query, form-submission and scheduled-trigger (simulated), manual-trigger (real: a Run… button submits the typed value, ADR 0034),
-/// folder-input (real: the Worker reads approved folders, see Ingestion), parse (real: JSON/XML/CSV text in a field of the data), map-fields (real: copies and transforms fields), transform (real: calculates and reshapes values with fixed rules), lookup-enrich (simulated: configures a keyed lookup, nothing is looked up), deduplicate (simulated: the outcome is the one chosen in the step, nothing is stored), merge-data (real: joins the data with a lookup table typed into the step), query-database (real: one SELECT typed into the step, run by the Worker on a Database connection, ADR 0019), if-else (real: sends the run down a yes or no path by comparing one field), switch (real: routes the run by a field's value into one of several branches), for-each (real: repeats the steps after it once per item of a list), parallel-branches (real: runs two paths one after the other, ADR 0009), wait-branches (real: the join of the two paths, ADR 0009), wait-event (simulated: nothing is awaited), approval (real: pauses the run until a person approves or declines, ADR 0002), validate, generate-pdf, generate-docx (real, ADR 0003), generate-email (real: an HTML email body built from the step's own text, ADR 0004; never sent), combine-pdfs (real: joins the PDFs the run generated into one, ADR 0005), send-email (real: SMTP through the relay in the Worker's configuration, ADR 0006), print-queue (real: PDF and job file into a configured spool folder, ADR 0007), ai-extract (real: a model on the bank's model server reads named values from the run's document, Verso checks them, ADR 0027), ai-classify (real: the same model sorts the run's document into one of the author's categories, one output per category, ADR 0028), human-review (real: pauses the run until a person corrects and approves the values under one field, next to the run's document, ADR 0029), ai-draft (real: the model drafts a short text from facts picked from the run data; its output must lead straight to a Human review, ADR 0030), request-signature (simulated: nothing is sent to a signing provider), assemble-pack (simulated: nothing is assembled), archive.
+/// folder-input (real: the Worker reads approved folders, see Ingestion), parse (real: JSON/XML/CSV text in a field of the data), map-fields (real: copies and transforms fields), transform (real: calculates and reshapes values with fixed rules), lookup-enrich (simulated: configures a keyed lookup, nothing is looked up), deduplicate (simulated: the outcome is the one chosen in the step, nothing is stored), merge-data (real: joins the data with a lookup table typed into the step), query-database (real: one SELECT typed into the step, run by the Worker on a Database connection, ADR 0019), if-else (real: sends the run down a yes or no path by comparing one field), switch (real: routes the run by a field's value into one of several branches), for-each (real: repeats the steps after it once per item of a list), parallel-branches (real: runs two paths one after the other, ADR 0009), wait-branches (real: the join of the two paths, ADR 0009), wait-event (simulated: nothing is awaited), approval (real: pauses the run until a person approves or declines, ADR 0002), validate, generate-pdf, generate-docx (real, ADR 0003), generate-email (real: an HTML email body built from the step's own text, ADR 0004; never sent), combine-pdfs (real: joins the PDFs the run generated into one, ADR 0005), send-email (real: SMTP through the relay in the Worker's configuration, ADR 0006), print-queue (real: PDF and job file into a configured spool folder, ADR 0007), ai-extract (real: a model on the bank's model server reads named values from the run's document, Verso checks them, ADR 0027), ai-classify (real: the same model sorts the run's document into one of the author's categories, one output per category, ADR 0028), human-review (real: pauses the run until a person corrects and approves the values under one field, next to the run's document, ADR 0029), ai-draft (real: the model drafts a short text from facts picked from the run data; its output must lead straight to a Human review, ADR 0030), request-signature (simulated: nothing is sent to a signing provider), assemble-pack (real with mode real: the run's documents in one ZIP or combined PDF, ADR 0035; simulated otherwise), archive.
 /// Adding a type here (with a handler in M7) needs no schema change.
 /// </summary>
 public static class NodeCatalog
@@ -163,8 +163,15 @@ public static class NodeCatalog
         ["pdf"] = "Combined PDF",
     };
 
+    /// <summary>Assemble document pack step (ADR 0035): simulated (the default, every step saved before) or for real.</summary>
+    public static readonly IReadOnlyDictionary<string, string> PackModes = new Dictionary<string, string>
+    {
+        [Executions.AssemblePackStep.ModeSimulated] = "Simulated",
+        [Executions.AssemblePackStep.ModeReal] = "For real",
+    };
+
     /// <summary>Most files a pack may list.</summary>
-    public const int MaxPackFiles = 20;
+    public const int MaxPackFiles = Executions.AssemblePackStep.MaxParts;
 
     /// <summary>Whether a document reference or output name is a plain file name (no path).</summary>
     public static bool IsPlainFileName(string name) => System.Text.RegularExpressions.Regex.IsMatch(name, DocumentRefPattern);
@@ -976,20 +983,27 @@ public static class NodeCatalog
             """{ "order": "generated", "bookmarks": true, "fileName": "{{invoice.number}}-pack.pdf" }"""),
 
         Node(AssemblePack, "Assemble document pack", "doc",
-            "Puts an ordered list of documents into one ZIP package or combined PDF. Simulated: the file names are examples, nothing is assembled and no file is made, so the step takes the 'Success' path and its result says so.",
+            "Puts the documents this run made into one ZIP package or combined PDF. For real (ADR 0035): the documents generated earlier on this path, in the order they were made, plus the file the run started with when asked; the pack becomes the document the next steps archive or send. Simulated: the file names are examples, nothing is assembled and no file is made, so the step takes the 'Success' path and its result says so.",
             [In], [new PortDto("success", "Success", true), new PortDto("failed", "Failed", false)],
-            $$"""
+            $$$"""
             { "type": "object",
               "properties": {
+                "mode": { "type": "string", "title": "Assemble", "enum": {{{JsonSerializer.Serialize(PackModes.Keys)}}}, "x-enumLabels": {{{JsonSerializer.Serialize(PackModes.Values)}}}, "default": "{{{Executions.AssemblePackStep.ModeSimulated}}}",
+                  "description": "For real makes the file. No document to pack, more than 20 files or more than 50 MB takes Failed, which ends the run as Rejected when not connected." },
                 "name": { "type": "string", "title": "Pack name", "minLength": 1, "maxLength": 100 },
                 "files": { "type": "string", "title": "Files in order (one per line)", "minLength": 1, "maxLength": 2000, "x-widget": "multiline",
-                  "description": "Plain file names, such as agreement.pdf; up to 20. They are examples: nothing is assembled in this version." },
-                "format": { "type": "string", "title": "Output format", "enum": {{JsonSerializer.Serialize(PackFormats.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(PackFormats.Values)}} },
-                "filename": { "type": "string", "title": "Output file name", "minLength": 1, "maxLength": 200, "pattern": "{{Escape(DocumentRefPattern)}}", "x-widget": "mono",
-                  "description": "Ends in .zip for a ZIP package and .pdf for a combined PDF." } },
-              "required": ["name", "files", "format", "filename"] }
+                  "x-showWhen": { "field": "mode", "equals": "{{{Executions.AssemblePackStep.ModeSimulated}}}" },
+                  "description": "Plain file names, such as agreement.pdf; up to 20. They are examples: a simulated step assembles nothing." },
+                "received": { "type": "boolean", "title": "Include the run's received file",
+                  "x-showWhen": { "field": "mode", "equals": "{{{Executions.AssemblePackStep.ModeReal}}}" },
+                  "description": "Adds the file the run started with after the generated documents: the File upload's file, or every accepted Email inbox attachment." },
+                "format": { "type": "string", "title": "Output format", "enum": {{{JsonSerializer.Serialize(PackFormats.Keys)}}}, "x-enumLabels": {{{JsonSerializer.Serialize(PackFormats.Values)}}},
+                  "description": "ZIP holds every file as it is. Combined PDF joins the PDFs only, one bookmark each; other files are left out." },
+                "filename": { "type": "string", "title": "Output file name", "minLength": 1, "maxLength": 200, "x-widget": "pattern",
+                  "description": "Ends in .zip for a ZIP package and .pdf for a combined PDF. Use fields such as {{invoice.number}}-pack.zip." } },
+              "required": ["name", "format", "filename"] }
             """,
-            """{ "name": "Agreement pack", "files": "agreement.pdf\nterms.pdf\nsupporting-evidence.pdf", "format": "zip", "filename": "agreement-pack.zip" }"""),
+            """{ "mode": "real", "name": "Agreement pack", "received": false, "format": "zip", "filename": "{{invoice.number}}-pack.zip" }"""),
 
         Node(SendEmail, "Send email", "output",
             "Emails a message to the recipients through the bank's SMTP relay (set up by the administrator, ADR 0006), optionally with the generated document attached. A generated HTML email becomes the message body.",
