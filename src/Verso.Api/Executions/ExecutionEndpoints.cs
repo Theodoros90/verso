@@ -12,6 +12,9 @@ public static class ExecutionEndpoints
     /// <summary>Request body cap for submissions; the data itself is limited to 1,000,000 characters.</summary>
     public const long MaxSubmitBodyBytes = 1_100_000;
 
+    /// <summary>Request body cap for events: their data is limited to 16 KB.</summary>
+    public const long MaxEventBodyBytes = 32_768;
+
     /// <summary>Rate-limit policy for submissions, per signed-in user (<c>Limits:SubmissionsPerMinute</c>).</summary>
     public const string SubmissionRateLimit = "submissions";
 
@@ -46,6 +49,17 @@ public static class ExecutionEndpoints
             .ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
+
+        // An event for Wait for event steps (ADR 0036): resumes every run waiting for the same event and key; never kept for later.
+        app.MapPost("/api/v1/events", async (ReceiveEventRequest? request, EventService service, CancellationToken ct) =>
+                (await service.ReceiveAsync(request, ct)).ToResult())
+            .WithTags("Executions")
+            .WithName("ReceiveEvent")
+            .RequireAuthorization(Policies.Operate)
+            .RequireRateLimiting(SubmissionRateLimit)
+            .WithMetadata(new RequestSizeLimitAttribute(MaxEventBodyBytes))
+            .Produces<EventReceivedDto>()
+            .ProducesValidationProblem();
 
         var group = app.MapGroup("/api/v1/executions").WithTags("Executions").RequireAuthorization(Policies.Read);
 

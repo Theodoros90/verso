@@ -32,6 +32,7 @@ public static class DependencyInjection
         services.AddScoped<Connections.MappingSuggestionService>();
         services.AddScoped<Configuration.ConfigurationService>();
         services.AddScoped<ExecutionService>();
+        services.AddScoped<EventService>(); // events for Wait for event steps (ADR 0036)
         services.AddScoped<Uploads.UploadService>();
         services.AddScoped<ExecutionQueries>();
         services.AddScoped<DocumentService>();
@@ -54,6 +55,7 @@ public static class DependencyInjection
         // Folder input: the Worker submits runs itself, as its own identity.
         services.TryAddScoped<ICurrentUser, WorkerUser>();
         services.TryAddScoped<ExecutionService>();
+        services.TryAddScoped<EventService>(); // the Wait for event timeout (ADR 0036)
         services.TryAddSingleton(new FolderIngestionOptions());
         services.AddScoped<FolderIngestion>();
         services.AddScoped<FolderAccessTestRunner>();

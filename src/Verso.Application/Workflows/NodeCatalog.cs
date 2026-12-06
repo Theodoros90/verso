@@ -280,7 +280,7 @@ public static class NodeCatalog
     /// <summary>A document reference such as agreement.pdf: a plain name, no path.</summary>
     private const string DocumentRefPattern = @"^[A-Za-z0-9][A-Za-z0-9._ -]*$";
 
-    private const string EventNamePattern = @"^[A-Za-z][A-Za-z0-9._-]*$";
+    public const string EventNamePattern = @"^[A-Za-z][A-Za-z0-9._-]*$";
 
     private const string MailboxPattern = @"^[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;]+$";
 
