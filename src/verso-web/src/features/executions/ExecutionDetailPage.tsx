@@ -234,6 +234,49 @@ function ApprovalPanel({ step: s, executionId, onChanged }: { step: ExecutionSte
   )
 }
 
+interface EventWaitResult {
+  mode?: string
+  event?: string
+  dueAt?: string
+  receivedAt?: string
+  timedOutAt?: string
+}
+
+/**
+ * A real Wait for event step (ADR 0036): which event the run waits for and until when, then when it came or that the wait timed out.
+ * No buttons: the event comes from the system that sends it (POST /api/v1/events), never typed here.
+ */
+function EventWaitPanel({ step: s }: { step: ExecutionStepDto }) {
+  const result = (s.result ?? {}) as EventWaitResult
+  if (result.mode !== 'real') return null
+  if (s.status === 'Waiting') {
+    return (
+      <p className="mt-2 rounded-md border border-warn/30 bg-warn-soft px-3 py-2.5 text-xs text-ink" data-testid="event-wait-panel">
+        Waiting for the event <span className="font-mono">{result.event}</span> about this run’s key.
+        {result.dueAt && <> Times out on {formatDateTime(result.dueAt)}.</>}
+      </p>
+    )
+  }
+
+  if (result.receivedAt) {
+    return (
+      <p className="mt-1.5 rounded-md bg-surface-2 px-2.5 py-1.5 text-xs text-ink-2" data-testid="event-wait-outcome">
+        <span className="font-mono">{result.event}</span> received on {formatDateTime(result.receivedAt)}
+      </p>
+    )
+  }
+
+  if (result.timedOutAt) {
+    return (
+      <p className="mt-1.5 rounded-md bg-surface-2 px-2.5 py-1.5 text-xs text-ink-2" data-testid="event-wait-outcome">
+        No <span className="font-mono">{result.event}</span> event came: timed out on {formatDateTime(result.timedOutAt)}
+      </p>
+    )
+  }
+
+  return null
+}
+
 interface ResultIssue {
   path?: string | null
   rule?: string | null
@@ -332,6 +375,7 @@ function Step({ step: s, executionId, onChanged }: { step: ExecutionStepDto; exe
         {s.error && <p className="mt-1 text-xs text-err">{s.error}</p>}
         {s.type === 'approval' && <ApprovalPanel step={s} executionId={executionId} onChanged={onChanged} />}
         {s.type === 'human-review' && <ReviewPanel step={s} executionId={executionId} onChanged={onChanged} />}
+        {s.type === 'wait-event' && <EventWaitPanel step={s} />}
         {s.type === 'file-upload' && result?.fileName && (
           <p className="mt-1 text-xs text-ink-2">
             Uploaded file: <span className="font-medium text-ink">{result.fileName}</span>
