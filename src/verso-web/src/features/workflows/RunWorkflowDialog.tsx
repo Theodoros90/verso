@@ -10,12 +10,19 @@ import type { ManualRunDto, SubmissionDto } from '@/lib/api/generated'
 
 /** The run data with `value` under the dotted `path` (the Manual trigger's Value field), e.g. `invoice.number` → `{ invoice: { number } }`. */
 export function dataAt(path: string, value: string): Record<string, unknown> {
+  // defineProperty, not assignment: a part named __proto__ stays an ordinary key instead of hitting the prototype setter.
+  const put = (target: Record<string, unknown>, key: string, item: unknown) =>
+    Object.defineProperty(target, key, { value: item, enumerable: true, writable: true, configurable: true })
   const parts = path.split('.')
   const data: Record<string, unknown> = {}
   let at = data
   parts.forEach((part, i) => {
-    if (i === parts.length - 1) at[part] = value
-    else at = (at[part] = {}) as Record<string, unknown>
+    if (i === parts.length - 1) put(at, part, value)
+    else {
+      const next: Record<string, unknown> = {}
+      put(at, part, next)
+      at = next
+    }
   })
   return data
 }
@@ -41,15 +48,19 @@ export function RunWorkflowDialog({
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const [result, setResult] = useState<SubmissionDto | null>(null)
-  // One key per value: trying again after a failure never starts a second run; a changed value is a new submission.
-  const key = useRef(crypto.randomUUID())
+  // One key per submitted value: trying the same value again (even retyped) never starts a second run; another value is a new submission.
+  const last = useRef<{ data: string; key: string } | null>(null)
+  const keyFor = (data: Record<string, unknown>) => {
+    const text = JSON.stringify(data)
+    if (last.current?.data !== text) last.current = { data: text, key: crypto.randomUUID() }
+    return last.current.key
+  }
 
   useEffect(() => {
     if (!open) return
     setValue('')
     setProblem(null)
     setResult(null)
-    key.current = crypto.randomUUID()
   }, [open])
 
   const typed = value.trim()
@@ -61,7 +72,8 @@ export function RunWorkflowDialog({
     setBusy(true)
     setProblem(null)
     try {
-      setResult(await executionsApi.submit(workflowKey, asks ? dataAt(manualRun.field, typed) : {}, key.current))
+      const data = asks ? dataAt(manualRun.field, typed) : {}
+      setResult(await executionsApi.submit(workflowKey, data, keyFor(data)))
     } catch (e) {
       setProblem(e instanceof ApiError ? (e.problem.detail ?? e.problem.title ?? e.message) : 'The run could not be started. Try again.')
     } finally {
@@ -96,10 +108,7 @@ export function RunWorkflowDialog({
               maxLength={1000}
               autoFocus
               disabled={busy || result !== null}
-              onChange={(e) => {
-                setValue(e.target.value)
-                key.current = crypto.randomUUID()
-              }}
+              onChange={(e) => setValue(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') void start()
               }}

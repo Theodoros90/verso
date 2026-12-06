@@ -44,6 +44,11 @@ describe('dataAt', () => {
   it('puts the value at the top level for a one-part path', () => {
     expect(dataAt('input', 'x')).toEqual({ input: 'x' })
   })
+
+  it('keeps a value under a __proto__ field as ordinary data', () => {
+    expect(JSON.stringify(dataAt('__proto__', 'x'))).toBe('{"__proto__":"x"}')
+    expect(JSON.stringify(dataAt('a.__proto__.b', 'x'))).toBe('{"a":{"__proto__":{"b":"x"}}}')
+  })
 })
 
 describe('RunWorkflowDialog', () => {
@@ -92,6 +97,22 @@ describe('RunWorkflowDialog', () => {
 
     await user.click(screen.getByRole('button', { name: 'Start run' }))
     await screen.findByRole('link', { name: 'Open the run' })
+    expect(sent(1).headers.get('Idempotency-Key')).toBe(sent(0).headers.get('Idempotency-Key'))
+  })
+
+  it('keeps the idempotency key when the same value is typed again after a failure', async () => {
+    fetchMock.mockResolvedValueOnce(json({ title: 'The API did not respond.' }, 503))
+    openDialog({ ask: 'Invoice number', field: 'input' })
+    const user = userEvent.setup()
+    const box = screen.getByLabelText('Invoice number')
+    await user.type(box, 'INV-1')
+    await user.click(screen.getByRole('button', { name: 'Start run' }))
+    await screen.findByRole('alert')
+
+    await user.clear(box)
+    await user.type(box, 'INV-1')
+    await user.click(screen.getByRole('button', { name: 'Start run' }))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
     expect(sent(1).headers.get('Idempotency-Key')).toBe(sent(0).headers.get('Idempotency-Key'))
   })
 
