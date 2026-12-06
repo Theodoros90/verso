@@ -500,8 +500,8 @@ public sealed class GraphValidatorTests
     [InlineData("workspace", "", true)]                // "ask" is optional
     [InlineData("credit-control", null, true)]
     [InlineData("everyone", "Invoice number", false)]  // known groups only
-    [InlineData("", "Invoice number", false)]          // required
-    public void ManualTrigger_NeedsAKnownStarterGroup(string who, string? ask, bool valid)
+    [InlineData("", "Invoice number", true)]           // optional since 2026-12-06 (information only)
+    public void ManualTrigger_TeamIsOptionalButKnown(string who, string? ask, bool valid)
     {
         var definition = InvoiceStandard(TemplateId);
         var config = new JsonObject { ["who"] = who };

@@ -486,6 +486,11 @@ export interface MailboxConnectionTestDto {
   completedAt: string | null
 }
 
+export interface ManualRunDto {
+  ask: string | null
+  field: string
+}
+
 export interface MappingSuggestionDto {
   id: string
   connection: string
@@ -895,6 +900,7 @@ export interface WorkflowSummaryDto {
   updatedAt: string
   isActive: boolean
   acceptsUpload: boolean
+  manualRun: null | ManualRunDto
 }
 
 export interface WorkflowValidationDto {

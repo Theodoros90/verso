@@ -517,17 +517,19 @@ public static class NodeCatalog
             """{ "cron": "0 1 * * *", "tz": "Europe/Nicosia", "enabled": true }"""),
 
         Node(ManualTrigger, "Manual trigger", "input",
-            "Someone starts a run from Verso. Simulated: there is no Run button yet, so runs are submitted to POST /api/v1/workflows/{key}/executions.",
+            "Someone starts a run from Verso: Operators and Admins choose Run… on the workflow's card, type the value the step asks for, and the run starts with it.",
             [], [new PortDto("out", "Out", true)],
             $$"""
             { "type": "object",
               "properties": {
-                "who": { "type": "string", "title": "Who can start it", "enum": {{JsonSerializer.Serialize(ManualStarters.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(ManualStarters.Values)}} },
                 "ask": { "type": "string", "title": "Ask for", "maxLength": 100,
-                  "description": "What the person is asked to enter when they start a run, such as an invoice number. Optional." } },
-              "required": ["who"] }
+                  "description": "What the person is asked to enter when they start a run, such as an invoice number. Leave empty to start the run without asking." },
+                "field": { "type": "string", "title": "Value field", "maxLength": 200, "pattern": "{{Escape(OptionalDataPathPattern)}}", "x-widget": "mono",
+                  "description": "Where the typed value goes in the run data, as text, such as invoice.number. Empty: input." },
+                "who": { "type": "string", "title": "Team (for information)", "enum": {{JsonSerializer.Serialize(ManualStarters.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(ManualStarters.Values)}},
+                  "description": "Shown on the step only. Verso lets Operators and Admins start runs." } } }
             """,
-            """{ "who": "template-leads", "ask": "Invoice number" }"""),
+            """{ "ask": "Invoice number", "field": "invoice.number" }"""),
 
         Node(FolderInput, "Folder input", "input",
             "Picks up files from a folder on the Worker's server or a network share (type its path), starts a run for each, and moves the file to the processed or failed folder. JSON files only in this version.",

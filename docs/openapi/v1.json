@@ -7402,6 +7402,24 @@
           }
         }
       },
+      "ManualRunDto": {
+        "required": [
+          "ask",
+          "field"
+        ],
+        "type": "object",
+        "properties": {
+          "ask": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "field": {
+            "type": "string"
+          }
+        }
+      },
       "MappingSuggestionDto": {
         "required": [
           "id",
@@ -9500,7 +9518,8 @@
           "hasDraft",
           "updatedAt",
           "isActive",
-          "acceptsUpload"
+          "acceptsUpload",
+          "manualRun"
         ],
         "type": "object",
         "properties": {
@@ -9535,6 +9554,16 @@
           },
           "acceptsUpload": {
             "type": "boolean"
+          },
+          "manualRun": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ManualRunDto"
+              }
+            ]
           }
         }
       },
