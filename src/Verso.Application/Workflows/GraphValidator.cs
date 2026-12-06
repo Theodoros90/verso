@@ -416,6 +416,7 @@ public static class GraphValidator
         (NodeCatalog.DeliverApi, "failed") => "Data that can't make the request (a missing path value or data path), or a delivery the API refuses as invalid, will end the run as Rejected.",
         (NodeCatalog.RequestSignature, "failed") => "Data that can't make the envelope (a missing signer, an address that isn't one), or an envelope DocuSign refuses as invalid, will end the run as Rejected.",
         (NodeCatalog.RequestSignature, "not-signed") => "A document that is declined, voided or not signed in time will end the run as Rejected.",
+        (NodeCatalog.AssemblePack, "failed") => "A run with nothing to pack, more than 20 files or more than 50 MB ends here as Rejected.",
         _ => $"'{port.Label}' isn't connected; the run ends there.",
     };
 
@@ -868,9 +869,15 @@ public static class GraphValidator
                 break;
 
             case NodeCatalog.AssemblePack:
-                var packFiles = (c.TryGetProperty("files", out var filesElement) && filesElement.ValueKind == JsonValueKind.String ? filesElement.GetString()! : "")
+                // ADR 0035: the example file list belongs to a simulated step (also one saved before, without a mode); a real one packs the run's documents.
+                var packSimulated = Executions.AssemblePackStep.Mode(c) == Executions.AssemblePackStep.ModeSimulated;
+                var packFiles = (packSimulated && c.TryGetProperty("files", out var filesElement) && filesElement.ValueKind == JsonValueKind.String ? filesElement.GetString()! : "")
                     .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                if (packFiles.Length > NodeCatalog.MaxPackFiles)
+                if (packSimulated && packFiles.Length == 0)
+                {
+                    yield return new(Error, "config.invalid", "List the example files of a simulated pack, or set Assemble to For real.", NodeId: node.Id, Field: "files");
+                }
+                else if (packFiles.Length > NodeCatalog.MaxPackFiles)
                 {
                     yield return new(Error, "config.invalid", $"A pack lists at most {NodeCatalog.MaxPackFiles} files.", NodeId: node.Id, Field: "files");
                 }
