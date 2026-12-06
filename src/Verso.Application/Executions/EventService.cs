@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -52,7 +53,7 @@ public sealed partial class EventService(IVersoDbContext db, IExecutionJobs jobs
             return Invalid("key", "The key the event is about, such as a document number.");
         }
 
-        if (key.ValueKind == JsonValueKind.String && key.GetString()!.Length > WaitEventStep.MaxKeyLength)
+        if (WaitEventStep.IsTooLong(key))
         {
             return Invalid("key", $"At most {WaitEventStep.MaxKeyLength} characters.");
         }
@@ -76,7 +77,9 @@ public sealed partial class EventService(IVersoDbContext db, IExecutionJobs jobs
         var waits = await db.EventWaits.AsNoTracking().Where(w => w.EventName == eventName && w.KeyHash == keyHash && w.ResolvedAt == null)
             .OrderBy(w => w.CreatedAt).Select(w => w.Id).ToListAsync(ct);
         var now = clock.GetUtcNow();
-        var resumed = new List<Guid>();
+        var resumed = 0;
+        var failed = 0;
+        ExceptionDispatchInfo? firstFailure = null;
         foreach (var waitId in waits)
         {
             var outcome = new JsonObject { ["receivedAt"] = now };
@@ -85,23 +88,36 @@ public sealed partial class EventService(IVersoDbContext db, IExecutionJobs jobs
                 outcome["data"] = data.DeepClone();
             }
 
-            if (await ResolveAsync(waitId, WaitEventStep.Received, outcome, now, ct) is { } executionId)
+            // Each wait is resolved and saved on its own. A failure on one leaves that wait open (the sender's retry resolves it) and does not
+            // undo or hide the runs already resumed: they are queued at once and counted in the audit below.
+            try
             {
-                resumed.Add(executionId);
+                if (await ResolveAsync(waitId, WaitEventStep.Received, outcome, now, ct) is { } executionId)
+                {
+                    Dispatch(executionId);
+                    resumed++;
+                }
+            }
+#pragma warning disable CA1031 // reported after the audit: the request then fails, so the sender retries
+            catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+            {
+                db.ChangeTracker.Clear();
+                LogResolveFailed(logger, waitId, ex);
+                failed++;
+                firstFailure ??= ExceptionDispatchInfo.Capture(ex);
             }
         }
 
         db.AuditEntries.Add(AuditEntry.Record(
             Actions.EventReceived, EntityType, eventName.Length > MaxEntityIdLength ? eventName[..MaxEntityIdLength] : eventName, user.Id, user.Name, now,
-            JsonSerializer.Serialize(new { @event = eventName, matched = resumed.Count, hasData = data is not null }), Activity.Current?.TraceId.ToHexString()));
+            JsonSerializer.Serialize(failed == 0
+                ? (object)new { @event = eventName, matched = resumed, hasData = data is not null }
+                : new { @event = eventName, matched = resumed, failed, hasData = data is not null }), Activity.Current?.TraceId.ToHexString()));
         await db.SaveChangesAsync(ct);
 
-        foreach (var id in resumed)
-        {
-            Dispatch(id);
-        }
-
-        return new EventReceivedDto(resumed.Count);
+        firstFailure?.Throw(); // some waits are still open: a server error, so the sender sends the event again
+        return new EventReceivedDto(resumed);
     }
 
     /// <summary>Worker: resumes the waits past their due time down <c>timeout</c>. Returns how many runs it resumed.</summary>
@@ -199,6 +215,9 @@ public sealed partial class EventService(IVersoDbContext db, IExecutionJobs jobs
 
     [GeneratedRegex(NodeCatalog.EventNamePattern, RegexOptions.CultureInvariant)]
     private static partial Regex EventName();
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Resolving event wait {WaitId} failed; it stays open until the event is sent again or it times out")]
+    private static partial void LogResolveFailed(ILogger logger, Guid waitId, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Queueing execution {ExecutionId} after an event failed; the dispatcher will queue it")]
     private static partial void LogEnqueueFailed(ILogger logger, Guid executionId, Exception exception);

@@ -30,6 +30,15 @@ public sealed class WaitEventStepTests
     public void KeyHash_IsNullForAValueThatIsNotASingleValue(string value) =>
         Assert.Null(WaitEventStep.KeyHash(Json(value)));
 
+    [Fact]
+    public void KeyHash_IsNullForTextLongerThanAnEventMayCarry()
+    {
+        Assert.NotNull(WaitEventStep.KeyHash(Json($"\"{new string('k', WaitEventStep.MaxKeyLength)}\"")));
+        Assert.Null(WaitEventStep.KeyHash(Json($"\"{new string('k', WaitEventStep.MaxKeyLength + 1)}\"")));
+        Assert.True(WaitEventStep.IsTooLong(Json($"\"{new string('k', WaitEventStep.MaxKeyLength + 1)}\"")));
+        Assert.False(WaitEventStep.IsTooLong(Json("12345")));
+    }
+
     [Theory]
     [InlineData("1h", 1)]
     [InlineData("24h", 24)]

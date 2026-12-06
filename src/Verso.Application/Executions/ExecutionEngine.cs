@@ -498,13 +498,18 @@ public sealed partial class ExecutionEngine(
         await SaveAsync(execution, shutdown);
     }
 
-    /// <summary>A real Wait for event whose key is missing, null, a list or a group: 'failed', nothing awaited (unconnected: Rejected data.event_key_invalid).</summary>
+    /// <summary>
+    /// A real Wait for event whose key is missing, null, a list, a group or text longer than an event may carry: 'failed', nothing awaited
+    /// (unconnected: Rejected data.event_key_invalid).
+    /// </summary>
     private static Outcome WaitEventKeyInvalid(Run run, Workflows.WorkflowNode node)
     {
         var path = QuerySetting(node, "correlation").Trim();
-        var (code, message) = DataPath.TryResolve(run.Data, path, out var value) && value.ValueKind != JsonValueKind.Null
-            ? ("event.key_invalid", $"The correlation key '{path}' holds {(value.ValueKind == JsonValueKind.Array ? "a list" : "a group of fields")}; only text, a number or true/false can be matched.")
-            : ("event.key_missing", $"The correlation key '{path}' is missing or null in the data.");
+        var (code, message) = !DataPath.TryResolve(run.Data, path, out var value) || value.ValueKind == JsonValueKind.Null
+            ? ("event.key_missing", $"The correlation key '{path}' is missing or null in the data.")
+            : WaitEventStep.IsTooLong(value)
+                ? ("event.key_too_long", $"The correlation key '{path}' is longer than {WaitEventStep.MaxKeyLength} characters; an event can't carry it, so the run could never be matched.")
+                : ("event.key_invalid", $"The correlation key '{path}' holds {(value.ValueKind == JsonValueKind.Array ? "a list" : "a group of fields")}; only text, a number or true/false can be matched.");
         return new Outcome(WaitEventStep.Failed, new { mode = WaitEventStep.ModeReal, issues = new[] { new { code, message, field = path } } });
     }
 

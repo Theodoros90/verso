@@ -1195,7 +1195,8 @@ namespace Verso.Infrastructure.Persistence.Migrations
                     b.Property<string>("EventName")
                         .IsRequired()
                         .HasMaxLength(100)
-                        .HasColumnType("nvarchar(100)");
+                        .HasColumnType("nvarchar(100)")
+                        .UseCollation("Latin1_General_100_CS_AS");
 
                     b.Property<Guid>("ExecutionId")
                         .HasColumnType("uniqueidentifier");

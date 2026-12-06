@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Verso.Application.Executions;
@@ -178,6 +179,71 @@ public sealed class EventApiTests(MigratedDatabaseFixture fixture) : IDisposable
     {
         var (status, _) = await PostEventAsync(new { @event = "signature.completed", key = new string('k', 201) });
         Assert.Equal(HttpStatusCode.BadRequest, status);
+    }
+
+    [Fact]
+    public async Task ARunWhoseKeyIsLongerThanAnEventMayCarry_IsRejected_WithoutWaiting()
+    {
+        var key = await Kit.PublishDefinitionAsync(WaitThenCheck(NewEventName()));
+        var id = await Kit.SubmitNewAsync(key, JsonNode.Parse($$"""{ "document": { "id": "{{new string('k', WaitEventStep.MaxKeyLength + 1)}}" } }""")!);
+
+        await Kit.RunEngineAsync(id, _printer, _store, _jobs);
+
+        var done = await Kit.GetExecutionAsync(id);
+        Assert.Equal("Rejected", done.GetProperty("status").GetString());
+        Assert.Equal("data.event_key_invalid", done.GetProperty("failureCode").GetString());
+        var wait = Step(done, "wait");
+        Assert.Equal("failed", wait.GetProperty("outputPort").GetString());
+        Assert.Equal("event.key_too_long", wait.GetProperty("result").GetProperty("issues")[0].GetProperty("code").GetString());
+        Assert.False(await WithDb(db => db.EventWaits.AnyAsync(w => w.ExecutionId == id)));
+    }
+
+    [Fact]
+    public async Task EventNames_MatchCaseSensitively()
+    {
+        var eventName = NewEventName();
+        var id = await StartWaitingRunAsync(eventName);
+
+        Assert.Equal(0, (await PostEventAsync(new { @event = eventName.ToUpperInvariant(), key = "DOC-1" })).Body.GetProperty("matched").GetInt32());
+        Assert.Equal("AwaitingApproval", (await Kit.GetExecutionAsync(id)).GetProperty("status").GetString());
+        Assert.Equal(1, (await PostEventAsync(new { @event = eventName, key = "DOC-1" })).Body.GetProperty("matched").GetInt32());
+    }
+
+    [Fact]
+    public async Task AFailureOnOneWait_KeepsTheRunsAlreadyResumed_QueuedAndAudited_AndARetryResolvesTheRest()
+    {
+        var eventName = NewEventName();
+        var first = await StartWaitingRunAsync(eventName);
+        var second = await StartWaitingRunAsync(eventName);
+        var connectionString = await WithDb(db => Task.FromResult(db.Database.GetConnectionString()!));
+        var failing = new FailingSaveInterceptor(failOnCall: 2); // save 1 resolves the first wait, save 2 (the second wait) fails, save 3 is the audit
+        await using (var db = new VersoDbContext(new DbContextOptionsBuilder<VersoDbContext>().UseSqlServer(connectionString).AddInterceptors(failing).Options))
+        {
+            var service = new EventService(db, _jobs, new SystemUser(), TimeProvider.System, NullLogger<EventService>.Instance);
+            await Assert.ThrowsAsync<DbUpdateException>(() =>
+                service.ReceiveAsync(new ReceiveEventRequest(eventName, JsonSerializer.SerializeToElement("DOC-1"), null), CancellationToken.None));
+        }
+
+        Assert.Equal("Queued", (await Kit.GetExecutionAsync(first)).GetProperty("status").GetString());
+        Assert.Contains(first, _jobs.Enqueued);
+        Assert.Equal("AwaitingApproval", (await Kit.GetExecutionAsync(second)).GetProperty("status").GetString());
+        Assert.Null((await WithDb(db => db.EventWaits.SingleAsync(w => w.ExecutionId == second))).ResolvedAt);
+        var entry = await WithDb(db => db.AuditEntries.Where(a => a.Action == "EventReceived" && a.EntityId == eventName).SingleAsync());
+        Assert.Contains("\"matched\":1", entry.Details);
+        Assert.Contains("\"failed\":1", entry.Details);
+
+        // The sender's retry resolves the wait left open, and only that one.
+        Assert.Equal(1, (await PostEventAsync(new { @event = eventName, key = "DOC-1" })).Body.GetProperty("matched").GetInt32());
+        Assert.Equal("Queued", (await Kit.GetExecutionAsync(second)).GetProperty("status").GetString());
+    }
+
+    /// <summary>Fails the n-th SaveChanges of its context with a database error that is not a concurrency conflict.</summary>
+    private sealed class FailingSaveInterceptor(int failOnCall) : SaveChangesInterceptor
+    {
+        private int _calls;
+
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default) =>
+            ++_calls == failOnCall ? throw new DbUpdateException("Simulated database failure.") : base.SavingChangesAsync(eventData, result, cancellationToken);
     }
 
     [Fact]

@@ -224,7 +224,8 @@ internal sealed class EventWaitConfiguration : IEntityTypeConfiguration<EventWai
         builder.HasKey(w => w.Id);
         builder.Property(w => w.Id).ValueGeneratedNever();
         builder.Property(w => w.NodeId).HasMaxLength(EventWait.MaxNodeIdLength).IsRequired();
-        builder.Property(w => w.EventName).HasMaxLength(EventWait.MaxEventLength).IsRequired();
+        // Event names match exactly, as keys do (by fingerprint): case-sensitive, stated explicitly rather than left to the database default.
+        builder.Property(w => w.EventName).HasMaxLength(EventWait.MaxEventLength).IsRequired().UseCollation("Latin1_General_100_CS_AS");
         builder.Property(w => w.KeyHash).HasMaxLength(64).IsFixedLength().IsUnicode(false).IsRequired();
 
         // One wait per run, step and loop item (a redelivered job finds it); an arriving event looks up the unresolved waits by name and key.

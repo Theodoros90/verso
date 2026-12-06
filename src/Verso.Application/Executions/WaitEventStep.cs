@@ -30,8 +30,15 @@ public static class WaitEventStep
         config.ValueKind == JsonValueKind.Object && config.TryGetProperty("mode", out var v) && v.ValueKind == JsonValueKind.String
             && v.GetString() == ModeReal ? ModeReal : ModeSimulated;
 
-    /// <summary>The fingerprint a wait and an event are matched by: the Deduplicate canonical form (ADR 0033), hashed. Null for null, a list or a group.</summary>
-    public static string? KeyHash(JsonElement value) => DeduplicateStep.Canonical(value) is { } canonical ? DeduplicateStep.Hash(canonical) : null;
+    /// <summary>
+    /// The fingerprint a wait and an event are matched by: the Deduplicate canonical form (ADR 0033), hashed. Null for null, a list or a group, and for
+    /// text longer than <see cref="MaxKeyLength"/> (an event can't carry it, so a run waiting for it could never be matched).
+    /// </summary>
+    public static string? KeyHash(JsonElement value) =>
+        !IsTooLong(value) && DeduplicateStep.Canonical(value) is { } canonical ? DeduplicateStep.Hash(canonical) : null;
+
+    /// <summary>Text longer than <see cref="MaxKeyLength"/>.</summary>
+    public static bool IsTooLong(JsonElement value) => value.ValueKind == JsonValueKind.String && value.GetString()!.Length > MaxKeyLength;
 
     /// <summary>The Maximum wait setting as a time span (7 days for an unknown value).</summary>
     public static TimeSpan MaxWait(string key) => key switch
