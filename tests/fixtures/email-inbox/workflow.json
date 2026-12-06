@@ -1,0 +1,17 @@
+{
+  "_comment": "Synthetic sample for the Email inbox step (ADR 0024). __CONNECTION__, __SUBJECT__, __FOLDER__, __PROCESSED__ and __TEMPLATE_ID__ are replaced by tools/samples/load-email-inbox-demo.ps1. Only unread emails whose subject contains __SUBJECT__ are read, so the rest of the mailbox is left alone.",
+  "nodes": [
+    { "id": "trigger", "type": "email-inbox", "title": "Demo inbox", "position": { "x": 0, "y": 80 },
+      "config": { "connection": "__CONNECTION__", "folder": "__FOLDER__", "attachments": true, "accept": "PDF, XML, CSV, JSON, TXT, PNG, JPG",
+                  "maxSize": "10mb", "requireAttachment": false, "subjectContains": "__SUBJECT__", "afterProcessing": "move", "processedFolder": "__PROCESSED__" } },
+    { "id": "pdf", "type": "generate-pdf", "title": "Email receipt PDF", "position": { "x": 260, "y": 80 },
+      "config": { "templateId": "__TEMPLATE_ID__", "templateVersion": "latest-published", "fileName": "email-receipt.pdf" } },
+    { "id": "archive", "type": "archive", "title": "Archive", "position": { "x": 520, "y": 80 },
+      "config": { "folderPattern": "email-inbox-demo", "retention": "1y",
+                  "metadata": [ { "key": "Sender", "value": "{{mail.from}}" }, { "key": "Subject", "value": "{{mail.subject}}" } ] } }
+  ],
+  "edges": [
+    { "id": "e1", "source": "trigger", "sourcePort": "out", "target": "pdf", "targetPort": "in" },
+    { "id": "e2", "source": "pdf", "sourcePort": "success", "target": "archive", "targetPort": "in" }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "mail": {
+    "from": "customer@example.org",
+    "to": ["accounts@example.org"],
+    "subject": "VERSO-DEMO invoice INV-2026-0042",
+    "receivedAt": "2026-11-29T09:15:00+02:00",
+    "text": "Hello,\nplease find our invoice attached.\nKind regards,\nExample Trading Ltd (synthetic)"
+  },
+  "attachments": [
+    { "id": "00000000-0000-0000-0000-000000000001", "fileName": "invoice-demo.pdf", "contentType": "application/pdf", "size": 642, "sha256": "0000000000000000000000000000000000000000000000000000000000000000" }
+  ],
+  "rejectedAttachments": [
+    { "name": "photo.heic", "reason": "upload.type_not_allowed" }
+  ]
+}
