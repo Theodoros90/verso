@@ -60,6 +60,7 @@ GRANT UPDATE, DELETE         ON OBJECT::connections.DatabaseConnectionTests TO v
 GRANT UPDATE, DELETE         ON OBJECT::connections.ApiConnectionTests      TO verso_worker;  -- runs the test and records the result; 24 h cleanup
 GRANT UPDATE, DELETE         ON OBJECT::connections.SmsConnectionTests      TO verso_worker;  -- runs the test and records the result; 24 h cleanup
 GRANT UPDATE, DELETE         ON OBJECT::connections.MailboxConnectionTests  TO verso_worker;  -- runs the test and records the result; 24 h cleanup
+GRANT UPDATE, DELETE         ON OBJECT::connections.MappingSuggestions      TO verso_worker;  -- Suggest mappings: runs the model call and records the result; 24 h cleanup (ADR 0031)
 
 -- ----- Write-once and no-delete rules (DENY wins over any GRANT, including future ones) -----
 DENY UPDATE, DELETE ON OBJECT::audit.AuditEntries        TO verso_api, verso_worker;
@@ -89,6 +90,8 @@ DENY DELETE         ON OBJECT::connections.MailboxConnections      TO verso_api,
 DENY UPDATE         ON OBJECT::connections.MailboxConnections      TO verso_worker;               -- only the API changes a connection
 DENY DELETE         ON OBJECT::connections.MailboxConnectionTests  TO verso_api;                  -- only the Worker cleans up tests
 DENY INSERT         ON OBJECT::connections.MailboxConnectionTests  TO verso_worker;               -- only the API requests a test
+DENY DELETE         ON OBJECT::connections.MappingSuggestions      TO verso_api;                  -- only the Worker cleans up suggestion requests
+DENY INSERT         ON OBJECT::connections.MappingSuggestions      TO verso_worker;               -- only the API records a request
 DENY DELETE         ON OBJECT::ingestion.FolderLocations  TO verso_api, verso_worker;  -- withdrawn locations are disabled, never deleted
 DENY UPDATE         ON OBJECT::ingestion.FolderFiles      TO verso_api;               -- only the Worker changes ingestion records
 

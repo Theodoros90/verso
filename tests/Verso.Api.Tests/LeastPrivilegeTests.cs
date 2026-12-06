@@ -448,6 +448,8 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
     [InlineData(LeastPrivilegeFixture.WorkerUser, "UPDATE [connections].[MailboxConnections] SET [Server] = N'x'")]
     [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[MailboxConnectionTests]")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "INSERT INTO [connections].[MailboxConnectionTests] ([Id], [ConnectionId], [ConnectionKey], [Status], [RequestedBy], [RequestedAt]) VALUES (NEWID(), NEWID(), N'x', N'Queued', N'x', SYSDATETIMEOFFSET())")]
+    [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[MappingSuggestions]")]
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "INSERT INTO [connections].[MappingSuggestions] ([Id], [ConnectionKey], [Model], [SourceFields], [TargetFields], [Status], [RequestedBy], [RequestedAt]) VALUES (NEWID(), N'x', N'x', N'[]', N'[]', N'Queued', N'x', SYSDATETIMEOFFSET())")]
     [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[DatabaseConnections]")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "DELETE FROM [connections].[DatabaseConnections]")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "UPDATE [connections].[DatabaseConnections] SET [Server] = N'x'")]

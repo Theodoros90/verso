@@ -230,6 +230,14 @@ public static class NodeCatalog
         ["fail"] = "Fail the run",
     };
 
+    /// <summary>Where a Lookup / enrich step looks a record up (ADR 0032).</summary>
+    public static readonly IReadOnlyDictionary<string, string> LookupSources = new Dictionary<string, string>
+    {
+        [Executions.LookupEnrichStep.SourceNone] = "None (simulated)",
+        [Executions.LookupEnrichStep.SourceDatabase] = "Database table",
+        [Executions.LookupEnrichStep.SourceApi] = "API",
+    };
+
     /// <summary>Who may fill in a Form submission step's form.</summary>
     public static readonly IReadOnlyDictionary<string, string> FormAccess = new Dictionary<string, string>
     {
@@ -602,19 +610,33 @@ public static class NodeCatalog
             """{ "rules": [] }"""),
 
         Node(LookupEnrich, "Lookup / enrich data", "process",
-            "Looks a record up by a key in the data and adds the result to it. Simulated: no connection is used and no data is changed, so the step takes the 'Found' path and its result says nothing was looked up.",
+            "Looks one record up by a key in the data and adds it to the data under the result field: in a database table (Verso writes the SELECT, read-only) or through an API (one GET). With 'None (simulated)' no connection is used and nothing is looked up.",
             [In], [new PortDto("found", "Found", true), new PortDto("missing", "Not found", false), new PortDto("failed", "Failed", false)],
             $$"""
             { "type": "object",
               "properties": {
-                "conn": { "type": "string", "title": "Connection", "minLength": 1, "maxLength": 100,
-                  "description": "The name of a shared connection, such as Microsoft Dynamics 365. No connection string or password." },
+                "source": { "type": "string", "title": "Look up in", "enum": {{JsonSerializer.Serialize(LookupSources.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(LookupSources.Values)}}, "default": "{{Executions.LookupEnrichStep.SourceNone}}" },
+                "conn": { "type": "string", "title": "Connection name (simulated)", "maxLength": 100, "x-showWhen": { "field": "source", "equals": "{{Executions.LookupEnrichStep.SourceNone}}" },
+                  "description": "The name of a shared connection, such as Microsoft Dynamics 365. Nothing is looked up." },
+                "databaseConnection": { "type": "string", "title": "Database connection", "maxLength": 64, "pattern": "{{Escape("^$|" + Connections.DatabaseServers.KeyPattern)}}", "x-widget": "database-connection", "x-showWhen": { "field": "source", "equals": "{{Executions.LookupEnrichStep.SourceDatabase}}" },
+                  "description": "Which database connection to read from. The connection's login should itself be read-only." },
+                "table": { "type": "string", "title": "Table or view", "maxLength": 257, "x-widget": "mono", "x-showWhen": { "field": "source", "equals": "{{Executions.LookupEnrichStep.SourceDatabase}}" },
+                  "description": "name or schema.name, such as dbo.Customers. Letters, digits and _ only." },
+                "matchColumn": { "type": "string", "title": "Match column", "maxLength": 128, "x-widget": "mono", "x-showWhen": { "field": "source", "equals": "{{Executions.LookupEnrichStep.SourceDatabase}}" },
+                  "description": "The column that must equal the lookup key, such as CustomerId." },
+                "columns": { "type": "string", "title": "Columns to bring back", "maxLength": {{Executions.LookupEnrichStep.MaxColumnsText}}, "x-widget": "multiline", "x-showWhen": { "field": "source", "equals": "{{Executions.LookupEnrichStep.SourceDatabase}}" },
+                  "description": "Separated by commas or lines, such as Name, Email, Segment. Up to {{Executions.LookupEnrichStep.MaxColumns}}." },
+                "apiConnection": { "type": "string", "title": "API connection", "maxLength": 64, "pattern": "{{Escape("^$|" + Connections.DatabaseServers.KeyPattern)}}", "x-widget": "api-connection", "x-showWhen": { "field": "source", "equals": "{{Executions.LookupEnrichStep.SourceApi}}" },
+                  "description": "Which API connection to read from (one GET)." },
+                "path": { "type": "string", "title": "Path", "maxLength": {{Executions.ApiPathTemplate.MaxLength}}, "x-widget": "mono", "x-showWhen": { "field": "source", "equals": "{{Executions.LookupEnrichStep.SourceApi}}" },
+                  "description": "The path after the connection's base address, with the key from the data, such as /customers/{{PathPieceExample}}. A 404 means not found." },
                 "key": { "type": "string", "title": "Lookup key field", "minLength": 1, "maxLength": 200, "pattern": "{{Escape(DataPathPattern)}}", "x-widget": "data-path" },
                 "destination": { "type": "string", "title": "Result field", "minLength": 1, "maxLength": 200, "pattern": "{{Escape(DataPathPattern)}}", "x-widget": "data-path" },
-                "missing": { "type": "string", "title": "If no match", "enum": {{JsonSerializer.Serialize(LookupMissing.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(LookupMissing.Values)}} } },
-              "required": ["conn", "key", "destination", "missing"] }
+                "missing": { "type": "string", "title": "If no match", "enum": {{JsonSerializer.Serialize(LookupMissing.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(LookupMissing.Values)}},
+                  "description": "Used when 'Not found' isn't connected: continue with an empty result field, or end the run as Rejected." } },
+              "required": ["key", "destination", "missing"] }
             """,
-            """{ "conn": "Microsoft Dynamics 365", "key": "customer.id", "destination": "customer.profile", "missing": "continue" }"""),
+            """{ "source": "none", "conn": "Microsoft Dynamics 365", "key": "customer.id", "destination": "customer.profile", "missing": "continue" }"""),
 
         Node(Deduplicate, "Deduplicate", "process",
             "Detects duplicate records by a business key and routes them. Simulated: nothing is stored or compared, so the step takes the path chosen in 'Preview outcome'.",

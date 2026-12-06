@@ -24,6 +24,8 @@ export interface FieldSchema {
   items?: FieldSchema
   enum?: string[]
   'x-enumLabels'?: string[]
+  /** The value a step saved without this setting has (shown in its dropdown and used by `x-showWhen`), such as Lookup / enrich's `source` (ADR 0032). */
+  default?: string
   /** On a database connection field: the step changes data, so the connection must allow writes. */
   'x-requires-writes'?: boolean
   /** On an SMS connection field: the step sends messages, so the connection must allow sending. */
@@ -75,7 +77,7 @@ export function SchemaForm({
   const listId = useId()
   const props = Object.entries(schema.properties ?? {})
     .filter(([, f]) => f['x-widget'] !== 'legacy') // legacy settings stay in the saved workflow but aren't shown
-    .filter(([, f]) => shown(f['x-showWhen'], value))
+    .filter(([, f]) => shown(f['x-showWhen'], value, schema.properties ?? {}))
   if (props.length === 0) return <p className="text-[12.5px] text-ink-3">This step has no settings.</p>
 
   const set = (name: string, v: unknown, key = name) => {
@@ -111,9 +113,9 @@ export function SchemaForm({
   )
 }
 
-function shown(rule: FieldSchema['x-showWhen'], value: Value): boolean {
+function shown(rule: FieldSchema['x-showWhen'], value: Value, properties: Record<string, FieldSchema>): boolean {
   if (!rule) return true
-  const other = value[rule.field]
+  const other = value[rule.field] ?? properties[rule.field]?.default // a step saved before the setting existed has its default
   if (rule.filled !== undefined) return (typeof other === 'string' ? other.trim().length > 0 : other !== undefined && other !== null) === rule.filled
   return other === rule.equals
 }
@@ -253,9 +255,10 @@ function StringInput({
 
   if (field.enum) {
     const labels = field['x-enumLabels'] ?? field.enum
+    const selected = value || field.default || '' // a step saved before the setting existed shows its default
     return (
-      <Select {...common} value={value} onChange={(e) => onChange(e.target.value, path)}>
-        {!field.enum.includes(value) && <option value={value}>{value || 'Choose…'}</option>}
+      <Select {...common} value={selected} onChange={(e) => onChange(e.target.value, path)}>
+        {!field.enum.includes(selected) && <option value={selected}>{selected || 'Choose…'}</option>}
         {field.enum.map((v, i) => (
           <option key={v} value={v}>
             {labels[i] ?? v}

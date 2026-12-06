@@ -29,6 +29,7 @@ public static class DependencyInjection
         services.AddScoped<TemplatePreview>();
         services.AddScoped<PdfPreviews>();
         services.AddScoped<WorkflowService>();
+        services.AddScoped<Connections.MappingSuggestionService>();
         services.AddScoped<Configuration.ConfigurationService>();
         services.AddScoped<ExecutionService>();
         services.AddScoped<Uploads.UploadService>();
@@ -60,6 +61,7 @@ public static class DependencyInjection
         services.AddScoped<Mail.EmailRelayTestRunner>();
         services.AddScoped<Connections.DatabaseConnectionTestRunner>();
         services.AddScoped<Connections.ApiConnectionTestRunner>();
+        services.AddScoped<Connections.MappingSuggestionRunner>(); // Suggest mappings (ADR 0031); its IAiChatSender is registered only in the Worker
         services.AddScoped<Connections.SmsConnectionTestRunner>();
         services.AddScoped<Mailboxes.MailboxConnectionTestRunner>();
         return services;
