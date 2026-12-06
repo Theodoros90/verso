@@ -447,4 +447,8 @@ public static class ExecutionEventTypes
     public const string Redispatched = "Redispatched";
     public const string ApprovalRequested = "ApprovalRequested";
     public const string ApprovalDecided = "ApprovalDecided";
+    /// <summary>A Wait for event step started waiting (ADR 0036).</summary>
+    public const string EventAwaited = "EventAwaited";
+    /// <summary>A waiting Wait for event step received its event or timed out (ADR 0036).</summary>
+    public const string EventResolved = "EventResolved";
 }
