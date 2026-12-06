@@ -20,7 +20,7 @@ public sealed record NodeTypeDto(
     JsonElement Defaults);
 
 /// <summary>
-/// The node catalog is code, not data (plan §4). Types: api-trigger, erp-connector, file-upload, sftp-folder, email-inbox, database-query, form-submission, scheduled-trigger and manual-trigger (simulated),
+/// The node catalog is code, not data (plan §4). Types: api-trigger, erp-connector, file-upload, sftp-folder, email-inbox, database-query, form-submission and scheduled-trigger (simulated), manual-trigger (real: a Run… button submits the typed value, ADR 0034),
 /// folder-input (real: the Worker reads approved folders, see Ingestion), parse (real: JSON/XML/CSV text in a field of the data), map-fields (real: copies and transforms fields), transform (real: calculates and reshapes values with fixed rules), lookup-enrich (simulated: configures a keyed lookup, nothing is looked up), deduplicate (simulated: the outcome is the one chosen in the step, nothing is stored), merge-data (real: joins the data with a lookup table typed into the step), query-database (real: one SELECT typed into the step, run by the Worker on a Database connection, ADR 0019), if-else (real: sends the run down a yes or no path by comparing one field), switch (real: routes the run by a field's value into one of several branches), for-each (real: repeats the steps after it once per item of a list), parallel-branches (real: runs two paths one after the other, ADR 0009), wait-branches (real: the join of the two paths, ADR 0009), wait-event (simulated: nothing is awaited), approval (real: pauses the run until a person approves or declines, ADR 0002), validate, generate-pdf, generate-docx (real, ADR 0003), generate-email (real: an HTML email body built from the step's own text, ADR 0004; never sent), combine-pdfs (real: joins the PDFs the run generated into one, ADR 0005), send-email (real: SMTP through the relay in the Worker's configuration, ADR 0006), print-queue (real: PDF and job file into a configured spool folder, ADR 0007), ai-extract (real: a model on the bank's model server reads named values from the run's document, Verso checks them, ADR 0027), ai-classify (real: the same model sorts the run's document into one of the author's categories, one output per category, ADR 0028), human-review (real: pauses the run until a person corrects and approves the values under one field, next to the run's document, ADR 0029), ai-draft (real: the model drafts a short text from facts picked from the run data; its output must lead straight to a Human review, ADR 0030), request-signature (simulated: nothing is sent to a signing provider), assemble-pack (simulated: nothing is assembled), archive.
 /// Adding a type here (with a handler in M7) needs no schema change.
 /// </summary>
@@ -517,17 +517,19 @@ public static class NodeCatalog
             """{ "cron": "0 1 * * *", "tz": "Europe/Nicosia", "enabled": true }"""),
 
         Node(ManualTrigger, "Manual trigger", "input",
-            "Someone starts a run from Verso. Simulated: there is no Run button yet, so runs are submitted to POST /api/v1/workflows/{key}/executions.",
+            "Someone starts a run from Verso: Operators and Admins choose Run… on the workflow's card, type the value the step asks for, and the run starts with it.",
             [], [new PortDto("out", "Out", true)],
             $$"""
             { "type": "object",
               "properties": {
-                "who": { "type": "string", "title": "Who can start it", "enum": {{JsonSerializer.Serialize(ManualStarters.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(ManualStarters.Values)}} },
                 "ask": { "type": "string", "title": "Ask for", "maxLength": 100,
-                  "description": "What the person is asked to enter when they start a run, such as an invoice number. Optional." } },
-              "required": ["who"] }
+                  "description": "What the person is asked to enter when they start a run, such as an invoice number. Leave empty to start the run without asking." },
+                "field": { "type": "string", "title": "Value field", "maxLength": 200, "pattern": "{{Escape(OptionalDataPathPattern)}}", "x-widget": "mono",
+                  "description": "Where the typed value goes in the run data, as text, such as invoice.number. Empty: input." },
+                "who": { "type": "string", "title": "Team (for information)", "enum": {{JsonSerializer.Serialize(ManualStarters.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(ManualStarters.Values)}},
+                  "description": "Shown on the step only. Verso lets Operators and Admins start runs." } } }
             """,
-            """{ "who": "template-leads", "ask": "Invoice number" }"""),
+            """{ "ask": "Invoice number", "field": "invoice.number" }"""),
 
         Node(FolderInput, "Folder input", "input",
             "Picks up files from a folder on the Worker's server or a network share (type its path), starts a run for each, and moves the file to the processed or failed folder. JSON files only in this version.",

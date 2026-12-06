@@ -7,6 +7,7 @@ import type {
   ExecutionInputDto,
   PageResultOfArchivedDocumentDto,
   PageResultOfExecutionSummaryDto,
+  SubmissionDto,
 } from './generated'
 
 export interface ExecutionFilter {
@@ -26,6 +27,10 @@ function query(params: Record<string, string | number | undefined>): string {
 }
 
 export const executionsApi = {
+  /** Starts a run of the workflow's latest published version (docs/api.md#submit). The same key with the same data returns the first run. */
+  submit: (workflowKey: string, data: Record<string, unknown>, idempotencyKey: string) =>
+    request<SubmissionDto>(`/api/v1/workflows/${encodeURIComponent(workflowKey)}/executions`, { method: 'POST', body: { data }, idempotencyKey }).then((r) => r.body),
+
   list: (filter: ExecutionFilter, page = 1, pageSize = 25, signal?: AbortSignal) =>
     request<PageResultOfExecutionSummaryDto>(`/api/v1/executions${query({ ...filter, page, pageSize })}`, { signal }).then((r) => r.body),
 

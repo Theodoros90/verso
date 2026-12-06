@@ -1,0 +1,42 @@
+using Verso.Application.Workflows;
+
+namespace Verso.UnitTests.Workflows;
+
+/// <summary>What the Run button of a workflow that starts with a Manual trigger asks for, and where the value goes.</summary>
+public sealed class ManualRunStepTests
+{
+    private static string Definition(string triggerType, string config) => $$"""
+        { "nodes": [
+            { "id": "start", "type": "{{triggerType}}", "title": "Start", "position": { "x": 0, "y": 0 }, "config": {{config}} },
+            { "id": "validate", "type": "validate", "title": "Validate", "position": { "x": 260, "y": 0 }, "config": {} } ],
+          "edges": [ { "id": "e1", "source": "start", "sourcePort": "out", "target": "validate", "targetPort": "in" } ] }
+        """;
+
+    [Fact]
+    public void A_manual_trigger_gives_its_question_and_value_field()
+    {
+        var run = ManualRunStep.Read(Definition("manual-trigger", """{ "ask": "Invoice number", "field": "invoice.number" }"""));
+
+        Assert.Equal(new ManualRunDto("Invoice number", "invoice.number"), run);
+    }
+
+    [Theory]
+    [InlineData("""{ "ask": "Invoice number" }""", "Invoice number")]
+    [InlineData("""{ "ask": "Invoice number", "field": "  " }""", "Invoice number")]
+    [InlineData("""{ "who": "template-leads", "ask": "Invoice number" }""", "Invoice number")] // saved before the Run button
+    public void The_value_goes_under_input_unless_a_field_is_set(string config, string ask) =>
+        Assert.Equal(new ManualRunDto(ask, ManualRunStep.DefaultField), ManualRunStep.Read(Definition("manual-trigger", config)));
+
+    [Theory]
+    [InlineData("""{}""")]
+    [InlineData("""{ "ask": "   " }""")]
+    public void Without_a_question_nothing_is_asked(string config) =>
+        Assert.Equal(new ManualRunDto(null, ManualRunStep.DefaultField), ManualRunStep.Read(Definition("manual-trigger", config)));
+
+    [Fact]
+    public void Another_start_step_has_no_run_button() =>
+        Assert.Null(ManualRunStep.Read(Definition("api-trigger", """{ "path": "/hooks/x", "auth": "none" }""")));
+
+    [Fact]
+    public void An_unreadable_definition_has_no_run_button() => Assert.Null(ManualRunStep.Read("not json"));
+}

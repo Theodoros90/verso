@@ -236,3 +236,32 @@ describe('Workflow list: upload action', () => {
     expect(screen.queryByRole('menuitem', { name: /Deactivate/ })).not.toBeInTheDocument()
   })
 })
+
+describe('Workflow list: run action', () => {
+  it('gives an operator Run… only on workflows that start with a Manual trigger, and opens the run dialog', async () => {
+    roleSession('dev.operator', { operate: true })
+    stubApi([
+      summary({ manualRun: { ask: 'Invoice number', field: 'invoice.number' } }),
+      summary({ id: 'w2', key: 'other', name: 'Other flow', manualRun: null, acceptsUpload: true }),
+    ])
+    open()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Actions for Invoice standard' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Run…' }))
+    expect(await screen.findByRole('dialog', { name: /Run “Invoice standard”/ })).toBeInTheDocument()
+    expect(screen.getByLabelText('Invoice number')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    await user.click(screen.getByRole('button', { name: 'Actions for Other flow' }))
+    await screen.findByRole('menuitem', { name: /Upload file/ })
+    expect(screen.queryByRole('menuitem', { name: 'Run…' })).not.toBeInTheDocument()
+  })
+
+  it('hides Run… from a viewer', async () => {
+    roleSession('dev.viewer', {})
+    stubApi([summary({ manualRun: { ask: null, field: 'input' } })])
+    open()
+    await screen.findByRole('link', { name: /Invoice standard/ })
+    expect(screen.queryByRole('button', { name: /Actions for/ })).not.toBeInTheDocument()
+  })
+})
