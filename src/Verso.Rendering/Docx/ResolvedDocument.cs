@@ -32,6 +32,11 @@ public sealed record ResolvedColumn(string Header, TextAlign Align, decimal? Wid
 
 public sealed record TableBlock(IReadOnlyList<ResolvedColumn> Columns, IReadOnlyList<IReadOnlyList<string>> Rows, string? EmptyText, TextStyle Style, decimal SpaceBeforeMm) : ResolvedBlock(SpaceBeforeMm);
 
+/// <summary>A fixed table (ADR 0037) with its values filled in: a <c>\n</c> in a cell's text is a line break.</summary>
+public sealed record GridBlock(IReadOnlyList<decimal?> ColumnWidthsPct, IReadOnlyList<IReadOnlyList<ResolvedGridCell>> Rows, GridBorders Borders, string BorderColor, decimal SpaceBeforeMm) : ResolvedBlock(SpaceBeforeMm);
+
+public sealed record ResolvedGridCell(string Text, TextStyle Style, string? Fill, int Span);
+
 public sealed record DividerBlock(decimal ThicknessPt, string Color, decimal SpaceBeforeMm) : ResolvedBlock(SpaceBeforeMm);
 
 /// <param name="WidthMm">The element's width (header/footer), or null in the body, where the image keeps its own size up to the content width.</param>

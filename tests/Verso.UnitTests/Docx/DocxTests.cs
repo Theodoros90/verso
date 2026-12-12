@@ -135,6 +135,42 @@ public sealed class DocxTests
     }
 
     [Fact]
+    public void Writer_FixedTable_IsAWordTable_WithSpansShadingAndValues()
+    {
+        var layout = ParseValid("""
+            { "layoutSchemaVersion": 1, "body": { "blocks": [ { "id": "g", "type": "grid", "spaceBeforeMm": 4, "props": {
+              "columns": [ { "widthPct": 40 }, {} ], "borders": "all", "borderColor": "#1F3864",
+              "rows": [
+                { "cells": [ { "text": "Banner", "span": 2, "fill": "#1F3864", "style": { "color": "#FFFFFF" } } ] },
+                { "cells": [ { "text": "ISIN" }, { "text": "{{trade.isin}}" } ] } ] } } ] } }
+            """);
+        var resolved = DocumentResolver.Resolve(layout, A4, Json("""{ "trade": { "isin": "XS0000000001" } }"""), "T");
+        Assert.Empty(resolved.Issues);
+
+        var bytes = new DocxWriter().Write(resolved, DocxProtection.AllowEdits);
+
+        using var doc = Open(bytes);
+        Assert.Empty(new OpenXmlValidator().Validate(doc));
+        var table = Assert.Single(doc.MainDocumentPart!.Document!.Body!.Elements<DocumentFormat.OpenXml.Wordprocessing.Table>());
+        var rows = table.Elements<DocumentFormat.OpenXml.Wordprocessing.TableRow>().ToList();
+        Assert.Equal(2, rows.Count);
+        var banner = Assert.Single(rows[0].Elements<DocumentFormat.OpenXml.Wordprocessing.TableCell>());
+        Assert.Equal(2, banner.TableCellProperties!.GridSpan!.Val!.Value);
+        Assert.Equal("1F3864", banner.TableCellProperties!.Shading!.Fill!.Value);
+        Assert.Contains("XS0000000001", AllText(bytes));
+    }
+
+    [Fact]
+    public void Resolver_FixedTable_ReportsMissingValues()
+    {
+        var layout = ParseValid("""{ "layoutSchemaVersion": 1, "body": { "blocks": [ { "id": "g", "type": "grid", "props": { "columns": [ {} ], "rows": [ { "cells": [ { "text": "{{nope}}" } ] } ] } } ] } }""");
+
+        var resolved = DocumentResolver.Resolve(layout, A4, Json("{}"), "T");
+
+        Assert.Contains(resolved.Issues, i => i.Code == "binding.missing" && i.ElementId == "g" && i.Path == "nope");
+    }
+
+    [Fact]
     public void Writer_EmptyList_ShowsEmptyText()
     {
         var layout = ParseValid("""{ "layoutSchemaVersion": 1, "body": { "blocks": [ { "id": "t", "type": "table", "props": { "binding": "l", "emptyText": "Nothing here", "columns": [ { "header": "A", "binding": "a" }, { "header": "B", "binding": "b" } ] } } ] } }""");

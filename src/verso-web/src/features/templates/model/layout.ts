@@ -9,6 +9,11 @@ export const MAX_COORDINATE_MM = 420
 export const MAX_ELEMENTS = 500
 export const MAX_TEXT_CHARS = 10_000
 export const MAX_IMAGE_DATA_URI_CHARS = 700_000
+export const MAX_GRID_COLUMNS = 12
+export const MAX_GRID_ROWS = 200
+export const MAX_GRID_CELLS = 1_200
+export const MAX_GRID_CELL_CHARS = 2_000
+export const DEFAULT_GRID_BORDER_COLOR = '#C4CDD6'
 
 export const FILTERS = ['date', 'money', 'number', 'upper', 'lower', 'year', 'month', 'day'] as const
 export type Filter = (typeof FILTERS)[number]
@@ -33,10 +38,34 @@ export interface TableColumn {
   widthPct?: number
 }
 
+/** One cell of a fixed table (ADR 0037). `span` merges it across that many columns (default 1). */
+export interface GridCell {
+  text: string
+  style?: TextStyle
+  fill?: string
+  span?: number
+}
+
+export interface GridRow {
+  cells: GridCell[]
+}
+
+export type GridBorders = 'all' | 'rows' | 'none'
+
+export interface GridProps {
+  columns: { widthPct?: number }[]
+  rows: GridRow[]
+  borders?: GridBorders
+  borderColor?: string
+  /** The default for every cell; a cell's style overrides it property by property. */
+  style?: TextStyle
+}
+
 export type ElementContent =
   | { type: 'text'; props: { text: string; style?: TextStyle } }
   | { type: 'field'; props: { binding: string; filter?: Filter; label?: string; style?: TextStyle } }
   | { type: 'table'; props: { binding: string; columns: TableColumn[]; emptyText?: string; style?: TextStyle } }
+  | { type: 'grid'; props: GridProps }
   | { type: 'divider'; props: { thicknessPt?: number; color?: string } }
   | { type: 'box'; props: { borderColor?: string; fill?: string; radiusMm?: number } }
   | { type: 'image'; props: { src: string; alt?: string; fit?: 'contain' | 'cover' } }
@@ -86,7 +115,7 @@ export const REGION_LABELS: Record<Region, string> = { header: 'Header', body: '
 /** Which element types each region accepts (layout-model.md, "Element types"). */
 export const ALLOWED_TYPES: Record<Region, ElementType[]> = {
   header: ['text', 'field', 'divider', 'box', 'image', 'signature'],
-  body: ['text', 'field', 'table', 'divider', 'image', 'signature'],
+  body: ['text', 'field', 'table', 'grid', 'divider', 'image', 'signature'],
   footer: ['text', 'field', 'divider', 'box', 'image', 'signature'],
 }
 
@@ -94,6 +123,7 @@ export const TYPE_LABELS: Record<ElementType, string> = {
   text: 'Text',
   field: 'Data field',
   table: 'Repeating table',
+  grid: 'Fixed table',
   image: 'Image',
   divider: 'Divider',
   box: 'Box',

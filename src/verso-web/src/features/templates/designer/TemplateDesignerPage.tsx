@@ -166,7 +166,7 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
   const errorCount = issues.filter((i) => i.severity === 'error').length
   // Unmapped = bound to a path the data model lacks, or no field chosen yet (the prototype's "unmapped field").
   const unmappedCount = issues.filter((i) => i.code === 'binding.unmapped' || i.code === 'binding.required').length
-  const boundCount = located.filter((l) => l.element.type === 'field' || l.element.type === 'table' || (l.element.type === 'text' && /\{\{/.test(l.element.props.text))).length
+  const boundCount = located.filter((l) => l.element.type === 'field' || l.element.type === 'table' || (l.element.type === 'text' && /\{\{/.test(l.element.props.text)) || (l.element.type === 'grid' && l.element.props.rows.some((r) => r.cells.some((c) => /\{\{/.test(c.text))))).length
   const flagged = useMemo(() => {
     const m = new Map<string, 'error' | 'warning'>()
     for (const i of issues) if (i.elementId && m.get(i.elementId) !== 'error') m.set(i.elementId, i.severity)

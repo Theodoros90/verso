@@ -165,6 +165,7 @@ public sealed class DocxWriter : IDocxWriter
     {
         ParagraphBlock p => [Paragraph(p)],
         TableBlock t => [Table(t, contentTwips), new W.Paragraph(new W.ParagraphProperties(new W.SpacingBetweenLines { Before = "0", After = "0" }))],
+        GridBlock g => [.. GridSpacer(g.SpaceBeforeMm), Grid(g, contentTwips), new W.Paragraph(new W.ParagraphProperties(new W.SpacingBetweenLines { Before = "0", After = "0" }))],
         DividerBlock d => [Divider(d)],
         ImageBlock i => [ImageParagraph(i, contentTwips, addImage, ids)],
         SignatureBlock s => [Signature(s, contentTwips)],
@@ -275,6 +276,61 @@ public sealed class DocxWriter : IDocxWriter
             for (var c = 0; c < t.Columns.Count; c++)
             {
                 row.Append(Cell(values[c], t.Columns[c].Align, t.Style, widths[c], bold: false));
+            }
+
+            table.Append(row);
+        }
+
+        return table;
+    }
+
+    /// <summary>A table can't carry space above it in Word, so the block's space before is an empty paragraph of that height.</summary>
+    private static IEnumerable<OpenXmlElement> GridSpacer(decimal spaceMm) =>
+        spaceMm <= 0
+            ? []
+            : [new W.Paragraph(new W.ParagraphProperties(
+                new W.SpacingBetweenLines { Before = "0", After = "0", Line = Math.Max(20, Tw(spaceMm)).ToString(CultureInfo.InvariantCulture), LineRule = W.LineSpacingRuleValues.Exact }))];
+
+    /// <summary>A fixed table (ADR 0037): fixed column widths, spans, cell shading and the chosen borders.</summary>
+    private static W.Table Grid(GridBlock g, int contentTwips)
+    {
+        var widths = ColumnWidths([.. g.ColumnWidthsPct.Select(w => new ResolvedColumn("", TextAlign.Left, w))], contentTwips);
+        var color = g.BorderColor.TrimStart('#');
+        OpenXmlElement Line<T>() where T : W.BorderType, new() =>
+            new T { Val = g.Borders == GridBorders.None ? W.BorderValues.None : W.BorderValues.Single, Size = 4, Color = color };
+        var borders = g.Borders switch
+        {
+            GridBorders.All => new W.TableBorders(Line<W.TopBorder>(), Line<W.LeftBorder>(), Line<W.BottomBorder>(), Line<W.RightBorder>(), Line<W.InsideHorizontalBorder>(), Line<W.InsideVerticalBorder>()),
+            GridBorders.Rows => new W.TableBorders(Line<W.BottomBorder>(), Line<W.InsideHorizontalBorder>()),
+            _ => new W.TableBorders(),
+        };
+        var table = new W.Table(new W.TableProperties(
+            new W.TableWidth { Width = contentTwips.ToString(CultureInfo.InvariantCulture), Type = W.TableWidthUnitValues.Dxa },
+            borders,
+            new W.TableLayout { Type = W.TableLayoutValues.Fixed }));
+        table.Append(new W.TableGrid(widths.Select(w => new W.GridColumn { Width = w.ToString(CultureInfo.InvariantCulture) })));
+
+        foreach (var cells in g.Rows)
+        {
+            var row = new W.TableRow(new W.TableRowProperties(new W.CantSplit()));
+            var column = 0;
+            foreach (var c in cells)
+            {
+                var span = Math.Max(1, c.Span);
+                var width = widths.Skip(column).Take(span).Sum();
+                var cell = Cell(c.Text, c.Style.Align, c.Style, width, bold: false);
+                if (span > 1)
+                {
+                    cell.TableCellProperties!.Append(new W.GridSpan { Val = span });
+                }
+
+                if (c.Fill is not null)
+                {
+                    cell.TableCellProperties!.Append(new W.Shading { Val = W.ShadingPatternValues.Clear, Color = "auto", Fill = c.Fill.TrimStart('#') });
+                }
+
+                row.Append(cell);
+                column += span;
             }
 
             table.Append(row);

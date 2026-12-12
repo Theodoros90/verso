@@ -44,6 +44,7 @@ public static class DocumentResolver
         TextElement t => new ParagraphBlock(TextRuns(t, data, ctx, inBand), t.Style, space),
         FieldElement f => new ParagraphBlock(FieldRuns(f, data, ctx), f.Style, space),
         TableElement t => Table(t, data, ctx, space),
+        GridElement g => new GridBlock(g.ColumnWidthsPct, [.. g.Rows.Select(r => (IReadOnlyList<ResolvedGridCell>)[.. r.Cells.Select(c => new ResolvedGridCell(PlainText(c.Text, g.Id, data, ctx), c.Style, c.Fill, c.Span))])], g.Borders, g.BorderColor, space),
         DividerElement d => new DividerBlock(d.ThicknessPt, d.Color, space),
         BoxElement => null, // decoration only: a bordered rectangle has no content in Word's flow
         ImageElement i => Image(i, widthMm, heightMm, space),
@@ -108,6 +109,30 @@ public static class DocumentResolver
         }
 
         return runs;
+    }
+
+    /// <summary>Text with its <c>{{path}}</c> tokens filled in, for a fixed table's cell. Page tokens are data paths in the body.</summary>
+    private static string PlainText(string text, string elementId, JsonElement data, Html.RenderContext ctx)
+    {
+        var sb = new StringBuilder();
+        foreach (var part in TextTemplate.Parse(text))
+        {
+            switch (part)
+            {
+                case LiteralPart literal:
+                    sb.Append(literal.Text);
+                    break;
+                case TokenPart token:
+                    sb.Append(Value(data, token.Path, token.Filter, elementId, token.Path, ctx));
+                    break;
+                case MalformedTokenPart bad:
+                    ctx.Report(IssueSeverity.Error, "token.malformed", $"'{bad.Source}' isn't a valid binding. Use {{{{path}}}} or {{{{path|filter}}}}.", elementId, null);
+                    sb.Append(bad.Source);
+                    break;
+            }
+        }
+
+        return sb.ToString();
     }
 
     private static TableBlock Table(TableElement t, JsonElement data, Html.RenderContext ctx, decimal space)

@@ -23,6 +23,7 @@ public sealed class HtmlRendererTests
         { "field-label-filter", """{ "id": "f1", "type": "field", "spaceBeforeMm": 4, "props": { "label": "Total due", "binding": "totals.gross", "filter": "money", "style": { "align": "right" } } }""" },
         { "table-rows", """{ "id": "tb1", "type": "table", "props": { "binding": "lines", "columns": [ { "header": "Description", "binding": "description", "widthPct": 70 }, { "header": "Amount", "binding": "amount", "filter": "money", "align": "right" } ] } }""" },
         { "table-empty", """{ "id": "tb2", "type": "table", "props": { "binding": "empty", "emptyText": "No lines.", "columns": [ { "header": "Description", "binding": "description" } ] } }""" },
+        { "grid", """{ "id": "g1", "type": "grid", "props": { "columns": [ { "widthPct": 40 }, {} ], "borders": "rows", "borderColor": "#1F3864", "style": { "fontSizePt": 9 }, "rows": [ { "cells": [ { "text": "TRADE CONFIRMATION", "span": 2, "fill": "#1F3864", "style": { "bold": true, "color": "#FFFFFF", "align": "center" } } ] }, { "cells": [ { "text": "Invoice" }, { "text": "{{invoice.number}}\ndated {{invoice.date|date}}" } ] } ] } }""" },
         { "divider", """{ "id": "d1", "type": "divider", "props": { "thicknessPt": 1.5, "color": "#C4CDD6" } }""" },
         { "image", """{ "id": "i1", "type": "image", "props": { "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "alt": "Logo", "fit": "cover" } }""" },
         { "signature", """{ "id": "s1", "type": "signature", "props": { "label": "Approved by" } }""" },
@@ -184,6 +185,22 @@ public sealed class HtmlRendererTests
         Assert.DoesNotContain("<script", html, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("<img src=x", html, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("<title>&lt;title&gt;x&lt;/title&gt;</title>", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FixedTableCells_EscapeTextAndData_AndReportMissingValuesAgainstTheTable()
+    {
+        var layout = ParseValid("""
+            { "layoutSchemaVersion": 1, "body": { "blocks": [ { "id": "g", "type": "grid", "props": { "columns": [ {}, {} ], "rows": [
+              { "cells": [ { "text": "</td><script>alert(1)</script>" }, { "text": "{{v}} {{missing}}" } ] } ] } } ] } }
+            """);
+
+        var result = HtmlRenderer.Render(layout, A4, Json("""{ "v": "<img src=x onerror=alert(2)>" }"""), RenderMode.Preview, "T");
+
+        Assert.DoesNotContain("<script", result.Html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("<img src=x", result.Html, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("&lt;img src=x onerror=alert(2)&gt;", result.Html, StringComparison.Ordinal);
+        Assert.Contains(result.Issues, i => i.Code == "binding.missing" && i.ElementId == "g" && i.Path == "missing");
     }
 
     [Fact]

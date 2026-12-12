@@ -80,6 +80,17 @@ export function bindingsOf(element: LayoutElement): UsedBinding[] {
       })
       return used
     }
+    case 'grid': {
+      // A fixed table lives in the body only, so {{page}} / {{pages}} are ordinary data paths there.
+      const used: UsedBinding[] = []
+      ;(element.props.rows ?? []).forEach((row, r) =>
+        (row.cells ?? []).forEach((cell, c) => {
+          for (const p of parseText(cell.text ?? ''))
+            if (p.kind === 'token') used.push({ path: p.path, where: `row ${r + 1}, cell ${c + 1}`, expects: 'scalar' })
+        }),
+      )
+      return used
+    }
     default:
       return []
   }

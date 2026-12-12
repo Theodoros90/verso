@@ -14,6 +14,7 @@ import {
   Signature,
   Square,
   Table,
+  Table2,
   ToggleLeft,
   Type,
   Upload,
@@ -35,13 +36,14 @@ export const TYPE_ICONS: Record<ElementType, LucideIcon> = {
   text: Type,
   field: Braces,
   table: Table,
+  grid: Table2,
   image: ImageIcon,
   divider: Minus,
   box: Square,
   signature: Signature,
 }
 
-const PALETTE: ElementType[] = ['text', 'field', 'table', 'image', 'divider', 'box', 'signature']
+const PALETTE: ElementType[] = ['text', 'field', 'table', 'grid', 'image', 'divider', 'box', 'signature']
 
 export function Section({ title, icon: Icon, note, children, actions }: { title: string; icon?: LucideIcon; note?: ReactNode; children: ReactNode; actions?: ReactNode }) {
   return (

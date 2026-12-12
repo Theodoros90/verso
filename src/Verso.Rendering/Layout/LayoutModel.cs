@@ -49,6 +49,19 @@ public sealed record TableElement(string Id, string Binding, IReadOnlyList<Table
 
 public sealed record TableColumn(string Header, string Binding, string? Filter, TextAlign Align, decimal? WidthPct);
 
+public enum GridBorders { All, Rows, None }
+
+/// <summary>
+/// A fixed table (ADR 0037): rows and columns typed into the template, not repeated over data. Each cell's text may contain
+/// <c>{{path}}</c> tokens like a text element. The spans of every row add up to the number of columns.
+/// </summary>
+public sealed record GridElement(string Id, IReadOnlyList<decimal?> ColumnWidthsPct, IReadOnlyList<GridRow> Rows, GridBorders Borders, string BorderColor) : LayoutElement(Id);
+
+public sealed record GridRow(IReadOnlyList<GridCell> Cells);
+
+/// <param name="Style">The cell's style: the table's style with the cell's own properties applied over it.</param>
+public sealed record GridCell(string Text, TextStyle Style, string? Fill, int Span);
+
 public sealed record DividerElement(string Id, decimal ThicknessPt, string Color) : LayoutElement(Id);
 
 public sealed record BoxElement(string Id, string BorderColor, string? Fill, decimal RadiusMm) : LayoutElement(Id);

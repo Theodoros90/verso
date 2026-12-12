@@ -11,6 +11,9 @@ import {
   type ElementContent,
   type ElementType,
   type FlowBlock,
+  type GridCell,
+  type GridProps,
+  type GridRow,
   type Layout,
   type LayoutElement,
   type PageSettings,
@@ -77,6 +80,17 @@ export function defaultContent(type: ElementType, binding?: string): ElementCont
       return { type, props: { binding: binding ?? '' } }
     case 'table':
       return { type, props: { binding: binding ?? '', columns: [{ header: 'Column', binding: '' }] } }
+    case 'grid':
+      return {
+        type,
+        props: {
+          columns: [{ widthPct: 40 }, {}],
+          rows: [
+            { cells: [{ text: 'Label', style: { bold: true } }, { text: 'Value' }] },
+            { cells: [{ text: 'Label', style: { bold: true } }, { text: 'Value' }] },
+          ],
+        },
+      }
     case 'divider':
       return { type, props: {} }
     case 'box':
@@ -104,6 +118,7 @@ function defaultSize(type: ElementType, page: PageSettings): { widthMm: number; 
     case 'signature':
       return { widthMm: 60, heightMm: 16 }
     case 'table':
+    case 'grid':
       return { widthMm: full, heightMm: 20 }
   }
 }
@@ -293,6 +308,115 @@ export function removeBand(layout: Layout, region: 'header' | 'footer'): Layout 
 export function addBand(layout: Layout, region: 'header' | 'footer'): Layout {
   if (layout[region]) return layout
   return { ...layout, [region]: { heightMm: defaultBandHeight(region), elements: [] } }
+}
+
+// ---- Fixed table (grid) edits: pure functions over the element's props (ADR 0037). ----
+
+/** The index of the cell in a row that covers a column, or -1 when the row is shorter. */
+export function cellAtColumn(row: GridRow, column: number): number {
+  let start = 0
+  for (let i = 0; i < row.cells.length; i++) {
+    const span = row.cells[i]!.span ?? 1
+    if (column < start + span) return i
+    start += span
+  }
+  return -1
+}
+
+/** The first column a cell covers. */
+export function columnOfCell(row: GridRow, cell: number): number {
+  return row.cells.slice(0, cell).reduce((n, c) => n + (c.span ?? 1), 0)
+}
+
+const spanOf = (span: number) => (span > 1 ? span : undefined)
+
+function withSpan(cell: GridCell, span: number): GridCell {
+  const { span: _old, ...rest } = cell
+  return spanOf(span) ? { ...rest, span } : rest
+}
+
+/** Inserts an empty row at `index`; its cells copy the styles of the row above (or below) when their columns line up. */
+export function gridInsertRow(props: GridProps, index: number): GridProps {
+  const model = props.rows[index - 1] ?? props.rows[index]
+  const cells: GridCell[] = model
+    ? model.cells.map((c) => ({ text: '', ...(c.style ? { style: c.style } : {}), ...(c.span && c.span > 1 ? { span: c.span } : {}) }))
+    : props.columns.map(() => ({ text: '' }))
+  const rows = [...props.rows.slice(0, index), { cells }, ...props.rows.slice(index)]
+  return { ...props, rows }
+}
+
+export function gridRemoveRow(props: GridProps, index: number): GridProps {
+  if (props.rows.length <= 1) return props
+  return { ...props, rows: props.rows.filter((_, i) => i !== index) }
+}
+
+/** Inserts a column at `index` (0..columns). A cell merged across the new position grows instead of being split. */
+export function gridInsertColumn(props: GridProps, index: number): GridProps {
+  const columns = [...props.columns.slice(0, index), {}, ...props.columns.slice(index)]
+  const rows = props.rows.map((row) => {
+    const inside = index > 0 ? cellAtColumn(row, index - 1) : -1
+    if (inside >= 0 && cellAtColumn(row, index) === inside) {
+      return { cells: row.cells.map((c, i) => (i === inside ? withSpan(c, (c.span ?? 1) + 1) : c)) }
+    }
+    const at = index === 0 ? 0 : inside + 1
+    return { cells: [...row.cells.slice(0, at), { text: '' }, ...row.cells.slice(at)] }
+  })
+  return { ...props, columns, rows }
+}
+
+/** Removes a column. A cell merged across it shrinks; a cell only in it is removed. */
+export function gridRemoveColumn(props: GridProps, index: number): GridProps {
+  if (props.columns.length <= 1) return props
+  const columns = props.columns.filter((_, i) => i !== index)
+  const rows = props.rows.map((row) => {
+    const at = cellAtColumn(row, index)
+    if (at < 0) return row
+    const cell = row.cells[at]!
+    return (cell.span ?? 1) > 1
+      ? { cells: row.cells.map((c, i) => (i === at ? withSpan(c, (c.span ?? 1) - 1) : c)) }
+      : { cells: row.cells.filter((_, i) => i !== at) }
+  })
+  return { ...props, columns, rows }
+}
+
+/** Changes one cell. `undefined` values remove the property. */
+export function gridSetCell(props: GridProps, row: number, cell: number, patch: Partial<Record<keyof GridCell, unknown>>): GridProps {
+  const rows = props.rows.map((r, ri) => {
+    if (ri !== row) return r
+    return {
+      cells: r.cells.map((c, ci) => {
+        if (ci !== cell) return c
+        const next: Record<string, unknown> = { ...c }
+        for (const [k, v] of Object.entries(patch)) {
+          if (v === undefined) delete next[k]
+          else next[k] = v
+        }
+        return next as unknown as GridCell
+      }),
+    }
+  })
+  return { ...props, rows }
+}
+
+/** Merges a cell with the one to its right; the right cell's text, if any, goes on a new line. */
+export function gridMergeRight(props: GridProps, row: number, cell: number): GridProps {
+  const r = props.rows[row]
+  const left = r?.cells[cell]
+  const right = r?.cells[cell + 1]
+  if (!r || !left || !right) return props
+  const text = [left.text, right.text].filter((t) => t !== '').join('\n')
+  const merged = withSpan({ ...left, text }, (left.span ?? 1) + (right.span ?? 1))
+  const cells = [...r.cells.slice(0, cell), merged, ...r.cells.slice(cell + 2)]
+  return { ...props, rows: props.rows.map((x, i) => (i === row ? { cells } : x)) }
+}
+
+/** Splits one column off the right of a merged cell, as a new empty cell. */
+export function gridSplitCell(props: GridProps, row: number, cell: number): GridProps {
+  const r = props.rows[row]
+  const target = r?.cells[cell]
+  if (!r || !target || (target.span ?? 1) <= 1) return props
+  const cells = [...r.cells.slice(0, cell), withSpan(target, (target.span ?? 1) - 1), { text: '' }, ...r.cells.slice(cell + 1)]
+  return { ...props, rows: props.rows.map((x, i) => (i === row ? { cells } : x)) }
 }
 
 export function clamp(v: number, min: number, max: number): number {

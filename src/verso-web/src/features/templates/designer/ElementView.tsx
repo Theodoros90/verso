@@ -4,7 +4,7 @@ import type { CSSProperties, ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 
 import { isMapped, isPageToken, parseText } from '../model/bindings'
-import { isPositioned, type Filter, type LayoutElement, type TextStyle } from '../model/layout'
+import { DEFAULT_GRID_BORDER_COLOR, isPositioned, type Filter, type LayoutElement, type TextStyle } from '../model/layout'
 import { formatValue, resolvePath } from '../model/sampleValues'
 import type { SchemaField } from '../model/schema'
 
@@ -94,6 +94,8 @@ export function ElementView({ element, ctx }: { element: LayoutElement; ctx: Vie
     }
     case 'table':
       return <TableView element={element} ctx={ctx} />
+    case 'grid':
+      return <GridView element={element} ctx={ctx} />
     case 'divider':
       return (
         <div className="flex h-full min-h-[2px] items-center">
@@ -133,6 +135,57 @@ export function ElementView({ element, ctx }: { element: LayoutElement; ctx: Vie
         </div>
       )
   }
+}
+
+/** Text with `{{path}}` chips (or sample values), as in a text element. Page tokens are data paths here (body only). */
+function boundText(text: string, ctx: ViewContext): ReactNode {
+  return parseText(text).map((p, i) => {
+    if (p.kind === 'literal') return <span key={i}>{lines(p.text)}</span>
+    if (p.kind === 'malformed')
+      return (
+        <span key={i} className="text-[#BE3D37] underline decoration-wavy">
+          {p.raw}
+        </span>
+      )
+    const mapped = isMapped(ctx.fields, { path: p.path, where: 'text', expects: 'scalar' })
+    return <span key={i}>{bound(ctx, p.path, p.filter, mapped, `{{${p.path}}}`)}</span>
+  })
+}
+
+/** A fixed table (ADR 0037). Mirrors DocumentCss `.v-grid`: cell style = table style overridden by the cell's own. */
+function GridView({ element, ctx }: { element: Extract<LayoutElement, { type: 'grid' }>; ctx: ViewContext }) {
+  const { columns, rows, borders = 'all', borderColor = DEFAULT_GRID_BORDER_COLOR, style } = element.props
+  const line = `0.5pt solid ${borderColor}`
+  return (
+    <table className="w-full table-fixed border-collapse leading-[1.35]">
+      <colgroup>
+        {columns.map((c, i) => (
+          <col key={i} style={{ width: c.widthPct ? `${c.widthPct}%` : undefined }} />
+        ))}
+      </colgroup>
+      <tbody>
+        {rows.map((row, r) => (
+          <tr key={r}>
+            {row.cells.map((cell, c) => (
+              <td
+                key={c}
+                colSpan={cell.span && cell.span > 1 ? cell.span : undefined}
+                className="px-[1mm] py-[1.2mm] align-top [overflow-wrap:anywhere]"
+                style={{
+                  ...textStyleCss({ ...style, ...cell.style }),
+                  background: cell.fill,
+                  border: borders === 'all' ? line : undefined,
+                  borderBottom: borders === 'none' ? undefined : line,
+                }}
+              >
+                {cell.text ? boundText(cell.text, ctx) : ' '}
+              </td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
 }
 
 const MAX_SAMPLE_ROWS = 8

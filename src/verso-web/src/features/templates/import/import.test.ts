@@ -84,9 +84,9 @@ describe('importing a DOCX', () => {
     expect(structuralErrors(design)).toEqual([])
   })
 
-  it('turns a layout-only table (one row or one column) into text', async () => {
+  it('turns a layout-only table (one row or one column) into a fixed table', async () => {
     const design = await importDocument(asFile(docx({ body: table([['ACME Ltd', '1 High St']]) }), 'l.docx'))
-    expect(blocksOf(design).map((b) => b.type)).toEqual(['text'])
+    expect(blocksOf(design)).toMatchObject([{ type: 'grid', props: { rows: [{ cells: [{ text: 'ACME Ltd' }, { text: '1 High St' }] }] } }])
     expect(design.report.join(' ')).toMatch(/page layout/)
   })
 

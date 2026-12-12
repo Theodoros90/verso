@@ -28,6 +28,11 @@ internal static class DocumentCss
         .v-table td{border-bottom:0.5pt solid #E3E7EB;padding:1.2mm 1mm;vertical-align:top}
         .v-table tr{break-inside:avoid}
         .v-empty{color:#66727E;font-style:italic}
+        .v-grid{width:100%;border-collapse:collapse;table-layout:fixed}
+        .v-grid td{padding:1.2mm 1mm;vertical-align:top;white-space:pre-line;overflow-wrap:anywhere}
+        .v-grid tr{break-inside:avoid}
+        .v-grid-all td{border:0.5pt solid var(--v-grid-line)}
+        .v-grid-rows td{border-bottom:0.5pt solid var(--v-grid-line)}
         .v-signature{display:flex;flex-direction:column;justify-content:flex-end}
         .v-sigline{border-top:0.75pt solid #1A232C}
         .v-siglabel{font-size:8pt;color:#66727E;padding-top:1mm}

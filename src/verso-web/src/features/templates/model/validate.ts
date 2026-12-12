@@ -8,6 +8,10 @@ import {
   contentWidthMm,
   MAX_COORDINATE_MM,
   MAX_ELEMENTS,
+  MAX_GRID_CELL_CHARS,
+  MAX_GRID_CELLS,
+  MAX_GRID_COLUMNS,
+  MAX_GRID_ROWS,
   MAX_IMAGE_DATA_URI_CHARS,
   MAX_REGION_HEIGHT_MM,
   MAX_TEXT_CHARS,
@@ -105,6 +109,44 @@ export function validateDesign(layout: Layout, page: PageSettings, dataSchema: u
         if (total > 100) err(id, 'columns.width', `Column widths add up to ${total}%, more than 100%.`, 'columns')
         break
       }
+      case 'grid': {
+        const columns = e.props.columns ?? []
+        if (columns.length === 0) err(id, 'grid.columns', 'Add at least one column.', 'columns')
+        else if (columns.length > MAX_GRID_COLUMNS) err(id, 'grid.columns', `At most ${MAX_GRID_COLUMNS} columns.`, 'columns')
+        let total = 0
+        columns.forEach((c, i) => {
+          if (c.widthPct !== undefined) {
+            if (c.widthPct < 1 || c.widthPct > 100) err(id, 'column.width', `Column ${i + 1}: width must be 1–100%.`, 'columns')
+            total += c.widthPct
+          }
+        })
+        if (total > 100) err(id, 'columns.width', `Column widths add up to ${total}%, more than 100%.`, 'columns')
+        const rows = e.props.rows ?? []
+        if (rows.length === 0) err(id, 'grid.rows', 'Add at least one row.', 'rows')
+        else if (rows.length > MAX_GRID_ROWS) err(id, 'grid.rows', `At most ${MAX_GRID_ROWS} rows.`, 'rows')
+        let cells = 0
+        rows.forEach((row, r) => {
+          let spanned = 0
+          ;(row.cells ?? []).forEach((cell, c) => {
+            cells++
+            const where = `Row ${r + 1}, cell ${c + 1}`
+            const span = cell.span ?? 1
+            if (!Number.isInteger(span) || span < 1 || span > MAX_GRID_COLUMNS) err(id, 'grid.span', `${where}: merge 1–${MAX_GRID_COLUMNS} whole columns.`, 'rows')
+            spanned += span
+            const text = cell.text ?? ''
+            if (text.length > MAX_GRID_CELL_CHARS) err(id, 'grid.text', `${where}: at most ${MAX_GRID_CELL_CHARS} characters.`, 'rows')
+            for (const part of parseText(text))
+              if (part.kind === 'malformed') err(id, 'token.malformed', `${where}: ${part.raw} isn't a valid field reference.`, 'rows')
+            if (cell.fill !== undefined && !COLOR.test(cell.fill)) err(id, 'color', `${where}: use a hex color like #1A232C.`, 'rows')
+            if (cell.style) checkStyle(cell.style, id, err)
+          })
+          if (columns.length > 0 && spanned !== columns.length)
+            err(id, 'grid.cells', `Row ${r + 1}: the cells cover ${spanned} column(s); the table has ${columns.length}.`, 'rows')
+        })
+        if (cells > MAX_GRID_CELLS) err(id, 'grid.too_many', `Too many cells (${cells}); at most ${MAX_GRID_CELLS}.`, 'rows')
+        if (e.props.borderColor !== undefined && !COLOR.test(e.props.borderColor)) err(id, 'color', 'Use a hex color like #1A232C.', 'borderColor')
+        break
+      }
       case 'divider':
         if (e.props.thicknessPt !== undefined && (e.props.thicknessPt < 0.25 || e.props.thicknessPt > 6))
           err(id, 'divider.thickness', 'Thickness must be 0.25–6 pt.', 'thicknessPt')
@@ -129,7 +171,8 @@ export function validateDesign(layout: Layout, page: PageSettings, dataSchema: u
       if (!isValidPath(b.path)) continue
       if (!isMapped(fields, b)) {
         const shown = b.column ? `${b.column.arrayPath}[].${b.column.relative}` : b.path
-        err(id, 'binding.unmapped', `${shown} isn't in the data model (${b.where}).`, b.where === 'text' ? 'text' : b.column ? 'columns' : 'binding')
+        const field = e.type === 'grid' ? 'rows' : b.where === 'text' ? 'text' : b.column ? 'columns' : 'binding'
+        err(id, 'binding.unmapped', `${shown} isn't in the data model (${b.where}).`, field)
       }
     }
   }

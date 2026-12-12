@@ -11,6 +11,8 @@
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.14" />
     <!-- Hangfire.Core 1.8.25 allows Newtonsoft.Json 11.0.1: GHSA-5crp-9r3c-p9vr (high), fixed in 13.0.1. -->
     <PackageVersion Include="Newtonsoft.Json" Version="13.0.4" />
+    <!-- Brought in at 10.0.2 (Verso.Api): GHSA-jhxf-6qff-p2jg (high), 10.0.0..10.0.15 vulnerable, fixed in 10.0.16. Owner approved 2026-12-12. -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
   </ItemGroup>
   <ItemGroup>
     <!-- ASP.NET Core / EF Core 10 (all 10.0.14, published 2026-10-25) -->

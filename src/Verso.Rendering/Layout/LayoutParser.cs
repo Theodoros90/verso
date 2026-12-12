@@ -20,9 +20,13 @@ public static partial class LayoutParser
     public const decimal MaxCoordinateMm = 420; // A3 long edge; generous for A4 in either orientation
     public const int MaxImageDataUriChars = 700_000; // ≈ 500 KB image
     public const int MaxTextChars = 10_000;
+    public const int MaxGridColumns = 12;
+    public const int MaxGridRows = 200;
+    public const int MaxGridCells = 1_200;
+    public const int MaxGridCellChars = 2_000;
 
     private static readonly string[] FixedRegionTypes = ["text", "field", "divider", "box", "image", "signature"];
-    private static readonly string[] FlowRegionTypes = ["text", "field", "table", "divider", "image", "signature"];
+    private static readonly string[] FlowRegionTypes = ["text", "field", "table", "grid", "divider", "image", "signature"];
 
     [GeneratedRegex("^[A-Za-z0-9_-]{1,64}$")]
     private static partial Regex IdPattern();
@@ -187,6 +191,7 @@ public static partial class LayoutParser
             "text" => ParseText(id, props, propsPath, ctx),
             "field" => ParseField(id, props, propsPath, ctx),
             "table" => ParseTable(id, props, propsPath, ctx),
+            "grid" => ParseGrid(id, props, propsPath, ctx),
             "divider" => ParseDivider(id, props, propsPath, ctx),
             "box" => ParseBox(id, props, propsPath, ctx),
             "image" => ParseImage(id, props, propsPath, ctx),
@@ -253,6 +258,100 @@ public static partial class LayoutParser
         return binding is null || columns.Count == 0 ? null : new TableElement(id, binding, columns, emptyText, style);
     }
 
+    private static GridElement? ParseGrid(string id, JsonElement props, string path, Context ctx)
+    {
+        ctx.AllowOnly(props, path, "columns", "rows", "borders", "borderColor", "style");
+        var style = ParseStyle(props, path, ctx);
+        var borders = ctx.Enum(props, path, "borders", GridBorders.All);
+        var borderColor = ctx.Color(props, path, "borderColor") ?? "#C4CDD6";
+
+        var widths = new List<decimal?>();
+        var columnItems = ctx.Array(props, path, "columns");
+        foreach (var (col, colPath) in columnItems)
+        {
+            if (!ctx.RequireObject(col, colPath))
+            {
+                continue;
+            }
+
+            ctx.AllowOnly(col, colPath, "widthPct");
+            widths.Add(ctx.Number(col, colPath, "widthPct", 1, 100, required: false));
+        }
+
+        if (columnItems.Count is < 1 or > MaxGridColumns && !ctx.HasErrorUnder($"{path}.columns"))
+        {
+            ctx.Error($"{path}.columns", $"Use 1–{MaxGridColumns} columns.");
+        }
+
+        if (widths.Sum(w => w ?? 0) > 100)
+        {
+            ctx.Error($"{path}.columns", "Column widths add up to more than 100%.");
+        }
+
+        var rows = new List<GridRow>();
+        var rowItems = ctx.Array(props, path, "rows");
+        if (rowItems.Count is < 1 or > MaxGridRows && !ctx.HasErrorUnder($"{path}.rows"))
+        {
+            ctx.Error($"{path}.rows", $"Use 1–{MaxGridRows} rows.");
+        }
+
+        var cellCount = 0;
+        foreach (var (row, rowPath) in rowItems)
+        {
+            if (!ctx.RequireObject(row, rowPath))
+            {
+                continue;
+            }
+
+            ctx.AllowOnly(row, rowPath, "cells");
+            var cells = new List<GridCell>();
+            var cellItems = ctx.Array(row, rowPath, "cells");
+            if (!row.TryGetProperty("cells", out _))
+            {
+                ctx.Error($"{rowPath}.cells", "Required.");
+            }
+
+            foreach (var (cell, cellPath) in cellItems)
+            {
+                cellCount++;
+                if (!ctx.RequireObject(cell, cellPath))
+                {
+                    continue;
+                }
+
+                ctx.AllowOnly(cell, cellPath, "text", "style", "fill", "span");
+                var text = ctx.String(cell, cellPath, "text", required: true, maxLength: MaxGridCellChars, allowEmpty: true);
+                var cellStyle = ParseStyle(cell, cellPath, ctx, style);
+                var fill = ctx.Color(cell, cellPath, "fill");
+                var span = ctx.Number(cell, cellPath, "span", 1, MaxGridColumns, required: false) ?? 1;
+                if (span != decimal.Truncate(span))
+                {
+                    ctx.Error($"{cellPath}.span", "Must be a whole number.");
+                }
+
+                if (text is not null)
+                {
+                    cells.Add(new GridCell(text, cellStyle, fill, (int)span));
+                }
+            }
+
+            var spanned = cells.Sum(c => c.Span);
+            if (columnItems.Count > 0 && cells.Count == cellItems.Count && spanned != columnItems.Count)
+            {
+                ctx.Error($"{rowPath}.cells", $"The cells cover {spanned} column(s); the table has {columnItems.Count}.");
+            }
+
+            rows.Add(new GridRow(cells));
+        }
+
+        if (cellCount > MaxGridCells)
+        {
+            ctx.Error($"{path}.rows", $"Too many cells ({cellCount}); at most {MaxGridCells}.");
+        }
+
+        return ctx.HasErrorUnder(path) ? null : new GridElement(id, widths, rows, borders, borderColor);
+    }
+
     private static DividerElement ParseDivider(string id, JsonElement props, string path, Context ctx)
     {
         ctx.AllowOnly(props, path, "thicknessPt", "color");
@@ -304,21 +403,22 @@ public static partial class LayoutParser
         return new SignatureElement(id, label);
     }
 
-    private static TextStyle ParseStyle(JsonElement props, string path, Context ctx)
+    /// <param name="baseStyle">What properties left out fall back to: the defaults, or a fixed table's style for its cells.</param>
+    private static TextStyle ParseStyle(JsonElement props, string path, Context ctx, TextStyle? baseStyle = null)
     {
         if (!props.TryGetProperty("style", out var style))
         {
-            return TextStyle.Default;
+            return baseStyle ?? TextStyle.Default;
         }
 
         var stylePath = $"{path}.style";
         if (!ctx.RequireObject(style, stylePath))
         {
-            return TextStyle.Default;
+            return baseStyle ?? TextStyle.Default;
         }
 
         ctx.AllowOnly(style, stylePath, "fontSizePt", "bold", "italic", "align", "color", "font");
-        var d = TextStyle.Default;
+        var d = baseStyle ?? TextStyle.Default;
         return new TextStyle(
             ctx.Number(style, stylePath, "fontSizePt", 5, 48, required: false) ?? d.FontSizePt,
             ctx.Bool(style, stylePath, "bold") ?? d.Bold,

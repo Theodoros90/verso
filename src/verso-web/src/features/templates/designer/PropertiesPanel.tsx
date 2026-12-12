@@ -4,6 +4,7 @@ import {
   AlignRight,
   ArrowDown,
   ArrowUp,
+  BetweenHorizontalStart,
   Bold,
   Braces,
   Copy,
@@ -11,6 +12,8 @@ import {
   Link2,
   Plus,
   Settings2,
+  TableCellsMerge,
+  TableCellsSplit,
   Trash2,
   X,
 } from 'lucide-react'
@@ -22,14 +25,20 @@ import { cn } from '@/lib/utils'
 
 import {
   asPageVisibility,
+  DEFAULT_GRID_BORDER_COLOR,
   FILTERS,
   isPositioned,
+  MAX_GRID_COLUMNS,
+  MAX_GRID_ROWS,
   MAX_REGION_HEIGHT_MM,
   PAGE_VISIBILITIES,
   REGION_LABELS,
   TYPE_LABELS,
   type Align,
   type Filter,
+  type GridBorders,
+  type GridCell,
+  type GridProps,
   type Layout,
   type LayoutElement,
   type PageSettings,
@@ -39,7 +48,24 @@ import {
   type TableColumn,
   type TextStyle,
 } from '../model/layout'
-import { findElement, isValidId, renameElement, setBandHeight, setBandShowOn, updatePlacement, updateProps, updateStyle } from '../model/ops'
+import {
+  columnOfCell,
+  findElement,
+  gridInsertColumn,
+  gridInsertRow,
+  gridMergeRight,
+  gridRemoveColumn,
+  gridRemoveRow,
+  gridSetCell,
+  gridSplitCell,
+  isValidId,
+  renameElement,
+  setBandHeight,
+  setBandShowOn,
+  updatePlacement,
+  updateProps,
+  updateStyle,
+} from '../model/ops'
 import { arrayPaths, rowFields, scalarPaths, type SchemaField } from '../model/schema'
 import type { DesignIssue } from '../model/validate'
 import type { Draft, Selection } from './designerState'
@@ -481,8 +507,10 @@ function ElementProperties(props: PropertiesProps & { element: LayoutElement; re
 
       {e.type === 'table' && <TableProperties element={e} fields={fields} readOnly={readOnly} has={has} setProps={setProps} k={k} />}
 
-      {(e.type === 'text' || e.type === 'field' || e.type === 'table') && (
-        <TypographySection style={e.props.style} readOnly={readOnly} setStyle={setStyle} k={k} />
+      {e.type === 'grid' && <GridProperties key={e.id} element={e} fields={fields} readOnly={readOnly} has={has} setProps={setProps} k={k} />}
+
+      {(e.type === 'text' || e.type === 'field' || e.type === 'table' || e.type === 'grid') && (
+        <TypographySection title={e.type === 'grid' ? 'Typography (all cells)' : undefined} style={e.props.style} readOnly={readOnly} setStyle={setStyle} k={k} />
       )}
 
       {e.type === 'divider' && (
@@ -771,6 +799,199 @@ function TableProperties({
   )
 }
 
+/** Editor of a fixed table (ADR 0037): columns and borders, then one selected cell at a time. */
+function GridProperties({
+  element,
+  fields,
+  readOnly,
+  has,
+  setProps,
+  k,
+}: {
+  element: Extract<LayoutElement, { type: 'grid' }>
+  fields: SchemaField[]
+  readOnly: boolean
+  has: (f: string) => boolean
+  setProps: (patch: Record<string, unknown>, key?: string) => void
+  k: (n: string) => string
+}) {
+  const p = element.props
+  const [at, setAt] = useState({ row: 0, cell: 0 })
+  const [cursor, setCursor] = useState<number | null>(null)
+  const row = Math.min(at.row, p.rows.length - 1)
+  const cellIndex = Math.min(at.cell, (p.rows[row]?.cells.length ?? 1) - 1)
+  const cell = p.rows[row]?.cells[cellIndex]
+  const apply = (next: GridProps, key?: string) =>
+    setProps({ columns: next.columns, rows: next.rows }, key)
+  const setCell = (patch: Partial<Record<keyof GridCell, unknown>>, key?: string) => apply(gridSetCell(p, row, cellIndex, patch), key)
+  const setCellStyle = (patch: Partial<TextStyle>) => {
+    const style: Record<string, unknown> = { ...(cell?.style ?? {}) }
+    for (const [sk, v] of Object.entries(patch)) {
+      if (v === undefined) delete style[sk]
+      else style[sk] = v
+    }
+    setCell({ style: Object.keys(style).length ? style : undefined })
+  }
+  const insert = (path: string) => {
+    if (!path || !cell) return
+    const at = cursor ?? cell.text.length
+    setCell({ text: `${cell.text.slice(0, at)}{{${path}}}${cell.text.slice(at)}` })
+  }
+  const column = cell ? columnOfCell(p.rows[row]!, cellIndex) : 0
+  const total = p.columns.reduce((s, c) => s + (c.widthPct ?? 0), 0)
+  const effective = { ...p.style, ...cell?.style }
+
+  return (
+    <>
+      <Section title={`Columns (${p.columns.length})`} note={total > 0 ? `${total}% set` : undefined}>
+        {has('columns') && <p className="mb-2 text-xs text-err">Fix the column problems listed above.</p>}
+        <ol className="grid grid-cols-2 gap-2">
+          {p.columns.map((c, i) => (
+            <li key={i} aria-label={`Column ${i + 1}`} className="flex items-end gap-1">
+              <Field label={`Column ${i + 1} width (%)`} htmlFor={k(`gcol${i}`)} className="min-w-0 flex-1">
+                <NumberInput
+                  id={k(`gcol${i}`)}
+                  label={`Column ${i + 1} width`}
+                  value={c.widthPct}
+                  min={1}
+                  max={100}
+                  step={1}
+                  optional
+                  disabled={readOnly}
+                  onCommit={(v) => apply({ ...p, columns: p.columns.map((x, n) => (n === i ? (v === undefined ? {} : { widthPct: v }) : x)) })}
+                />
+              </Field>
+              {!readOnly && (
+                <Button variant="ghost" size="sm" className="px-1.5 text-err" aria-label={`Remove column ${i + 1}`} disabled={p.columns.length === 1} onClick={() => apply(gridRemoveColumn(p, i))}>
+                  <Trash2 />
+                </Button>
+              )}
+            </li>
+          ))}
+        </ol>
+        {!readOnly && (
+          <Button size="sm" className="mt-2.5 w-full" disabled={p.columns.length >= MAX_GRID_COLUMNS} onClick={() => apply(gridInsertColumn(p, p.columns.length))}>
+            <Plus /> Add column
+          </Button>
+        )}
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <Field label="Borders" htmlFor={k('gborders')}>
+            <Select id={k('gborders')} value={p.borders ?? 'all'} disabled={readOnly} onChange={(e) => setProps({ borders: e.target.value === 'all' ? undefined : (e.target.value as GridBorders) })}>
+              <option value="all">All lines</option>
+              <option value="rows">Between rows</option>
+              <option value="none">None</option>
+            </Select>
+          </Field>
+          <Field label="Border color" className="col-span-2">
+            <ColorInput label="Border color" value={p.borderColor} placeholder={DEFAULT_GRID_BORDER_COLOR} disabled={readOnly} onChange={(borderColor) => setProps({ borderColor })} />
+          </Field>
+        </div>
+      </Section>
+
+      <Section title={`Cells (${p.rows.length} rows)`}>
+        {has('rows') && <p className="mb-2 text-xs text-err">Fix the cell problems listed above.</p>}
+        <p className="mb-1.5 text-xs text-ink-3">Choose a cell to edit it.</p>
+        <table className="mb-3 w-full table-fixed border-collapse text-[11px]" aria-label="Cells">
+          <tbody>
+            {p.rows.map((r, ri) => (
+              <tr key={ri}>
+                {r.cells.map((c, ci) => (
+                  <td key={ci} colSpan={c.span && c.span > 1 ? c.span : undefined} className="p-0">
+                    <button
+                      type="button"
+                      aria-label={`Row ${ri + 1}, cell ${ci + 1}`}
+                      aria-pressed={ri === row && ci === cellIndex}
+                      onClick={() => setAt({ row: ri, cell: ci })}
+                      className={cn(
+                        'block h-6 w-full truncate border px-1 text-left',
+                        ri === row && ci === cellIndex ? 'border-cyan bg-cyan-soft text-cyan-strong' : 'border-line hover:bg-surface-2',
+                      )}
+                      style={c.fill && !(ri === row && ci === cellIndex) ? { background: c.fill, color: c.style?.color } : undefined}
+                    >
+                      {c.text || ' '}
+                    </button>
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+
+        {cell && (
+          <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface-2 p-2.5" aria-label="Selected cell">
+            <div className="text-xs font-semibold text-ink-2">
+              Row {row + 1}, column {column + 1}
+              {(cell.span ?? 1) > 1 ? `–${column + (cell.span ?? 1)}` : ''}
+            </div>
+            <Field label="Text" htmlFor={k('gtext')} hint="Line breaks are kept. Insert data as {{path}}.">
+              <Textarea
+                id={k('gtext')}
+                value={cell.text}
+                disabled={readOnly}
+                className="min-h-16 font-mono text-[12.5px]"
+                onChange={(e) => {
+                  setCursor(e.target.selectionStart)
+                  setCell({ text: e.target.value }, k(`gtext${row}-${cellIndex}`))
+                }}
+                onSelect={(e) => setCursor((e.target as HTMLTextAreaElement).selectionStart)}
+              />
+            </Field>
+            {!readOnly && (
+              <Select aria-label="Insert data field into the cell" value="" onChange={(e) => insert(e.target.value)} disabled={scalarPaths(fields).length === 0}>
+                <option value="">Insert data field…</option>
+                {scalarPaths(fields).map((f) => (
+                  <option key={f.path} value={f.path}>
+                    {f.path}
+                  </option>
+                ))}
+              </Select>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <ToggleButton label="Bold cell" pressed={!!effective.bold} disabled={readOnly} onChange={(v) => setCellStyle({ bold: v === !!p.style?.bold ? undefined : v })}>
+                <Bold />
+              </ToggleButton>
+              <ToggleButton label="Italic cell" pressed={!!effective.italic} disabled={readOnly} onChange={(v) => setCellStyle({ italic: v === !!p.style?.italic ? undefined : v })}>
+                <Italic />
+              </ToggleButton>
+              <Segmented<Align>
+                label="Cell alignment"
+                value={effective.align ?? 'left'}
+                onChange={(a) => !readOnly && setCellStyle({ align: a === (p.style?.align ?? 'left') ? undefined : a })}
+                options={ALIGN_OPTIONS}
+              />
+            </div>
+            <Field label="Text color (empty = table's)">
+              <ColorInput label="Cell text color" value={cell.style?.color} placeholder={p.style?.color ?? '#1A232C'} disabled={readOnly} onChange={(color) => setCellStyle({ color })} />
+            </Field>
+            <Field label="Shading (empty = none)">
+              <ColorInput label="Cell shading" value={cell.fill} placeholder="#F2F4F6" disabled={readOnly} onChange={(fill) => setCell({ fill })} />
+            </Field>
+            {!readOnly && (
+              <div className="flex flex-wrap gap-1.5">
+                <Button size="sm" disabled={cellIndex >= (p.rows[row]?.cells.length ?? 0) - 1} onClick={() => apply(gridMergeRight(p, row, cellIndex))}>
+                  <TableCellsMerge /> Merge right
+                </Button>
+                <Button size="sm" disabled={(cell.span ?? 1) <= 1} onClick={() => apply(gridSplitCell(p, row, cellIndex))}>
+                  <TableCellsSplit /> Split
+                </Button>
+                <Button size="sm" disabled={p.rows.length >= MAX_GRID_ROWS} onClick={() => apply(gridInsertRow(p, row))}>
+                  <BetweenHorizontalStart /> Row above
+                </Button>
+                <Button size="sm" disabled={p.rows.length >= MAX_GRID_ROWS} onClick={() => { apply(gridInsertRow(p, row + 1)); setAt({ row: row + 1, cell: 0 }) }}>
+                  <Plus /> Row below
+                </Button>
+                <Button size="sm" variant="ghost" className="text-err" disabled={p.rows.length <= 1} onClick={() => apply(gridRemoveRow(p, row))}>
+                  <Trash2 /> Remove row
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+      </Section>
+    </>
+  )
+}
+
 const ALIGN_OPTIONS = [
   { value: 'left' as const, label: 'Align left', icon: <AlignLeft /> },
   { value: 'center' as const, label: 'Align center', icon: <AlignCenter /> },
@@ -778,18 +999,20 @@ const ALIGN_OPTIONS = [
 ]
 
 function TypographySection({
+  title = 'Typography',
   style,
   readOnly,
   setStyle,
   k,
 }: {
+  title?: string
   style: TextStyle | undefined
   readOnly: boolean
   setStyle: (patch: Record<string, unknown>, key?: string) => void
   k: (n: string) => string
 }) {
   return (
-    <Section title="Typography">
+    <Section title={title}>
       <div className="grid grid-cols-2 gap-2">
         <Field label="Size (pt)" htmlFor={k('size')}>
           <NumberInput id={k('size')} label="Font size" value={style?.fontSizePt} min={5} max={48} step={0.5} optional disabled={readOnly} onCommit={(v) => setStyle({ fontSizePt: v })} />

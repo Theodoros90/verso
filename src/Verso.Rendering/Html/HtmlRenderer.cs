@@ -79,9 +79,10 @@ public static class HtmlRenderer
 
     internal static string RenderElement(LayoutElement element, JsonElement data, RenderContext ctx, PageNumberMode pages = PageNumberMode.None) => element switch
     {
-        TextElement t => $"<div class=\"v-text\" data-id=\"{Encode(t.Id)}\" style=\"{StyleCss(t.Style)}\">{RenderText(t, data, ctx, pages)}</div>",
+        TextElement t => $"<div class=\"v-text\" data-id=\"{Encode(t.Id)}\" style=\"{StyleCss(t.Style)}\">{RenderText(t.Text, t.Id, data, ctx, pages)}</div>",
         FieldElement f => RenderField(f, data, ctx),
         TableElement t => RenderTable(t, data, ctx),
+        GridElement g => RenderGrid(g, data, ctx),
         DividerElement d => $"<div class=\"v-divider\" data-id=\"{Encode(d.Id)}\" style=\"border-top:{Pt(d.ThicknessPt)} solid {d.Color}\"></div>",
         BoxElement b => $"<div class=\"v-box\" data-id=\"{Encode(b.Id)}\" style=\"border:0.75pt solid {b.BorderColor};background:{b.Fill ?? "transparent"};border-radius:{Mm(b.RadiusMm)}\"></div>",
         ImageElement i => $"<img class=\"v-image\" data-id=\"{Encode(i.Id)}\" alt=\"{Encode(i.Alt)}\" style=\"object-fit:{(i.Fit == ImageFit.Cover ? "cover" : "contain")}\" src=\"{i.DataUri}\">",
@@ -89,10 +90,11 @@ public static class HtmlRenderer
         _ => throw new ArgumentOutOfRangeException(nameof(element), element.GetType().Name, "Unknown element type."),
     };
 
-    private static string RenderText(TextElement t, JsonElement data, RenderContext ctx, PageNumberMode pages)
+    /// <summary>Text with <c>{{path}}</c> tokens, encoded; issues are reported against <paramref name="elementId"/>.</summary>
+    private static string RenderText(string text, string elementId, JsonElement data, RenderContext ctx, PageNumberMode pages)
     {
         var sb = new StringBuilder();
-        foreach (var part in TextTemplate.Parse(t.Text))
+        foreach (var part in TextTemplate.Parse(text))
         {
             switch (part)
             {
@@ -105,10 +107,10 @@ public static class HtmlRenderer
                         : "1");
                     break;
                 case TokenPart token:
-                    sb.Append(ValueHtml(data, token.Path, token.Filter, t.Id, token.Path, ctx));
+                    sb.Append(ValueHtml(data, token.Path, token.Filter, elementId, token.Path, ctx));
                     break;
                 case MalformedTokenPart bad:
-                    ctx.Report(IssueSeverity.Error, "token.malformed", $"'{bad.Source}' isn't a valid binding. Use {{{{path}}}} or {{{{path|filter}}}}.", t.Id, null);
+                    ctx.Report(IssueSeverity.Error, "token.malformed", $"'{bad.Source}' isn't a valid binding. Use {{{{path}}}} or {{{{path|filter}}}}.", elementId, null);
                     sb.Append(Encode(bad.Source));
                     break;
             }
@@ -168,6 +170,46 @@ public static class HtmlRenderer
                 sb.Append("</tr>");
                 i++;
             }
+        }
+
+        sb.Append("</tbody></table>");
+        return sb.ToString();
+    }
+
+    /// <summary>A fixed table (ADR 0037): one HTML row per row of the layout, cells with their own style, fill and span.</summary>
+    private static string RenderGrid(GridElement g, JsonElement data, RenderContext ctx)
+    {
+        var sb = new StringBuilder();
+        var borders = g.Borders switch { GridBorders.Rows => "v-grid-rows", GridBorders.None => "v-grid-none", _ => "v-grid-all" };
+        sb.Append("<table class=\"v-grid ").Append(borders).Append("\" data-id=\"").Append(Encode(g.Id))
+          .Append("\" style=\"--v-grid-line:").Append(g.BorderColor).Append("\"><colgroup>");
+        foreach (var width in g.ColumnWidthsPct)
+        {
+            sb.Append(width is { } w ? $"<col style=\"width:{w.ToString("0.##", CultureInfo.InvariantCulture)}%\">" : "<col>");
+        }
+
+        sb.Append("</colgroup><tbody>");
+        foreach (var row in g.Rows)
+        {
+            sb.Append("<tr>");
+            foreach (var cell in row.Cells)
+            {
+                sb.Append("<td");
+                if (cell.Span > 1)
+                {
+                    sb.Append(" colspan=\"").Append(cell.Span.ToString(CultureInfo.InvariantCulture)).Append('"');
+                }
+
+                sb.Append(" style=\"").Append(StyleCss(cell.Style));
+                if (cell.Fill is not null)
+                {
+                    sb.Append(";background:").Append(cell.Fill);
+                }
+
+                sb.Append("\">").Append(RenderText(cell.Text, g.Id, data, ctx, PageNumberMode.None)).Append("</td>");
+            }
+
+            sb.Append("</tr>");
         }
 
         sb.Append("</tbody></table>");
