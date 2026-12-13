@@ -138,19 +138,43 @@ export function classifyPorts(config: Record<string, unknown>): OutputPort[] {
   return [...keys.map((k) => ({ id: k, label: k, required: false })), ...fixed]
 }
 
-/** The outputs of one node: the catalog's, except for a Switch and a Classify document step, whose outputs come from their settings. */
-export function outputPorts(nodeType: NodeTypeDto | undefined, node: Pick<DefNode, 'type' | 'config'>): OutputPort[] {
-  if (node.type === 'switch') return switchPorts(node.config)
-  if (node.type === 'ai-classify') return classifyPorts(node.config)
-  return nodeType?.outputs ?? []
+/**
+ * A Call stored procedure step's outputs (ADR 0039), from what it does: one that only reads leaves by Found, Not found or Failed; one that changes data by Done or
+ * Failed. Mirrors StoredProcedureStep.Ports on the server.
+ */
+export function procedurePorts(config: Record<string, unknown>): OutputPort[] {
+  return config.effect === 'changes'
+    ? [
+        { id: 'done', label: 'Done', required: true },
+        { id: 'failed', label: 'Failed', required: false },
+      ]
+    : [
+        { id: 'found', label: 'Found', required: true },
+        { id: 'not-found', label: 'Not found', required: false },
+        { id: 'failed', label: 'Failed', required: false },
+      ]
 }
 
-/** Changes a node. Connections from an output that no longer exists (a removed Switch branch or category, "Other" turned off) go with it. */
+/** The outputs that come from a node's settings (Switch, Classify document, Call stored procedure); undefined for the others. */
+function settingPorts(node: Pick<DefNode, 'type' | 'config'>): OutputPort[] | undefined {
+  if (node.type === 'switch') return switchPorts(node.config)
+  if (node.type === 'ai-classify') return classifyPorts(node.config)
+  if (node.type === 'call-procedure') return procedurePorts(node.config)
+  return undefined
+}
+
+/** The outputs of one node: the catalog's, except for a Switch, a Classify document and a Call stored procedure step, whose outputs come from their settings. */
+export function outputPorts(nodeType: NodeTypeDto | undefined, node: Pick<DefNode, 'type' | 'config'>): OutputPort[] {
+  return settingPorts(node) ?? nodeType?.outputs ?? []
+}
+
+/** Changes a node. Connections from an output that no longer exists (a removed Switch branch or category, "Other" turned off, a procedure's effect changed) go with it. */
 export function updateNode(def: WorkflowDefinition, id: string, patch: Partial<Pick<DefNode, 'title' | 'config'>>): WorkflowDefinition {
   const nodes = def.nodes.map((n) => (n.id === id ? { ...n, ...patch } : n))
   const updated = nodes.find((n) => n.id === id)
-  if (!patch.config || (updated?.type !== 'switch' && updated?.type !== 'ai-classify')) return { ...def, nodes }
-  const ports = new Set((updated.type === 'switch' ? switchPorts(updated.config) : classifyPorts(updated.config)).map((p) => p.id))
+  const fromSettings = patch.config && updated ? settingPorts(updated) : undefined
+  if (!fromSettings) return { ...def, nodes }
+  const ports = new Set(fromSettings.map((p) => p.id))
   return { nodes, edges: def.edges.filter((e) => e.source !== id || ports.has(e.sourcePort)) }
 }
 

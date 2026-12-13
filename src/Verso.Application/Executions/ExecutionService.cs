@@ -48,6 +48,8 @@ public sealed partial class ExecutionService(IVersoDbContext db, IExecutionJobs 
 
         /// <summary>A Write to database step committed its statement (by the Worker): <c>{ executionId, nodeId, iteration, connection, rowsAffected }</c>, never a value or the SQL.</summary>
         public const string DatabaseWriteExecuted = "DatabaseWriteExecuted";
+        /// <summary>A Call stored procedure step that changes data was committed (ADR 0039): connection key and procedure name, never a value.</summary>
+        public const string StoredProcedureExecuted = "StoredProcedureExecuted";
 
         /// <summary>A Send SMS step's message was accepted by the provider (by the Worker): <c>{ executionId, nodeId, iteration, connection, messageId, smsParts }</c>, never the number, the text or the tag.</summary>
         public const string SmsSent = "SmsSent";

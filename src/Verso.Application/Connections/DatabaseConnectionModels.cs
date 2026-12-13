@@ -5,19 +5,19 @@ namespace Verso.Application.Connections;
 /// <summary>
 /// Creates or updates a database connection. <see cref="Key"/> and <see cref="Provider"/> are used on create only (they never change).
 /// <see cref="Port"/> null or 0 means the provider's default. <see cref="Password"/>: null keeps the stored one, a value replaces it;
-/// <see cref="ClearPassword"/> removes it. The password is never returned.
+/// <see cref="ClearPassword"/> removes it. The password is never returned. <see cref="AllowWrites"/> and <see cref="AllowProcedures"/>: null keeps the saved value.
 /// </summary>
 public sealed record SaveDatabaseConnectionRequest(
     string? Key, string? Provider, string? Name, string? Server, int? Port, string? Database, string? UserName, bool? Encrypt,
-    bool? TrustServerCertificate, int? TimeoutSeconds, string? Password, bool? ClearPassword, bool? AllowWrites);
+    bool? TrustServerCertificate, int? TimeoutSeconds, string? Password, bool? ClearPassword, bool? AllowWrites, bool? AllowProcedures = null);
 
 /// <summary>A database connection as the Configuration screen sees it. No password: only whether one is stored.</summary>
 public sealed record DatabaseConnectionDto(
     Guid Id, string Key, string Provider, string Name, string Server, int Port, string Database, string UserName, bool Encrypt,
-    bool TrustServerCertificate, int TimeoutSeconds, bool IsActive, bool HasPassword, DateTimeOffset UpdatedAt, string UpdatedBy, bool AllowWrites);
+    bool TrustServerCertificate, int TimeoutSeconds, bool IsActive, bool HasPassword, DateTimeOffset UpdatedAt, string UpdatedBy, bool AllowWrites, bool AllowProcedures);
 
-/// <summary>One choice in a database step's connection dropdown: key, name, database type and whether writes are allowed. Nothing else.</summary>
-public sealed record DatabaseConnectionOptionDto(string Key, string Name, string Provider, bool AllowsWrites);
+/// <summary>One choice in a database step's connection dropdown: key, name, database type and whether writes and stored procedures are allowed. Nothing else.</summary>
+public sealed record DatabaseConnectionOptionDto(string Key, string Name, string Provider, bool AllowsWrites, bool AllowsProcedures);
 
 /// <summary>The state of a connection test. Never carries the server, the login or a password.</summary>
 public sealed record DatabaseConnectionTestDto(

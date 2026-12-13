@@ -5825,7 +5825,8 @@
           "hasPassword",
           "updatedAt",
           "updatedBy",
-          "allowWrites"
+          "allowWrites",
+          "allowProcedures"
         ],
         "type": "object",
         "properties": {
@@ -5888,6 +5889,9 @@
           },
           "allowWrites": {
             "type": "boolean"
+          },
+          "allowProcedures": {
+            "type": "boolean"
           }
         }
       },
@@ -5896,7 +5900,8 @@
           "key",
           "name",
           "provider",
-          "allowsWrites"
+          "allowsWrites",
+          "allowsProcedures"
         ],
         "type": "object",
         "properties": {
@@ -5910,6 +5915,9 @@
             "type": "string"
           },
           "allowsWrites": {
+            "type": "boolean"
+          },
+          "allowsProcedures": {
             "type": "boolean"
           }
         }
@@ -8539,6 +8547,12 @@
             ]
           },
           "allowWrites": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "allowProcedures": {
             "type": [
               "null",
               "boolean"

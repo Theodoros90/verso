@@ -148,6 +148,7 @@ export interface DatabaseConnectionDto {
   updatedAt: string
   updatedBy: string
   allowWrites: boolean
+  allowProcedures: boolean
 }
 
 export interface DatabaseConnectionOptionDto {
@@ -155,6 +156,7 @@ export interface DatabaseConnectionOptionDto {
   name: string
   provider: string
   allowsWrites: boolean
+  allowsProcedures: boolean
 }
 
 export interface DatabaseConnectionTestDto {
@@ -696,6 +698,7 @@ export interface SaveDatabaseConnectionRequest {
   password: string | null
   clearPassword: boolean | null
   allowWrites: boolean | null
+  allowProcedures?: boolean | null
 }
 
 export interface SaveDraftRequest {

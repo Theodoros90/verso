@@ -407,6 +407,8 @@ public static class GraphValidator
         (NodeCatalog.SendSms, "failed") => "Data that can't make a valid message (a missing value, an invalid number or a country that isn't allowed) will end the run as Rejected.",
         (NodeCatalog.FetchApi, "not-found") => "A request that finds nothing (HTTP 404, an empty answer or a JSON null) ends the run here.",
         (NodeCatalog.QueryDatabase, "not-found") => "A query that finds no row ends the run here.",
+        (NodeCatalog.CallProcedure, "failed") => "Data that can't make the call (for example a missing value for a parameter) will end the run as Rejected.",
+        (NodeCatalog.CallProcedure, "not-found") => "A procedure that returns no row ends the run here.",
         (NodeCatalog.CombinePdfs, "failed") => "A run with fewer than two PDFs to combine ends here as Rejected.",
         _ => $"'{port.Label}' isn't connected; the run ends there.",
     };
@@ -762,6 +764,37 @@ public static class GraphValidator
                 foreach (var issue in SqlStatementRules(node, writeCheck.Ok, writeCheck.Message, writeCheck.Parameters, "statement"))
                 {
                     yield return issue;
+                }
+
+                break;
+
+            case NodeCatalog.CallProcedure:
+                // ADR 0039: the name (also checked again by the Worker before any connection), the result name of a procedure that reads, and the parameter lines.
+                // Whether the connection exists, allows procedures or is a supported database is checked when the step runs (like the other database steps).
+                var procedureName = c.TryGetProperty("procedure", out var procedureElement) && procedureElement.ValueKind == JsonValueKind.String ? procedureElement.GetString()! : "";
+                if (procedureName.Trim().Length > 0 && Executions.StoredProcedureStep.CheckName(procedureName) is { } badName)
+                {
+                    yield return new(Error, "config.invalid", badName.Message, NodeId: node.Id, Field: "procedure");
+                }
+
+                if (!Executions.StoredProcedureStep.ChangesData(c))
+                {
+                    var procedureResult = c.TryGetProperty("resultName", out var procedureResultElement) && procedureResultElement.ValueKind == JsonValueKind.String ? procedureResultElement.GetString()!.Trim() : "";
+                    if (procedureResult.Length == 0)
+                    {
+                        yield return new(Error, "config.invalid", "Name the field the procedure's result is stored in.", NodeId: node.Id, Field: "resultName");
+                    }
+                    else if (procedureResult == "iteration")
+                    {
+                        yield return new(Error, "config.invalid", "'iteration' is reserved for For each loops; choose another result name.", NodeId: node.Id, Field: "resultName");
+                    }
+                }
+
+                var (_, procedureParameterProblem) = Executions.DatabaseQueryStep.ParseParameters(
+                    c.TryGetProperty("parameters", out var procedureParameters) && procedureParameters.ValueKind == JsonValueKind.String ? procedureParameters.GetString() : "");
+                if (procedureParameterProblem is not null)
+                {
+                    yield return new(Error, "config.invalid", procedureParameterProblem, NodeId: node.Id, Field: "parameters");
                 }
 
                 break;

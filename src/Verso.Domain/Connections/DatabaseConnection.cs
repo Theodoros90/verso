@@ -26,6 +26,8 @@ public sealed class DatabaseConnection
     public bool IsActive { get; private set; }
     /// <summary>Whether a Write to database step may use this connection. Off by default; only an administrator changes it.</summary>
     public bool AllowWrites { get; private set; }
+    /// <summary>Whether a Call stored procedure step may use this connection (ADR 0039). Off by default; only an administrator changes it.</summary>
+    public bool AllowProcedures { get; private set; }
     public string? PasswordProtected { get; private set; }
     public DateTimeOffset CreatedAt { get; private set; }
     public string CreatedBy { get; private set; } = "";
@@ -79,6 +81,12 @@ public sealed class DatabaseConnection
     public void SetAllowWrites(bool allow, string actor, DateTimeOffset now)
     {
         AllowWrites = allow;
+        Touch(actor, now);
+    }
+
+    public void SetAllowProcedures(bool allow, string actor, DateTimeOffset now)
+    {
+        AllowProcedures = allow;
         Touch(actor, now);
     }
 

@@ -207,8 +207,8 @@ public sealed partial class ExecutionEngine(
             var changed = $"The list of step '{forEach.Title}' is not the same as when the run started ({before} item(s) then, {items.Count} now, or the same number in another order or with other content)";
             await FailRestoreAsync(run, forEach, loopStep, new StepException(
                 "loop.items_changed",
-                LoopContains(run.Plan, forEach.Id, NodeCatalog.WriteDatabase)
-                    ? changed + ", and the loop contains a Write to database step. " +
+                LoopContains(run.Plan, forEach.Id, NodeCatalog.WriteDatabase) || LoopContains(run.Plan, forEach.Id, NodeCatalog.CallProcedure)
+                    ? changed + $", and the loop contains a {(LoopContains(run.Plan, forEach.Id, NodeCatalog.WriteDatabase) ? "Write to database" : "Call stored procedure")} step. " +
                       "The run can't continue: matching the list again could skip an item or write one twice. Writes already made for earlier items are kept and were not repeated; no later item ran. " +
                       "Check the database, then submit the data again if needed (a new run writes every item again)."
                     : changed + ", and the loop contains a Send SMS step. " +
@@ -346,7 +346,7 @@ public sealed partial class ExecutionEngine(
             {
                 await RestoreAsync(run, node, step, shutdown);
             }
-            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.FetchApi or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.AiExtract or NodeCatalog.AiClassify)
+            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.CallProcedure or NodeCatalog.FetchApi or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.AiExtract or NodeCatalog.AiClassify)
             {
                 // A query read again (or an API fetched again) on resume can fail for reasons outside the run (the database is down, the row is gone). The step stays Succeeded
                 // (it did succeed); the run fails technically, so an operator retry resumes here and reads again.
@@ -357,7 +357,7 @@ public sealed partial class ExecutionEngine(
             return new StepResult(step.OutputPort, step);
         }
 
-        if (NodeCatalog.ChangesOutsideWorld(node.Type) && step.Status == StepStatus.Running)
+        if (NodeCatalog.ChangesOutsideWorld(node.Type, node.Config) && step.Status == StepStatus.Running)
         {
             // A write (or an SMS) that an earlier run started and never recorded as finished (the Worker crashed, or stopped mid-step: see the shutdown catch in
             // RunStepAsync). It may or may not have happened, so the engine never sends it again: the run fails and a person decides (an operator retry runs it).
@@ -536,7 +536,7 @@ public sealed partial class ExecutionEngine(
     private static bool Rejects(Workflows.WorkflowNode node, string? port) => RealWaitRejects(node, port) || (node.Type, port) is
         (NodeCatalog.Validate, "invalid") or (NodeCatalog.ParseContent, "failed") or (NodeCatalog.MapFields, "failed")
         or (NodeCatalog.TransformData, "failed") or (NodeCatalog.MergeData, "failed") or (NodeCatalog.GeneratePdf or NodeCatalog.GenerateDocx or NodeCatalog.GenerateEmail or NodeCatalog.CombinePdfs or NodeCatalog.SendEmail, "failed")
-        or (NodeCatalog.QueryDatabase, "failed") or (NodeCatalog.WriteDatabase, "failed") or (NodeCatalog.FetchApi, "failed") or (NodeCatalog.SendSms, "failed") or (NodeCatalog.EmailInbox, "failed")
+        or (NodeCatalog.QueryDatabase, "failed") or (NodeCatalog.WriteDatabase, "failed") or (NodeCatalog.CallProcedure, StoredProcedureStep.Failed) or (NodeCatalog.FetchApi, "failed") or (NodeCatalog.SendSms, "failed") or (NodeCatalog.EmailInbox, "failed")
         or (NodeCatalog.AiExtract, "failed" or "needs-review")
         or (NodeCatalog.AiClassify, ClassifyDocumentStep.Failed or ClassifyDocumentStep.Unsure)
         or (NodeCatalog.AiDraft, DraftTextStep.Failed)
@@ -611,7 +611,7 @@ public sealed partial class ExecutionEngine(
             // continues here (or the dispatcher re-queues it if that doesn't happen).
             // A step that changes the outside world (Write to database, Send SMS) stays Running: its statement or message may already have left, so the next run
             // must not send it again (StepAsync fails the run with write.outcome_unknown / sms.outcome_unknown when it finds the step Running).
-            if (step.Status == StepStatus.Running && !NodeCatalog.ChangesOutsideWorld(node.Type))
+            if (step.Status == StepStatus.Running && !NodeCatalog.ChangesOutsideWorld(node.Type, node.Config))
             {
                 step.Interrupt();
             }
@@ -625,7 +625,7 @@ public sealed partial class ExecutionEngine(
 #pragma warning restore CA1031
         {
             now = clock.GetUtcNow();
-            var (code, message, retryable) = Describe(ex, node.Type, timeoutToken);
+            var (code, message, retryable) = Describe(ex, node.Type, timeoutToken, node.Config);
             step.Fail(message, now);
             LogStepFailed(logger, node.Id, execution.Id, step.Attempt, code);
             Event(execution, ExecutionEventTypes.StepFailed, now, node.Id, Data(step, ("attempt", step.Attempt), ("code", code)));
@@ -676,6 +676,7 @@ public sealed partial class ExecutionEngine(
         NodeCatalog.SendEmail => SendEmailAsync(run, node, ct),
         NodeCatalog.QueryDatabase => QueryDatabaseAsync(run, node, ct),
         NodeCatalog.WriteDatabase => WriteDatabaseAsync(run, node, ct),
+        NodeCatalog.CallProcedure => CallProcedureAsync(run, node, ct),
         NodeCatalog.SendSms => SendSmsAsync(run, node, ct),
         NodeCatalog.FetchApi => FetchApiAsync(run, node, ct),
         NodeCatalog.AiExtract => ExtractFieldsAsync(run, node, ct),
@@ -925,7 +926,7 @@ public sealed partial class ExecutionEngine(
     /// </summary>
     private static bool LoopChangesOutsideWorld(ExecutionPlan plan, string forEachId) =>
         plan.Loops.FirstOrDefault(l => l.ForEach.Id == forEachId) is { } loop
-        && loop.Body.Any(id => NodeCatalog.ChangesOutsideWorld(plan.Node(id).Type));
+        && loop.Body.Any(id => NodeCatalog.ChangesOutsideWorld(plan.Node(id).Type, plan.Node(id).Config));
 
     /// <summary>Whether the loop of this For each contains a step of <paramref name="type"/> anywhere in its body.</summary>
     private static bool LoopContains(ExecutionPlan plan, string forEachId, string type) =>
@@ -1807,6 +1808,72 @@ public sealed partial class ExecutionEngine(
     }
 
     /// <summary>
+    /// Call stored procedure (ADR 0039): calls one procedure by name on the named Database connection (procedures must be switched on for it), its parameters
+    /// bound from the run data with the same rules as Query database. A parameter whose path has no value, or holds an object or a list, is the data's fault:
+    /// port 'failed' (the run ends Rejected unless handled) and the database is not called.
+    /// <list type="bullet">
+    /// <item>Only reads: like Query database. Always rolled back; the first result is merged under the result name (none: 'not-found'); retried like a query,
+    /// called again on resume.</item>
+    /// <item>Changes data: like Write to database. Writes must be switched on too; committed; every failure ends the run Failed and is never retried
+    /// automatically; the run's data is not changed; audited as StoredProcedureExecuted.</item>
+    /// </list>
+    /// The result holds counts, the connection key and the procedure's name; never a value.
+    /// </summary>
+    private async Task<Outcome> CallProcedureAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        var (bound, issues) = QueryParameters(node, run.Data);
+        if (issues.Count > 0)
+        {
+            return new Outcome(StoredProcedureStep.Failed, new { issues });
+        }
+
+        var connection = QuerySetting(node, "connection");
+        var procedure = QuerySetting(node, "procedure").Trim();
+        if (!StoredProcedureStep.ChangesData(node.Config))
+        {
+            var read = await RunQueryAsync(ProcedureQuery(node, bound), ct);
+            var result = new { effect = StoredProcedureStep.Reads, rows = read.Rows.Count, columns = read.Columns, truncated = read.Truncated, durationMs = read.DurationMs, connection, procedure };
+            if (read.Rows.Count == 0)
+            {
+                return new Outcome(StoredProcedureStep.NotFound, result);
+            }
+
+            run.Data = WithQueryResult(node, run.Data, read);
+            return new Outcome(StoredProcedureStep.Found, result);
+        }
+
+        var request = new DatabaseWriteRequest(connection, procedure, bound, 1, TimeSpan.FromSeconds(QueryNumber(node, "timeoutSeconds", 15)), Procedure: true);
+        DatabaseWriteResult called;
+        try
+        {
+            called = await write.RunAsync(request, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // As for Write to database: unexpected, may have happened after the call was sent, and its text is not kept. A cancellation is left to RunStepAsync.
+            throw new StepException("db.query_failed", DatabaseQueryMessages.OutcomeUnknown, retryable: false);
+        }
+
+        if (!called.Ok)
+        {
+            // Never retryable, whatever the code: the message already carries the outcome-unknown warning when the procedure may have run.
+            throw new StepException(called.Code!, called.Message ?? (called.OutcomeUnknown ? DatabaseQueryMessages.OutcomeUnknown : DatabaseQueryMessages.ForProcedure(called.Code!)), retryable: false);
+        }
+
+        var execution = run.Execution;
+        db.AuditEntries.Add(AuditEntry.Record(
+            ExecutionService.Actions.StoredProcedureExecuted, ExecutionService.EntityType, execution.Id.ToString(), ActorId, ActorName, clock.GetUtcNow(),
+            JsonSerializer.Serialize(new { executionId = execution.Id, nodeId = node.Id, iteration = run.Iteration, connection, procedure }),
+            execution.CorrelationId));
+        return new Outcome(StoredProcedureStep.Done, new { effect = StoredProcedureStep.Changes, durationMs = called.DurationMs, connection, procedure });
+    }
+
+    /// <summary>The read request of a Call stored procedure step that only reads: its name instead of SQL, as a stored-procedure command.</summary>
+    private static DatabaseQueryRequest ProcedureQuery(Workflows.WorkflowNode node, IReadOnlyDictionary<string, object?> bound) =>
+        new(QuerySetting(node, "connection"), QuerySetting(node, "procedure").Trim(), bound,
+            QueryNumber(node, "maxRows", 1), TimeSpan.FromSeconds(QueryNumber(node, "timeoutSeconds", 15)), Procedure: true);
+
+    /// <summary>
     /// Send SMS: sends ONE message through the named SMS connection (sending must be switched on for it), to a number and with a text built from the run data.
     /// A value that is missing or unusable, a number that isn't a valid international number, or (reported by the service) a number in a country the connection
     /// may not send to or a text that can't be sent is the data's fault: port 'failed' (the run ends Rejected unless handled) and, when the engine finds it, the
@@ -1886,11 +1953,15 @@ public sealed partial class ExecutionEngine(
     /// </summary>
     private async Task FailUnfinishedAsync(Run run, Workflows.WorkflowNode node, ExecutionStep step)
     {
-        var (code, stepError, runMessage) = node.Type == NodeCatalog.SendSms
-            ? ("sms.outcome_unknown", SmsSendMessages.OutcomeUnknown,
-                $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the message may or may not have been sent. Check the SMS provider's log before retrying.")
-            : ("write.outcome_unknown", DatabaseQueryMessages.OutcomeUnknown,
-                $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the statement may or may not have changed data. Check the database before retrying.");
+        var (code, stepError, runMessage) = node.Type switch
+        {
+            NodeCatalog.SendSms => ("sms.outcome_unknown", SmsSendMessages.OutcomeUnknown,
+                $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the message may or may not have been sent. Check the SMS provider's log before retrying."),
+            NodeCatalog.CallProcedure => ("procedure.outcome_unknown", DatabaseQueryMessages.OutcomeUnknown,
+                $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the procedure may or may not have changed data. Check the database before retrying."),
+            _ => ("write.outcome_unknown", DatabaseQueryMessages.OutcomeUnknown,
+                $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the statement may or may not have changed data. Check the database before retrying."),
+        };
         var execution = run.Execution;
         var now = clock.GetUtcNow();
         step.Fail(stepError, now);
@@ -2263,7 +2334,7 @@ public sealed partial class ExecutionEngine(
     /// <summary>Re-establishes what a step that already succeeded produced (the parsed data or the document, for later steps).</summary>
     private async Task RestoreAsync(Run run, Workflows.WorkflowNode node, ExecutionStep step, CancellationToken ct)
     {
-        if (NodeCatalog.ChangesOutsideWorld(node.Type))
+        if (NodeCatalog.ChangesOutsideWorld(node.Type, node.Config))
         {
             // A Write to database or Send SMS step that succeeded is only replayed (its recorded port is followed): it changed nothing in the run's data, and
             // running it again would repeat the write or send the message twice. Its record stays as it was; nothing is called on resume
@@ -2331,6 +2402,33 @@ public sealed partial class ExecutionEngine(
             if (read.Rows.Count == 0)
             {
                 throw new StepException("query.restore", $"Step '{node.Title}' found a row before, but reading it again found none: the database changed while the run waited.", retryable: false);
+            }
+
+            run.Data = WithQueryResult(node, run.Data, read);
+        }
+        else if (node.Type == NodeCatalog.CallProcedure && step.OutputPort == StoredProcedureStep.Found)
+        {
+            // A procedure that only reads: its rows are never stored (as for Query database, ADR 0019 point 9), so a resumed run calls it again (ADR 0039).
+            // One that changes data never gets here (returned above: it is only replayed). 'not-found' and 'failed' left the data unchanged.
+            var (bound, issues) = QueryParameters(node, run.Data);
+            if (issues.Count > 0)
+            {
+                throw new StepException("procedure.restore", $"Step '{node.Title}' found a row before, but its parameters can't be filled again.", retryable: false);
+            }
+
+            DatabaseQueryResult read;
+            try
+            {
+                read = await RunQueryAsync(ProcedureQuery(node, bound), ct);
+            }
+            catch (StepException ex)
+            {
+                throw new StepException("procedure.restore", $"Step '{node.Title}' found a row before, but calling it again failed: {ex.Message}", ex.Retryable);
+            }
+
+            if (read.Rows.Count == 0)
+            {
+                throw new StepException("procedure.restore", $"Step '{node.Title}' found a row before, but calling it again found none: the database changed while the run waited.", retryable: false);
             }
 
             run.Data = WithQueryResult(node, run.Data, read);
@@ -2519,6 +2617,10 @@ public sealed partial class ExecutionEngine(
                 execution.Reject("data.write_invalid", $"The data can't make a valid statement in step '{last.Title}' (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
+            case (NodeCatalog.CallProcedure, StoredProcedureStep.Failed):
+                execution.Reject("data.procedure_invalid", $"The data can't make the call in step '{last.Title}' (see its issues).", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
             case (NodeCatalog.SendSms, "failed"):
                 execution.Reject("data.sms_invalid", $"The data can't make a valid message in step '{last.Title}' (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
@@ -2597,14 +2699,14 @@ public sealed partial class ExecutionEngine(
     /// Code, sanitized message and retryability of a step failure. Messages never contain payload values. Internal (not private) so tests can reach the run's
     /// time-limit branch, which no engine test can trigger (the 5-minute limit has no seam).
     /// </summary>
-    internal static (string Code, string Message, bool Retryable) Describe(Exception ex, string nodeType, CancellationToken timeoutToken)
+    internal static (string Code, string Message, bool Retryable) Describe(Exception ex, string nodeType, CancellationToken timeoutToken, JsonElement config = default)
     {
         if (ex is StepException step)
         {
             return (step.Code, step.Message, step.Retryable);
         }
 
-        if (NodeCatalog.ChangesOutsideWorld(nodeType))
+        if (NodeCatalog.ChangesOutsideWorld(nodeType, config))
         {
             // A step that changes the outside world is never retried automatically: a cancellation that is not the Worker stopping (the run's time limit) or any
             // other surprise may have come after the statement reached the database or the message reached the SMS provider.

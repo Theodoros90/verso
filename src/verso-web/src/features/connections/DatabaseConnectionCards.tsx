@@ -70,6 +70,7 @@ export function DatabaseCard({ connection, onToggle, onConfigure }: { connection
         </StatusPill>
         {connection.hasPassword && <span>Password saved</span>}
         {connection.allowWrites && <StatusPill tone="warn">Writes on</StatusPill>}
+        {connection.allowProcedures && <StatusPill tone="warn">Procedures on</StatusPill>}
         <Button type="button" size="sm" className="ml-auto" onClick={onConfigure} aria-label={`Configure ${connection.name}`}>
           Configure
         </Button>

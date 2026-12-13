@@ -41,9 +41,13 @@ export interface DbForm {
   allowWrites: boolean
   /** The switch was changed in this dialog. Only then is allowWrites sent when saving an existing connection, so an unrelated edit never overwrites a change made by someone else. */
   writesTouched: boolean
+  /** Workflows may call stored procedures on this connection (Call stored procedure step, ADR 0039). */
+  allowProcedures: boolean
+  /** As writesTouched, for allowProcedures. */
+  proceduresTouched: boolean
 }
 
-export const blankDb: DbForm = { provider: 'SqlServer', key: '', server: '', port: '', database: '', userName: '', password: '', clearPassword: false, encrypt: true, trustServerCertificate: false, timeoutSeconds: '15', allowWrites: false, writesTouched: true }
+export const blankDb: DbForm = { provider: 'SqlServer', key: '', server: '', port: '', database: '', userName: '', password: '', clearPassword: false, encrypt: true, trustServerCertificate: false, timeoutSeconds: '15', allowWrites: false, writesTouched: true, allowProcedures: false, proceduresTouched: true }
 
 const asProvider = (p: string): DbProvider => (DB_PROVIDERS.some((x) => x.id === p) ? (p as DbProvider) : 'SqlServer')
 
@@ -61,6 +65,8 @@ export const toDbForm = (c: DatabaseConnectionDto): DbForm => ({
   timeoutSeconds: String(c.timeoutSeconds),
   allowWrites: c.allowWrites === true,
   writesTouched: false,
+  allowProcedures: c.allowProcedures === true,
+  proceduresTouched: false,
 })
 
 export type DbErrors = Record<string, string>
@@ -95,6 +101,7 @@ export function dbBody(form: DbForm, name: string) {
     password: form.password === '' ? null : form.password,
     clearPassword: form.clearPassword,
     allowWrites: form.writesTouched ? form.allowWrites : null, // null: the server keeps the saved value
+    allowProcedures: form.proceduresTouched ? form.allowProcedures : null,
   }
 }
 
@@ -124,24 +131,30 @@ export function DbFields({
 }) {
   const defaultPort = DB_PROVIDERS.find((p) => p.id === form.provider)?.port ?? 0
   const oracle = form.provider === 'Oracle'
-  const [confirmingWrites, setConfirmingWrites] = useState(false)
+  // Turning writes or stored procedures on asks first; one question at a time.
+  const [confirming, setConfirming] = useState<'writes' | 'procedures' | null>(null)
   const keepOff = useRef<HTMLButtonElement>(null)
   useEffect(() => {
-    if (!confirmingWrites) return
+    if (!confirming) return
     keepOff.current?.focus() // the safe choice has focus
     // Escape cancels the question only; the window listener runs before the dialog's own Escape handling.
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
       e.stopPropagation()
-      setConfirmingWrites(false)
+      setConfirming(null)
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [confirmingWrites])
+  }, [confirming])
   return (
     <>
       <Field label="Database type" htmlFor="db-provider" hint={existing ? 'The type cannot change after creation.' : (form.allowWrites ? 'Choose the engine. Use a non-production server and a login limited to what your workflows need.' : 'Choose the engine. Use a read-only account on a non-production server.')}>
-        <Select id="db-provider" value={form.provider} disabled={!!existing} onChange={(e) => onChange({ provider: e.target.value as DbProvider, trustServerCertificate: e.target.value === 'Oracle' ? false : form.trustServerCertificate })}>
+        <Select id="db-provider" value={form.provider} disabled={!!existing} onChange={(e) => {
+            const provider = e.target.value as DbProvider
+            const noProcedures = provider === 'PostgreSql' || provider === 'Oracle' // not supported there yet (ADR 0039)
+            if (noProcedures && confirming === 'procedures') setConfirming(null)
+            onChange({ provider, trustServerCertificate: provider === 'Oracle' ? false : form.trustServerCertificate, ...(noProcedures ? { allowProcedures: false } : {}) })
+          }}>
           {DB_PROVIDERS.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
@@ -223,29 +236,62 @@ export function DbFields({
           checked={form.allowWrites}
           onCheckedChange={(on) => {
             if (on) {
-              setConfirmingWrites(true) // turning writes on asks first
+              setConfirming('writes')
             } else {
-              setConfirmingWrites(false)
+              if (confirming === 'writes') setConfirming(null)
               onChange({ allowWrites: false, writesTouched: true })
             }
           }}
           label="Allow workflows to change data"
         />
         <p className="m-0 text-xs text-ink-3">Only switch this on for a login that can write just the tables your workflows need.</p>
-        {confirmingWrites && (
+        {confirming === 'writes' && (
           <div role="group" aria-label="Confirm writes" className="flex flex-col gap-2 rounded-md border border-warn/50 bg-warn-soft p-3 text-[13px] text-ink">
             <p className="m-0">Workflows will be able to run INSERT, UPDATE and DELETE statements on this connection. Verso runs only the statement an author typed, with this login's permissions.</p>
             <div className="flex gap-2">
-              <Button type="button" size="sm" variant="primary" onClick={() => { setConfirmingWrites(false); onChange({ allowWrites: true, writesTouched: true }) }}>
+              <Button type="button" size="sm" variant="primary" onClick={() => { setConfirming(null); onChange({ allowWrites: true, writesTouched: true }) }}>
                 Allow changes
               </Button>
-              <Button ref={keepOff} type="button" size="sm" onClick={() => setConfirmingWrites(false)}>
+              <Button ref={keepOff} type="button" size="sm" onClick={() => setConfirming(null)}>
                 Keep writes off
               </Button>
             </div>
           </div>
         )}
       </div>
+      {form.provider !== 'PostgreSql' && form.provider !== 'Oracle' && (
+        <div className="flex flex-col gap-1.5">
+          <Switch
+            checked={form.allowProcedures}
+            onCheckedChange={(on) => {
+              if (on) {
+                setConfirming('procedures')
+              } else {
+                if (confirming === 'procedures') setConfirming(null)
+                onChange({ allowProcedures: false, proceduresTouched: true })
+              }
+            }}
+            label="Allow workflows to call stored procedures"
+          />
+          <p className="m-0 text-xs text-ink-3">Grant this login EXECUTE only on the procedures your workflows need.</p>
+          {confirming === 'procedures' && (
+            <div role="group" aria-label="Confirm stored procedures" className="flex flex-col gap-2 rounded-md border border-warn/50 bg-warn-soft p-3 text-[13px] text-ink">
+              <p className="m-0">
+                Workflows will be able to call any stored procedure this login may execute, except the database’s system procedures. A procedure runs with its owner’s rights, so it can
+                read or change tables the login itself can’t: Verso can’t see what a procedure does.
+              </p>
+              <div className="flex gap-2">
+                <Button type="button" size="sm" variant="primary" onClick={() => { setConfirming(null); onChange({ allowProcedures: true, proceduresTouched: true }) }}>
+                  Allow procedures
+                </Button>
+                <Button ref={keepOff} type="button" size="sm" onClick={() => setConfirming(null)}>
+                  Keep procedures off
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
       <p className="m-0 text-xs text-ink-3">
         {form.allowWrites
           ? 'This login can change data. Give it permission to write only the tables your workflows need; the database login is the real protection, not Verso’s checks.'

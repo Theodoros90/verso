@@ -66,19 +66,29 @@ public static class DbWriteExecution
                     await using var command = connection.CreateCommand();
                     command.Transaction = transaction;
                     command.CommandText = sql;
+                    if (request.Procedure)
+                    {
+                        command.CommandType = CommandType.StoredProcedure; // the text is a checked procedure name, never SQL (ADR 0039)
+                    }
+
                     command.CommandTimeout = Math.Max(1, (int)Math.Ceiling(request.Timeout.TotalSeconds));
                     configureCommand?.Invoke(command);
                     DbQueryExecution.AddParameters(command, request.Parameters, parameterPrefix);
 
                     sent = true; // from here on the statement may have reached the database
                     var rows = await command.ExecuteNonQueryAsync(ct);
-                    if (rows < 0)
+                    if (request.Procedure)
+                    {
+                        // No row cap for a procedure: the counts it reports are unreliable (SET NOCOUNT ON is the norm), so -1 or any count is accepted.
+                        rows = Math.Max(rows, 0);
+                    }
+                    else if (rows < 0)
                     {
                         // No row count (for example SET NOCOUNT ON set on the server): the cap can't be checked, so nothing is kept (the rollback is in finally).
                         return DatabaseWriteResult.Failure("db.rows_affected_unknown", false);
                     }
 
-                    if (rows > request.MaxRows)
+                    if (!request.Procedure && rows > request.MaxRows)
                     {
                         return DatabaseWriteResult.Failure("db.too_many_rows_affected", false); // rolled back in finally: nothing changed
                     }

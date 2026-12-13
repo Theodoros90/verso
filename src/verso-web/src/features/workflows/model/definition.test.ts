@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { NodeTypeDto } from '@/lib/api/generated'
 
-import { addNode, asDefinition, classifyPorts, connect, moveNode, nextPosition, outputPorts, removeEdges, removeNodes, switchPorts, updateNode, type WorkflowDefinition } from './definition'
+import { addNode, asDefinition, classifyPorts, connect, procedurePorts, moveNode, nextPosition, outputPorts, removeEdges, removeNodes, switchPorts, updateNode, type WorkflowDefinition } from './definition'
 
 const validateType: NodeTypeDto = {
   type: 'validate',
@@ -157,5 +157,33 @@ describe('Classify document outputs', () => {
 
     expect(updateNode(def, 'sort', { config: { categories: 'statement\nother' } }).edges.map((e) => e.id)).toEqual(['e2'])
     expect(updateNode(def, 'sort', { config: { categories: 'invoice: new words\nother' } }).edges.map((e) => e.id)).toEqual(['e1', 'e2'])
+  })
+})
+describe('Call stored procedure outputs (ADR 0039)', () => {
+  it('are Found, Not found and Failed for a procedure that reads, Done and Failed for one that changes data', () => {
+    expect(procedurePorts({ effect: 'reads' }).map((p) => p.id)).toEqual(['found', 'not-found', 'failed'])
+    expect(procedurePorts({}).map((p) => p.id)).toEqual(['found', 'not-found', 'failed'])
+    expect(procedurePorts({ effect: 'changes' })).toEqual([
+      { id: 'done', label: 'Done', required: true },
+      { id: 'failed', label: 'Failed', required: false },
+    ])
+    expect(outputPorts(undefined, { type: 'call-procedure', config: { effect: 'changes' } }).map((p) => p.id)).toEqual(['done', 'failed'])
+  })
+
+  it('switching what it does drops the connections from outputs that are gone, and keeps Failed', () => {
+    const def: WorkflowDefinition = {
+      nodes: [
+        { id: 'sp', type: 'call-procedure', title: 'Call', position: { x: 0, y: 0 }, config: { effect: 'reads' } },
+        { id: 'a', type: 'validate', title: 'A', position: { x: 0, y: 0 }, config: {} },
+      ],
+      edges: [
+        { id: 'e1', source: 'sp', sourcePort: 'found', target: 'a', targetPort: 'in' },
+        { id: 'e2', source: 'sp', sourcePort: 'not-found', target: 'a', targetPort: 'in' },
+        { id: 'e3', source: 'sp', sourcePort: 'failed', target: 'a', targetPort: 'in' },
+      ],
+    }
+
+    expect(updateNode(def, 'sp', { config: { effect: 'changes' } }).edges.map((e) => e.id)).toEqual(['e3'])
+    expect(updateNode(def, 'sp', { config: { effect: 'reads', procedure: 'dbo.Other' } }).edges.map((e) => e.id)).toEqual(['e1', 'e2', 'e3'])
   })
 })
