@@ -34,7 +34,7 @@ public sealed class StepException(string code, string message, bool retryable) :
 /// Hangfire's own retry is off for this job); data problems end the run as Rejected.
 /// </summary>
 public sealed partial class ExecutionEngine(
-    IVersoDbContext db, IPdfPrinter printer, IDocxWriter docx, IPdfCombiner combiner, IEmailSender email, IPrintSpooler spooler, IDatabaseQuery query, IDatabaseWrite write, IApiFetch apiFetch, IAiExtract aiExtract, ISmsSend sms, Sftp.ISftpUpload sftp, IDedupKeys dedup, IDocumentStore store, IExecutionJobs jobs, TimeProvider clock, ILogger<ExecutionEngine> logger)
+    IVersoDbContext db, IPdfPrinter printer, IDocxWriter docx, IPdfCombiner combiner, IEmailSender email, IPrintSpooler spooler, IDatabaseQuery query, IDatabaseWrite write, IApiFetch apiFetch, IApiDelivery apiDelivery, IAiExtract aiExtract, ISmsSend sms, Sftp.ISftpUpload sftp, IDedupKeys dedup, IDocumentStore store, IExecutionJobs jobs, TimeProvider clock, ILogger<ExecutionEngine> logger)
 {
     /// <summary>Attempts per step (plan §6.3), within one execution attempt.</summary>
     public const int MaxStepAttempts = 3;
@@ -354,7 +354,7 @@ public sealed partial class ExecutionEngine(
             {
                 await RestoreAsync(run, node, step, shutdown);
             }
-            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.CallProcedure or NodeCatalog.FetchApi or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.WaitBranches)
+            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.CallProcedure or NodeCatalog.FetchApi or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.WaitBranches or NodeCatalog.DeliverApi)
             {
                 // A query read again (or an API fetched again) on resume can fail for reasons outside the run (the database is down, the row is gone). The step stays Succeeded
                 // (it did succeed); the run fails technically, so an operator retry resumes here and reads again.
@@ -546,6 +546,7 @@ public sealed partial class ExecutionEngine(
         or (NodeCatalog.TransformData, "failed") or (NodeCatalog.MergeData, "failed") or (NodeCatalog.GeneratePdf or NodeCatalog.GenerateDocx or NodeCatalog.GenerateEmail or NodeCatalog.CombinePdfs or NodeCatalog.SendEmail, "failed")
         or (NodeCatalog.QueryDatabase, "failed") or (NodeCatalog.WriteDatabase, "failed") or (NodeCatalog.CallProcedure, StoredProcedureStep.Failed) or (NodeCatalog.FetchApi, "failed") or (NodeCatalog.SendSms, "failed") or (NodeCatalog.EmailInbox, "failed")
         or (NodeCatalog.UploadSftp, UploadSftpStep.Failed)
+        or (NodeCatalog.DeliverApi, DeliverApiStep.Failed)
         or (NodeCatalog.AiExtract, "failed" or "needs-review")
         or (NodeCatalog.AiClassify, ClassifyDocumentStep.Failed or ClassifyDocumentStep.Unsure)
         or (NodeCatalog.AiDraft, DraftTextStep.Failed)
@@ -756,7 +757,7 @@ public sealed partial class ExecutionEngine(
         NodeCatalog.AiDraft => DraftTextAsync(run, node, ct),
         NodeCatalog.PrintQueue => PrintQueueAsync(run, node, ct),
         NodeCatalog.UploadSftp => UploadSftpStep.IsReal(node.Config) ? UploadSftpAsync(run, node, ct) : Task.FromResult(UploadSftp(node)),
-        NodeCatalog.DeliverApi => Task.FromResult(DeliverApi(node)),
+        NodeCatalog.DeliverApi => DeliverApiStep.IsReal(node.Config) ? DeliverApiAsync(run, node, ct) : Task.FromResult(DeliverApi(node)),
         NodeCatalog.RequestSignature => Task.FromResult(RequestSignature(node)),
         NodeCatalog.AssemblePack => Task.FromResult(AssemblePack(node)),
         NodeCatalog.Archive => ArchiveAsync(run, node, ct),
@@ -2031,6 +2032,8 @@ public sealed partial class ExecutionEngine(
                 $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the message may or may not have been sent. Check the SMS provider's log before retrying."),
             NodeCatalog.UploadSftp => ("sftp.outcome_unknown", Sftp.SftpMessages.OutcomeUnknown,
                 $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the file may or may not be in the SFTP folder. Check the folder before retrying."),
+            NodeCatalog.DeliverApi => ("api.outcome_unknown", ApiDeliveryMessages.OutcomeUnknown,
+                $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the delivery may or may not have reached the API. Check with the receiving system before retrying."),
             NodeCatalog.CallProcedure => ("procedure.outcome_unknown", DatabaseQueryMessages.OutcomeUnknown,
                 $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the procedure may or may not have changed data. Check the database before retrying."),
             _ => ("write.outcome_unknown", DatabaseQueryMessages.OutcomeUnknown,
@@ -2325,7 +2328,177 @@ public sealed partial class ExecutionEngine(
         return new Outcome("found", new { simulated = true, lookedUp = false, conn = Text("conn"), key = Text("key"), destination = Text("destination") });
     }
 
-    /// <summary>Deliver via API is simulated: nothing is sent. The step takes the 'delivered' path and its result says that nothing was delivered.</summary>
+    /// <summary>
+    /// Deliver via API with a connection (ADR 0041): one POST of the run's document, its data as JSON, or both, to the connection's host at the path built from
+    /// the run data, with an idempotency key derived from (execution, step, iteration). A path value or data path the data can't give, or an API that refuses
+    /// the request as invalid (400, 404, 409, 410, 413, 415, 422), is the data's fault: port 'failed' (the run ends Rejected unless handled). Every other
+    /// failure fails the run and is never retried: known not delivered, or outcome unknown. The result and the audit entry hold the connection, the status, the
+    /// sizes and the idempotency key; never the path, the body or the answer (merged into the data only when a result name is set).
+    /// </summary>
+    private async Task<Outcome> DeliverApiAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        var config = node.Config;
+        var connection = DeliverApiStep.Connection(config);
+        var body = DeliverApiStep.Body(config);
+        var resultName = DeliverApiStep.Text(config, "resultName");
+        var dataPath = DeliverApiStep.Text(config, "dataPath");
+
+        // Checked when the workflow was published, so only a definition changed outside Verso gets here: the author's mistake, not the data's.
+        var template = DeliverApiStep.Text(config, "path");
+        if (ApiPathTemplate.Validate(template) is { } pathProblem)
+        {
+            throw new StepException("deliver.bad_path", pathProblem, retryable: false);
+        }
+
+        if (DeliverApiStep.SendsData(body) && dataPath.Length > 0 && !Verso.Rendering.Binding.DataPath.IsValid(dataPath))
+        {
+            throw new StepException("deliver.bad_data_path", $"Step '{node.Title}' has a data path that isn't valid.", retryable: false);
+        }
+
+        if (resultName.Length > 0)
+        {
+            EnsureRecord(run.Data, "deliver.data_not_object"); // before anything is sent: the answer must be able to go somewhere
+        }
+
+        var (path, issues) = ApiPathTemplate.Resolve(template, run.Data);
+        var allIssues = issues.ToList();
+        JsonElement? payload = null;
+        if (DeliverApiStep.SendsData(body))
+        {
+            if (dataPath.Length == 0)
+            {
+                payload = run.Data;
+            }
+            else if (Verso.Rendering.Binding.DataPath.TryResolve(run.Data, dataPath, out var part) && part.ValueKind != JsonValueKind.Null)
+            {
+                payload = part;
+            }
+            else
+            {
+                allIssues.Add(new { code = "deliver.data_missing", message = $"The data to send, '{(dataPath.Length > 40 ? dataPath[..40] + "…" : dataPath)}', is missing or null in the data.", field = dataPath });
+            }
+        }
+
+        if (allIssues.Count > 0 || path is null)
+        {
+            return new Outcome(DeliverApiStep.Failed, new { issues = allIssues });
+        }
+
+        Document? document = null;
+        byte[]? bytes = null;
+        if (DeliverApiStep.NeedsDocument(body))
+        {
+            document = run.Document
+                ?? throw new StepException("deliver.no_document", "There is no generated document to deliver: put a Generate PDF, Generate DOCX, Generate HTML email or Combine PDFs step before Deliver via API on this path, or send data only.", retryable: false);
+            if (document.SizeBytes > ApiDeliveryService.MaxBodyBytes)
+            {
+                throw new StepException("api.body_too_large", ApiDeliveryMessages.For("api.body_too_large"), retryable: false);
+            }
+
+            bytes = await store.ReadAsync(document.StorageKey, ct)
+                ?? throw new StepException("storage.missing", "The generated document is missing from storage.", retryable: true); // nothing sent yet
+            if (DocumentKeys.Sha256Hex(bytes) != document.Sha256)
+            {
+                throw new StepException("storage.integrity", "The stored document doesn't match its recorded SHA-256.", retryable: true);
+            }
+        }
+
+        var (content, contentType, fileName) = body switch
+        {
+            DeliverApiStep.BodyData => (System.Text.Encoding.UTF8.GetBytes(payload!.Value.GetRawText()), "application/json", (string?)null),
+            DeliverApiStep.BodyDocumentAndData => (DocumentAndData(document!, bytes!, payload!.Value), "application/json", null),
+            _ => (bytes!, document!.ContentType, document.FileName),
+        };
+        if (content.Length > ApiDeliveryService.MaxBodyBytes)
+        {
+            throw new StepException("api.body_too_large", ApiDeliveryMessages.For("api.body_too_large"), retryable: false);
+        }
+
+        var idempotencyKey = DeliverApiStep.IdempotencyKey(run.Execution.Id, node.Id, run.Iteration);
+        var request = new ApiDeliveryRequest(
+            connection, path, content, contentType, fileName, idempotencyKey,
+            Math.Clamp(DeliverApiStep.Number(config, "maxResponseKB", DeliverApiStep.DefaultMaxResponseKB), 1, 256) * 1024,
+            TimeSpan.FromSeconds(Math.Clamp(DeliverApiStep.Number(config, "timeoutSeconds", DeliverApiStep.DefaultTimeoutSeconds), 1, 60)));
+
+        ApiDeliveryResult result;
+        try
+        {
+            result = await apiDelivery.RunAsync(request, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new StepException("api.outcome_unknown", ApiDeliveryMessages.OutcomeUnknown, retryable: false); // the service reports failures as results
+        }
+
+        if (!result.Ok)
+        {
+            if (result.Rejected)
+            {
+                // The API said no: nothing delivered, and the same request would be refused again. The data's fault, the run ends Rejected unless handled.
+                return new Outcome(DeliverApiStep.Failed, new
+                {
+                    issues = new[] { new { code = result.Code, message = result.Message, field = "path", status = result.HttpStatus } },
+                    connection, status = result.HttpStatus, idempotencyKey,
+                });
+            }
+
+            var message = result.OutcomeUnknown ? result.Message! : $"{result.Message}{(result.HttpStatus is { } s ? $" (HTTP {s})" : "")}";
+            throw new StepException(result.Code!, message, retryable: false); // never retried automatically (ADR 0041)
+        }
+
+        // Merged only when wanted and possible; the delivery has happened either way, so an answer that can't be kept never fails the step. A kept answer is
+        // also in the step result, because a delivered step is never called again: a resumed run puts it back from there (RestoreAsync).
+        var answerKept = false;
+        JsonNode? kept = null;
+        if (resultName.Length > 0 && result.Body is { ValueKind: not JsonValueKind.Null } answer)
+        {
+            try
+            {
+                kept = JsonNode.Parse(answer.GetRawText());
+                run.Data = WithResult(run.Data, resultName, kept?.DeepClone(), "deliver.data_not_object");
+                answerKept = true;
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException)
+            {
+                answerKept = false;
+                kept = null;
+            }
+        }
+
+        db.AuditEntries.Add(AuditEntry.Record(
+            ExecutionService.Actions.ApiDeliverySent, ExecutionService.EntityType, run.Execution.Id.ToString(), ActorId, ActorName, clock.GetUtcNow(),
+            JsonSerializer.Serialize(new { executionId = run.Execution.Id, nodeId = node.Id, iteration = run.Iteration, connection, status = result.HttpStatus, bytesSent = result.BytesSent, idempotencyKey }),
+            run.Execution.CorrelationId));
+        return new Outcome(DeliverApiStep.Delivered, new
+        {
+            connection, body, status = result.HttpStatus, bytesSent = result.BytesSent, responseBytes = result.ResponseBytes, durationMs = result.DurationMs,
+            idempotencyKey, answerKept, answer = kept,
+        });
+    }
+
+    /// <summary>The JSON body of 'document-and-data': <c>{ document: { fileName, contentType, sizeBytes, sha256, content (base64) }, data }</c>.</summary>
+    private static byte[] DocumentAndData(Document document, byte[] bytes, JsonElement data)
+    {
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteStartObject("document");
+            writer.WriteString("fileName", document.FileName);
+            writer.WriteString("contentType", document.ContentType);
+            writer.WriteNumber("sizeBytes", bytes.Length);
+            writer.WriteString("sha256", document.Sha256);
+            writer.WriteBase64String("content", bytes);
+            writer.WriteEndObject();
+            writer.WritePropertyName("data");
+            data.WriteTo(writer);
+            writer.WriteEndObject();
+        }
+
+        return buffer.ToArray();
+    }
+
+    /// <summary>Deliver via API without a connection is simulated: nothing is sent. The step takes the 'delivered' path and its result says that nothing was delivered.</summary>
     private static Outcome DeliverApi(Workflows.WorkflowNode node)
     {
         var url = node.Config.TryGetProperty("url", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
@@ -2474,7 +2647,13 @@ public sealed partial class ExecutionEngine(
         {
             // A Write to database or Send SMS step that succeeded is only replayed (its recorded port is followed): it changed nothing in the run's data, and
             // running it again would repeat the write or send the message twice. Its record stays as it was; nothing is called on resume
-            // (WriteDatabaseExecutionTests, SendSmsExecutionTests).
+            // (WriteDatabaseExecutionTests, SendSmsExecutionTests). A Deliver via API step that kept the API's answer (ADR 0041) puts it back from its result.
+            if (node.Type == NodeCatalog.DeliverApi && step.OutputPort == DeliverApiStep.Delivered && step.Result is not null
+                && JsonNode.Parse(step.Result) is JsonObject saved && saved["answerKept"]?.GetValue<bool>() == true)
+            {
+                run.Data = WithResult(run.Data, DeliverApiStep.Text(node.Config, "resultName"), saved["answer"]?.DeepClone(), "deliver.data_not_object");
+            }
+
             return;
         }
 
@@ -2774,6 +2953,10 @@ public sealed partial class ExecutionEngine(
                 execution.Reject("data.sftp_invalid", $"The file can't be uploaded in step '{last.Title}' (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
+            case (NodeCatalog.DeliverApi, DeliverApiStep.Failed):
+                execution.Reject("data.deliver_invalid", $"The delivery in step '{last.Title}' could not be made from the data or was refused by the API as invalid (see its issues).", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
             case (NodeCatalog.EmailInbox, "failed"):
                 execution.Reject("data.mail_no_attachment", $"The email has no accepted attachment, which step '{last.Title}' requires.", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
@@ -2863,6 +3046,7 @@ public sealed partial class ExecutionEngine(
             {
                 NodeCatalog.SendSms => (SmsSendMessages.OutcomeUnknown, "sms.unreachable", "the message was being sent"),
                 NodeCatalog.UploadSftp => (Sftp.SftpMessages.OutcomeUnknown, "sftp.outcome_unknown", "the file was being uploaded"),
+                NodeCatalog.DeliverApi => (ApiDeliveryMessages.OutcomeUnknown, "api.outcome_unknown", "the delivery was being sent"),
                 _ => (DatabaseQueryMessages.OutcomeUnknown, "db.query_failed", "the statement was running"),
             };
             return ex is OperationCanceledException && timeoutToken.IsCancellationRequested

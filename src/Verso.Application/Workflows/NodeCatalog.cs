@@ -92,7 +92,8 @@ public static class NodeCatalog
     public static bool ChangesOutsideWorld(string type, JsonElement config) =>
         ChangesOutsideWorld(type)
         || (type == CallProcedure && Executions.StoredProcedureStep.ChangesData(config))
-        || (type == UploadSftp && Executions.UploadSftpStep.IsReal(config));
+        || (type == UploadSftp && Executions.UploadSftpStep.IsReal(config))
+        || (type == DeliverApi && Executions.DeliverApiStep.IsReal(config));
 
     /// <summary>Every step that leaves a document for a later Archive step: the template steps and the HTML email (which needs no template).</summary>
     public static bool ProducesDocument(string type) => IsDocumentStep(type) || type is GenerateEmail or CombinePdfs;
@@ -1098,16 +1099,29 @@ public static class NodeCatalog
             """{ "connection": "", "host": "", "folder": "/in", "fileName": "", "ifExists": "fail" }"""),
 
         Node(DeliverApi, "Deliver via API", "output",
-            "Posts the generated document to another system's API. Simulated: nothing is sent over the network and no credentials are stored, so the step delivers nothing and its result says so.",
-            [In], [new PortDto("delivered", "Delivered", true), new PortDto("failed", "Failed", false)],
+            "Posts the generated document, or data as JSON, to another system's API with one POST, through an API connection an administrator created and allowed workflows to send through (ADR 0041). It is never retried automatically and never repeated on resume: when the outcome is unknown, check with the receiving system before running it again. With 'None (simulated)' nothing is sent.",
+            [In], [new PortDto(Executions.DeliverApiStep.Delivered, "Delivered", true), new PortDto(Executions.DeliverApiStep.Failed, "Failed", false)],
             $$"""
             { "type": "object",
               "properties": {
-                "url": { "type": "string", "title": "Endpoint URL", "minLength": 1, "maxLength": 300, "pattern": "{{Escape(ApiUrlPattern)}}", "x-widget": "mono",
-                  "description": "An https address such as https://api.partner.com/documents. No user name, password or query string." } },
-              "required": ["url"] }
+                "connection": { "type": "string", "title": "API connection", "maxLength": 64, "pattern": "{{Escape("^$|" + Connections.DatabaseServers.KeyPattern)}}", "x-widget": "api-connection", "x-allow-none": true, "x-requires-sending": true,
+                  "description": "Which API connection to post through. Connections are created once in Configuration, Connections (authentication HTTP API), and an administrator must switch 'Allow workflows to send' on. None keeps the step simulated." },
+                "url": { "type": "string", "title": "Endpoint URL (simulated)", "maxLength": 300, "pattern": "{{Escape("^$|" + ApiUrlPattern)}}", "x-widget": "mono", "x-showWhen": { "field": "connection", "filled": false },
+                  "description": "An https address such as https://api.partner.com/documents. No user name, password or query string. Nothing is sent." },
+                "path": { "type": "string", "title": "Path", "maxLength": {{Executions.ApiPathTemplate.MaxLength}}, "x-widget": "mono", "x-showWhen": { "field": "connection", "filled": true },
+                  "description": "The path after the connection's base address, starting with /, such as /documents. Put run data in with {{PathPieceExample}}, as in /customers/{{PathPieceExample}}/documents; values are URL-encoded." },
+                "body": { "type": "string", "title": "What to send", "enum": {{JsonSerializer.Serialize(Executions.DeliverApiStep.Bodies.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.DeliverApiStep.Bodies.Values)}}, "default": "{{Executions.DeliverApiStep.BodyDocument}}", "x-showWhen": { "field": "connection", "filled": true },
+                  "description": "The document goes as it is, with its content type and file name. Data as JSON sends the run data (or the part at the data path). Document and data sends one JSON with the document in base64 and the data." },
+                "dataPath": { "type": "string", "title": "Data path (optional)", "maxLength": 200, "x-widget": "mono", "x-showWhen": { "field": "connection", "filled": true },
+                  "description": "Which part of the run data to send, such as invoice. Empty sends all of it. Not used when only the document is sent." },
+                "resultName": { "type": "string", "title": "Result name (optional)", "maxLength": 30, "pattern": "{{Escape("^$|" + Executions.DatabaseQueryStep.ResultNamePattern)}}", "x-widget": "mono", "x-showWhen": { "field": "connection", "filled": true },
+                  "description": "The field of the data a JSON answer of the API is stored in, such as delivery. Empty keeps no answer." },
+                "maxResponseKB": { "type": "integer", "title": "Largest answer kept (KB)", "minimum": 1, "maximum": 256, "x-showWhen": { "field": "connection", "filled": true },
+                  "description": "A larger answer is not kept; the delivery still counts as done." },
+                "timeoutSeconds": { "type": "integer", "title": "Time limit (seconds)", "minimum": 1, "maximum": 60, "x-showWhen": { "field": "connection", "filled": true },
+                  "description": "When the API does not answer in time the outcome is unknown and the run fails without retrying." } } }
             """,
-            """{ "url": "" }"""),
+            """{ "connection": "", "url": "", "path": "/documents", "body": "document", "dataPath": "", "resultName": "", "maxResponseKB": 64, "timeoutSeconds": 30 }"""),
 
         Node(RequestSignature, "Request e-signature", "output",
             "Asks people to sign a document through a shared signing connection. Simulated: nothing is sent to a signing provider and no credentials are stored, so the step takes the 'Submitted' path and its result says so.",

@@ -391,6 +391,46 @@ public sealed class WorkflowApiTests(MigratedDatabaseFixture fixture)
     }
 
     [Fact]
+    public async Task Publish_AuditsTheConnectionPathAndBodyOfEachRealApiDelivery()
+    {
+        var id = await CreateWorkflowAsync();
+        var definition = JsonNode.Parse("""
+            { "nodes": [
+                { "id": "trigger", "type": "api-trigger", "title": "API trigger", "position": { "x": 0, "y": 80 }, "config": { "path": "/hooks/x", "auth": "none" } },
+                { "id": "real", "type": "deliver-api", "title": "To partner", "position": { "x": 260, "y": 80 },
+                  "config": { "connection": "partner-api", "url": "", "path": "/customers/{{customer.id}}/documents", "body": "data", "dataPath": "invoice", "resultName": "delivery", "maxResponseKB": 64, "timeoutSeconds": 30 } },
+                { "id": "sim", "type": "deliver-api", "title": "Simulated", "position": { "x": 520, "y": 80 },
+                  "config": { "connection": "", "url": "https://api.partner.example/documents" } },
+                { "id": "archive", "type": "archive", "title": "Archive", "position": { "x": 780, "y": 80 }, "config": { "folderPattern": "x", "retention": "7y", "metadata": [] } } ],
+              "edges": [
+                { "id": "e1", "source": "trigger", "sourcePort": "out", "target": "real", "targetPort": "in" },
+                { "id": "e2", "source": "real", "sourcePort": "delivered", "target": "sim", "targetPort": "in" },
+                { "id": "e3", "source": "sim", "sourcePort": "delivered", "target": "archive", "targetPort": "in" } ] }
+            """)!;
+        var draft = await GetDraftAsync(id);
+        using (var save = await PutDraftAsync(id, draft.ETag, definition))
+        {
+            Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+        }
+
+        using var published = await PublishAsync(id, (await GetDraftAsync(id)).ETag);
+        Assert.Equal(HttpStatusCode.OK, published.StatusCode);
+
+        using var scope = fixture.Factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<Verso.Application.IVersoDbContext>();
+        var entry = Assert.Single(await db.AuditEntries.AsNoTracking().Where(a => a.EntityId == id.ToString() && a.Action == "WorkflowPublished").ToListAsync());
+        using var details = JsonDocument.Parse(entry.Details!);
+        var delivery = Assert.Single(details.RootElement.GetProperty("apiDeliveries").EnumerateArray()); // the simulated step sends nothing
+        Assert.Equal(["body", "connection", "dataPath", "nodeId", "path", "resultName"], delivery.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+        Assert.Equal("real", delivery.GetProperty("nodeId").GetString());
+        Assert.Equal("partner-api", delivery.GetProperty("connection").GetString());
+        Assert.Equal("/customers/{{customer.id}}/documents", delivery.GetProperty("path").GetString());
+        Assert.Equal("data", delivery.GetProperty("body").GetString());
+        Assert.Equal("invoice", delivery.GetProperty("dataPath").GetString());
+        Assert.Equal("delivery", delivery.GetProperty("resultName").GetString());
+    }
+
+    [Fact]
     public async Task Validate_ReportsPerNodeIssues_ForSavedOrUnsavedDefinitions()
     {
         var (templateId, _) = await CreateInvoiceTemplateAsync();

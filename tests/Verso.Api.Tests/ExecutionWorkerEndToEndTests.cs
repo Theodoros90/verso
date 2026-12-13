@@ -55,6 +55,7 @@ public sealed class ExecutionWorkerFixture : IAsyncLifetime
         builder.Services.AddSingleton<Verso.Application.Connections.IAiExtract, FakeAiExtract>(); // likewise (Extract fields step, ADR 0027)
         builder.Services.AddSingleton<Verso.Application.Connections.ISmsSend, FakeSmsSend>(); // the engine needs one (Send SMS step); never called here
         builder.Services.AddSingleton<Verso.Application.Sftp.ISftpUpload, FakeSftpUpload>(); // likewise (Upload to SFTP step, ADR 0040)
+        builder.Services.AddSingleton<Verso.Application.Connections.IApiDelivery, FakeApiDelivery>(); // likewise (Deliver via API step, ADR 0041)
         builder.Services.AddVersoDocumentStore(builder.Configuration);
         builder.Services.AddVersoJobServer(builder.Configuration);
         _worker = builder.Build();

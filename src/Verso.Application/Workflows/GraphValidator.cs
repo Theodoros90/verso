@@ -413,6 +413,7 @@ public static class GraphValidator
         (NodeCatalog.CallProcedure, "not-found") => "A procedure that returns no row ends the run here.",
         (NodeCatalog.CombinePdfs, "failed") => "A run with fewer than two PDFs to combine ends here as Rejected.",
         (NodeCatalog.UploadSftp, "failed") => "A file name the data can't make, or a file already in the folder (when not overwriting), will end the run as Rejected.",
+        (NodeCatalog.DeliverApi, "failed") => "Data that can't make the request (a missing path value or data path), or a delivery the API refuses as invalid, will end the run as Rejected.",
         _ => $"'{port.Label}' isn't connected; the run ends there.",
     };
 
@@ -766,6 +767,42 @@ public static class GraphValidator
 
                 break;
 
+            case NodeCatalog.DeliverApi:
+                // ADR 0041. Connection key shape, the result name pattern and the limits are checked by the schema; whether the connection exists (or allows
+                // sending) is not checked here. A simulated step (no connection) needs the address it describes; a real one needs a path.
+                if (!Executions.DeliverApiStep.IsReal(c))
+                {
+                    if (Executions.DeliverApiStep.Text(c, "url").Length == 0)
+                    {
+                        yield return new(Error, "config.invalid", "Choose an API connection, or type the endpoint URL of a simulated step.", NodeId: node.Id, Field: "connection");
+                    }
+
+                    break;
+                }
+
+                var deliverPath = Executions.DeliverApiStep.Text(c, "path");
+                if (deliverPath.Length == 0)
+                {
+                    yield return new(Error, "config.invalid", "Type the path after the connection's base address, such as /documents.", NodeId: node.Id, Field: "path");
+                }
+                else if (Executions.ApiPathTemplate.Validate(deliverPath) is { } deliverPathProblem)
+                {
+                    yield return new(Error, "config.invalid", deliverPathProblem, NodeId: node.Id, Field: "path");
+                }
+
+                var deliverDataPath = Executions.DeliverApiStep.Text(c, "dataPath");
+                if (deliverDataPath.Length > 0 && Executions.DeliverApiStep.SendsData(Executions.DeliverApiStep.Body(c)) && !Verso.Rendering.Binding.DataPath.IsValid(deliverDataPath))
+                {
+                    yield return new(Error, "config.invalid", "The data path isn't valid (such as invoice or invoice.lines).", NodeId: node.Id, Field: "dataPath");
+                }
+
+                if (Executions.DeliverApiStep.Text(c, "resultName") == "iteration")
+                {
+                    yield return new(Error, "config.invalid", "'iteration' is reserved for For each loops; choose another result name.", NodeId: node.Id, Field: "resultName");
+                }
+
+                break;
+
             case NodeCatalog.SendSms:
                 // Connection key shape and the lengths are checked by the schema; whether the connection exists (or allows sending) is not checked here.
                 var smsTo = c.TryGetProperty("to", out var smsToElement) && smsToElement.ValueKind == JsonValueKind.String ? smsToElement.GetString()! : "";
@@ -1009,6 +1046,7 @@ public static class GraphValidator
             NodeCatalog.WaitEvent when Executions.WaitEventStep.Mode(c) == Executions.WaitEventStep.ModeReal =>
                 [Setting(c, "resultName") is { Length: > 0 } r ? r : Executions.WaitEventStep.DefaultResultName],
             NodeCatalog.LookupEnrich when Executions.LookupEnrichStep.Source(c) != Executions.LookupEnrichStep.SourceNone => [Setting(c, "destination")],
+            NodeCatalog.DeliverApi when Executions.DeliverApiStep.IsReal(c) => [Setting(c, "resultName")],
             NodeCatalog.MapFields => Rows("rows", "to"),
             NodeCatalog.TransformData => Rows("rules", "target"),
             NodeCatalog.MergeData => [Setting(c, "into")],

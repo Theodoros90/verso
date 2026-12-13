@@ -894,6 +894,8 @@ public sealed class ApiFetchTests(MigratedDatabaseFixture fixture)
         Assert.Null(scope.ServiceProvider.GetService<IApiFetch>());
         Assert.Null(scope.ServiceProvider.GetService<IApiFetchSender>());
         Assert.Null(scope.ServiceProvider.GetService<IApiProbe>()); // the same Worker-only registration
+        Assert.Null(scope.ServiceProvider.GetService<IApiDelivery>()); // Deliver via API (ADR 0041): the API never posts either
+        Assert.Null(scope.ServiceProvider.GetService<IApiDeliverySender>());
     }
 
     [Fact]
@@ -906,5 +908,9 @@ public sealed class ApiFetchTests(MigratedDatabaseFixture fixture)
         var fetch = Assert.Single(services, d => d.ServiceType == typeof(IApiFetch));
         Assert.Equal(ServiceLifetime.Scoped, fetch.Lifetime);
         Assert.Equal(typeof(ApiFetchService), fetch.ImplementationType);
+        Assert.Equal(ServiceLifetime.Singleton, Assert.Single(services, d => d.ServiceType == typeof(IApiDeliverySender)).Lifetime);
+        var deliver = Assert.Single(services, d => d.ServiceType == typeof(IApiDelivery));
+        Assert.Equal(ServiceLifetime.Scoped, deliver.Lifetime);
+        Assert.Equal(typeof(ApiDeliveryService), deliver.ImplementationType);
     }
 }

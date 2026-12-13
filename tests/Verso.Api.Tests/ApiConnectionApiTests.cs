@@ -82,7 +82,8 @@ public sealed class ApiConnectionApiTests(MigratedDatabaseFixture fixture) : IDi
         Assert.Contains(options, o => o.GetProperty("key").GetString() == active);
         Assert.DoesNotContain(options, o => o.GetProperty("key").GetString() == inactive);
         var option = options.Single(o => o.GetProperty("key").GetString() == active);
-        Assert.Equal(["host", "key", "name"], option.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(["allowsSending", "host", "key", "name"], option.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+        Assert.False(option.GetProperty("allowsSending").GetBoolean());
         Assert.Equal(Host, option.GetProperty("host").GetString());
         Assert.Equal("API " + active, option.GetProperty("name").GetString());
         foreach (var leak in new[] { Secret, "https://", "/status", "/v1", "Bearer", "baseUrl", "testPath", "authType", "token", "secret" })
@@ -199,6 +200,47 @@ public sealed class ApiConnectionApiTests(MigratedDatabaseFixture fixture) : IDi
         await _client.PutAsJsonAsync($"/api/v1/api-connections/{id}", Body(key, secret: "third-api-secret"));
         var none = await _client.PutAsJsonAsync($"/api/v1/api-connections/{id}", Body(key, authType: "None", secret: null));
         Assert.False((await none.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("hasSecret").GetBoolean()); // no authentication, so no secret is kept
+    }
+
+    [Fact]
+    public async Task Sending_IsOffByDefault_ChangedOnlyWhenAsked_AuditedAndShownInTheOptions()
+    {
+        var key = UniqueKey();
+        var created = await CreateAsync(key);
+        Assert.False(created.GetProperty("allowSending").GetBoolean());
+        var id = created.GetProperty("id").GetGuid();
+
+        var on = await _client.PutAsJsonAsync($"/api/v1/api-connections/{id}", new { name = "API " + key, baseUrl = $"https://{Host}/v1", testPath = "/status", authType = "Bearer", allowSending = true });
+        Assert.True((await on.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("allowSending").GetBoolean());
+
+        // Saving without the field keeps the switch as it is.
+        var kept = await _client.PutAsJsonAsync($"/api/v1/api-connections/{id}", Body(key, secret: null));
+        Assert.True((await kept.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("allowSending").GetBoolean());
+
+        using (var author = fixture.Factory.CreateClientAs("dev.workflow-author"))
+        {
+            var options = (await author.GetFromJsonAsync<JsonElement>("/api/v1/api-connection-options")).EnumerateArray();
+            Assert.True(options.Single(o => o.GetProperty("key").GetString() == key).GetProperty("allowsSending").GetBoolean());
+        }
+
+        var off = await _client.PutAsJsonAsync($"/api/v1/api-connections/{id}", new { name = "API " + key, baseUrl = $"https://{Host}/v1", testPath = "/status", authType = "Bearer", allowSending = false });
+        Assert.False((await off.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("allowSending").GetBoolean());
+
+        var audit = (await _client.GetFromJsonAsync<JsonElement>($"/api/v1/audit?entityType=ApiConnection&entityId={id}")).GetRawText();
+        Assert.Equal(2, audit.Split("ApiConnectionSendingChanged").Length - 1);
+    }
+
+    [Fact]
+    public async Task Create_WithSendingOn_IsAuditedOnce()
+    {
+        var key = UniqueKey();
+        var response = await _client.PostAsJsonAsync("/api/v1/api-connections", new { key, name = "API " + key, baseUrl = $"https://{Host}/v1", testPath = "/status", authType = "None", allowSending = true });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var created = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(created.GetProperty("allowSending").GetBoolean());
+
+        var audit = (await _client.GetFromJsonAsync<JsonElement>($"/api/v1/audit?entityType=ApiConnection&entityId={created.GetProperty("id").GetGuid()}")).GetRawText();
+        Assert.Equal(1, audit.Split("ApiConnectionSendingChanged").Length - 1);
     }
 
     [Fact]

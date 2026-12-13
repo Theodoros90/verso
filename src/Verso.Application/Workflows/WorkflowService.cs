@@ -482,6 +482,18 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 ifExists = Executions.UploadSftpStep.Overwrite(n.Config) ? Executions.UploadSftpStep.IfExistsOverwrite : Executions.UploadSftpStep.IfExistsFail,
             })
             .ToList();
+        // Deliver via API steps with a connection (ADR 0041): where a workflow posts, the path TEMPLATE, what it sends and where an answer goes.
+        var apiDeliveries = parsed.Nodes.Where(n => n.Type == NodeCatalog.DeliverApi && Executions.DeliverApiStep.IsReal(n.Config))
+            .Select(n => new
+            {
+                nodeId = n.Id,
+                connection = Executions.DeliverApiStep.Connection(n.Config),
+                path = Executions.DeliverApiStep.Text(n.Config, "path"),
+                body = Executions.DeliverApiStep.Body(n.Config),
+                dataPath = Executions.DeliverApiStep.Text(n.Config, "dataPath"),
+                resultName = Executions.DeliverApiStep.Text(n.Config, "resultName"),
+            })
+            .ToList();
         // Email inbox steps with a mailbox connection (ADR 0024): which mailbox and folder a workflow reads, its filters and what happens to a read email.
         string? MailText(Workflows.WorkflowNode n, string name) => n.Config.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         var mailboxReads = parsed.Nodes.Where(n => n.Type == NodeCatalog.EmailInbox && MailText(n, "connection") is { Length: > 0 })
@@ -578,6 +590,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (sftpUploads.Count > 0)
         {
             details["sftpUploads"] = sftpUploads;
+        }
+
+        if (apiDeliveries.Count > 0)
+        {
+            details["apiDeliveries"] = apiDeliveries;
         }
 
         Audit(Actions.Published, workflow.Id, now, details);

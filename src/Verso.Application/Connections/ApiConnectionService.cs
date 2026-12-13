@@ -24,6 +24,7 @@ public sealed partial class ApiConnectionService(IVersoDbContext db, ICurrentUse
         public const string SecretChanged = "ApiConnectionSecretChanged";
         public const string Deactivated = "ApiConnectionDeactivated";
         public const string Activated = "ApiConnectionActivated";
+        public const string SendingChanged = "ApiConnectionSendingChanged";
     }
 
     public async Task<IReadOnlyList<ApiConnectionDto>> ListAsync(bool includeInactive, CancellationToken ct)
@@ -37,10 +38,10 @@ public sealed partial class ApiConnectionService(IVersoDbContext db, ICurrentUse
         return (await query.OrderBy(c => c.Key).ToListAsync(ct)).Select(ToDto).ToList();
     }
 
-    /// <summary>What a workflow author needs to pick a connection in a Fetch from API step: active connections, by name, with the host only (never the path, authentication or secret).</summary>
+    /// <summary>What a workflow author needs to pick a connection in a Fetch from API or Deliver via API step: active connections, by name, with the host and the sending switch only (never the path, authentication or secret).</summary>
     public async Task<IReadOnlyList<ApiConnectionOptionDto>> ListOptionsAsync(CancellationToken ct) =>
-        (await db.ApiConnections.AsNoTracking().Where(c => c.IsActive).OrderBy(c => c.Name).Select(c => new { c.Key, c.Name, c.BaseUrl }).ToListAsync(ct))
-        .Select(c => new ApiConnectionOptionDto(c.Key, c.Name, ApiUrls.HostOf(c.BaseUrl) ?? "")).ToList();
+        (await db.ApiConnections.AsNoTracking().Where(c => c.IsActive).OrderBy(c => c.Name).Select(c => new { c.Key, c.Name, c.BaseUrl, c.AllowSending }).ToListAsync(ct))
+        .Select(c => new ApiConnectionOptionDto(c.Key, c.Name, ApiUrls.HostOf(c.BaseUrl) ?? "", c.AllowSending)).ToList();
 
     public async Task<Result<ApiConnectionDto>> CreateAsync(SaveApiConnectionRequest request, CancellationToken ct)
     {
@@ -64,11 +65,22 @@ public sealed partial class ApiConnectionService(IVersoDbContext db, ICurrentUse
             connection.SetSecret(secrets.Protect(request.Secret!, ApiConnectionContexts.For(key)), user.Id, now);
         }
 
+        var allowSending = request.AllowSending == true;
+        if (allowSending)
+        {
+            connection.SetAllowSending(true, user.Id, now);
+        }
+
         db.ApiConnections.Add(connection);
         Audit(Actions.Created, connection.Id, now, new { key, name = f.Name, authType = f.AuthType, hasSecret });
         if (hasSecret)
         {
             Audit(Actions.SecretChanged, connection.Id, now, new { key, action = "set" });
+        }
+
+        if (allowSending)
+        {
+            Audit(Actions.SendingChanged, connection.Id, now, new { key, allowSending });
         }
 
         try
@@ -135,6 +147,12 @@ public sealed partial class ApiConnectionService(IVersoDbContext db, ICurrentUse
         {
             connection.SetSecret(secrets.Protect(request.Secret, ApiConnectionContexts.For(connection.Key)), user.Id, now);
             Audit(Actions.SecretChanged, id, now, new { key = connection.Key, action = "set" });
+        }
+
+        if (request.AllowSending is { } wanted && wanted != connection.AllowSending) // null keeps the saved value
+        {
+            connection.SetAllowSending(wanted, user.Id, now);
+            Audit(Actions.SendingChanged, id, now, new { key = connection.Key, allowSending = wanted });
         }
 
         await db.SaveChangesAsync(ct);
@@ -286,7 +304,7 @@ public sealed partial class ApiConnectionService(IVersoDbContext db, ICurrentUse
 
     private static ApiConnectionDto ToDto(ApiConnection c) => new(
         c.Id, c.Key, c.Name, c.BaseUrl, c.TestPath, c.AuthType, c.AuthName, c.TokenUrl, c.Scope, c.TimeoutSeconds, c.IsActive,
-        c.SecretProtected is not null, c.UpdatedAt, c.UpdatedBy);
+        c.SecretProtected is not null, c.UpdatedAt, c.UpdatedBy, c.AllowSending);
 
     private void Audit(string action, Guid id, DateTimeOffset now, object details) =>
         db.AuditEntries.Add(AuditEntry.Record(

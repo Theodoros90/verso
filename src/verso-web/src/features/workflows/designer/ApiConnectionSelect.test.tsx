@@ -57,6 +57,28 @@ describe('ApiConnectionSelect', () => {
     expect(fetchMock.mock.calls.filter(([u]) => String(u) === '/api/v1/api-connection-options')).toHaveLength(1)
   })
 
+  it('with allowNone offers "None (simulated)" first, and choosing it reports an empty key', async () => {
+    stubOptions([{ key: 'partner', name: 'Partner', host: 'partner.example.test', allowsSending: true }])
+    const onChange = vi.fn()
+    render(<ApiConnectionSelect aria-label="API connection" value="partner" onChange={onChange} allowNone requiresSending />)
+
+    await screen.findByRole('option', { name: 'Partner (partner.example.test)' })
+    const options = screen.getAllByRole('option').map((o) => o.textContent)
+    expect(options[0]).toBe('None (simulated: nothing is sent)')
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'API connection' }), '')
+    expect(onChange).toHaveBeenCalledWith('')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('with requiresSending warns when the chosen connection does not allow sending', async () => {
+    stubOptions([{ key: 'rates', name: 'Exchange rates', host: 'rates.example.test', allowsSending: false }])
+    render(<ApiConnectionSelect aria-label="API connection" value="rates" onChange={() => {}} allowNone requiresSending />)
+
+    expect(await screen.findByRole('option', { name: 'Exchange rates (rates.example.test), sending off' })).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(/Sending is switched off for this connection/)
+    expect(screen.getByRole('combobox', { name: 'API connection' })).toHaveAccessibleDescription(/Sending is switched off/)
+  })
+
   it('cancels the request when it is removed before the answer arrives', async () => {
     const fetchMock = vi.fn((_url: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))))
     vi.stubGlobal('fetch', fetchMock)

@@ -31,7 +31,7 @@ export interface FieldSchema {
   'x-requires-writes'?: boolean
   /** A Call stored procedure step's connection (ADR 0039): it must allow procedures, and writes too when the step changes data. */
   'x-requires-procedures'?: boolean
-  /** On an SMS connection field: the step sends messages, so the connection must allow sending. */
+  /** On an SMS or API connection field: the step sends messages or posts (ADR 0041), so the connection must allow sending. */
   'x-requires-sending'?: boolean
   'x-widget'?: 'multiline' | 'template' | 'template-version' | 'data-path' | 'pattern' | 'json' | 'endpoint-path' | 'mono' | 'folder-path' | 'legacy' | 'conditions' | 'branches' | 'retention' | 'email-relay' | 'database-connection' | 'api-connection' | 'sms-connection' | 'mailbox-connection' | 'sftp-connection' | 'sql'
   /** On a database connection field: "None" is a choice (the step is then simulated, ADR 0025). */
@@ -331,7 +331,15 @@ function StringInput({
   }
 
   if (field['x-widget'] === 'api-connection') {
-    return <ApiConnectionSelect {...common} value={value} onChange={(v) => onChange(v, path)} />
+    return (
+      <ApiConnectionSelect
+        {...common}
+        allowNone={field['x-allow-none'] === true}
+        requiresSending={field['x-requires-sending'] === true}
+        value={value}
+        onChange={(v) => onChange(v, path)}
+      />
+    )
   }
 
   if (field['x-widget'] === 'sms-connection') {

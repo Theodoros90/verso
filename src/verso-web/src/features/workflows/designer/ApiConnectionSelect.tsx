@@ -6,16 +6,26 @@ import { apiConnectionsApi } from '@/lib/api/apiConnections'
 import type { ApiConnectionOptionDto } from '@/lib/api/generated'
 
 /**
- * The API connection of a Fetch from API step: a dropdown of the active API connections (key, name and host only).
+ * The API connection of a Fetch from API or Deliver via API step: a dropdown of the active API connections (key, name, host and the sending switch only).
  * A saved key that is not in the list (deleted or switched off) stays selected and is marked, so an old workflow doesn't silently change.
+ * `allowNone` adds "None (simulated)" for steps that stay simulated without a connection (Deliver via API, ADR 0041); `requiresSending` warns when the
+ * chosen connection does not allow workflows to send.
  */
 export function ApiConnectionSelect({
   value,
   onChange,
+  allowNone = false,
+  requiresSending = false,
   ...rest
-}: Omit<ComponentProps<typeof Select>, 'value' | 'onChange'> & { value: string; onChange: (v: string) => void }) {
+}: Omit<ComponentProps<typeof Select>, 'value' | 'onChange'> & {
+  value: string
+  onChange: (v: string) => void
+  allowNone?: boolean
+  requiresSending?: boolean
+}) {
   const [options, setOptions] = useState<ApiConnectionOptionDto[] | null>(null)
   const errorId = useId()
+  const sendingId = useId()
   const [failed, setFailed] = useState(false)
   useEffect(() => {
     const controller = new AbortController()
@@ -31,21 +41,32 @@ export function ApiConnectionSelect({
   }, [])
 
   const list = options ?? []
-  const known = list.some((o) => o.key === value)
+  const selected = list.find((o) => o.key === value)
+  const sendingOff = requiresSending && selected !== undefined && !selected.allowsSending
+  const describedBy = [failed && errorId, sendingOff && sendingId].filter(Boolean).join(' ') || undefined
   return (
     <div className="flex flex-col gap-1">
-      <Select {...rest} aria-describedby={failed ? errorId : undefined} value={value} onChange={(e) => onChange(e.target.value)}>
-        {options === null && !value && <option value="">Loading…</option>}
-        {options !== null && list.length === 0 && !failed && <option value="">No API connections yet. Create one in Configuration, Connections.</option>}
-        {(list.length > 0 || failed) && !value && <option value="">Choose a connection…</option>}
-        {value && !known && <option value={value}>{options === null ? value : `Unknown connection (${value})`}</option>}
+      <Select {...rest} aria-describedby={describedBy} value={value} onChange={(e) => onChange(e.target.value)}>
+        {allowNone && <option value="">None (simulated: nothing is sent)</option>}
+        {!allowNone && options === null && !value && <option value="">Loading…</option>}
+        {!allowNone && options !== null && list.length === 0 && !failed && <option value="">No API connections yet. Create one in Configuration, Connections.</option>}
+        {!allowNone && (list.length > 0 || failed) && !value && <option value="">Choose a connection…</option>}
+        {value && !selected && <option value={value}>{options === null ? value : `Unknown connection (${value})`}</option>}
         {list.map((o) => (
           <option key={o.key} value={o.key}>
-            {o.name} ({o.host})
+            {o.name} ({o.host}){requiresSending && !o.allowsSending ? ', sending off' : ''}
           </option>
         ))}
       </Select>
+      {allowNone && options !== null && list.length === 0 && !failed && (
+        <p className="text-xs text-ink-3">No API connections yet. An administrator creates one in Configuration, Connections.</p>
+      )}
       {failed && <p id={errorId} role="alert" className="text-xs text-err">The connections could not be loaded.</p>}
+      {sendingOff && (
+        <p id={sendingId} role="alert" className="text-xs text-err">
+          Sending is switched off for this connection. An administrator can switch "Allow workflows to send" on in Configuration, Connections; until then runs fail at this step.
+        </p>
+      )}
     </div>
   )
 }

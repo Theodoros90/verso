@@ -16,12 +16,14 @@ export interface ApiConnectionDto {
   hasSecret: boolean
   updatedAt: string
   updatedBy: string
+  allowSending: boolean
 }
 
 export interface ApiConnectionOptionDto {
   key: string
   name: string
   host: string
+  allowsSending: boolean
 }
 
 export interface ApiConnectionTestDto {
@@ -682,6 +684,7 @@ export interface SaveApiConnectionRequest {
   timeoutSeconds: number | null
   secret: string | null
   clearSecret: boolean | null
+  allowSending?: boolean | null
 }
 
 export interface SaveDatabaseConnectionRequest {

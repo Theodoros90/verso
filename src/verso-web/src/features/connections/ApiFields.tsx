@@ -1,4 +1,7 @@
-import { Field, Input, Select } from '@/components/ui/form'
+import { useEffect, useRef, useState } from 'react'
+
+import { Button } from '@/components/ui/button'
+import { Field, Input, Select, Switch } from '@/components/ui/form'
 import { ApiError } from '@/lib/api/client'
 import type { ApiConnectionDto } from '@/lib/api/generated'
 
@@ -34,9 +37,13 @@ export interface ApiForm {
   secret: string
   clearSecret: boolean
   timeoutSeconds: string
+  /** Deliver via API steps may POST through this connection (ADR 0041). */
+  allowSending: boolean
+  /** The switch was changed in this dialog. Only then is allowSending sent when saving an existing connection, so an unrelated edit never overwrites a change made by someone else. */
+  sendingTouched: boolean
 }
 
-export const blankApi: ApiForm = { key: '', baseUrl: '', testPath: '', authType: 'None', authName: '', tokenUrl: '', scope: '', secret: '', clearSecret: false, timeoutSeconds: '15' }
+export const blankApi: ApiForm = { key: '', baseUrl: '', testPath: '', authType: 'None', authName: '', tokenUrl: '', scope: '', secret: '', clearSecret: false, timeoutSeconds: '15', allowSending: false, sendingTouched: true }
 
 const asAuth = (t: string): ApiAuthType => (API_AUTH_TYPES.some((a) => a.id === t) ? (t as ApiAuthType) : 'None')
 
@@ -51,6 +58,8 @@ export const toApiForm = (c: ApiConnectionDto): ApiForm => ({
   secret: '', // never filled in: the saved secret is not sent to the browser
   clearSecret: false,
   timeoutSeconds: String(c.timeoutSeconds),
+  allowSending: c.allowSending === true,
+  sendingTouched: false,
 })
 
 /**
@@ -110,6 +119,7 @@ export function apiBody(form: ApiForm, name: string) {
     timeoutSeconds: Number(form.timeoutSeconds),
     secret: form.authType === 'None' || form.secret === '' ? null : form.secret,
     clearSecret: form.clearSecret,
+    allowSending: form.sendingTouched ? form.allowSending : null, // null: the server keeps the saved value
   }
 }
 
@@ -141,6 +151,20 @@ export function ApiFields({
   const nameLabel = t === 'ApiKeyHeader' ? 'Header name' : t === 'ApiKeyQuery' ? 'Query parameter name' : t === 'Basic' ? 'User name' : 'Client id'
   const namePlaceholder = t === 'ApiKeyHeader' ? 'X-API-Key' : t === 'ApiKeyQuery' ? 'api_key' : ''
   const secretLabel = t === 'Bearer' ? 'Bearer token' : t === 'Basic' ? 'Password' : t === 'OAuthClientCredentials' ? 'Client secret' : 'API key'
+  const [confirmingSending, setConfirmingSending] = useState(false)
+  const keepOff = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!confirmingSending) return
+    keepOff.current?.focus() // the safe choice has focus
+    // Escape cancels the question only; the window listener runs before the dialog's own Escape handling.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      setConfirmingSending(false)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [confirmingSending])
   return (
     <>
       <Field
@@ -224,6 +248,38 @@ export function ApiFields({
           Remove the saved secret
         </label>
       )}
+      <div className="flex flex-col gap-1.5">
+        <Switch
+          checked={form.allowSending}
+          onCheckedChange={(on) => {
+            if (on) {
+              setConfirmingSending(true) // turning sending on asks first
+            } else {
+              setConfirmingSending(false)
+              onChange({ allowSending: false, sendingTouched: true })
+            }
+          }}
+          label="Allow workflows to send"
+        />
+        {confirmingSending && (
+          <div role="group" aria-label="Confirm sending" className="flex flex-col gap-2 rounded-md border border-warn/50 bg-warn-soft p-3 text-[13px] text-ink">
+            <p className="m-0">Deliver via API steps will be able to post documents and data from their runs to this API. A delivery cannot be recalled, and Verso never repeats one by itself.</p>
+            <div className="flex gap-2">
+              <Button type="button" size="sm" variant="primary" onClick={() => { setConfirmingSending(false); onChange({ allowSending: true, sendingTouched: true }) }}>
+                Allow sending
+              </Button>
+              <Button ref={keepOff} type="button" size="sm" onClick={() => setConfirmingSending(false)}>
+                Keep sending off
+              </Button>
+            </div>
+          </div>
+        )}
+        <p className="m-0 text-xs text-ink-3">
+          {form.allowSending
+            ? 'Deliver via API steps in workflows can post to this API. Fetch from API steps only read and need no switch.'
+            : 'Off: workflows cannot post through this connection. Fetch from API steps and Test connection still work.'}
+        </p>
+      </div>
       <Field label="Connection key" htmlFor="api-key" error={errors.key} hint="A short name for this connection in workflows later. It cannot change.">
         <Input id="api-key" className="font-mono" value={form.key} disabled={!!existing} onChange={(e) => onChange({ key: e.target.value.toLowerCase() })} aria-invalid={!!errors.key} placeholder="frankfurter" />
       </Field>

@@ -55,6 +55,8 @@ public sealed partial class ExecutionService(IVersoDbContext db, IExecutionJobs 
         public const string SmsSent = "SmsSent";
         /// <summary>An Upload to SFTP step put a file in place (by the Worker, ADR 0040): <c>{ executionId, nodeId, iteration, connection, folder, fileName, sizeBytes, replaced }</c>; never the content.</summary>
         public const string SftpFileUploaded = "SftpFileUploaded";
+        /// <summary>A Deliver via API step's POST was answered 2xx (by the Worker, ADR 0041): <c>{ executionId, nodeId, iteration, connection, status, bytesSent, idempotencyKey }</c>; never the path, the body or the answer.</summary>
+        public const string ApiDeliverySent = "ApiDeliverySent";
     }
 
     [GeneratedRegex(@"^[\x21-\x7E]{1,100}$")]

@@ -23,6 +23,7 @@ const connection = (over: Partial<ApiConnectionDto> = {}): ApiConnectionDto => (
   hasSecret: false,
   updatedAt: '2026-11-17T10:00:00Z',
   updatedBy: 'dev.admin',
+  allowSending: false,
   ...over,
 })
 
@@ -55,12 +56,17 @@ function apiApi(initial: ApiConnectionDto[], fail?: () => Response | undefined, 
     const failure = fail?.()
     if (failure) return failure
     if (method === 'POST') {
-      const created = connection({ id: `a-${items.length + 1}`, key: String(body.key), name: String(body.name), baseUrl: String(body.baseUrl), testPath: String(body.testPath), authType: String(body.authType), hasSecret: !!body.secret })
+      const created = connection({ id: `a-${items.length + 1}`, key: String(body.key), name: String(body.name), baseUrl: String(body.baseUrl), testPath: String(body.testPath), authType: String(body.authType), hasSecret: !!body.secret, allowSending: body.allowSending === true })
       items.push(created)
       return json(created, 201)
     }
     const c = items.find((x) => url.includes(x.id))!
-    Object.assign(c, { name: body.name, authType: body.authType, hasSecret: body.clearSecret || body.authType === 'None' ? false : body.secret ? true : c.hasSecret })
+    Object.assign(c, {
+      name: body.name,
+      authType: body.authType,
+      hasSecret: body.clearSecret || body.authType === 'None' ? false : body.secret ? true : c.hasSecret,
+      allowSending: typeof body.allowSending === 'boolean' ? body.allowSending : c.allowSending,
+    })
     return json(c)
   }
   return { handler, bodies, calls }
@@ -239,6 +245,67 @@ describe('API connections (real HTTP APIs in the Connections tab)', () => {
     await userEvent.click(within(again).getByRole('button', { name: 'Save settings' }))
     await within(drawer).findByText('Settings saved for Frankfurter.')
     expect(api.bodies[1]).toMatchObject({ secret: null, clearSecret: true })
+  })
+
+  describe('Allow workflows to send (ADR 0041)', () => {
+    const switchName = 'Allow workflows to send'
+    const confirmText = 'Deliver via API steps will be able to post documents and data from their runs to this API. A delivery cannot be recalled, and Verso never repeats one by itself.'
+
+    it('is off for a new connection, which sends allowSending false', async () => {
+      const api = apiApi([])
+      const drawer = await openConfiguration('Connections', api.handler)
+      const dialog = await chooseApi(drawer)
+
+      expect(within(dialog).getByRole('switch', { name: switchName })).toHaveAttribute('aria-checked', 'false')
+      await userEvent.type(within(dialog).getByLabelText('Name'), 'Partner')
+      await userEvent.type(within(dialog).getByLabelText('Base address'), 'https://partner.example.test/v1')
+      await userEvent.type(within(dialog).getByLabelText('Test request path'), '/status')
+      await userEvent.type(within(dialog).getByLabelText('Connection key'), 'partner')
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Create connection' }))
+
+      await within(drawer).findByRole('heading', { name: 'Partner' })
+      expect(api.bodies[0]).toMatchObject({ allowSending: false })
+    })
+
+    it('asks before turning on; cancelling keeps it off; confirming sends true and the card shows "Sending on"', async () => {
+      const api = apiApi([connection()])
+      const drawer = await openConfiguration('Connections', api.handler)
+      await userEvent.click(await within(drawer).findByRole('button', { name: 'Configure Frankfurter' }))
+      const dialog = screen.getByRole('dialog', { name: 'Frankfurter' })
+
+      await userEvent.click(within(dialog).getByRole('switch', { name: switchName }))
+      expect(within(dialog).getByText(confirmText)).toBeInTheDocument()
+      expect(within(dialog).getByRole('button', { name: 'Keep sending off' })).toHaveFocus()
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Keep sending off' }))
+      expect(within(dialog).getByRole('switch', { name: switchName })).toHaveAttribute('aria-checked', 'false')
+
+      await userEvent.click(within(dialog).getByRole('switch', { name: switchName }))
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Allow sending' }))
+      expect(within(dialog).getByRole('switch', { name: switchName })).toHaveAttribute('aria-checked', 'true')
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Save settings' }))
+
+      await within(drawer).findByText('Settings saved for Frankfurter.')
+      expect(api.bodies[0]).toMatchObject({ allowSending: true })
+      const card = within(drawer).getByRole('heading', { name: 'Frankfurter' }).closest('li')!
+      expect(within(card).getByText('Sending on')).toBeInTheDocument()
+    })
+
+    it('an unrelated edit sends no allowSending value; turning it off needs no confirmation', async () => {
+      const api = apiApi([connection({ allowSending: true })])
+      const drawer = await openConfiguration('Connections', api.handler)
+      await userEvent.click(await within(drawer).findByRole('button', { name: 'Configure Frankfurter' }))
+      await userEvent.click(within(screen.getByRole('dialog', { name: 'Frankfurter' })).getByRole('button', { name: 'Save settings' }))
+      await within(drawer).findByText('Settings saved for Frankfurter.')
+      expect(api.bodies[0]?.allowSending ?? null).toBeNull()
+
+      await userEvent.click(await within(drawer).findByRole('button', { name: 'Configure Frankfurter' }))
+      const again = screen.getByRole('dialog', { name: 'Frankfurter' })
+      await userEvent.click(within(again).getByRole('switch', { name: switchName }))
+      expect(within(again).queryByText(confirmText)).not.toBeInTheDocument()
+      await userEvent.click(within(again).getByRole('button', { name: 'Save settings' }))
+      await within(drawer).findByText('Settings saved for Frankfurter.')
+      expect(api.bodies[1]).toMatchObject({ allowSending: false })
+    })
   })
 
   it('Test connection sends one GET through the Worker and shows only status, time, type and size', async () => {

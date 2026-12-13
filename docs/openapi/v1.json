@@ -5517,7 +5517,8 @@
           "isActive",
           "hasSecret",
           "updatedAt",
-          "updatedBy"
+          "updatedBy",
+          "allowSending"
         ],
         "type": "object",
         "properties": {
@@ -5569,6 +5570,9 @@
           },
           "updatedBy": {
             "type": "string"
+          },
+          "allowSending": {
+            "type": "boolean"
           }
         }
       },
@@ -5576,7 +5580,8 @@
         "required": [
           "key",
           "name",
-          "host"
+          "host",
+          "allowsSending"
         ],
         "type": "object",
         "properties": {
@@ -5588,6 +5593,9 @@
           },
           "host": {
             "type": "string"
+          },
+          "allowsSending": {
+            "type": "boolean"
           }
         }
       },
@@ -8782,6 +8790,12 @@
             ]
           },
           "clearSecret": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "allowSending": {
             "type": [
               "null",
               "boolean"

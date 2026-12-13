@@ -26,6 +26,8 @@ public sealed class ApiConnection
     public int TimeoutSeconds { get; private set; }
     public bool IsActive { get; private set; }
     public string? SecretProtected { get; private set; }
+    /// <summary>Whether a Deliver via API step may POST through this connection (ADR 0041). Off by default; only an administrator changes it.</summary>
+    public bool AllowSending { get; private set; }
     public DateTimeOffset CreatedAt { get; private set; }
     public string CreatedBy { get; private set; } = "";
     public DateTimeOffset UpdatedAt { get; private set; }
@@ -71,6 +73,12 @@ public sealed class ApiConnection
     public void SetSecret(string? protectedSecret, string actor, DateTimeOffset now)
     {
         SecretProtected = protectedSecret;
+        Touch(actor, now);
+    }
+
+    public void SetAllowSending(bool allow, string actor, DateTimeOffset now)
+    {
+        AllowSending = allow;
         Touch(actor, now);
     }
 

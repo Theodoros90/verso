@@ -576,7 +576,7 @@ public sealed class GraphValidatorTests
     [Theory]
     [InlineData("https://api.partner.com/documents", true)]
     [InlineData("https://api.partner.com:8443/v1/documents", true)]
-    [InlineData("", false)]                                          // required
+    [InlineData("", false)]                                          // required for a simulated step (no connection)
     [InlineData("http://api.partner.com/documents", false)]          // https only
     [InlineData("https://user:secret@api.partner.com/documents", false)] // no credentials in the URL
     [InlineData("https://api.partner.com/documents?key=abc", false)] // no query string
@@ -1104,7 +1104,7 @@ public sealed class GraphValidatorTests
                 NodeCatalog.PrintQueue => ["queue"],
                 NodeCatalog.QueryDatabase or NodeCatalog.WriteDatabase or NodeCatalog.CallProcedure or NodeCatalog.FetchApi or NodeCatalog.SendSms => ["connection"],
                 NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiDraft => ["connection", "model"], // the bank's model server and the model it runs (ADR 0027)
-                NodeCatalog.DeliverApi => ["url"],
+                // Deliver via API (ADR 0041): a connection OR a simulated address, which the graph rules ask for (DeliverApiNodeTests), not the schema.
                 _ => Array.Empty<string>(),
             };
             Assert.Equal(expected, errors.Select(e => e.Field).ToArray());

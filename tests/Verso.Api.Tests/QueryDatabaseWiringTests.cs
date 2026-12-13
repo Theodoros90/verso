@@ -103,6 +103,26 @@ public sealed class QueryDatabaseWiringTests
     }
 
     [Fact]
+    public void Worker_DI_resolves_the_engine_with_IApiDelivery()
+    {
+        // Deliver via API step (ADR 0041): the engine needs IApiDelivery. With the Worker's registrations (AddVersoApiConnections) it resolves the real,
+        // scoped ApiDeliveryService; without IApiDelivery it does not, so the engine really asks for it. Resolving sends nothing.
+        using (var provider = WorkerServices().BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true }))
+        using (var scope = provider.CreateScope())
+        {
+            Assert.NotNull(scope.ServiceProvider.GetRequiredService<ExecutionEngine>());
+            Assert.IsType<ApiDeliveryService>(scope.ServiceProvider.GetRequiredService<IApiDelivery>());
+        }
+
+        var withoutDelivery = WorkerServices();
+        withoutDelivery.RemoveAll<IApiDelivery>();
+        using var broken = withoutDelivery.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        using var brokenScope = broken.CreateScope();
+        var ex = Assert.Throws<InvalidOperationException>(() => brokenScope.ServiceProvider.GetRequiredService<ExecutionEngine>());
+        Assert.Contains(nameof(IApiDelivery), ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Worker_DI_resolves_the_engine_with_ISmsSend()
     {
         // Send SMS step (Phase 4): the engine needs ISmsSend. With the Worker's registrations (AddVersoSmsConnections) it resolves the real, scoped
