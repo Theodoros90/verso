@@ -823,7 +823,7 @@ public static class NodeCatalog
             """),
 
         Node(ParallelBranches, "Parallel branches", "logic",
-            "Fans out to two independent paths, Branch A and Branch B. They run one after the other (A first), each from the same data; a step that rejects or fails in either path ends the run. Paths can't rejoin.",
+            "Fans out to two independent paths, Branch A and Branch B. They run one after the other (A first), each from the same data; a step that rejects or fails in either path ends the run. The paths can meet again at a Wait for branches step.",
             [In], [new PortDto(Executions.Fanout.A, "Branch A", true), new PortDto(Executions.Fanout.B, "Branch B", true)],
             """
             { "type": "object",
@@ -835,16 +835,18 @@ public static class NodeCatalog
             """{ "name": "Independent tasks" }"""),
 
         Node(WaitBranches, "Wait for branches", "logic",
-            "Joins the two paths of a Parallel branches step. Connect the end of Branch A to its 'Branch A' input and the end of Branch B to 'Branch B'; the steps after it run once both paths have arrived. Branch B runs last, so the steps after the join see the data and document as Branch B left them.",
+            "Joins the two paths of a Parallel branches step. Connect the end of Branch A to its 'Branch A' input and the end of Branch B to 'Branch B'; the steps after it run once both paths have arrived. With 'Both paths' data' they see what both paths added (a value both paths changed differently fails the run); with 'Branch B's data only' they see the data as Branch B left it. The document is the one a path generated (Branch B's when both did).",
             [new PortDto(Executions.Fanout.A, "Branch A", true), new PortDto(Executions.Fanout.B, "Branch B", true)], [new PortDto("out", "Continue", true)],
-            """
+            $$"""
             { "type": "object",
               "properties": {
                 "name": { "type": "string", "title": "Join name", "maxLength": 100,
-                  "description": "Optional. A path that ends before it reaches the join stops there, and the join does not run." } },
+                  "description": "Optional. A path that ends before it reaches the join stops there, and the join does not run." },
+                "data": { "type": "string", "title": "Data after the join", "enum": {{JsonSerializer.Serialize(Executions.BranchMerge.Modes.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.BranchMerge.Modes.Values)}}, "default": "{{Executions.BranchMerge.BranchB}}",
+                  "description": "Both paths' data keeps what each path added or changed. If both paths change the same value differently, the run fails: give their steps different result names." } },
               "required": [] }
             """,
-            """{ "name": "Both paths done" }"""),
+            $$"""{ "name": "Both paths done", "data": "{{Executions.BranchMerge.Merge}}" }"""),
 
         Node(WaitEvent, "Wait for event", "logic",
             "Waits for an event from another system, matched by a key in the data. For real (ADR 0036), the run pauses until another system posts the event with the same key to Verso (POST /api/v1/events), then continues down Received with the event's data, or down Timed out after the maximum wait. Simulated: nothing is awaited and no listener or timer exists, so the step takes the path chosen in 'Preview outcome'.",

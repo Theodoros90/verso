@@ -247,6 +247,26 @@ describe('Execution detail', () => {
     expect(screen.queryByText('b'.repeat(64))).not.toBeInTheDocument()
   })
 
+  it('says what Wait for branches merged from Branch A, and whose document continues', async () => {
+    stubApi(
+      execution('Succeeded', [
+        step('join', 'wait-branches', 'Succeeded', {
+          title: 'Wait for branches',
+          outputPort: 'out',
+          result: { branches: 2, data: 'merge', merged: 2, fromA: ['account', 'customer.segment'], document: 'a' } as never,
+        }),
+        step('join2', 'wait-branches', 'Succeeded', { title: 'Old join', outputPort: 'out', result: { branches: 2, data: 'branch-b' } as never }),
+      ]),
+      [],
+    )
+    open()
+
+    const line = await screen.findByText(/Merged 2 values from Branch A/)
+    expect(line.textContent).toBe('Merged 2 values from Branch A into Branch B’s data. Branch A’s document continues.')
+    expect(screen.getByText('account, customer.segment')).toBeInTheDocument()
+    expect(screen.getByText('Continued with Branch B’s data.')).toBeInTheDocument()
+  })
+
   it('lists the attachments an Email inbox step kept, with sizes, and the ones it refused, with the reason', async () => {
     stubApi(
       execution('Succeeded', [
