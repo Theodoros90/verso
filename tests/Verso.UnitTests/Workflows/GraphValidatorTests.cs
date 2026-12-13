@@ -866,6 +866,65 @@ public sealed class GraphValidatorTests
         Assert.Contains("join:join.input_unconnected", Codes(result));
     }
 
+    /// <summary><see cref="WithJoin"/> with the join set to <paramref name="data"/> and a Map fields step at the start of each path writing <paramref name="toA"/> / <paramref name="toB"/>.</summary>
+    private static JsonObject WithMergingJoin(string data, string toA, string toB)
+    {
+        var definition = WithJoin();
+        var nodes = definition["nodes"]!.AsArray();
+        var edges = definition["edges"]!.AsArray();
+        nodes.Single(n => (string?)n!["id"] == "join")!["config"]!["data"] = data;
+        foreach (var (id, port, next, to) in new[] { ("mapA", "f1", "pdf", toA), ("mapB", "f2", "pdf2", toB) })
+        {
+            nodes.Add(JsonNode.Parse($$"""{ "id": "{{id}}", "type": "map-fields", "title": "Map {{id}}", "position": { "x": 450, "y": 300 }, "config": { "rows": [ { "from": "invoice.number", "to": "{{to}}", "transform": "as-is" } ] } }"""));
+            edges.Single(e => (string?)e!["id"] == port)!["target"] = id;
+            edges.Add(JsonNode.Parse($$"""{ "id": "{{id}}-out", "source": "{{id}}", "sourcePort": "success", "target": "{{next}}", "targetPort": "in" }"""));
+        }
+
+        return definition;
+    }
+
+    [Fact]
+    public void WaitForBranches_MergingPathsThatWriteDifferentFields_WarnsOnlyAboutTwoDocuments()
+    {
+        var result = Validate(WithMergingJoin("merge", "account.number", "rates.base"));
+
+        Assert.True(result.Valid);
+        var warnings = Codes(result, GraphValidator.Warning);
+        Assert.Contains("join:join.two_documents", warnings);
+        Assert.DoesNotContain("join:join.same_result", warnings);
+    }
+
+    [Theory]
+    [InlineData("account", "account")]
+    [InlineData("customer.name", "customer")] // one path inside the other
+    public void WaitForBranches_MergingPathsThatWriteTheSameField_Warns(string toA, string toB)
+    {
+        var result = Validate(WithMergingJoin("merge", toA, toB));
+
+        Assert.True(result.Valid); // a warning: both paths may write the same value
+        var issue = Assert.Single(result.Issues, i => i.Code == "join.same_result");
+        Assert.Equal("warning", issue.Severity);
+        Assert.Contains($"'{toB}'", issue.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void WaitForBranches_KeepingBranchBsData_DoesNotWarn()
+    {
+        var result = Validate(WithMergingJoin("branch-b", "account", "account"));
+
+        Assert.Empty(Codes(result));
+        Assert.DoesNotContain(result.Issues, i => i.Code.StartsWith("join.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void WaitForBranches_UnknownDataSetting_IsAnError()
+    {
+        var result = Validate(WithMergingJoin("both", "a", "b"));
+
+        Assert.False(result.Valid);
+        Assert.Contains(result.Issues, i => i.NodeId == "join" && i.Severity == "error");
+    }
+
     [Fact]
     public void WaitForBranches_WithoutAParallelBranchesStep_IsAnError()
     {

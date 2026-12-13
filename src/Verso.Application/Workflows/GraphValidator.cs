@@ -210,6 +210,8 @@ public static class GraphValidator
                         issues.Add(new(Error, "join.wrong_input", $"'{nodes[edge.Source].Title}' isn't on {(port == Executions.Fanout.A ? "Branch A" : "Branch B")}; connect each path to its own input.", NodeId: join.Id, EdgeId: edge.Id, Port: port));
                     }
                 }
+
+                issues.AddRange(JoinWarnings(join, [.. a.Where(id => id != join.Id).Select(id => nodes[id])], [.. b.Where(id => id != join.Id).Select(id => nodes[id])]));
             }
         }
 
@@ -928,6 +930,70 @@ public static class GraphValidator
     /// Deduplicate (ADR 0033): a real Current batch check compares the items of one run's For each loop; outside a loop a run has one item, so it
     /// never finds a duplicate. A warning, not an error: the workflow still runs.
     /// </summary>
+    /// <summary>
+    /// Wait for branches with 'Both paths' data' (ADR 0038): warns when both paths write the same data path (a different value there fails the run when the
+    /// paths merge), and when both paths generate a document (only Branch B's continues after the join). Warnings, as two paths may write the same value.
+    /// </summary>
+    private static IEnumerable<WorkflowIssueDto> JoinWarnings(WorkflowNode join, IReadOnlyList<WorkflowNode> a, IReadOnlyList<WorkflowNode> b)
+    {
+        if (Executions.BranchMerge.Mode(join.Config) != Executions.BranchMerge.Merge)
+        {
+            yield break;
+        }
+
+        var writesA = a.SelectMany(Writes).Distinct(StringComparer.Ordinal).ToList();
+        var shared = b.SelectMany(Writes).Distinct(StringComparer.Ordinal)
+            .Where(pb => writesA.Any(pa => Overlaps(pa, pb)))
+            .OrderBy(p => p, StringComparer.Ordinal)
+            .ToList();
+        if (shared.Count > 0)
+        {
+            yield return new(Warning, "join.same_result",
+                $"Both paths write {string.Join(", ", shared.Take(5).Select(p => $"'{p}'"))}{(shared.Count > 5 ? $" and {shared.Count - 5} more" : "")}. " +
+                "If they write different values the run fails at this join; give the steps on the two paths different result names.",
+                NodeId: join.Id);
+        }
+
+        if (a.Any(n => NodeCatalog.ProducesDocument(n.Type)) && b.Any(n => NodeCatalog.ProducesDocument(n.Type)))
+        {
+            yield return new(Warning, "join.two_documents",
+                "Both paths generate a document. Only Branch B's document continues after the join; archive or send Branch A's on its own path.",
+                NodeId: join.Id);
+        }
+    }
+
+    /// <summary>The data paths a step writes (its result name, destination or target fields); empty for steps that don't change the data or are simulated.</summary>
+    private static IEnumerable<string> Writes(WorkflowNode node)
+    {
+        var c = node.Config;
+        if (c.ValueKind != JsonValueKind.Object)
+        {
+            return [];
+        }
+
+        IEnumerable<string> Rows(string list, string field) =>
+            c.TryGetProperty(list, out var rows) && rows.ValueKind == JsonValueKind.Array
+                ? rows.EnumerateArray().Where(r => r.ValueKind == JsonValueKind.Object).Select(r => Setting(r, field))
+                : [];
+
+        var paths = node.Type switch
+        {
+            NodeCatalog.QueryDatabase or NodeCatalog.FetchApi or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiDraft => [Setting(c, "resultName")],
+            NodeCatalog.WaitEvent when Executions.WaitEventStep.Mode(c) == Executions.WaitEventStep.ModeReal =>
+                [Setting(c, "resultName") is { Length: > 0 } r ? r : Executions.WaitEventStep.DefaultResultName],
+            NodeCatalog.LookupEnrich when Executions.LookupEnrichStep.Source(c) != Executions.LookupEnrichStep.SourceNone => [Setting(c, "destination")],
+            NodeCatalog.MapFields => Rows("rows", "to"),
+            NodeCatalog.TransformData => Rows("rules", "target"),
+            NodeCatalog.MergeData => [Setting(c, "into")],
+            _ => Enumerable.Empty<string>(),
+        };
+        return paths.Where(p => p.Length > 0);
+    }
+
+    /// <summary>The same path, or one inside the other ('customer' and 'customer.name').</summary>
+    private static bool Overlaps(string x, string y) =>
+        x == y || x.StartsWith(y + ".", StringComparison.Ordinal) || y.StartsWith(x + ".", StringComparison.Ordinal);
+
     private static WorkflowIssueDto? DedupBatchOutsideLoop(WorkflowNode node, IReadOnlyList<LoopInfo> loops)
     {
         var c = node.Config;

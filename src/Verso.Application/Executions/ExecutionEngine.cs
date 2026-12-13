@@ -301,7 +301,7 @@ public sealed partial class ExecutionEngine(
         }
 
         Workflows.WorkflowNode? join = null;
-        var arrived = 0;
+        var arrived = new List<(JsonElement Data, Document? Document)>();
         foreach (var path in Fanout.Paths)
         {
             run.Data = baseData;
@@ -315,13 +315,21 @@ public sealed partial class ExecutionEngine(
             if (reached is not null)
             {
                 join = reached;
-                arrived++;
+                arrived.Add((run.Data, run.Document));
             }
         }
 
-        if (join is not null && arrived == Fanout.Paths.Count)
+        if (join is not null && arrived.Count == Fanout.Paths.Count)
         {
-            // Both paths arrived: the join and what follows it run from the state the second path left (it ran last).
+            // Both paths arrived. With 'Branch B's data only' the join and what follows it run from the state the second path left (it ran last, ADR 0009);
+            // with 'Both paths' data' from the merge of both (ADR 0038). The merge is done again on every resume: each path's state is rebuilt from its step rows.
+            run.Join = JoinBranches(join, baseData, baseDocument, arrived[0], arrived[1]);
+            if (run.Join.Data is { } merged)
+            {
+                run.Data = merged;
+            }
+
+            run.Document = run.Join.Document switch { "a" => arrived[0].Document, "fork" => baseDocument, _ => arrived[1].Document };
             return (await WalkAsync(join, stopAtJoin: false)).Ok;
         }
 
@@ -346,7 +354,7 @@ public sealed partial class ExecutionEngine(
             {
                 await RestoreAsync(run, node, step, shutdown);
             }
-            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.CallProcedure or NodeCatalog.FetchApi or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.AiExtract or NodeCatalog.AiClassify)
+            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.CallProcedure or NodeCatalog.FetchApi or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.WaitBranches)
             {
                 // A query read again (or an API fetched again) on resume can fail for reasons outside the run (the database is down, the row is gone). The step stays Succeeded
                 // (it did succeed); the run fails technically, so an operator retry resumes here and reads again.
@@ -562,6 +570,69 @@ public sealed partial class ExecutionEngine(
         public Document? Document { get; set; }
         /// <summary>0 outside a For each loop; inside one, the 1-based item being run.</summary>
         public int Iteration { get; set; }
+        /// <summary>What Wait for branches found when both paths arrived (ADR 0038); null before that.</summary>
+        public JoinState? Join { get; set; }
+    }
+
+    /// <summary>
+    /// The outcome of joining the two paths. <see cref="Data"/>: the merged data, or null when the steps after the join keep Branch B's data (the
+    /// 'Branch B's data only' setting, or a merge that failed: <see cref="Failure"/> says why and the join step fails with it).
+    /// <see cref="Document"/>: whose document continues, <c>a</c>, <c>b</c> or <c>fork</c>.
+    /// </summary>
+    private sealed record JoinState(string Mode, JsonElement? Data, IReadOnlyList<string> FromA, string Document, StepException? Failure);
+
+    private static JoinState JoinBranches(Workflows.WorkflowNode join, JsonElement baseData, Document? baseDocument, (JsonElement Data, Document? Document) a, (JsonElement Data, Document? Document) b)
+    {
+        var mode = BranchMerge.Mode(join.Config);
+        if (mode != BranchMerge.Merge)
+        {
+            return new JoinState(mode, null, [], "b", null);
+        }
+
+        // The document is not merged: the path that made one carries it on; when both did, Branch B's (it ran last).
+        var document = b.Document?.Id != baseDocument?.Id ? "b" : a.Document?.Id != baseDocument?.Id ? "a" : "fork";
+        var result = BranchMerge.Run(baseData, a.Data, b.Data);
+        if (result.Data is not { } merged)
+        {
+            var listed = string.Join(", ", result.Conflicts.Take(BranchMerge.MaxListedConflicts));
+            var more = result.Conflicts.Count > BranchMerge.MaxListedConflicts ? $" and {result.Conflicts.Count - BranchMerge.MaxListedConflicts} more" : "";
+            return new JoinState(mode, null, result.FromA, document, new StepException(
+                "join.data_conflict",
+                $"Both paths changed the same value(s) differently, so step '{join.Title}' can't merge them: {listed}{more}. " +
+                "Give the steps on the two paths different result names, or set 'Data after the join' to 'Branch B's data only'.",
+                retryable: false));
+        }
+
+        if (merged.GetRawText().Length > ExecutionService.MaxDataChars)
+        {
+            return new JoinState(mode, null, result.FromA, document, new StepException(
+                "join.data_too_large",
+                $"The merged data of both paths is larger than {ExecutionService.MaxDataChars:N0} characters, the most a run's data may hold.",
+                retryable: false));
+        }
+
+        return new JoinState(mode, merged, result.FromA, document, null);
+    }
+
+    /// <summary>The Wait for branches step: fails when the merge failed; otherwise records what was joined (paths only, never values).</summary>
+    private static Outcome Join(Run run, Workflows.WorkflowNode node)
+    {
+        var state = run.Join ?? throw new StepException("join.not_reached", $"Step '{node.Title}' ran before both paths arrived.", retryable: false);
+        if (state.Failure is not null)
+        {
+            throw state.Failure;
+        }
+
+        return state.Mode == BranchMerge.Merge
+            ? new Outcome("out", new
+            {
+                branches = Fanout.Paths.Count,
+                data = state.Mode,
+                merged = state.FromA.Count,
+                fromA = state.FromA.Take(BranchMerge.MaxListedFromA).ToArray(),
+                document = state.Document,
+            })
+            : new Outcome("out", new { branches = Fanout.Paths.Count, data = state.Mode });
     }
 
     private async Task<Outcome?> RunStepAsync(Run run, Workflows.WorkflowNode node, ExecutionStep step, CancellationToken timeoutToken, CancellationToken shutdown)
@@ -659,7 +730,7 @@ public sealed partial class ExecutionEngine(
         NodeCatalog.EmailInbox => EmailInboxAsync(run, node, ct),
         NodeCatalog.LookupEnrich => LookupEnrichAsync(run, node, ct),
         NodeCatalog.Deduplicate => DeduplicateAsync(run, node, ct),
-        NodeCatalog.WaitBranches => Task.FromResult(new Outcome("out", new { branches = Fanout.Paths.Count })),
+        NodeCatalog.WaitBranches => Task.FromResult(Join(run, node)),
         NodeCatalog.WaitEvent => Task.FromResult(WaitEventStep.Mode(node.Config) == WaitEventStep.ModeReal ? WaitEventKeyInvalid(run, node) : WaitEvent(node)),
         NodeCatalog.ParseContent =>Task.FromResult(Parse(run, node)),
         NodeCatalog.MapFields => Task.FromResult(Map(run, node)),
@@ -2345,6 +2416,15 @@ public sealed partial class ExecutionEngine(
         if (NodeCatalog.ProducesDocument(node.Type))
         {
             run.Document = await FindDocumentAsync(run.Execution.Id, node.Id, run.Iteration, ct);
+        }
+        else if (node.Type == NodeCatalog.WaitBranches)
+        {
+            // The merge was done again before this step (RunBranchesAsync), from the paths' rebuilt states. A step on a path that reads again on resume
+            // (Query database, Fetch from API, Lookup / enrich) may now bring values that conflict: the run can't continue as it was (ADR 0038).
+            if (run.Join?.Failure is { } failure)
+            {
+                throw new StepException("join.restore", $"Step '{node.Title}' merged both paths before, but merging them again failed: {failure.Message}", retryable: false);
+            }
         }
         else if (node.Type == NodeCatalog.WaitEvent && step.OutputPort == WaitEventStep.Received && WaitEventStep.Mode(node.Config) == WaitEventStep.ModeReal)
         {
