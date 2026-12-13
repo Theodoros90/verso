@@ -412,6 +412,7 @@ public static class GraphValidator
         (NodeCatalog.CallProcedure, "failed") => "Data that can't make the call (for example a missing value for a parameter) will end the run as Rejected.",
         (NodeCatalog.CallProcedure, "not-found") => "A procedure that returns no row ends the run here.",
         (NodeCatalog.CombinePdfs, "failed") => "A run with fewer than two PDFs to combine ends here as Rejected.",
+        (NodeCatalog.UploadSftp, "failed") => "A file name the data can't make, or a file already in the folder (when not overwriting), will end the run as Rejected.",
         _ => $"'{port.Label}' isn't connected; the run ends there.",
     };
 
@@ -735,6 +736,32 @@ public static class GraphValidator
                 if (Executions.ApiFetchStep.ParseQuery(fetchQuery).Problem is { } queryProblem)
                 {
                     yield return new(Error, "config.invalid", queryProblem, NodeId: node.Id, Field: "query");
+                }
+
+                break;
+
+            case NodeCatalog.UploadSftp:
+                // ADR 0040. Connection key shape, the folder pattern and the lengths are checked by the schema; whether the connection exists (or allows
+                // uploads) is not checked here. A simulated step (no connection) needs the host it describes; a real one takes the host from the connection.
+                if (!Executions.UploadSftpStep.IsReal(c))
+                {
+                    if (Executions.UploadSftpStep.Text(c, "host").Length == 0)
+                    {
+                        yield return new(Error, "config.invalid", "Choose an SFTP connection, or type the host of a simulated step.", NodeId: node.Id, Field: "connection");
+                    }
+
+                    break;
+                }
+
+                var sftpFolder = Executions.UploadSftpStep.Text(c, "folder");
+                if (sftpFolder.Length > 0 && !Executions.UploadSftpStep.IsValidFolder(sftpFolder))
+                {
+                    yield return new(Error, "config.invalid", "The folder starts with / and has no empty, '.' or '..' part, such as /in/invoices.", NodeId: node.Id, Field: "folder");
+                }
+
+                if (Executions.UploadSftpStep.ValidateFileNameTemplate(Executions.UploadSftpStep.Text(c, "fileName")) is { } fileNameProblem)
+                {
+                    yield return new(Error, "config.invalid", fileNameProblem, NodeId: node.Id, Field: "fileName");
                 }
 
                 break;

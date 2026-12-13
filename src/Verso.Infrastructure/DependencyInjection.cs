@@ -225,6 +225,22 @@ public static class DependencyInjection
         return services;
     }
 
+    /// <summary>
+    /// Worker only: the optional <c>SftpConnections:AllowedServers</c> limit, Test connection and the Upload to SFTP step (ADR 0040). The SSH.NET client
+    /// (<see cref="Application.Sftp.ISftpClient"/>) comes from Verso.Sftp.
+    /// </summary>
+    public static IServiceCollection AddVersoSftpConnections(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddSingleton(new Application.Sftp.SftpConnectionOptions
+        {
+            AllowedServers = [.. configuration.GetSection(Application.Sftp.SftpConnectionOptions.Section).GetSection(nameof(Application.Sftp.SftpConnectionOptions.AllowedServers)).GetChildren().Select(c => c.Value ?? "").Where(v => v.Length > 0)],
+        });
+        services.AddScoped<Application.Sftp.SftpConnectionTestRunner>();
+        // The Upload to SFTP step (one file per run step, never repeated once renamed); scoped because it reads the connection through the scoped db context.
+        services.AddScoped<Application.Sftp.ISftpUpload, Application.Sftp.SftpUploadService>();
+        return services;
+    }
+
     private static Email.EmailOptions ReadEmailRelay(IConfiguration section)
     {
         var defaults = new Email.EmailOptions();

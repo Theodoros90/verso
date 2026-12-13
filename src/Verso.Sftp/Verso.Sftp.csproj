@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The SFTP client of the Upload to SFTP step and of Test connection for SFTP connections (ADR 0040), on SSH.NET (MIT), approved 2026-12-06.
+    Referenced only by Verso.Worker, like Verso.Databases and Verso.Mailboxes: the API never connects to an SFTP server or loads SSH.NET.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\Verso.Application\Verso.Application.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="SSH.NET" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Verso.UnitTests" />
+    <InternalsVisibleTo Include="Verso.Api.Tests" />
+  </ItemGroup>
+</Project>

@@ -341,6 +341,40 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
     }
 
     [Fact]
+    public async Task SftpConnectionTestAndUpload_RunUnderTheApiAndWorkerRoles()
+    {
+        using var client = grants.Api.CreateClient();
+        var key = $"lpsf-{Guid.NewGuid():N}"[..20];
+        var pinned = "SHA256:" + new string('d', 43);
+        using var created = await client.PostAsJsonAsync(new Uri("/api/v1/sftp-connections", UriKind.Relative),                         // API: create, encrypted secret
+            new { key, name = "LP sftp", host = "sftp.example.test", userName = "uploader", authMethod = "password", hostKeyFingerprint = pinned, secret = "lp-sftp-secret", allowUploads = true });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = (await ExecutionTestKit.ReadAsync(created)).GetProperty("id").GetGuid();
+
+        using var test = await client.PostAsync(new Uri($"/api/v1/sftp-connections/{id}/tests", UriKind.Relative), null);              // API: request a test
+        Assert.Equal(HttpStatusCode.Accepted, test.StatusCode);
+        var testId = (await ExecutionTestKit.ReadAsync(test)).GetProperty("id").GetGuid();
+
+        var sftp = new RecordingSftpClient { ProbeResult = Verso.Application.Sftp.SftpProbeResult.Success(2, pinned) };
+        var protector = grants.BaseFactory.Services.GetRequiredService<ISecretProtector>();
+        await using (var db = grants.WorkerDb())
+        {
+            await new Verso.Application.Sftp.SftpConnectionTestRunner(db, protector, sftp, new Verso.Application.Sftp.SftpConnectionOptions(), TimeProvider.System).RunAsync(testId, CancellationToken.None); // Worker: connect, record
+        }
+
+        Assert.Equal("lp-sftp-secret", Assert.Single(sftp.Probed).Secret); // decrypted in the Worker only
+        using var done = await client.GetAsync(new Uri($"/api/v1/sftp-connections/tests/{testId}", UriKind.Relative));                 // API: read the result
+        Assert.Equal("Succeeded", (await ExecutionTestKit.ReadAsync(done)).GetProperty("status").GetString());
+
+        await using (var db = grants.WorkerDb())
+        {
+            var upload = new Verso.Application.Sftp.SftpUploadService(db, protector, sftp, new Verso.Application.Sftp.SftpConnectionOptions());      // Worker: the step reads the connection
+            Assert.True((await upload.RunAsync(key, new Verso.Application.Sftp.SftpUploadPlan("/in", "a.pdf", ".verso-x.part", [1], false), CancellationToken.None)).Ok);
+            Assert.Equal(1, await new Verso.Application.Sftp.SftpConnectionTestRunner(db, protector, sftp, new Verso.Application.Sftp.SftpConnectionOptions(), new ShiftedClock(TimeSpan.FromDays(2))).CleanupAsync(CancellationToken.None)); // Worker: cleanup
+        }
+    }
+
+    [Fact]
     public async Task EmailRelayTest_RunsUnderTheApiAndWorkerRoles()
     {
         using var client = grants.Api.CreateClient();
@@ -518,6 +552,12 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
     [InlineData(LeastPrivilegeFixture.WorkerUser, "UPDATE [connections].[MailboxConnections] SET [Server] = N'x'")]
     [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[MailboxConnectionTests]")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "INSERT INTO [connections].[MailboxConnectionTests] ([Id], [ConnectionId], [ConnectionKey], [Status], [RequestedBy], [RequestedAt]) VALUES (NEWID(), NEWID(), N'x', N'Queued', N'x', SYSDATETIMEOFFSET())")]
+    [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[SftpConnections]")]
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "DELETE FROM [connections].[SftpConnections]")]
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "UPDATE [connections].[SftpConnections] SET [Host] = N'x'")]
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "UPDATE [connections].[SftpConnections] SET [AllowUploads] = 1")]
+    [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[SftpConnectionTests]")]
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "INSERT INTO [connections].[SftpConnectionTests] ([Id], [ConnectionId], [ConnectionKey], [Status], [RequestedBy], [RequestedAt]) VALUES (NEWID(), NEWID(), N'x', N'Queued', N'x', SYSDATETIMEOFFSET())")]
     [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[MappingSuggestions]")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "INSERT INTO [connections].[MappingSuggestions] ([Id], [ConnectionKey], [Model], [SourceFields], [TargetFields], [Status], [RequestedBy], [RequestedAt]) VALUES (NEWID(), N'x', N'x', N'[]', N'[]', N'Queued', N'x', SYSDATETIMEOFFSET())")]
     [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[DatabaseConnections]")]
@@ -557,7 +597,7 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
     private async Task RunAsWorkerAsync(Guid executionId)
     {
         await using var db = grants.WorkerDb();
-        await new ExecutionEngine(db, new FakePdfPrinter(), new FakeDocxWriter(), new FakePdfCombiner(), new FakeEmailSender(), new FakePrintSpooler(), new FakeDatabaseQuery(), new FakeDatabaseWrite(), new FakeApiFetch(), new FakeAiExtract(), new FakeSmsSend(), new Verso.Infrastructure.Ingestion.DedupKeyStore(db), _store, new RecordingExecutionJobs(), TimeProvider.System, NullLogger<ExecutionEngine>.Instance)
+        await new ExecutionEngine(db, new FakePdfPrinter(), new FakeDocxWriter(), new FakePdfCombiner(), new FakeEmailSender(), new FakePrintSpooler(), new FakeDatabaseQuery(), new FakeDatabaseWrite(), new FakeApiFetch(), new FakeAiExtract(), new FakeSmsSend(), new FakeSftpUpload(), new Verso.Infrastructure.Ingestion.DedupKeyStore(db), _store, new RecordingExecutionJobs(), TimeProvider.System, NullLogger<ExecutionEngine>.Instance)
             .RunAsync(executionId, CancellationToken.None);
     }
 }

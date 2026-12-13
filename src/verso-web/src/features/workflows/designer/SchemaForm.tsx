@@ -12,6 +12,7 @@ import { jsonObjectProblem } from '../model/payloadSchema'
 import { ApiConnectionSelect } from './ApiConnectionSelect'
 import { DatabaseConnectionSelect } from './DatabaseConnectionSelect'
 import { MailboxConnectionSelect } from './MailboxConnectionSelect'
+import { SftpConnectionSelect } from './SftpConnectionSelect'
 import { SmsConnectionSelect } from './SmsConnectionSelect'
 
 /** The JSON Schema subset the node catalog uses (see ConfigSchemaValidator on the server), plus designer hints. */
@@ -32,7 +33,7 @@ export interface FieldSchema {
   'x-requires-procedures'?: boolean
   /** On an SMS connection field: the step sends messages, so the connection must allow sending. */
   'x-requires-sending'?: boolean
-  'x-widget'?: 'multiline' | 'template' | 'template-version' | 'data-path' | 'pattern' | 'json' | 'endpoint-path' | 'mono' | 'folder-path' | 'legacy' | 'conditions' | 'branches' | 'retention' | 'email-relay' | 'database-connection' | 'api-connection' | 'sms-connection' | 'mailbox-connection' | 'sql'
+  'x-widget'?: 'multiline' | 'template' | 'template-version' | 'data-path' | 'pattern' | 'json' | 'endpoint-path' | 'mono' | 'folder-path' | 'legacy' | 'conditions' | 'branches' | 'retention' | 'email-relay' | 'database-connection' | 'api-connection' | 'sms-connection' | 'mailbox-connection' | 'sftp-connection' | 'sql'
   /** On a database connection field: "None" is a choice (the step is then simulated, ADR 0025). */
   'x-allow-none'?: boolean
   /** On a SQL field: the statement may not use @parameters (it runs before any run data exists, ADR 0025). */
@@ -339,6 +340,10 @@ function StringInput({
 
   if (field['x-widget'] === 'mailbox-connection') {
     return <MailboxConnectionSelect {...common} value={value} onChange={(v) => onChange(v, path)} />
+  }
+
+  if (field['x-widget'] === 'sftp-connection') {
+    return <SftpConnectionSelect {...common} value={value} onChange={(v) => onChange(v, path)} />
   }
 
   if (field['x-widget'] === 'sql') {

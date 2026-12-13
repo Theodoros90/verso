@@ -7,6 +7,7 @@
     <Project Path="src/Verso.Domain/Verso.Domain.csproj" />
     <Project Path="src/Verso.Infrastructure/Verso.Infrastructure.csproj" />
     <Project Path="src/Verso.Rendering/Verso.Rendering.csproj" />
+    <Project Path="src/Verso.Sftp/Verso.Sftp.csproj" />
     <Project Path="src/Verso.Rendering.Docx/Verso.Rendering.Docx.csproj" />
     <Project Path="src/Verso.Rendering.Pdf/Verso.Rendering.Pdf.csproj" />
     <Project Path="src/Verso.Rendering.PdfCombine/Verso.Rendering.PdfCombine.csproj" />

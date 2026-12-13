@@ -352,6 +352,45 @@ public sealed class WorkflowApiTests(MigratedDatabaseFixture fixture)
     }
 
     [Fact]
+    public async Task Publish_AuditsTheServerFolderAndFileNameOfEachRealSftpUpload()
+    {
+        var id = await CreateWorkflowAsync();
+        var definition = JsonNode.Parse("""
+            { "nodes": [
+                { "id": "trigger", "type": "api-trigger", "title": "API trigger", "position": { "x": 0, "y": 80 }, "config": { "path": "/hooks/x", "auth": "none" } },
+                { "id": "real", "type": "upload-sftp", "title": "To partner", "position": { "x": 260, "y": 80 },
+                  "config": { "connection": "partner-sftp", "host": "", "folder": "/in/invoices", "fileName": "INV-{{invoice.number}}.pdf", "ifExists": "overwrite" } },
+                { "id": "sim", "type": "upload-sftp", "title": "Simulated", "position": { "x": 520, "y": 80 },
+                  "config": { "connection": "", "host": "sftp.example.com", "folder": "/in" } },
+                { "id": "archive", "type": "archive", "title": "Archive", "position": { "x": 780, "y": 80 }, "config": { "folderPattern": "x", "retention": "7y", "metadata": [] } } ],
+              "edges": [
+                { "id": "e1", "source": "trigger", "sourcePort": "out", "target": "real", "targetPort": "in" },
+                { "id": "e2", "source": "real", "sourcePort": "success", "target": "sim", "targetPort": "in" },
+                { "id": "e3", "source": "sim", "sourcePort": "success", "target": "archive", "targetPort": "in" } ] }
+            """)!;
+        var draft = await GetDraftAsync(id);
+        using (var save = await PutDraftAsync(id, draft.ETag, definition))
+        {
+            Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+        }
+
+        using var published = await PublishAsync(id, (await GetDraftAsync(id)).ETag);
+        Assert.Equal(HttpStatusCode.OK, published.StatusCode);
+
+        using var scope = fixture.Factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<Verso.Application.IVersoDbContext>();
+        var entry = Assert.Single(await db.AuditEntries.AsNoTracking().Where(a => a.EntityId == id.ToString() && a.Action == "WorkflowPublished").ToListAsync());
+        using var details = JsonDocument.Parse(entry.Details!);
+        var upload = Assert.Single(details.RootElement.GetProperty("sftpUploads").EnumerateArray()); // the simulated step connects to nothing
+        Assert.Equal(["connection", "fileName", "folder", "ifExists", "nodeId"], upload.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+        Assert.Equal("real", upload.GetProperty("nodeId").GetString());
+        Assert.Equal("partner-sftp", upload.GetProperty("connection").GetString());
+        Assert.Equal("/in/invoices", upload.GetProperty("folder").GetString());
+        Assert.Equal("INV-{{invoice.number}}.pdf", upload.GetProperty("fileName").GetString());
+        Assert.Equal("overwrite", upload.GetProperty("ifExists").GetString());
+    }
+
+    [Fact]
     public async Task Validate_ReportsPerNodeIssues_ForSavedOrUnsavedDefinitions()
     {
         var (templateId, _) = await CreateInvoiceTemplateAsync();

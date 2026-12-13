@@ -9,6 +9,7 @@ using Verso.Rendering.PdfCombine;
 using Verso.Rendering.Pdf;
 using Verso.Databases;
 using Verso.Mailboxes;
+using Verso.Sftp;
 using Verso.Worker;
 
 var builder = Host.CreateApplicationBuilder(args);
@@ -46,6 +47,8 @@ builder.Services.AddVersoSmsConnections(builder.Configuration);
 builder.Services.AddVersoDatabaseDrivers(); // PostgreSQL, MySQL / MariaDB, Oracle probes (Verso.Databases)
 builder.Services.AddVersoMailboxConnections(builder.Configuration); // MailboxConnections:AllowedServers
 builder.Services.AddVersoMailboxReaders(); // Microsoft 365, Gmail, IMAP, POP3 readers (Verso.Mailboxes, ADR 0024)
+builder.Services.AddVersoSftpConnections(builder.Configuration); // SftpConnections:AllowedServers, Test connection and Upload to SFTP (ADR 0040)
+builder.Services.AddVersoSftpClient(); // the SSH.NET client (Verso.Sftp)
 
 // Print queue: PDFs and job files go to the spool folders in Print:Queues (ADR 0007); authors only name a queue key.
 builder.Services.AddVersoPrintSpooler(builder.Configuration);

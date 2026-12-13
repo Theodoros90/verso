@@ -9,6 +9,7 @@ import { apiConnectionsApi } from '@/lib/api/apiConnections'
 import { databaseConnectionsApi } from '@/lib/api/databaseConnections'
 import { emailRelaysApi } from '@/lib/api/emailRelays'
 import { mailboxConnectionsApi } from '@/lib/api/mailboxConnections'
+import { sftpConnectionsApi } from '@/lib/api/sftpConnections'
 import { smsConnectionsApi } from '@/lib/api/smsConnections'
 import { cn } from '@/lib/utils'
 
@@ -17,6 +18,7 @@ import { API_AUTH, apiBody, apiErrorsOf, ApiFields, blankApi, validateApi, type 
 import { blankDb, dbBody, dbErrorsOf, DbFields, SQL_AUTH, validateDb, type DbErrors } from './DbFields'
 import { blankRelay, relayBody, relayErrorsOf, RelayFields, SMTP_AUTH, validateRelay, type RelayErrors } from './RelayFields'
 import { blankMailbox, MAILBOX_AUTH, MailboxFields, mailboxBody, mailboxErrorsOf, validateMailbox, type MailboxErrors } from './MailboxFields'
+import { blankSftp, SFTP_AUTH, SftpFields, sftpBody, sftpErrorsOf, validateSftp, type SftpErrors } from './SftpFields'
 import { blankSms, SMS_AUTH, SmsFields, smsBody, smsErrorsOf, validateSms, type SmsErrors } from './SmsFields'
 
 interface Draft {
@@ -46,6 +48,7 @@ export function ConnectionDialog({
   onApiCreated,
   onSmsCreated,
   onMailboxCreated,
+  onSftpCreated,
   onClose,
 }: {
   /** The connection to configure, or null to create a new one. */
@@ -62,6 +65,8 @@ export function ConnectionDialog({
   onSmsCreated: (name: string) => void
   /** A real mailbox connection was created from this dialog. */
   onMailboxCreated: (name: string) => void
+  /** A real SFTP connection was created from this dialog. */
+  onSftpCreated: (name: string) => void
   onClose: () => void
 }) {
   const isNew = connection === null
@@ -77,6 +82,8 @@ export function ConnectionDialog({
   const [smsErrors, setSmsErrors] = useState<SmsErrors>({})
   const [mailbox, setMailbox] = useState(blankMailbox)
   const [mailboxErrors, setMailboxErrors] = useState<MailboxErrors>({})
+  const [sftp, setSftp] = useState(blankSftp)
+  const [sftpErrors, setSftpErrors] = useState<SftpErrors>({})
   const [saving, setSaving] = useState(false)
   const [submitted, setSubmitted] = useState(false)
   const [testing, setTesting] = useState(false)
@@ -89,7 +96,8 @@ export function ConnectionDialog({
   const isApi = isNew && draft.auth === API_AUTH
   const isSms = isNew && draft.auth === SMS_AUTH
   const isMailbox = isNew && draft.auth === MAILBOX_AUTH
-  const isReal = isRelay || isDb || isApi || isSms || isMailbox
+  const isSftp = isNew && draft.auth === SFTP_AUTH
+  const isReal = isRelay || isDb || isApi || isSms || isMailbox || isSftp
 
   const set = (patch: Partial<Draft>) => {
     setDraft((d) => ({ ...d, ...patch }))
@@ -195,7 +203,28 @@ export function ConnectionDialog({
     }
   }
 
+  const saveSftp = async () => {
+    const local = validateSftp(sftp, draft.name, false)
+    if (errors.name && draft.name.trim()) local.name = errors.name
+    setSftpErrors(local)
+    if (Object.keys(local).length > 0) return
+    setSaving(true)
+    try {
+      await sftpConnectionsApi.create(sftpBody(sftp, draft.name))
+      setSftp((s) => ({ ...s, secret: '', passphrase: '' })) // the typed password or key does not stay in memory longer than needed
+      onSftpCreated(draft.name.trim())
+    } catch (e) {
+      setSftpErrors(sftpErrorsOf(e, 'Could not create the SFTP connection.'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const save = () => {
+    if (isSftp) {
+      void saveSftp()
+      return
+    }
     if (isMailbox) {
       void saveMailbox()
       return
@@ -245,8 +274,8 @@ export function ConnectionDialog({
       }
     >
       <form className="flex flex-col gap-3.5" onSubmit={(e) => { e.preventDefault(); save() }} noValidate>
-        <Field label="Name" htmlFor="cn-name" error={isRelay ? relayErrors.name : isDb ? dbErrors.name : isApi ? apiErrors.name : isSms ? smsErrors.name : isMailbox ? mailboxErrors.name : submitted ? errors.name : undefined}>
-          <Input id="cn-name" value={draft.name} onChange={(e) => set({ name: e.target.value })} aria-invalid={isRelay ? !!relayErrors.name : isDb ? !!dbErrors.name : isApi ? !!apiErrors.name : isSms ? !!smsErrors.name : isMailbox ? !!mailboxErrors.name : submitted && !!errors.name} placeholder="e.g. Finance API" autoFocus />
+        <Field label="Name" htmlFor="cn-name" error={isRelay ? relayErrors.name : isDb ? dbErrors.name : isApi ? apiErrors.name : isSms ? smsErrors.name : isMailbox ? mailboxErrors.name : isSftp ? sftpErrors.name : submitted ? errors.name : undefined}>
+          <Input id="cn-name" value={draft.name} onChange={(e) => set({ name: e.target.value })} aria-invalid={isRelay ? !!relayErrors.name : isDb ? !!dbErrors.name : isApi ? !!apiErrors.name : isSms ? !!smsErrors.name : isMailbox ? !!mailboxErrors.name : isSftp ? !!sftpErrors.name : submitted && !!errors.name} placeholder="e.g. Finance API" autoFocus />
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Group" htmlFor="cn-group">
@@ -256,15 +285,21 @@ export function ConnectionDialog({
               ))}
             </Select>
           </Field>
-          <Field label="Authentication" htmlFor="cn-auth" hint={isNew && !isReal ? 'Choose SMTP credentials for a real email connection, Database login for a real database (SQL Server, PostgreSQL, MySQL / MariaDB, Oracle), HTTP API for a real web API, SMS (Brevo) for a real SMS connection, or Mailbox (Email inbox) to read a real mailbox.' : undefined}>
-            <Select id="cn-auth" value={draft.auth} onChange={(e) => set({ auth: e.target.value, ...(e.target.value === SMTP_AUTH || e.target.value === SMS_AUTH ? { group: 'Delivery channels' as const } : {}), ...(e.target.value === SQL_AUTH || e.target.value === API_AUTH || e.target.value === MAILBOX_AUTH ? { group: 'Data sources' as const } : {}) })}>
+          <Field label="Authentication" htmlFor="cn-auth" hint={isNew && !isReal ? 'Choose SMTP credentials for a real email connection, Database login for a real database (SQL Server, PostgreSQL, MySQL / MariaDB, Oracle), HTTP API for a real web API, SMS (Brevo) for a real SMS connection, Mailbox (Email inbox) to read a real mailbox, or SFTP (SSH) to upload files to a real SFTP server.' : undefined}>
+            <Select id="cn-auth" value={draft.auth} onChange={(e) => set({ auth: e.target.value, ...(e.target.value === SMTP_AUTH || e.target.value === SMS_AUTH || e.target.value === SFTP_AUTH ? { group: 'Delivery channels' as const } : {}), ...(e.target.value === SQL_AUTH || e.target.value === API_AUTH || e.target.value === MAILBOX_AUTH ? { group: 'Data sources' as const } : {}) })}>
               {[...new Set([...AUTH_METHODS, draft.auth])].map((a) => (
                 <option key={a}>{a}</option>
               ))}
             </Select>
           </Field>
         </div>
-        {isMailbox ? (
+        {isSftp ? (
+          <>
+            {!administer && <p role="alert" className="text-[13px] text-err">Only administrators can create SFTP connections.</p>}
+            <SftpFields form={sftp} errors={sftpErrors} existing={null} onChange={(patch) => { setSftp((s) => ({ ...s, ...patch })); setSftpErrors({}) }} />
+            <p className="text-xs text-ink-3">After you create it, open Configure and use Test connection. It checks the server's host key and signs in; nothing is written.</p>
+          </>
+        ) : isMailbox ? (
           <>
             {!administer && <p role="alert" className="text-[13px] text-err">Only administrators can create mailbox connections.</p>}
             <MailboxFields form={mailbox} errors={mailboxErrors} existing={null} onChange={(patch) => { setMailbox((m) => ({ ...m, ...patch })); setMailboxErrors({}) }} />

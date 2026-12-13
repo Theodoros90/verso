@@ -740,6 +740,22 @@ export interface SaveMailboxConnectionRequest {
   allowReading: boolean | null
 }
 
+export interface SaveSftpConnectionRequest {
+  key: string | null
+  name: string | null
+  host: string | null
+  port: number | null
+  userName: string | null
+  authMethod: string | null
+  hostKeyFingerprint: string | null
+  timeoutSeconds: number | null
+  secret: string | null
+  clearSecret: boolean | null
+  passphrase: string | null
+  clearPassphrase: boolean | null
+  allowUploads: boolean | null
+}
+
 export interface SaveSmsConnectionRequest {
   key: string | null
   name: string | null
@@ -762,6 +778,42 @@ export interface SaveWorkflowDraftRequest {
 
 export interface SetTemplateCategoryRequest {
   categoryId: string | null
+}
+
+export interface SftpConnectionDto {
+  id: string
+  key: string
+  name: string
+  host: string
+  port: number
+  userName: string
+  authMethod: string
+  hostKeyFingerprint: string
+  timeoutSeconds: number
+  isActive: boolean
+  hasSecret: boolean
+  hasPassphrase: boolean
+  allowUploads: boolean
+  updatedAt: string
+  updatedBy: string
+}
+
+export interface SftpConnectionOptionDto {
+  key: string
+  name: string
+  allowsUploads: boolean
+}
+
+export interface SftpConnectionTestDto {
+  id: string
+  connectionKey: string
+  status: string
+  code: string | null
+  message: string | null
+  presentedFingerprint: string | null
+  entryCount: number | null
+  requestedAt: string
+  completedAt: string | null
 }
 
 export interface SmsConnectionDto {

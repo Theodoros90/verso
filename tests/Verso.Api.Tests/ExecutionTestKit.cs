@@ -43,7 +43,7 @@ internal sealed class ExecutionTestKit(VersoApiFactory factory, HttpClient clien
     public static JsonNode Broken => JsonNode.Parse(Fixture("invoice/broken.json"))!;
 
     /// <summary>Publishes the invoice template (v1) and a workflow trigger → validate → generate-pdf → archive. Returns the workflow key.</summary>
-    public async Task<string> PublishInvoiceWorkflowAsync(JsonNode? rules = null, JsonNode? trigger = null, JsonNode? parseConfig = null, JsonNode? mapConfig = null, JsonNode? transformConfig = null, JsonNode? mergeConfig = null, JsonNode? ifConfig = null, JsonNode? switchConfig = null, string switchPort = "mid", JsonNode? forEachConfig = null, bool forEachBackEdge = false, JsonNode? approvalConfig = null, bool approvalDeclinedToPdf = false, string? docxEditing = null, JsonNode? emailConfig = null, JsonNode? combineConfig = null, JsonNode? sendConfig = null, JsonNode? printConfig = null, bool parallelBranches = false, bool joinBranches = false, Guid? templateCategoryId = null, bool archiveMatchInvoice = false, JsonNode? queryConfig = null, string queryAt = "after-validate", bool queryNotFoundToPdf = false, JsonNode? writeConfig = null, string writeAt = "after-validate", JsonNode? fetchConfig = null, string fetchAt = "after-validate", bool fetchNotFoundToPdf = false, JsonNode? secondFetchConfig = null, JsonNode? smsConfig = null, string smsAt = "after-validate", JsonNode? lookupConfig = null, bool lookupMissingToPdf = false, bool lookupFailedToPdf = false, string lookupAt = "after-validate", JsonNode? dedupConfig = null, string dedupAt = "after-validate", bool dedupDuplicateToPdf = false, bool dedupFailedToPdf = false, JsonNode? waitConfig = null, string waitAt = "after-validate", bool waitTimeoutToPdf = false, JsonNode? procedureConfig = null, string procedureAt = "after-validate", bool procedureNotFoundToPdf = false)
+    public async Task<string> PublishInvoiceWorkflowAsync(JsonNode? rules = null, JsonNode? trigger = null, JsonNode? parseConfig = null, JsonNode? mapConfig = null, JsonNode? transformConfig = null, JsonNode? mergeConfig = null, JsonNode? ifConfig = null, JsonNode? switchConfig = null, string switchPort = "mid", JsonNode? forEachConfig = null, bool forEachBackEdge = false, JsonNode? approvalConfig = null, bool approvalDeclinedToPdf = false, string? docxEditing = null, JsonNode? emailConfig = null, JsonNode? combineConfig = null, JsonNode? sendConfig = null, JsonNode? printConfig = null, bool parallelBranches = false, bool joinBranches = false, Guid? templateCategoryId = null, bool archiveMatchInvoice = false, JsonNode? queryConfig = null, string queryAt = "after-validate", bool queryNotFoundToPdf = false, JsonNode? writeConfig = null, string writeAt = "after-validate", JsonNode? fetchConfig = null, string fetchAt = "after-validate", bool fetchNotFoundToPdf = false, JsonNode? secondFetchConfig = null, JsonNode? smsConfig = null, string smsAt = "after-validate", JsonNode? lookupConfig = null, bool lookupMissingToPdf = false, bool lookupFailedToPdf = false, string lookupAt = "after-validate", JsonNode? dedupConfig = null, string dedupAt = "after-validate", bool dedupDuplicateToPdf = false, bool dedupFailedToPdf = false, JsonNode? waitConfig = null, string waitAt = "after-validate", bool waitTimeoutToPdf = false, JsonNode? procedureConfig = null, string procedureAt = "after-validate", bool procedureNotFoundToPdf = false, JsonNode? sftpConfig = null)
     {
         var templateId = await PublishInvoiceTemplateAsync(templateCategoryId);
         var key = "inv-" + Guid.NewGuid().ToString("N")[..12];
@@ -106,6 +106,17 @@ internal sealed class ExecutionTestKit(VersoApiFactory factory, HttpClient clien
             edges.Add(JsonNode.Parse("""{ "id": "e4", "source": "print", "sourcePort": "queued", "target": "archive", "targetPort": "in" }"""));
         }
 
+        if (sftpConfig is not null)
+        {
+            // trigger → validate → pdf → sftp → archive: the PDF is uploaded (ADR 0040); Archive still stores it.
+            var nodes = definition["nodes"]!.AsArray();
+            var edges = definition["edges"]!.AsArray();
+            nodes.Add(JsonNode.Parse("""{ "id": "sftp", "type": "upload-sftp", "title": "Upload to SFTP", "position": { "x": 780, "y": 200 }, "config": {} }""")!);
+            nodes.Single(n => (string?)n!["id"] == "sftp")!["config"] = sftpConfig.DeepClone();
+            edges.Remove(edges.Single(e => (string?)e!["id"] == "e3"));
+            edges.Add(JsonNode.Parse("""{ "id": "e3", "source": "pdf", "sourcePort": "success", "target": "sftp", "targetPort": "in" }"""));
+            edges.Add(JsonNode.Parse("""{ "id": "e4", "source": "sftp", "sourcePort": "success", "target": "archive", "targetPort": "in" }"""));
+        }
         if (combineConfig is not null)
         {
             // trigger → validate → pdf → pdf2 → combine → archive: two PDFs from the same template, then one pack.
@@ -523,13 +534,13 @@ internal sealed class ExecutionTestKit(VersoApiFactory factory, HttpClient clien
     }
 
     /// <summary>One job run of the execution, as the Worker's Hangfire job would do it.</summary>
-    public async Task RunEngineAsync(Guid executionId, IPdfPrinter printer, IDocumentStore store, RecordingExecutionJobs jobs, IDocxWriter? docx = null, IPdfCombiner? combiner = null, IEmailSender? email = null, IPrintSpooler? spooler = null, IDatabaseQuery? query = null, IDatabaseWrite? write = null, IApiFetch? apiFetch = null, ISmsSend? sms = null, IAiExtract? aiExtract = null, bool captureLogs = false, CancellationToken ct = default)
+    public async Task RunEngineAsync(Guid executionId, IPdfPrinter printer, IDocumentStore store, RecordingExecutionJobs jobs, IDocxWriter? docx = null, IPdfCombiner? combiner = null, IEmailSender? email = null, IPrintSpooler? spooler = null, IDatabaseQuery? query = null, IDatabaseWrite? write = null, IApiFetch? apiFetch = null, ISmsSend? sms = null, IAiExtract? aiExtract = null, bool captureLogs = false, Verso.Application.Sftp.ISftpUpload? sftp = null, CancellationToken ct = default)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<VersoDbContext>();
         // captureLogs: the engine logs through the host's logger, so the test host's capture (factory.Logs) sees every line.
         var logger = captureLogs ? scope.ServiceProvider.GetRequiredService<ILogger<ExecutionEngine>>() : NullLogger<ExecutionEngine>.Instance;
-        await new ExecutionEngine(db, printer, docx ?? new FakeDocxWriter(), combiner ?? new FakePdfCombiner(), email ?? new FakeEmailSender(), spooler ?? new FakePrintSpooler(), query ?? new FakeDatabaseQuery(), write ?? new FakeDatabaseWrite(), apiFetch ?? new FakeApiFetch(), aiExtract ?? new FakeAiExtract(), sms ?? new FakeSmsSend(), scope.ServiceProvider.GetRequiredService<IDedupKeys>(), store, jobs, TimeProvider.System, logger).RunAsync(executionId, ct);
+        await new ExecutionEngine(db, printer, docx ?? new FakeDocxWriter(), combiner ?? new FakePdfCombiner(), email ?? new FakeEmailSender(), spooler ?? new FakePrintSpooler(), query ?? new FakeDatabaseQuery(), write ?? new FakeDatabaseWrite(), apiFetch ?? new FakeApiFetch(), aiExtract ?? new FakeAiExtract(), sms ?? new FakeSmsSend(), sftp ?? new FakeSftpUpload(), scope.ServiceProvider.GetRequiredService<IDedupKeys>(), store, jobs, TimeProvider.System, logger).RunAsync(executionId, ct);
     }
 
     public async Task<T> WithDbAsync<T>(Func<VersoDbContext, Task<T>> action)

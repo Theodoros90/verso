@@ -80,15 +80,19 @@ public static class NodeCatalog
     /// The steps that change something outside Verso that can't be taken back (a database write, a sent SMS). The engine never retries them automatically and
     /// never runs them twice by itself: a step found Running fails the run with an unknown outcome, a shutdown mid-step leaves it Running, the run's time limit is
     /// a final failure, a succeeded one is only replayed on resume, and a For each containing one checks that its list is unchanged before resuming (ADR 0020).
+    /// (A step may still ask for a retry with a retryable <c>StepException</c> when it knows nothing has changed yet, as Upload to SFTP does before its rename.)
     /// </summary>
     public static bool ChangesOutsideWorld(string type) => type is WriteDatabase or SendSms;
 
     /// <summary>
-    /// <see cref="ChangesOutsideWorld(string)"/> for one node: also a Call stored procedure step whose effect is "Changes data" (ADR 0039), which follows the same
-    /// rules. One that only reads is an ordinary step (retried like a query, called again on resume).
+    /// <see cref="ChangesOutsideWorld(string)"/> for one node: also a Call stored procedure step whose effect is "Changes data" (ADR 0039) and an Upload to SFTP
+    /// step with a connection (ADR 0040), which follow the same rules. A procedure that only reads is an ordinary step (retried like a query, called again on
+    /// resume); a simulated upload changes nothing.
     /// </summary>
     public static bool ChangesOutsideWorld(string type, JsonElement config) =>
-        ChangesOutsideWorld(type) || (type == CallProcedure && Executions.StoredProcedureStep.ChangesData(config));
+        ChangesOutsideWorld(type)
+        || (type == CallProcedure && Executions.StoredProcedureStep.ChangesData(config))
+        || (type == UploadSftp && Executions.UploadSftpStep.IsReal(config));
 
     /// <summary>Every step that leaves a document for a later Archive step: the template steps and the HTML email (which needs no template).</summary>
     public static bool ProducesDocument(string type) => IsDocumentStep(type) || type is GenerateEmail or CombinePdfs;
@@ -332,6 +336,7 @@ public static class NodeCatalog
 
     private const string PhonePieceExample = "{{customer.mobile}}";
     private const string NamePieceExample = "{{customer.name}}";
+    private const string FileNameExample = "{{invoice.number}}"; // likewise
     private const string PathPieceExample = "{{customer.number}}";// kept out of the raw schema text, where {{ }} means interpolation
     private const string DataPathPattern =@"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$";
 
@@ -1073,18 +1078,24 @@ public static class NodeCatalog
             $$"""{ "queue": "", "envelope": "{{Executions.PrintQueues.DefaultEnvelope}}", "duplex": true }"""),
 
         Node(UploadSftp, "Upload to SFTP", "output",
-            "Puts the generated document on a partner's SFTP server. Simulated: nothing connects to an SFTP server and no credentials are stored, so the step uploads nothing and its result says so.",
-            [In], [new PortDto("success", "Success", true), new PortDto("failed", "Failed", false)],
+            "Puts the generated document in a folder on an SFTP server, through an SFTP connection an administrator created and allowed uploads for (ADR 0040). The file is written under a temporary name and renamed when complete; once renamed it is never uploaded again automatically. With 'None (simulated)' nothing connects to a server and the step uploads nothing.",
+            [In], [new PortDto(Executions.UploadSftpStep.Success, "Success", true), new PortDto(Executions.UploadSftpStep.Failed, "Failed", false)],
             $$"""
             { "type": "object",
               "properties": {
-                "host": { "type": "string", "title": "Host", "minLength": 1, "maxLength": 253, "pattern": "{{Escape(HostPattern)}}", "x-widget": "mono",
-                  "description": "A host name such as sftp.example.com. No user name, password or URL." },
+                "connection": { "type": "string", "title": "SFTP connection", "maxLength": 64, "pattern": "{{Escape("^$|" + Sftp.SftpRules.KeyPattern)}}", "x-widget": "sftp-connection", "x-allow-none": true,
+                  "description": "Which SFTP connection to upload through. Connections are created once in Configuration, Connections (authentication SFTP). None keeps the step simulated." },
+                "host": { "type": "string", "title": "Host (simulated)", "maxLength": 253, "pattern": "{{Escape("^$|" + HostPattern)}}", "x-widget": "mono", "x-showWhen": { "field": "connection", "filled": false },
+                  "description": "A host name such as sftp.example.com. No user name, password or URL. Nothing is uploaded." },
                 "folder": { "type": "string", "title": "Folder", "minLength": 1, "maxLength": 300, "pattern": "{{Escape(FolderPattern)}}", "x-widget": "mono",
-                  "description": "The folder on the server, starting with /." } },
-              "required": ["host", "folder"] }
+                  "description": "The folder on the server, starting with /, such as /in. It must already exist: Verso never creates folders." },
+                "fileName": { "type": "string", "title": "File name (optional)", "maxLength": {{Executions.UploadSftpStep.MaxFileNameTemplateLength}}, "x-widget": "pattern", "x-showWhen": { "field": "connection", "filled": true },
+                  "description": "Use fields such as INV-{{FileNameExample}}.pdf. Letters, digits, spaces, '.', '-' and '_' only. Leave empty to use the document's own file name." },
+                "ifExists": { "type": "string", "title": "If the file is already there", "enum": {{JsonSerializer.Serialize(Executions.UploadSftpStep.IfExists.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.UploadSftpStep.IfExists.Values)}}, "default": "{{Executions.UploadSftpStep.IfExistsFail}}", "x-showWhen": { "field": "connection", "filled": true },
+                  "description": "Fail takes the Failed output (the run ends Rejected when it isn't connected) and leaves the old file as it is." } },
+              "required": ["folder"] }
             """,
-            """{ "host": "", "folder": "/in" }"""),
+            """{ "connection": "", "host": "", "folder": "/in", "fileName": "", "ifExists": "fail" }"""),
 
         Node(DeliverApi, "Deliver via API", "output",
             "Posts the generated document to another system's API. Simulated: nothing is sent over the network and no credentials are stored, so the step delivers nothing and its result says so.",

@@ -28,6 +28,8 @@ public sealed class VersoDbContext(DbContextOptions<VersoDbContext> options) : D
     public DbSet<Verso.Domain.Connections.SmsConnectionTest> SmsConnectionTests => Set<Verso.Domain.Connections.SmsConnectionTest>();
     public DbSet<Verso.Domain.Connections.MailboxConnection> MailboxConnections => Set<Verso.Domain.Connections.MailboxConnection>();
     public DbSet<Verso.Domain.Connections.MailboxConnectionTest> MailboxConnectionTests => Set<Verso.Domain.Connections.MailboxConnectionTest>();
+    public DbSet<Verso.Domain.Connections.SftpConnection> SftpConnections => Set<Verso.Domain.Connections.SftpConnection>();
+    public DbSet<Verso.Domain.Connections.SftpConnectionTest> SftpConnectionTests => Set<Verso.Domain.Connections.SftpConnectionTest>();
     public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
     public DbSet<PdfPreview> PdfPreviews => Set<PdfPreview>();
     public DbSet<Workflow> Workflows => Set<Workflow>();

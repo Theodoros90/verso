@@ -24,6 +24,8 @@ public interface IVersoDbContext
     DbSet<Verso.Domain.Connections.SmsConnectionTest> SmsConnectionTests { get; }
     DbSet<Verso.Domain.Connections.MailboxConnection> MailboxConnections { get; }
     DbSet<Verso.Domain.Connections.MailboxConnectionTest> MailboxConnectionTests { get; }
+    DbSet<Verso.Domain.Connections.SftpConnection> SftpConnections { get; }
+    DbSet<Verso.Domain.Connections.SftpConnectionTest> SftpConnectionTests { get; }
     DbSet<AuditEntry> AuditEntries { get; }
     DbSet<PdfPreview> PdfPreviews { get; }
     DbSet<Workflow> Workflows { get; }

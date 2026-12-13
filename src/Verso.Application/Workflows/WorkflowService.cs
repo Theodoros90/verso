@@ -471,6 +471,17 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 text = n.Config.TryGetProperty("text", out var text) && text.ValueKind == JsonValueKind.String ? text.GetString() : null,
             })
             .ToList();
+        // Upload to SFTP steps with a connection (ADR 0040): which server and folder a workflow writes to, the file-name TEMPLATE and whether it overwrites.
+        var sftpUploads = parsed.Nodes.Where(n => n.Type == NodeCatalog.UploadSftp && Executions.UploadSftpStep.IsReal(n.Config))
+            .Select(n => new
+            {
+                nodeId = n.Id,
+                connection = Executions.UploadSftpStep.Connection(n.Config),
+                folder = Executions.UploadSftpStep.Text(n.Config, "folder"),
+                fileName = Executions.UploadSftpStep.Text(n.Config, "fileName"),
+                ifExists = Executions.UploadSftpStep.Overwrite(n.Config) ? Executions.UploadSftpStep.IfExistsOverwrite : Executions.UploadSftpStep.IfExistsFail,
+            })
+            .ToList();
         // Email inbox steps with a mailbox connection (ADR 0024): which mailbox and folder a workflow reads, its filters and what happens to a read email.
         string? MailText(Workflows.WorkflowNode n, string name) => n.Config.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         var mailboxReads = parsed.Nodes.Where(n => n.Type == NodeCatalog.EmailInbox && MailText(n, "connection") is { Length: > 0 })
@@ -562,6 +573,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (smsSends.Count > 0)
         {
             details["smsSends"] = smsSends;
+        }
+
+        if (sftpUploads.Count > 0)
+        {
+            details["sftpUploads"] = sftpUploads;
         }
 
         Audit(Actions.Published, workflow.Id, now, details);

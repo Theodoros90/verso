@@ -12,6 +12,7 @@ using Verso.Databases;
 using Verso.Infrastructure;
 using Verso.Rendering;
 using Verso.Rendering.Docx;
+using Verso.Sftp;
 
 namespace Verso.Api.Tests;
 
@@ -37,6 +38,8 @@ public sealed class QueryDatabaseWiringTests
         services.AddVersoDatabaseDrivers();
         services.AddVersoApiConnections(configuration);
         services.AddVersoSmsConnections(configuration);
+        services.AddVersoSftpConnections(configuration); // Upload to SFTP (ADR 0040)
+        services.AddVersoSftpClient();
         services.AddSingleton<IPdfPrinter, FakePdfPrinter>();
         services.AddSingleton<IDocxWriter, FakeDocxWriter>();
         services.AddSingleton<IPdfCombiner, FakePdfCombiner>();
@@ -145,6 +148,39 @@ public sealed class QueryDatabaseWiringTests
         Assert.Throws<InvalidOperationException>(() => noReaderScope.ServiceProvider.GetRequiredService<IAiExtract>());
     }
 
+    [Fact]
+    public void Worker_DI_resolves_the_engine_with_ISftpUpload()
+    {
+        // Upload to SFTP step (ADR 0040): the engine needs ISftpUpload. With the Worker's registrations it resolves the real, scoped SftpUploadService
+        // and the SSH.NET client; without ISftpUpload it does not. Resolving connects to nothing.
+        using (var provider = WorkerServices().BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true }))
+        using (var scope = provider.CreateScope())
+        {
+            Assert.NotNull(scope.ServiceProvider.GetRequiredService<ExecutionEngine>());
+            Assert.IsType<Verso.Application.Sftp.SftpUploadService>(scope.ServiceProvider.GetRequiredService<Verso.Application.Sftp.ISftpUpload>());
+            Assert.NotNull(scope.ServiceProvider.GetRequiredService<Verso.Application.Sftp.SftpConnectionTestRunner>());
+        }
+
+        var withoutSftp = WorkerServices();
+        withoutSftp.RemoveAll<Verso.Application.Sftp.ISftpUpload>();
+        using var broken = withoutSftp.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        using var brokenScope = broken.CreateScope();
+        var ex = Assert.Throws<InvalidOperationException>(() => brokenScope.ServiceProvider.GetRequiredService<ExecutionEngine>());
+        Assert.Contains(nameof(Verso.Application.Sftp.ISftpUpload), ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheApi_DoesNotReference_TheSftpClient()
+    {
+        using var stream = File.OpenRead(typeof(Program).Assembly.Location);
+        using var pe = new PEReader(stream);
+        var md = pe.GetMetadataReader();
+        var assemblies = md.AssemblyReferences.Select(h => md.GetString(md.GetAssemblyReference(h).Name)).ToList();
+
+        Assert.DoesNotContain(assemblies, a => a is "Verso.Sftp" or "Renci.SshNet");
+        Assert.DoesNotContain("Verso.Sftp", File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "Verso.Api", "Verso.Api.csproj")), StringComparison.OrdinalIgnoreCase);
+    }
+
     private sealed class FakePdfTextReader : IPdfTextReader
     {
         public PdfText Read(byte[] pdf, int maxPages) => new("text", 1, null);
@@ -165,6 +201,8 @@ public sealed class QueryDatabaseWiringTests
         services.AddVersoDatabaseDrivers();
         services.AddVersoApiConnections(configuration);
         services.AddVersoSmsConnections(configuration);
+        services.AddVersoSftpConnections(configuration); // Upload to SFTP (ADR 0040)
+        services.AddVersoSftpClient();
         services.AddSingleton<IPdfPrinter, FakePdfPrinter>();
         services.AddSingleton<IDocxWriter, FakeDocxWriter>();
         services.AddSingleton<IPdfCombiner, FakePdfCombiner>();

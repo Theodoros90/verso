@@ -1095,7 +1095,8 @@ public sealed class GraphValidatorTests
             var expected = type.Type switch
             {
                 NodeCatalog.GeneratePdf or NodeCatalog.GenerateDocx => ["templateId"],
-                NodeCatalog.SftpFolder or NodeCatalog.UploadSftp => ["host"],
+                NodeCatalog.SftpFolder => ["host"],
+                // Upload to SFTP (ADR 0040): a connection OR a simulated host, which the graph rules ask for (UploadSftpNodeTests), not the schema.
                 NodeCatalog.MergeData => ["key", "lookupKey"],
                 NodeCatalog.IfElse => ["conditions[0].field"],
                 NodeCatalog.SwitchRoute => ["field"],

@@ -53,6 +53,8 @@ public sealed partial class ExecutionService(IVersoDbContext db, IExecutionJobs 
 
         /// <summary>A Send SMS step's message was accepted by the provider (by the Worker): <c>{ executionId, nodeId, iteration, connection, messageId, smsParts }</c>, never the number, the text or the tag.</summary>
         public const string SmsSent = "SmsSent";
+        /// <summary>An Upload to SFTP step put a file in place (by the Worker, ADR 0040): <c>{ executionId, nodeId, iteration, connection, folder, fileName, sizeBytes, replaced }</c>; never the content.</summary>
+        public const string SftpFileUploaded = "SftpFileUploaded";
     }
 
     [GeneratedRegex(@"^[\x21-\x7E]{1,100}$")]

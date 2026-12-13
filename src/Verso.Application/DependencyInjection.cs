@@ -26,6 +26,8 @@ public static class DependencyInjection
         services.AddScoped<Connections.SmsConnectionTests>();
         services.AddScoped<Mailboxes.MailboxConnectionService>();
         services.AddScoped<Mailboxes.MailboxConnectionTests>();
+        services.AddScoped<Sftp.SftpConnectionService>();
+        services.AddScoped<Sftp.SftpConnectionTests>();
         services.AddScoped<TemplatePreview>();
         services.AddScoped<PdfPreviews>();
         services.AddScoped<WorkflowService>();

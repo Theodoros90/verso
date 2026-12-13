@@ -166,6 +166,46 @@ internal sealed class MailboxConnectionTestConfiguration : IEntityTypeConfigurat
     }
 }
 
+/// <summary>SFTP connections (ADR 0040): the password or private key and its passphrase are stored encrypted only, the host key fingerprint in clear (it is public).</summary>
+internal sealed class SftpConnectionConfiguration : IEntityTypeConfiguration<SftpConnection>
+{
+    public void Configure(EntityTypeBuilder<SftpConnection> builder)
+    {
+        builder.ToTable("SftpConnections", Schemas.Connections);
+        builder.HasKey(c => c.Id);
+        builder.Property(c => c.Id).ValueGeneratedNever();
+        builder.Property(c => c.Key).HasMaxLength(64).IsRequired().UseCollation("Latin1_General_100_CI_AS");
+        builder.HasIndex(c => c.Key).IsUnique().HasDatabaseName("UX_SftpConnections_Key");
+        builder.Property(c => c.Name).HasMaxLength(100).IsRequired();
+        builder.Property(c => c.Host).HasMaxLength(255).IsRequired();
+        builder.Property(c => c.UserName).HasMaxLength(100).IsRequired();
+        builder.Property(c => c.AuthMethod).HasMaxLength(16).IsRequired();
+        builder.Property(c => c.HostKeyFingerprint).HasMaxLength(64).IsRequired();
+        builder.Property(c => c.AllowUploads).HasDefaultValue(false);
+        builder.Property(c => c.SecretProtected).HasMaxLength(32000); // AES-GCM text of a private key of up to 16 KB, never the key
+        builder.Property(c => c.PassphraseProtected).HasMaxLength(4000);
+        builder.Property(c => c.CreatedBy).HasMaxLength(200).IsRequired();
+        builder.Property(c => c.UpdatedBy).HasMaxLength(200).IsRequired();
+    }
+}
+
+internal sealed class SftpConnectionTestConfiguration : IEntityTypeConfiguration<SftpConnectionTest>
+{
+    public void Configure(EntityTypeBuilder<SftpConnectionTest> builder)
+    {
+        builder.ToTable("SftpConnectionTests", Schemas.Connections);
+        builder.HasKey(t => t.Id);
+        builder.Property(t => t.Id).ValueGeneratedNever();
+        builder.Property(t => t.ConnectionKey).HasMaxLength(64).IsRequired();
+        builder.Property(t => t.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(t => t.Code).HasMaxLength(64);
+        builder.Property(t => t.Message).HasMaxLength(SftpConnectionTest.MaxMessageLength);
+        builder.Property(t => t.PresentedFingerprint).HasMaxLength(64);
+        builder.Property(t => t.RequestedBy).HasMaxLength(200).IsRequired();
+        builder.HasIndex(t => t.RequestedAt).HasDatabaseName("IX_SftpConnectionTests_RequestedAt"); // cleanup
+    }
+}
+
 /// <summary>Suggest mappings requests (ADR 0031): field names only, deleted after 24 hours.</summary>
 internal sealed class MappingSuggestionConfiguration : IEntityTypeConfiguration<MappingSuggestion>
 {
