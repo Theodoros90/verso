@@ -381,6 +381,16 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 sql = n.Config.TryGetProperty("sql", out var sql) && sql.ValueKind == JsonValueKind.String ? sql.GetString() : null,
             })
             .ToList();
+        // Call stored procedure steps (ADR 0039): which procedure on which connection, and whether it reads or changes data; never a parameter path or value.
+        var storedProcedures = parsed.Nodes.Where(n => n.Type == NodeCatalog.CallProcedure)
+            .Select(n => new
+            {
+                nodeId = n.Id,
+                connection = n.Config.TryGetProperty("connection", out var connection) && connection.ValueKind == JsonValueKind.String ? connection.GetString() : null,
+                procedure = n.Config.TryGetProperty("procedure", out var procedure) && procedure.ValueKind == JsonValueKind.String ? procedure.GetString()?.Trim() : null,
+                effect = Executions.StoredProcedureStep.Effect(n.Config),
+            })
+            .ToList();
         // Fetch from API steps: the connection key, the path template and the query parameter NAMES; the data paths that supply values are left out.
         var apiFetches = parsed.Nodes.Where(n => n.Type == NodeCatalog.FetchApi)
             .Select(n => new
@@ -512,6 +522,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (databaseWrites.Count > 0)
         {
             details["databaseWrites"] = databaseWrites;
+        }
+
+        if (storedProcedures.Count > 0)
+        {
+            details["storedProcedures"] = storedProcedures;
         }
 
         if (apiFetches.Count > 0)

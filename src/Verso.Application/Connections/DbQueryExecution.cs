@@ -58,6 +58,11 @@ public static class DbQueryExecution
                     await using var command = connection.CreateCommand();
                     command.Transaction = transaction;
                     command.CommandText = sql;
+                    if (request.Procedure)
+                    {
+                        command.CommandType = CommandType.StoredProcedure; // the text is a checked procedure name, never SQL (ADR 0039)
+                    }
+
                     command.CommandTimeout = Math.Max(1, (int)Math.Ceiling(request.Timeout.TotalSeconds));
                     configureCommand?.Invoke(command);
                     AddParameters(command, request.Parameters, parameterPrefix);
@@ -66,6 +71,13 @@ public static class DbQueryExecution
                     var complete = false;
                     try
                     {
+                        if (request.Procedure && reader.FieldCount == 0)
+                        {
+                            // A procedure that returned no result set found nothing (a query without one is the author's mistake: see ReadCoreAsync).
+                            complete = true;
+                            return DatabaseQueryResult.Success([], [], false, clock.ElapsedMilliseconds);
+                        }
+
                         (var result, complete) = await ReadCoreAsync(reader, request.MaxRows, clock, ct);
                         return result;
                     }

@@ -23,6 +23,7 @@ const connection = (over: Partial<DatabaseConnectionDto> = {}): DatabaseConnecti
   updatedAt: '2026-11-16T10:00:00Z',
   updatedBy: 'dev.admin',
   allowWrites: false,
+  allowProcedures: false,
   ...over,
 })
 
@@ -55,12 +56,12 @@ function dbApi(initial: DatabaseConnectionDto[], fail?: () => Response | undefin
     const failure = fail?.()
     if (failure) return failure
     if (method === 'POST') {
-      const created = connection({ id: `d-${items.length + 1}`, key: String(body.key), name: String(body.name), server: String(body.server), hasPassword: !!body.password, allowWrites: body.allowWrites === true })
+      const created = connection({ id: `d-${items.length + 1}`, key: String(body.key), name: String(body.name), server: String(body.server), hasPassword: !!body.password, allowWrites: body.allowWrites === true, allowProcedures: body.allowProcedures === true })
       items.push(created)
       return json(created, 201)
     }
     const c = items.find((x) => url.includes(x.id))!
-    Object.assign(c, { name: body.name, server: body.server, hasPassword: body.clearPassword ? false : body.password ? true : c.hasPassword, allowWrites: typeof body.allowWrites === 'boolean' ? body.allowWrites : c.allowWrites })
+    Object.assign(c, { name: body.name, server: body.server, hasPassword: body.clearPassword ? false : body.password ? true : c.hasPassword, allowWrites: typeof body.allowWrites === 'boolean' ? body.allowWrites : c.allowWrites, allowProcedures: typeof body.allowProcedures === 'boolean' ? body.allowProcedures : c.allowProcedures })
     return json(c)
   }
   return { handler, bodies, calls }
@@ -307,6 +308,78 @@ describe('Database connections (real connections in the Connections tab)', () =>
       await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
       await userEvent.click(within(drawer).getByRole('button', { name: 'Configure Other DB' }))
       expect(within(screen.getByRole('dialog', { name: 'Other DB' })).queryByRole('group', { name: 'Confirm writes' })).not.toBeInTheDocument()
+    })
+  })
+
+  describe('Allow workflows to call stored procedures (ADR 0039)', () => {
+    const switchName = 'Allow workflows to call stored procedures'
+    const open = async (items: DatabaseConnectionDto[]) => {
+      const api = dbApi(items)
+      const drawer = await openConfiguration('Connections', api.handler)
+      await userEvent.click(await within(drawer).findByRole('button', { name: 'Configure Reporting DB' }))
+      return { api, drawer, dialog: screen.getByRole('dialog', { name: 'Reporting DB' }) }
+    }
+
+    it('is off for a new connection, and a new connection sends allowProcedures false', async () => {
+      const api = dbApi([])
+      const drawer = await openConfiguration('Connections', api.handler)
+      const dialog = await chooseSql(drawer)
+      expect(within(dialog).getByRole('switch', { name: switchName })).toHaveAttribute('aria-checked', 'false')
+      await userEvent.type(within(dialog).getByLabelText('Name'), 'Reporting DB')
+      await userEvent.type(within(dialog).getByLabelText('Server name'), 'sql.example.test')
+      await userEvent.type(within(dialog).getByLabelText('Login'), 'reader')
+      await userEvent.type(within(dialog).getByLabelText('Connection key'), 'reporting')
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Create connection' }))
+      await within(drawer).findByText('Database connection “Reporting DB” created.')
+      expect(api.bodies[0]).toMatchObject({ allowProcedures: false, allowWrites: false })
+    })
+
+    it('asks for confirmation; Keep procedures off leaves it off and sends nothing about procedures', async () => {
+      const { api, drawer, dialog } = await open([connection()])
+      await userEvent.click(within(dialog).getByRole('switch', { name: switchName }))
+      const group = within(dialog).getByRole('group', { name: 'Confirm stored procedures' })
+      expect(group).toHaveTextContent('except the database’s system procedures')
+      expect(within(group).getByRole('button', { name: 'Keep procedures off' })).toHaveFocus()
+      await userEvent.click(within(group).getByRole('button', { name: 'Keep procedures off' }))
+      expect(within(dialog).getByRole('switch', { name: switchName })).toHaveAttribute('aria-checked', 'false')
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Save settings' }))
+      await within(drawer).findByText('Settings saved for Reporting DB.')
+      expect(api.bodies[0]?.allowProcedures ?? null).toBeNull()
+      expect(api.bodies[0]?.allowWrites ?? null).toBeNull()
+    })
+
+    it('confirming sends true, and the card shows "Procedures on"', async () => {
+      const { api, drawer, dialog } = await open([connection()])
+      await userEvent.click(within(dialog).getByRole('switch', { name: switchName }))
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Allow procedures' }))
+      expect(within(dialog).getByRole('switch', { name: switchName })).toHaveAttribute('aria-checked', 'true')
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Save settings' }))
+      await within(drawer).findByText('Settings saved for Reporting DB.')
+      expect(api.bodies[0]).toMatchObject({ allowProcedures: true })
+      expect(api.bodies[0]?.allowWrites ?? null).toBeNull()
+      expect(await within(drawer).findByText('Procedures on')).toBeInTheDocument()
+    })
+
+    it('turning it off needs no confirmation', async () => {
+      const { api, drawer, dialog } = await open([connection({ allowProcedures: true })])
+      expect(within(dialog).getByRole('switch', { name: switchName })).toHaveAttribute('aria-checked', 'true')
+      await userEvent.click(within(dialog).getByRole('switch', { name: switchName }))
+      expect(within(dialog).queryByRole('group', { name: 'Confirm stored procedures' })).not.toBeInTheDocument()
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Save settings' }))
+      await within(drawer).findByText('Settings saved for Reporting DB.')
+      expect(api.bodies[0]).toMatchObject({ allowProcedures: false })
+    })
+
+    it('is not offered for PostgreSQL or Oracle', async () => {
+      const drawer = await openConfiguration('Connections', dbApi([]).handler)
+      const dialog = await chooseSql(drawer)
+      expect(within(dialog).getByRole('switch', { name: switchName })).toBeInTheDocument()
+      await userEvent.selectOptions(within(dialog).getByLabelText('Database type'), 'PostgreSql')
+      expect(within(dialog).queryByRole('switch', { name: switchName })).not.toBeInTheDocument()
+      await userEvent.selectOptions(within(dialog).getByLabelText('Database type'), 'Oracle')
+      expect(within(dialog).queryByRole('switch', { name: switchName })).not.toBeInTheDocument()
+      await userEvent.selectOptions(within(dialog).getByLabelText('Database type'), 'MySql')
+      expect(within(dialog).getByRole('switch', { name: switchName })).toBeInTheDocument()
     })
   })
 

@@ -167,7 +167,7 @@ public sealed class DatabaseConnectionApiTests(MigratedDatabaseFixture fixture) 
         var optionOff = options.Single(o => o.GetProperty("key").GetString() == off);
         Assert.True(optionOn.GetProperty("allowsWrites").GetBoolean());
         Assert.False(optionOff.GetProperty("allowsWrites").GetBoolean());
-        Assert.Equal(["allowsWrites", "key", "name", "provider"], optionOn.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(["allowsProcedures", "allowsWrites", "key", "name", "provider"], optionOn.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
         foreach (var value in new[] { ServerName, Login, Secret, "userName", "server", "database", "port" })
         {
             Assert.DoesNotContain(value, text, StringComparison.Ordinal);
@@ -188,6 +188,63 @@ public sealed class DatabaseConnectionApiTests(MigratedDatabaseFixture fixture) 
 
         var row = await scope.ServiceProvider.GetRequiredService<IVersoDbContext>().DatabaseConnections.AsNoTracking().SingleAsync(c => c.Id == id);
         Assert.False(row.AllowWrites);
+        Assert.False(row.AllowProcedures);
+    }
+
+    private Task<HttpResponseMessage> PutProceduresAsync(Guid id, string key, bool? allowProcedures) =>
+        _client.PutAsJsonAsync($"/api/v1/database-connections/{id}", new
+        {
+            name = "DB " + key, server = ServerName, userName = Login, encrypt = true, trustServerCertificate = false, timeoutSeconds = 15, allowProcedures,
+        });
+
+    [Fact]
+    public async Task Stored_procedures_are_off_by_default_switched_separately_from_writes_and_audited()
+    {
+        var key = UniqueKey();
+        var created = await CreateAsync(key);
+        var id = created.GetProperty("id").GetGuid();
+        Assert.False(created.GetProperty("allowProcedures").GetBoolean());
+
+        var on = await PutProceduresAsync(id, key, true);
+        Assert.Equal(HttpStatusCode.OK, on.StatusCode);
+        var body = await on.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(body.GetProperty("allowProcedures").GetBoolean());
+        Assert.False(body.GetProperty("allowWrites").GetBoolean()); // the two switches are independent
+        await PutProceduresAsync(id, key, true); // the same value again writes no audit
+        var kept = await PutProceduresAsync(id, key, null); // left out: kept
+        Assert.True((await kept.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("allowProcedures").GetBoolean());
+        var off = await PutProceduresAsync(id, key, false);
+        Assert.False((await off.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("allowProcedures").GetBoolean());
+
+        var changes = (await AuditEntriesAsync(id, "DatabaseConnectionProceduresChanged")).EnumerateArray().ToList();
+        Assert.Equal([false, true], changes.Select(c => c.GetProperty("details").GetProperty("allowProcedures").GetBoolean()).Order().ToList());
+        Assert.All(changes, c => Assert.Equal(key, c.GetProperty("details").GetProperty("key").GetString()));
+        Assert.Empty((await AuditEntriesAsync(id, "DatabaseConnectionWritesChanged")).EnumerateArray());
+        Assert.Contains("allowProcedures", (await AuditEntriesAsync(id, "DatabaseConnectionUpdated")).GetRawText(), StringComparison.Ordinal);
+
+        using var other = fixture.Factory.CreateClientAs("dev.workflow-author");
+        Assert.Equal(HttpStatusCode.Forbidden, (await other.PutAsJsonAsync($"/api/v1/database-connections/{id}", new { name = "x", server = ServerName, userName = Login, allowProcedures = true })).StatusCode);
+    }
+
+    [Fact]
+    public async Task Create_with_allowProcedures_true_is_audited_and_the_options_report_it()
+    {
+        var key = "aac-" + UniqueKey();
+        var response = await _client.PostAsJsonAsync("/api/v1/database-connections", new
+        {
+            key, name = "DB " + key, server = ServerName, userName = Login, allowProcedures = true, password = Secret,
+        });
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var created = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(created.GetProperty("allowProcedures").GetBoolean());
+        var change = Assert.Single((await AuditEntriesAsync(created.GetProperty("id").GetGuid(), "DatabaseConnectionProceduresChanged")).EnumerateArray());
+        Assert.True(change.GetProperty("details").GetProperty("allowProcedures").GetBoolean());
+
+        using var author = fixture.Factory.CreateClientAs("dev.workflow-author");
+        var option = (await author.GetFromJsonAsync<JsonElement>("/api/v1/database-connection-options")).EnumerateArray().Single(o => o.GetProperty("key").GetString() == key);
+        Assert.True(option.GetProperty("allowsProcedures").GetBoolean());
+        Assert.False(option.GetProperty("allowsWrites").GetBoolean());
     }
 
     [Fact]
@@ -327,7 +384,7 @@ public sealed class DatabaseConnectionApiTests(MigratedDatabaseFixture fixture) 
         Assert.Contains(options, o => o.GetProperty("key").GetString() == active);
         Assert.DoesNotContain(options, o => o.GetProperty("key").GetString() == inactive);
         var option = options.Single(o => o.GetProperty("key").GetString() == active);
-        Assert.Equal(["allowsWrites", "key", "name", "provider"], option.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(["allowsProcedures", "allowsWrites", "key", "name", "provider"], option.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
         Assert.Equal("SqlServer", option.GetProperty("provider").GetString());
         Assert.Equal("DB " + active, option.GetProperty("name").GetString());
         Assert.DoesNotContain(ServerName, text, StringComparison.Ordinal);

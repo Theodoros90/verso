@@ -83,6 +83,45 @@ describe('DatabaseConnectionSelect', () => {
     })
   })
 
+  describe('when the step calls a stored procedure (requiresProcedures, ADR 0039)', () => {
+    const options = [
+      { key: 'core-db', name: 'Core DB', provider: 'SqlServer', allowsWrites: false, allowsProcedures: false },
+      { key: 'shop', name: 'Shop', provider: 'MySql', allowsWrites: true, allowsProcedures: true },
+      { key: 'reports', name: 'Reports', provider: 'PostgreSql', allowsWrites: true, allowsProcedures: false },
+    ]
+
+    it('marks connections with procedures off, and those whose type is not supported', async () => {
+      stubOptions(options)
+      render(<DatabaseConnectionSelect aria-label="Database connection" requiresProcedures value="" onChange={() => {}} />)
+      expect(await screen.findByRole('option', { name: 'Core DB (SQL Server), procedures off' })).toBeInTheDocument()
+      expect(screen.getByRole('option', { name: 'Shop (MySQL / MariaDB)' })).toBeInTheDocument()
+      expect(screen.getByRole('option', { name: 'Reports (PostgreSQL), procedures not supported' })).toBeInTheDocument()
+    })
+
+    it('a procedure that changes data also needs writes: both are named', async () => {
+      stubOptions(options)
+      render(<DatabaseConnectionSelect aria-label="Database connection" requiresProcedures requiresWrites value="core-db" onChange={() => {}} />)
+      expect(await screen.findByRole('option', { name: 'Core DB (SQL Server), procedures off, writes off' })).toBeInTheDocument()
+      expect(screen.getByRole('alert')).toHaveTextContent('Stored procedures and writes are switched off for this connection.')
+    })
+
+    it('warns about the chosen connection, and says a PostgreSQL one cannot be used', async () => {
+      stubOptions(options)
+      const { unmount } = render(<DatabaseConnectionSelect aria-label="Database connection" requiresProcedures value="core-db" onChange={() => {}} />)
+      expect(await screen.findByText('Stored procedures are switched off for this connection. An administrator can switch them on in Configuration, Connections.')).toBeInTheDocument()
+      unmount()
+      render(<DatabaseConnectionSelect aria-label="Database connection" requiresProcedures value="reports" onChange={() => {}} />)
+      expect(await screen.findByText(/does not call stored procedures on PostgreSQL or Oracle yet/)).toBeInTheDocument()
+    })
+
+    it('no warning for a connection that allows procedures', async () => {
+      stubOptions(options)
+      render(<DatabaseConnectionSelect aria-label="Database connection" requiresProcedures value="shop" onChange={() => {}} />)
+      await screen.findByRole('option', { name: 'Shop (MySQL / MariaDB)' })
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
+  })
+
   it('shows neither warning nor marker without the flag', async () => {
     stubOptions([{ key: 'core-db', name: 'Core DB', provider: 'SqlServer', allowsWrites: false }])
     render(<DatabaseConnectionSelect aria-label="Database connection" value="core-db" onChange={() => {}} />)

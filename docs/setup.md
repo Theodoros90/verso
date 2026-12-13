@@ -196,6 +196,16 @@ The Write to database step ([ADR 0020](adr/0020-write-database-step.md)) runs on
 
 **Use a dedicated connection for each purpose** (for example one for the audit table, another for a status table) with its own narrow login, and switch "Allow writes" on **only** for those. A connection used by Query database steps for reading should keep writes off and keep its read-only login (section 7). Any author who can edit a workflow can use any connection whose switch is on, so a login that can write must never be one that can write more than the flows need. The Worker's `DatabaseConnections:AllowedServers` applies to writes too. Only SQL Server has been verified against a live server; try the other types on a non-production database first. How to handle a run that failed with an unknown outcome: [runbook C2](runbook.md#c2-failures).
 
+### Login for Call stored procedure steps
+
+The Call stored procedure step ([ADR 0039](adr/0039-call-stored-procedure-step.md)) calls one procedure by name, only on a connection where an administrator has switched on **Allow workflows to call stored procedures** (off by default; a procedure that changes data also needs **Allow workflows to change data**). A procedure runs with its owner's rights, so a login that may execute it can read or change the tables it touches even without rights on those tables. **The login's EXECUTE grants are the protection:** grant EXECUTE only on the procedures the workflows need, never on a schema or the whole database, and only on procedures that really only read for steps marked "Only reads data" (that step's rollback does not undo what a procedure does outside the database). The login needs no rights on the tables. Synthetic names:
+
+- **SQL Server:** `CREATE LOGIN verso_sp WITH PASSWORD = '<strong password>'; USE bankdb; CREATE USER verso_sp FOR LOGIN verso_sp; GRANT EXECUTE ON dbo.GetAccountSummary TO verso_sp;` (never `GRANT EXECUTE` on the schema or the database).
+- **MySQL / MariaDB:** `CREATE USER 'verso_sp'@'%' IDENTIFIED BY '<strong password>'; GRANT EXECUTE ON PROCEDURE bankdb.GetAccountSummary TO 'verso_sp'@'%';` MySqlConnector reads the procedure's parameter list, so the login may also need `SELECT` on `mysql.proc` (MySQL 5.7, MariaDB) or the `SHOW_ROUTINE` privilege (MySQL 8.0.20 and later) if the names of its parameters can't be read otherwise. Not verified against a live server.
+- **PostgreSQL** and **Oracle** are not supported by this step (`procedure.provider_unsupported`). On PostgreSQL, read a set-returning function with Query database (`SELECT * FROM billing.account_summary(@accountNo)`).
+
+Verso refuses names in the system schemas and names starting with `sp_` or `xp_`; that list is defence in depth, not a replacement for the grants.
+
 ## 9. Calling APIs from workflows
 
 The Fetch from API step ([ADR 0021](adr/0021-fetch-api-step.md)) makes the **Worker** send one `GET` to an API connection an administrator created (Configuration, Connections, authentication HTTP API, [ADR 0017](adr/0017-api-connections.md)). To set it up on a server:

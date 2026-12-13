@@ -2,9 +2,10 @@ namespace Verso.Application.Connections;
 
 /// <summary>
 /// One read-only query for the Query database step. <see cref="Parameters"/> are keyed by the placeholder name without the <c>@</c>; their values are only
-/// ever bound as driver parameters, never joined into <see cref="Sql"/>.
+/// ever bound as driver parameters, never joined into <see cref="Sql"/>. With <see cref="Procedure"/> (the Call stored procedure step, ADR 0039)
+/// <see cref="Sql"/> is a procedure's name, called as a stored-procedure command, and the parameters are the procedure's.
 /// </summary>
-public sealed record DatabaseQueryRequest(string ConnectionKey, string Sql, IReadOnlyDictionary<string, object?> Parameters, int MaxRows, TimeSpan Timeout);
+public sealed record DatabaseQueryRequest(string ConnectionKey, string Sql, IReadOnlyDictionary<string, object?> Parameters, int MaxRows, TimeSpan Timeout, bool Procedure = false);
 
 /// <summary>
 /// The outcome of a query: either a failure (<see cref="Code"/> and Verso's own <see cref="Message"/>, never the driver's text, the server, the login or a parameter value)
@@ -46,6 +47,10 @@ public static class DatabaseQueryMessages
     public static string For(string code) => code switch
     {
         "db.writes_not_allowed" => "Writes are switched off for this connection. An administrator can switch them on in Configuration, Connections.",
+        "db.procedures_not_allowed" => "Stored procedures are switched off for this connection. An administrator can switch them on in Configuration, Connections.",
+        "procedure.bad_name" => "The procedure's name isn't valid: write name or schema.name, with letters, digits and _ only.",
+        "procedure.system_not_allowed" => "The database's own system procedures (sp_, xp_, the sys schema) can't be called.",
+        "procedure.provider_unsupported" => "Stored procedures can be called on SQL Server and MySQL / MariaDB connections only. On PostgreSQL, read a set-returning function with Query database.",
         "db.too_many_rows_affected" => "The statement would change more rows than the step allows, so nothing was changed.",
         "db.rows_affected_unknown" => "The server did not report how many rows changed (for example because of SET NOCOUNT), so nothing was kept.",
         "db.connection_unavailable" => "The connection no longer exists or is switched off.",
@@ -76,6 +81,16 @@ public static class DatabaseQueryMessages
         "sql.select_into" => "INTO is allowed only right after INSERT (SELECT ... INTO and OUTPUT ... INTO are not).",
         "sql.unterminated" => "The statement has an unclosed quote or comment.",
         "sql.unsupported_syntax" => "This SQL syntax is not supported by the Write to database step.",
+        _ => For(code),
+    };
+
+    /// <summary>Verso's own wording for each failure code of a stored procedure call (Call stored procedure step, ADR 0039).</summary>
+    public static string ForProcedure(string code) => code switch
+    {
+        "db.query_failed" => "The database could not run the procedure. Check its name, its parameters and that the login may execute it.",
+        "db.result_too_large" => "The procedure's first result is larger than the 256 KB limit.",
+        "db.bad_column" => "Every column of the procedure's first result needs a unique name.",
+        "sql.bad_parameter" => "A parameter is missing or its name is not valid.",
         _ => For(code),
     };
 }

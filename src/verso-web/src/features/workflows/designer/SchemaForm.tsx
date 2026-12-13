@@ -28,6 +28,8 @@ export interface FieldSchema {
   default?: string
   /** On a database connection field: the step changes data, so the connection must allow writes. */
   'x-requires-writes'?: boolean
+  /** A Call stored procedure step's connection (ADR 0039): it must allow procedures, and writes too when the step changes data. */
+  'x-requires-procedures'?: boolean
   /** On an SMS connection field: the step sends messages, so the connection must allow sending. */
   'x-requires-sending'?: boolean
   'x-widget'?: 'multiline' | 'template' | 'template-version' | 'data-path' | 'pattern' | 'json' | 'endpoint-path' | 'mono' | 'folder-path' | 'legacy' | 'conditions' | 'branches' | 'retention' | 'email-relay' | 'database-connection' | 'api-connection' | 'sms-connection' | 'mailbox-connection' | 'sql'
@@ -318,7 +320,8 @@ function StringInput({
     return (
       <DatabaseConnectionSelect
         {...common}
-        requiresWrites={field['x-requires-writes'] === true}
+        requiresWrites={field['x-requires-writes'] === true || (field['x-requires-procedures'] === true && parent.effect === 'changes')}
+        requiresProcedures={field['x-requires-procedures'] === true}
         allowNone={field['x-allow-none'] === true}
         value={value}
         onChange={(v) => onChange(v, path)}

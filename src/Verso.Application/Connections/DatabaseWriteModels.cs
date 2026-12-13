@@ -4,7 +4,11 @@ namespace Verso.Application.Connections;
 /// One INSERT, UPDATE or DELETE for the Write to database step. <see cref="Parameters"/> are keyed by the placeholder name without the <c>@</c>; their values are
 /// only ever bound as driver parameters, never joined into <see cref="Sql"/>. <see cref="MaxRows"/> is the most rows the statement may change (more: rolled back).
 /// </summary>
-public sealed record DatabaseWriteRequest(string ConnectionKey, string Sql, IReadOnlyDictionary<string, object?> Parameters, int MaxRows, TimeSpan Timeout);
+/// <remarks>
+/// With <see cref="Procedure"/> (the Call stored procedure step with "Changes data", ADR 0039) <see cref="Sql"/> is a procedure's name, called as a stored-procedure
+/// command and committed; the row cap does not apply (a procedure's reported counts are unreliable).
+/// </remarks>
+public sealed record DatabaseWriteRequest(string ConnectionKey, string Sql, IReadOnlyDictionary<string, object?> Parameters, int MaxRows, TimeSpan Timeout, bool Procedure = false);
 
 /// <summary>
 /// The outcome of a write: either a failure (<see cref="Code"/> and Verso's own <see cref="Message"/>, never the driver's text, the SQL or a value) or the rows changed.
