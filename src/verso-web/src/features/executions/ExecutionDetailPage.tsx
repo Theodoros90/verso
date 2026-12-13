@@ -349,6 +349,35 @@ function ExtractFieldsResult({ result }: { result: unknown }) {
   )
 }
 
+const JOIN_DOCUMENT: Record<string, string> = {
+  a: 'Branch A’s document continues.',
+  b: 'Branch B’s document continues.',
+  fork: 'The document from before the fork continues.',
+}
+
+/** What Wait for branches did with the two paths' data (ADR 0038): the paths taken from Branch A, never their values. */
+function JoinResult({ result }: { result: unknown }) {
+  const r = result as { data?: string; merged?: number; fromA?: string[]; document?: string } | null
+  if (r?.data === 'branch-b') return <p className="mt-1 text-xs text-ink-2">Continued with Branch B’s data.</p>
+  if (r?.data !== 'merge') return null
+  const merged = r.merged ?? 0
+  const listed = r.fromA ?? []
+  return (
+    <div className="mt-1 text-xs text-ink-2">
+      <p className="m-0">
+        Merged {merged} value{merged === 1 ? '' : 's'} from Branch A into Branch B’s data.
+        {r.document && JOIN_DOCUMENT[r.document] && <span className="text-ink-3"> {JOIN_DOCUMENT[r.document]}</span>}
+      </p>
+      {listed.length > 0 && (
+        <p className="m-0 mt-0.5 text-ink-3">
+          From Branch A: <span className="font-mono">{listed.join(', ')}</span>
+          {merged > listed.length && <> and {merged - listed.length} more</>}
+        </p>
+      )}
+    </div>
+  )
+}
+
 function Step({ step: s, executionId, onChanged }: { step: ExecutionStepDto; executionId: string; onChanged: () => void }) {
   const { icon: Icon, className } = STEP_ICON[s.status] ?? { icon: CircleDashed, className: 'text-ink-3' }
   const result = s.result as { issues?: ResultIssue[]; warnings?: string[]; fileName?: string; folderPath?: string; size?: number } | null
@@ -396,6 +425,7 @@ function Step({ step: s, executionId, onChanged }: { step: ExecutionStepDto; exe
             {typeof (s.result as { model?: unknown }).model === 'string' && <span className="text-ink-3"> · read by {(s.result as { model: string }).model}</span>}
           </p>
         )}
+        {s.type === 'wait-branches' && <JoinResult result={s.result} />}
         {issues.length > 0 && (
           <ul aria-label={`Problems found in ${s.title}`} className="mt-1.5 flex flex-col gap-0.5 rounded-md bg-warn-soft px-2.5 py-1.5 text-xs text-ink">
             {issues.map((i, n) => (
