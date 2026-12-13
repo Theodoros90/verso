@@ -1,0 +1,13 @@
+{
+  "account": { "number": "ACC-1001" },
+  "letter": { "type": "Year-end summary 2026" },
+  "summary": {
+    "holder_name": "Maria Example",
+    "account_type": "Current account",
+    "balance": 12480.5,
+    "currency": "EUR",
+    "opened_on": "2019-03-14",
+    "branch": "Nicosia Central (synthetic)",
+    "status": "active"
+  }
+}

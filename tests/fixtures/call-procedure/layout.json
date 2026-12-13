@@ -1,0 +1,46 @@
+{
+  "layoutSchemaVersion": 1,
+  "header": {
+    "heightMm": 24,
+    "elements": [
+      { "id": "title", "type": "text", "xMm": 0, "yMm": 1, "widthMm": 140, "heightMm": 10,
+        "props": { "text": "Account summary", "style": { "fontSizePt": 20, "bold": true, "font": "serif" } } },
+      { "id": "sub", "type": "text", "xMm": 0, "yMm": 12, "widthMm": 178, "heightMm": 6,
+        "props": { "text": "Values read by the Call stored procedure step · synthetic sample", "style": { "fontSizePt": 9, "color": "#66727E" } } },
+      { "id": "header-rule", "type": "divider", "xMm": 0, "yMm": 21, "widthMm": 178, "heightMm": 1,
+        "props": { "thicknessPt": 0.75, "color": "#1A232C" } }
+    ]
+  },
+  "body": {
+    "blocks": [
+      { "id": "greeting", "type": "text",
+        "props": { "text": "Dear {{summary.holder_name}},", "style": { "fontSizePt": 11 } } },
+      { "id": "intro", "type": "text", "spaceBeforeMm": 2,
+        "props": { "text": "Here is the summary of your account as held by the branch below.", "style": { "fontSizePt": 11 } } },
+      { "id": "facts", "type": "grid", "spaceBeforeMm": 4,
+        "props": {
+          "columns": [ { "widthPct": 40 }, { "widthPct": 60 } ],
+          "borders": "rows",
+          "rows": [
+            { "cells": [ { "text": "Account", "style": { "bold": true } }, { "text": "{{account.number}}" } ] },
+            { "cells": [ { "text": "Account type", "style": { "bold": true } }, { "text": "{{summary.account_type}}" } ] },
+            { "cells": [ { "text": "Balance", "style": { "bold": true } }, { "text": "{{summary.balance|money}}" } ] },
+            { "cells": [ { "text": "Opened on", "style": { "bold": true } }, { "text": "{{summary.opened_on|date}}" } ] },
+            { "cells": [ { "text": "Branch", "style": { "bold": true } }, { "text": "{{summary.branch}}" } ] },
+            { "cells": [ { "text": "Status", "style": { "bold": true } }, { "text": "{{summary.status|upper}}" } ] }
+          ]
+        } },
+      { "id": "letter", "type": "field", "spaceBeforeMm": 4, "props": { "label": "Letter", "binding": "letter.type" } },
+      { "id": "note-rule", "type": "divider", "spaceBeforeMm": 3, "props": { "thicknessPt": 0.5, "color": "#C9D1D9" } },
+      { "id": "note", "type": "text", "spaceBeforeMm": 2,
+        "props": { "text": "The submitted data held only the account number. Everything else in the table came from the procedure bank.GetAccountSummary, which the workflow called by name.", "style": { "fontSizePt": 9, "color": "#66727E" } } }
+    ]
+  },
+  "footer": {
+    "heightMm": 10,
+    "elements": [
+      { "id": "footer-text", "type": "text", "xMm": 0, "yMm": 2, "widthMm": 178, "heightMm": 6,
+        "props": { "text": "Page {{page}} of {{pages}}", "style": { "fontSizePt": 8, "color": "#66727E", "align": "center" } } }
+    ]
+  }
+}
