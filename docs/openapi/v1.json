@@ -7830,6 +7830,54 @@
           }
         }
       },
+      "FormRunDto": {
+        "required": [
+          "name",
+          "fields"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FormRunFieldDto"
+            }
+          }
+        }
+      },
+      "FormRunFieldDto": {
+        "required": [
+          "label",
+          "path",
+          "type",
+          "required",
+          "options"
+        ],
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "HealthCheckEntry": {
         "required": [
           "name",
@@ -10811,7 +10859,8 @@
           "updatedAt",
           "isActive",
           "acceptsUpload",
-          "manualRun"
+          "manualRun",
+          "form"
         ],
         "type": "object",
         "properties": {
@@ -10854,6 +10903,16 @@
               },
               {
                 "$ref": "#/components/schemas/ManualRunDto"
+              }
+            ]
+          },
+          "form": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FormRunDto"
               }
             ]
           }

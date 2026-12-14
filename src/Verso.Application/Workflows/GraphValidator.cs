@@ -286,6 +286,11 @@ public static class GraphValidator
                     continue; // a simulated wait never takes Failed (ADR 0036)
                 }
 
+                if (type.Type == NodeCatalog.FormSubmission && port.Id == Executions.FormSubmissionStep.Failed && Executions.FormSubmissionStep.Fields(node.Config).Count == 0)
+                {
+                    continue; // a step without a form checks nothing, so it never takes Failed (ADR 0043)
+                }
+
                 issues.Add(port.Required
                     ? new(Error, "port.unconnected", $"Connect '{port.Label}' to the next step.", NodeId: node.Id, Port: port.Id)
                     : new(Warning, "port.unconnected", realWait ? UnconnectedRealWait(port) : UnconnectedOptional(type, port), NodeId: node.Id, Port: port.Id));
@@ -405,6 +410,7 @@ public static class GraphValidator
         (NodeCatalog.QueryDatabase, "failed") => "Data that can't make a valid query (for example a missing value for a parameter) will end the run as Rejected.",
         (NodeCatalog.WriteDatabase, "failed") => "Data that can't make a valid statement (for example a missing value for a parameter) will end the run as Rejected.",
         (NodeCatalog.FetchApi, "failed") => "Data that can't make a valid request (for example a missing value for the path or a query parameter) will end the run as Rejected.",
+        (NodeCatalog.FormSubmission, "failed") => "A submission that doesn't answer the form (a required answer missing, an answer of the wrong type) will end the run as Rejected.",
         (NodeCatalog.EmailInbox, "failed") => "An email without an accepted attachment (when one is required) will end its run as Rejected.",
         (NodeCatalog.SendSms, "failed") => "Data that can't make a valid message (a missing value, an invalid number or a country that isn't allowed) will end the run as Rejected.",
         (NodeCatalog.FetchApi, "not-found") => "A request that finds nothing (HTTP 404, an empty answer or a JSON null) ends the run here.",
@@ -454,9 +460,27 @@ public static class GraphValidator
 
                 break;
 
+            case NodeCatalog.FormSubmission when c.TryGetProperty("fields", out var formRows) && formRows.ValueKind == JsonValueKind.Array && formRows.GetArrayLength() > 0:
+                // A form (ADR 0043): signed-in staff only, and every field one the dialog can show and the step can check.
+                if (Executions.FormSubmissionStep.Access(c) != Executions.FormSubmissionStep.AccessStaff)
+                {
+                    yield return new(Error, "form.portal_not_supported", "Verso doesn't publish forms outside the bank: choose Signed-in staff.", NodeId: node.Id, Field: "access");
+                }
+
+                foreach (var (field, message) in Executions.FormSubmissionStep.Problems(c))
+                {
+                    yield return new(Error, "config.invalid", message, NodeId: node.Id, Field: field);
+                }
+
+                break;
+
             case NodeCatalog.FormSubmission:
-                if (c.TryGetProperty("sample", out var sample) && sample.ValueKind == JsonValueKind.String
-                    && sample.GetString()!.Trim().Length > 0 && !IsJsonObject(sample.GetString()!))
+                // No fields: the step as saved before ADR 0043, which needs its sample submission.
+                if (Setting(c, "sample") is not { Length: > 0 } sample)
+                {
+                    yield return new(Error, "config.invalid", "Add the form's fields, or a sample submission.", NodeId: node.Id, Field: "fields");
+                }
+                else if (!IsJsonObject(sample))
                 {
                     yield return new(Error, "config.invalid", "The sample submission must be a JSON object.", NodeId: node.Id, Field: "sample");
                 }

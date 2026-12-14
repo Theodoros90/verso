@@ -8,22 +8,28 @@ import { ApiError } from '@/lib/api/client'
 import { executionsApi } from '@/lib/api/executions'
 import type { ManualRunDto, SubmissionDto } from '@/lib/api/generated'
 
-/** The run data with `value` under the dotted `path` (the Manual trigger's Value field), e.g. `invoice.number` → `{ invoice: { number } }`. */
-export function dataAt(path: string, value: string): Record<string, unknown> {
+/** Puts `value` under the dotted `path` of `data`, adding the groups on the way and keeping the ones already there. */
+export function setAt(data: Record<string, unknown>, path: string, value: unknown): void {
   // defineProperty, not assignment: a part named __proto__ stays an ordinary key instead of hitting the prototype setter.
   const put = (target: Record<string, unknown>, key: string, item: unknown) =>
     Object.defineProperty(target, key, { value: item, enumerable: true, writable: true, configurable: true })
   const parts = path.split('.')
-  const data: Record<string, unknown> = {}
   let at = data
   parts.forEach((part, i) => {
     if (i === parts.length - 1) put(at, part, value)
     else {
-      const next: Record<string, unknown> = {}
-      put(at, part, next)
+      const existing = Object.prototype.hasOwnProperty.call(at, part) ? at[part] : undefined
+      const next = existing !== null && typeof existing === 'object' && !Array.isArray(existing) ? (existing as Record<string, unknown>) : {}
+      if (next !== existing) put(at, part, next)
       at = next
     }
   })
+}
+
+/** The run data with `value` under the dotted `path` (the Manual trigger's Value field), e.g. `invoice.number` → `{ invoice: { number } }`. */
+export function dataAt(path: string, value: string): Record<string, unknown> {
+  const data: Record<string, unknown> = {}
+  setAt(data, path, value)
   return data
 }
 

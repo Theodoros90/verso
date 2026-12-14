@@ -24,10 +24,12 @@ public sealed record ValidateWorkflowRequest(JsonElement? Definition);
 /// <summary>
 /// <see cref="AcceptsUpload"/>: the workflow is active and its latest published version starts with a File upload step for signed-in staff (ADR 0023).
 /// <see cref="ManualRun"/>: what the Run button asks for, when the workflow is active and its latest published version starts with a Manual trigger; null otherwise.
+/// <see cref="Form"/>: the form the Fill in form… dialog shows, when the workflow is active and its latest published version starts with a Form submission
+/// step for signed-in staff that has fields (ADR 0043); null otherwise.
 /// </summary>
 public sealed record WorkflowSummaryDto(
     Guid Id, string Key, string Name, int? LatestPublishedVersion, bool HasDraft, DateTimeOffset UpdatedAt, bool IsActive, bool AcceptsUpload,
-    ManualRunDto? ManualRun);
+    ManualRunDto? ManualRun, FormRunDto? Form);
 
 public sealed record WorkflowDto(
     Guid Id, string Key, string Name, string? Description, DateTimeOffset CreatedAt, string CreatedBy, int? LatestPublishedVersion, Guid? DraftVersionId,
@@ -163,18 +165,19 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 HasDraft = w.Versions.Any(v => v.Status == WorkflowVersionStatus.Draft),
                 UpdatedAt = w.Versions.Max(v => v.UpdatedAt),
                 w.IsActive,
-                // Only the latest published definition, and only when it can hold a File upload step or a Manual trigger: the others never leave the database.
+                // Only the latest published definition, and only when it can hold a File upload step, a Manual trigger or a Form submission step: the others never leave the database.
                 StartDefinition = w.Versions
                     .Where(v => v.Status == WorkflowVersionStatus.Published)
                     .OrderByDescending(v => v.VersionNumber)
-                    .Select(v => v.Definition.Contains(NodeCatalog.FileUpload) || v.Definition.Contains(NodeCatalog.ManualTrigger) ? v.Definition : null)
+                    .Select(v => v.Definition.Contains(NodeCatalog.FileUpload) || v.Definition.Contains(NodeCatalog.ManualTrigger) || v.Definition.Contains(NodeCatalog.FormSubmission) ? v.Definition : null)
                     .FirstOrDefault(),
             })
             .ToListAsync(ct);
         return new PageResult<WorkflowSummaryDto>(
             [.. rows.Select(r => new WorkflowSummaryDto(r.Id, r.Key, r.Name, r.LatestPublished, r.HasDraft, r.UpdatedAt, r.IsActive,
                 AcceptsUpload: r.IsActive && r.StartDefinition is not null && Uploads.UploadService.StartsWithStaffUpload(r.StartDefinition),
-                ManualRun: r.IsActive && r.StartDefinition is not null ? ManualRunStep.Read(r.StartDefinition) : null))],
+                ManualRun: r.IsActive && r.StartDefinition is not null ? ManualRunStep.Read(r.StartDefinition) : null,
+                Form: r.IsActive && r.StartDefinition is not null ? FormRunStep.Read(r.StartDefinition) : null))],
             page, pageSize, total);
     }
 

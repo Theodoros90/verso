@@ -24,6 +24,28 @@ function stubOptions() {
   vi.stubGlobal('fetch', vi.fn(async () => json([{ key: 'core-db', name: 'Core DB', provider: 'SqlServer' }])))
 }
 
+describe('SchemaForm x-showWhen filled on a list', () => {
+  // The Form submission step (ADR 0043): the simulated sample shows only while the form has no fields.
+  const formSchema: FieldSchema = {
+    type: 'object',
+    properties: {
+      fields: { type: 'array', title: 'Form fields', items: { type: 'object', properties: { label: { type: 'string', title: 'Label' } } } },
+      sample: { type: 'string', title: 'Sample (simulated)', 'x-showWhen': { field: 'fields', filled: false } },
+    },
+    required: [],
+  }
+
+  it('treats an empty list as empty', () => {
+    render(<SchemaForm schema={formSchema} value={{ fields: [] }} onChange={() => {}} ctx={ctx} />)
+    expect(screen.getByLabelText('Sample (simulated)')).toBeInTheDocument()
+  })
+
+  it('treats a list with rows as filled', () => {
+    render(<SchemaForm schema={formSchema} value={{ fields: [{ label: 'A' }] }} onChange={() => {}} ctx={ctx} />)
+    expect(screen.queryByLabelText('Sample (simulated)')).not.toBeInTheDocument()
+  })
+})
+
 describe('SchemaForm x-showWhen filled', () => {
   it('shows the simulated settings while no connection is chosen', async () => {
     stubOptions()

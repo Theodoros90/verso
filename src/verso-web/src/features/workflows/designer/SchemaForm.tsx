@@ -120,7 +120,8 @@ export function SchemaForm({
 function shown(rule: FieldSchema['x-showWhen'], value: Value, properties: Record<string, FieldSchema>): boolean {
   if (!rule) return true
   const other = value[rule.field] ?? properties[rule.field]?.default // a step saved before the setting existed has its default
-  if (rule.filled !== undefined) return (typeof other === 'string' ? other.trim().length > 0 : other !== undefined && other !== null) === rule.filled
+  if (rule.filled !== undefined)
+    return (typeof other === 'string' ? other.trim().length > 0 : Array.isArray(other) ? other.length > 0 : other !== undefined && other !== null) === rule.filled
   return other === rule.equals
 }
 

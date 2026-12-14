@@ -526,6 +526,25 @@ public sealed partial class ExecutionEngine(
         return new Outcome(WaitEventStep.Failed, new { mode = WaitEventStep.ModeReal, issues = new[] { new { code, message, field = path } } });
     }
 
+    /// <summary>
+    /// A Form submission step (ADR 0043). With fields, the submitted data must answer the form: every required answer present, every answer of its
+    /// type; otherwise 'failed' (unconnected: Rejected data.form_invalid). The result holds the count of fields and the issues, never a value.
+    /// Without fields (a step saved before ADR 0043) the data passes on as before.
+    /// </summary>
+    private static Outcome FormSubmission(Run run, Workflows.WorkflowNode node)
+    {
+        var fields = FormSubmissionStep.Fields(node.Config);
+        if (fields.Count == 0)
+        {
+            return new Outcome("out", null);
+        }
+
+        var issues = FormSubmissionStep.Check(run.Data, fields);
+        return issues.Count == 0
+            ? new Outcome("out", new { fields = fields.Count })
+            : new Outcome(FormSubmissionStep.Failed, new { fields = fields.Count, issues = issues.Select(i => new { code = i.Code, message = i.Message, field = i.Field }) });
+    }
+
     private sealed record StepResult(string? Port, ExecutionStep Step);
 
     /// <summary>Event data: the given values, plus the loop item when the step runs inside a For each.</summary>
@@ -749,8 +768,9 @@ public sealed partial class ExecutionEngine(
     private Task<Outcome> ExecuteNodeAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct) => node.Type switch
     {
         // The payload arrived with the submission (for folder-input, the Worker read the file and submitted it).
-        NodeCatalog.ApiTrigger or NodeCatalog.ErpConnector or NodeCatalog.SftpFolder or NodeCatalog.DatabaseQuery or NodeCatalog.FormSubmission or NodeCatalog.ScheduledTrigger
+        NodeCatalog.ApiTrigger or NodeCatalog.ErpConnector or NodeCatalog.SftpFolder or NodeCatalog.DatabaseQuery or NodeCatalog.ScheduledTrigger
             or NodeCatalog.ManualTrigger or NodeCatalog.FolderInput => Task.FromResult(new Outcome("out", null)),
+        NodeCatalog.FormSubmission => Task.FromResult(FormSubmission(run, node)),
         NodeCatalog.FileUpload => FileUploadAsync(run, node, ct),
         NodeCatalog.EmailInbox => EmailInboxAsync(run, node, ct),
         NodeCatalog.LookupEnrich => LookupEnrichAsync(run, node, ct),
@@ -3244,6 +3264,10 @@ public sealed partial class ExecutionEngine(
                 break;
             case (NodeCatalog.RequestSignature, RequestSignatureStep.NotSigned):
                 execution.Reject("signature.not_signed", $"The document in step '{last.Title}' was not signed (declined, voided or expired; see its result).", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
+            case (NodeCatalog.FormSubmission, FormSubmissionStep.Failed):
+                execution.Reject("data.form_invalid", $"The submitted data doesn't answer the form of step '{last.Title}' (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
             case (NodeCatalog.EmailInbox, "failed"):

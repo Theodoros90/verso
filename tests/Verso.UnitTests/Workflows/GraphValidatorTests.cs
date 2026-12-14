@@ -317,6 +317,54 @@ public sealed class GraphValidatorTests
     }
 
     [Theory]
+    [InlineData("staff", """[ { "label": "Customer ID", "path": "customerId", "type": "text", "required": true } ]""", null)]
+    [InlineData("staff", """[ { "label": "Kind", "path": "kind", "type": "choice", "options": "A, B" } ]""", null)]
+    [InlineData("portal-customers", """[ { "label": "Customer ID", "path": "customerId", "type": "text" } ]""", "form.portal_not_supported")] // no public form
+    [InlineData("staff", """[ { "label": "Customer ID", "path": "customer id", "type": "text" } ]""", "config.invalid")]
+    [InlineData("staff", """[ { "label": "A", "path": "a", "type": "text" }, { "label": "B", "path": "a.b", "type": "text" } ]""", "config.invalid")]
+    [InlineData("staff", """[ { "label": "Kind", "path": "kind", "type": "choice", "options": "" } ]""", "config.invalid")]
+    [InlineData("staff", """[ { "label": "Kind", "path": "kind", "type": "colour" } ]""", "config.invalid")] // the type is one of the listed ones
+    public void FormSubmission_WithFields_IsAStaffFormEveryFieldOfWhichCanBeFilledIn(string access, string fields, string? code)
+    {
+        var definition = InvoiceStandard(TemplateId);
+        definition["nodes"]![0] = new JsonObject
+        {
+            ["id"] = "trigger", ["type"] = "form-submission", ["title"] = "Form submission", ["position"] = new JsonObject { ["x"] = 0, ["y"] = 80 },
+            ["config"] = new JsonObject { ["name"] = "Agreement request", ["access"] = access, ["fields"] = JsonNode.Parse(fields) },
+        };
+
+        var result = Validate(definition);
+
+        var errors = result.Issues.Where(i => i.NodeId == "trigger" && i.Severity == GraphValidator.Error).ToList();
+        if (code is null)
+        {
+            Assert.Empty(errors);
+            // A form checks the data, so its Failed output matters: left unconnected, the validator says what happens.
+            Assert.Contains(result.Issues, i => i.NodeId == "trigger" && i.Code == "port.unconnected" && i.Port == "failed");
+        }
+        else
+        {
+            Assert.Contains(errors, i => i.Code == code);
+        }
+    }
+
+    [Fact]
+    public void FormSubmission_WithoutFields_NeedsItsSample_AndHasNoFailedWarning()
+    {
+        var definition = InvoiceStandard(TemplateId);
+        definition["nodes"]![0] = new JsonObject
+        {
+            ["id"] = "trigger", ["type"] = "form-submission", ["title"] = "Form submission", ["position"] = new JsonObject { ["x"] = 0, ["y"] = 80 },
+            ["config"] = new JsonObject { ["name"] = "Agreement request", ["access"] = "staff" },
+        };
+
+        var result = Validate(definition);
+
+        Assert.Contains(result.Issues, i => i.NodeId == "trigger" && i.Severity == GraphValidator.Error && i.Field == "fields");
+        Assert.DoesNotContain(result.Issues, i => i.NodeId == "trigger" && i.Port == "failed");
+    }
+
+    [Theory]
     [InlineData("Core banking", "SELECT * FROM customers WHERE customer_id = :customerId", "{\"customerId\":\"C-001\"}", true)]
     [InlineData("Core banking", "  select 1", "{}", true)]
     [InlineData("", "SELECT 1", "{}", false)]                       // connection is required

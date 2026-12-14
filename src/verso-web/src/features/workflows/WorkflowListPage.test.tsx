@@ -257,6 +257,25 @@ describe('Workflow list: run action', () => {
     expect(screen.queryByRole('menuitem', { name: 'Run…' })).not.toBeInTheDocument()
   })
 
+  it('gives an operator Fill in form… only on workflows that start with a form, and opens the form', async () => {
+    roleSession('dev.operator', { operate: true })
+    stubApi([
+      summary({ form: { name: 'Invoice request', fields: [{ label: 'Invoice number', path: 'invoice.number', type: 'text', required: true, options: [] }] } }),
+      summary({ id: 'w2', key: 'other', name: 'Other flow', form: null, acceptsUpload: true }),
+    ])
+    open()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Actions for Invoice standard' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Fill in form…' }))
+    expect(await screen.findByRole('dialog', { name: 'Invoice request' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Invoice number *')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    await user.click(screen.getByRole('button', { name: 'Actions for Other flow' }))
+    await screen.findByRole('menuitem', { name: /Upload file/ })
+    expect(screen.queryByRole('menuitem', { name: 'Fill in form…' })).not.toBeInTheDocument()
+  })
+
   it('hides Run… from a viewer', async () => {
     roleSession('dev.viewer', {})
     stubApi([summary({ manualRun: { ask: null, field: 'input' } })])

@@ -20,7 +20,7 @@ public sealed record NodeTypeDto(
     JsonElement Defaults);
 
 /// <summary>
-/// The node catalog is code, not data (plan §4). Types: api-trigger, erp-connector, file-upload, sftp-folder, email-inbox, database-query, form-submission and scheduled-trigger (simulated), manual-trigger (real: a Run… button submits the typed value, ADR 0034),
+/// The node catalog is code, not data (plan §4). Types: api-trigger, erp-connector, file-upload, sftp-folder, email-inbox, database-query and scheduled-trigger (simulated), form-submission (real with fields: a form signed-in Operators and Admins fill in, checked by the step, ADR 0043), manual-trigger (real: a Run… button submits the typed value, ADR 0034),
 /// folder-input (real: the Worker reads approved folders, see Ingestion), parse (real: JSON/XML/CSV text in a field of the data), map-fields (real: copies and transforms fields), transform (real: calculates and reshapes values with fixed rules), lookup-enrich (simulated: configures a keyed lookup, nothing is looked up), deduplicate (simulated: the outcome is the one chosen in the step, nothing is stored), merge-data (real: joins the data with a lookup table typed into the step), query-database (real: one SELECT typed into the step, run by the Worker on a Database connection, ADR 0019), call-procedure (real: calls one stored procedure by name on a Database connection that allows procedures, reads or changes data, ADR 0039), if-else (real: sends the run down a yes or no path by comparing one field), switch (real: routes the run by a field's value into one of several branches), for-each (real: repeats the steps after it once per item of a list), parallel-branches (real: runs two paths one after the other, ADR 0009), wait-branches (real: the join of the two paths, ADR 0009), wait-event (simulated, or real: pauses the run until an event with the same key is posted to the API, ADR 0036), approval (real: pauses the run until a person approves or declines, ADR 0002), validate, generate-pdf, generate-docx (real, ADR 0003), generate-email (real: an HTML email body built from the step's own text, ADR 0004; never sent), combine-pdfs (real: joins the PDFs the run generated into one, ADR 0005), send-email (real: SMTP through the relay in the Worker's configuration, ADR 0006), print-queue (real: PDF and job file into a configured spool folder, ADR 0007), ai-extract (real: a model on the bank's model server reads named values from the run's document, Verso checks them, ADR 0027), ai-classify (real: the same model sorts the run's document into one of the author's categories, one output per category, ADR 0028), human-review (real: pauses the run until a person corrects and approves the values under one field, next to the run's document, ADR 0029), ai-draft (real: the model drafts a short text from facts picked from the run data; its output must lead straight to a Human review, ADR 0030), request-signature (simulated, or real: sends one DocuSign envelope through a signature connection and waits for the signers, ADR 0042), assemble-pack (real with mode real: the run's documents in one ZIP or combined PDF, ADR 0035; simulated otherwise), archive.
 /// Adding a type here (with a handler in M7) needs no schema change.
 /// </summary>
@@ -277,7 +277,7 @@ public static class NodeCatalog
     public static readonly IReadOnlyDictionary<string, string> FormAccess = new Dictionary<string, string>
     {
         ["staff"] = "Signed-in staff",
-        ["portal-customers"] = "Portal customers",
+        ["portal-customers"] = "Portal customers (not supported)",
     };
 
     public static readonly IReadOnlyDictionary<string, string> SftpPolls= new Dictionary<string, string>
@@ -517,17 +517,31 @@ public static class NodeCatalog
             """{ "connection": "", "conn": "Core banking", "query": "SELECT * FROM customers WHERE customer_id = :customerId", "params": "{\"customerId\":\"C-001\"}", "sql": "SELECT id, name, email FROM customers WHERE status = 'NEW' ORDER BY id", "keyColumn": "id", "cron": "*/15 * * * *", "tz": "Europe/Nicosia", "maxRows": 100, "timeoutSeconds": 30 }"""),
 
         Node(FormSubmission, "Form submission", "input",
-            "Starts a run from data entered in a form. Simulated: no form is published, so runs are submitted to POST /api/v1/workflows/{key}/executions.",
-            [], [new PortDto("out", "Out", true)],
+            "Starts a run from a form that signed-in Operators and Admins fill in from the workflow list (Fill in form…). Each answer goes under its field's data path, and the step checks the data against the form. No public form is published.",
+            [], [new PortDto("out", "Out", true), new PortDto(Executions.FormSubmissionStep.Failed, "Failed", false)],
             $$"""
             { "type": "object",
               "properties": {
                 "name": { "type": "string", "title": "Form name", "minLength": 1, "maxLength": 100 },
                 "access": { "type": "string", "title": "Access", "enum": {{JsonSerializer.Serialize(FormAccess.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(FormAccess.Values)}} },
-                "sample": { "type": "string", "title": "Sample submission (JSON)", "minLength": 1, "maxLength": 4000, "x-widget": "json" } },
-              "required": ["name", "access", "sample"] }
+                "fields": { "type": "array", "title": "Form fields", "maxItems": {{Executions.FormSubmissionStep.MaxFields}},
+                  "description": "The questions of the form. Each answer goes into the run data under its data path. Choice: list the choices separated by commas.",
+                  "items": { "type": "object", "required": ["label", "path", "type"],
+                    "properties": {
+                      "label": { "type": "string", "title": "Label", "maxLength": {{Executions.FormSubmissionStep.MaxLabelLength}} },
+                      "path": { "type": "string", "title": "Data path", "maxLength": 200, "x-widget": "mono" },
+                      "type": { "type": "string", "title": "Type", "enum": {{JsonSerializer.Serialize(Executions.FormSubmissionStep.Types.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.FormSubmissionStep.Types.Values)}} },
+                      "options": { "type": "string", "title": "Choices (for Choice)", "maxLength": {{Executions.FormSubmissionStep.MaxOptionsText}} },
+                      "required": { "type": "boolean", "title": "Required" } } } },
+                "sample": { "type": "string", "title": "Sample submission (JSON, simulated)", "maxLength": 4000, "x-widget": "json", "x-showWhen": { "field": "fields", "filled": false } } },
+              "required": ["name", "access"] }
             """,
-            """{ "name": "Agreement request", "access": "staff", "sample": "{\"customerId\":\"C-001\",\"documentType\":\"Agreement\"}" }"""),
+            """
+            { "name": "Agreement request", "access": "staff",
+              "fields": [
+                { "label": "Customer ID", "path": "customerId", "type": "text", "options": "", "required": true },
+                { "label": "Document type", "path": "documentType", "type": "choice", "options": "Agreement, Statement, Letter", "required": true } ] }
+            """),
 
         Node(ScheduledTrigger, "Scheduled trigger", "input",
             "Runs at fixed times. When switched on, the Worker starts one run at each scheduled time (ADR 0026); missed times are not caught up. Switched off, it is simulated and runs are submitted to POST /api/v1/workflows/{key}/executions.",

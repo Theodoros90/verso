@@ -418,6 +418,19 @@ export interface FolderWatchDto {
   lastFilesFound: number
 }
 
+export interface FormRunDto {
+  name: string
+  fields: FormRunFieldDto[]
+}
+
+export interface FormRunFieldDto {
+  label: string
+  path: string
+  type: string
+  required: boolean
+  options: string[]
+}
+
 export interface HealthCheckEntry {
   name: string
   status: string
@@ -1015,6 +1028,7 @@ export interface WorkflowSummaryDto {
   isActive: boolean
   acceptsUpload: boolean
   manualRun: null | ManualRunDto
+  form: null | FormRunDto
 }
 
 export interface WorkflowValidationDto {
