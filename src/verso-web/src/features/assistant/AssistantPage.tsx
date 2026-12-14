@@ -30,6 +30,8 @@ import { AnswerText } from './AnswerText'
 export const ASSISTANT_POLL_MS = 1000
 /** The Worker waits for the model at most 300 seconds (Assistant:TimeoutSeconds); poll a little longer than that. */
 export const ASSISTANT_POLL_LIMIT = 330
+/** Failed status checks in a row (server errors, network) before the page gives up. */
+export const ASSISTANT_POLL_FAILURES = 20
 
 export const SUGGESTIONS = [
   'Why did today’s runs fail?',
@@ -93,10 +95,19 @@ export function AssistantPage({ pollMs = ASSISTANT_POLL_MS }: { pollMs?: number 
       setDraft('')
       setConversationId(m.conversationId)
       setMessages((all) => [...all, m])
+      // A busy server (the model can use all the CPU for minutes) may fail one status check; the answer is
+      // kept, so keep asking. A 4xx answer (such as 404) is final.
+      let failures = 0
       for (let i = 0; i < ASSISTANT_POLL_LIMIT && pending(m); i++) {
         await new Promise((resolve) => setTimeout(resolve, pollMs))
         if (!alive.current) return
-        m = await assistantApi.message(m.id)
+        try {
+          m = await assistantApi.message(m.id)
+          failures = 0
+        } catch (e) {
+          if ((e instanceof ApiError && e.status >= 400 && e.status < 500) || ++failures >= ASSISTANT_POLL_FAILURES) throw e
+          continue
+        }
         const latest = m
         setMessages((all) => all.map((x) => (x.id === latest.id ? latest : x)))
       }

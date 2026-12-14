@@ -41,7 +41,7 @@ const assistant = (extra: Partial<AssistantDto> = {}): AssistantDto => ({
 
 type Call = { url: string; method: string; body: unknown }
 
-function stubApi(page: AssistantDto, answers: AssistantMessageDto[] = []) {
+function stubApi(page: AssistantDto, answers: AssistantMessageDto[] = [], failedChecks: number[] = []) {
   const calls: Call[] = []
   vi.stubGlobal(
     'fetch',
@@ -51,6 +51,7 @@ function stubApi(page: AssistantDto, answers: AssistantMessageDto[] = []) {
       calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined })
       if (url.endsWith('/api/v1/assistant') && method === 'GET') return Promise.resolve(json(page))
       if (url.endsWith('/api/v1/assistant/messages') && method === 'POST') return Promise.resolve(json(answers.shift() ?? message(), 202))
+      if (url.includes('/api/v1/assistant/messages/') && failedChecks.length) return Promise.resolve(json({ title: 'Server error' }, failedChecks.shift()))
       if (url.includes('/api/v1/assistant/messages/')) return Promise.resolve(json(answers.shift() ?? message()))
       if (url.includes('/retry')) return Promise.resolve(json({ id: RUN, status: 'Queued' }, 202))
       return Promise.resolve(json({ status: 'Healthy', totalDurationMs: 1, checks: [] }))
@@ -133,6 +134,28 @@ describe('AssistantPage', () => {
         question: 'Translate the payment terms into Greek',
       }),
     )
+  })
+
+  it('keeps waiting when a status check fails while the server is busy, but stops on a 404', async () => {
+    const queued = message({ id: 'm2', question: 'Slow one', status: 'Queued', answer: null, actions: [] })
+    const answered = message({ id: 'm2', question: 'Slow one', answer: 'Done at last.', actions: [] })
+    stubApi(assistant(), [queued, answered], [500, 503])
+    renderPage()
+
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Message' }), 'Slow one{Enter}')
+
+    expect(await screen.findByText('Done at last.', {}, { timeout: 6000 })).toBeInTheDocument()
+    expect(screen.queryByText(/could not be sent|An error occurred/)).not.toBeInTheDocument()
+  })
+
+  it('stops waiting when the answer is gone (404)', async () => {
+    const queued = message({ id: 'm2', question: 'Gone', status: 'Queued', answer: null, actions: [] })
+    stubApi(assistant(), [queued], [404])
+    renderPage()
+
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Message' }), 'Gone{Enter}')
+
+    expect(await screen.findByText(/Server error/, {}, { timeout: 4000 })).toBeInTheDocument()
   })
 
   it('shows Verso’s message when the model could not answer', async () => {
