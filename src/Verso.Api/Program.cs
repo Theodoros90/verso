@@ -1,6 +1,7 @@
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.HttpLogging;
 using Microsoft.AspNetCore.Server.IIS;
+using Verso.Api.Assistant;
 using Verso.Api.Audit;
 using Verso.Api.Auth;
 using Verso.Api.Common;
@@ -16,6 +17,7 @@ using Verso.Api.Uploads;
 using Verso.Api.Configuration;
 using Verso.Api.Workflows;
 using Verso.Application;
+using Verso.Application.Assistant;
 using Verso.Infrastructure;
 using Verso.Infrastructure.Documents;
 using Verso.Infrastructure.Jobs;
@@ -99,6 +101,8 @@ if (corsOrigins.Length > 0)
 }
 
 builder.Services.AddOpenApi();
+// The Assistant's model server (ADR 0045): an API connection key and a model name, set by administrators; without both the page says it is not set up.
+builder.Services.AddSingleton(builder.Configuration.GetSection(AssistantOptions.Section).Get<AssistantOptions>() ?? new AssistantOptions());
 builder.Services.AddVersoApplication();
 builder.Services.AddVersoPersistence(builder.Configuration);
 builder.Services.AddHealthChecks().AddVersoDatabaseCheck();
@@ -151,6 +155,7 @@ app.MapSmsConnectionEndpoints();
 app.MapPdfPreviewEndpoints();
 app.MapWorkflowEndpoints();
 app.MapMappingSuggestionEndpoints();
+app.MapAssistantEndpoints();
 app.MapConfigurationEndpoints();
 app.MapExecutionEndpoints();
 app.MapUploadEndpoints();

@@ -43,6 +43,7 @@ public interface IVersoDbContext
     DbSet<FolderFile> FolderFiles { get; }
     DbSet<FolderAccessTest> FolderAccessTests { get; }
     DbSet<Verso.Domain.Connections.MappingSuggestion> MappingSuggestions { get; }
+    DbSet<Verso.Domain.Assistant.AssistantMessage> AssistantMessages { get; }
     DbSet<Upload> Uploads { get; }
     DbSet<MailAttachment> MailAttachments { get; }
     DbSet<MailboxWatch> MailboxWatches { get; }

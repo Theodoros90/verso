@@ -70,6 +70,48 @@ export interface ArchivedDocumentDto {
   supersededByDocumentId?: string | null
 }
 
+export interface AskAssistantRequest {
+  conversationId: string | null
+  question: string | null
+}
+
+export interface AssistantActionDto {
+  kind: string
+  id: string
+  label: string
+}
+
+export interface AssistantDto {
+  enabled: boolean
+  model: string | null
+  seen: AssistantSeenDto
+  conversation: AssistantMessageDto[]
+}
+
+export interface AssistantMessageDto {
+  id: string
+  conversationId: string
+  question: string
+  status: string
+  answer: string | null
+  actions: AssistantActionDto[]
+  dropped: number | null
+  code: string | null
+  message: string | null
+  durationMs: number | null
+  askedAt: string
+  completedAt: string | null
+}
+
+export interface AssistantSeenDto {
+  templates: number
+  workflows: number
+  runs24h: number
+  problems24h: number
+  archived30d: number
+  runData: boolean
+}
+
 export interface AuditEntryDto {
   id: string
   sequence: number

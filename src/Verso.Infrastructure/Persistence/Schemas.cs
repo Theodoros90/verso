@@ -18,6 +18,9 @@ public static class Schemas
     /// <summary>Database connections created in Configuration (ADR 0016). Created by the DatabaseConnections migration.</summary>
     public const string Connections = "connections";
 
+    /// <summary>Assistant questions and answers, kept 24 hours (ADR 0045). Created by the Assistant migration.</summary>
+    public const string Assistant = "assistant";
+
     /// <summary>Hangfire job storage (created by our migrations, not by Hangfire at startup).</summary>
     public const string Jobs = "hangfire";
 

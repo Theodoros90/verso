@@ -18,6 +18,8 @@ var builder = Host.CreateApplicationBuilder(args);
 // As a service, warnings and errors also go to the Windows Event Log (source "Verso.Worker"), and the content root is the exe folder.
 builder.Services.AddWindowsService(options => options.ServiceName = "Verso Worker");
 
+// The Assistant's model call (ADR 0045): Assistant:TimeoutSeconds, how long the Worker waits for the model.
+builder.Services.AddSingleton(builder.Configuration.GetSection(Verso.Application.Assistant.AssistantOptions.Section).Get<Verso.Application.Assistant.AssistantOptions>() ?? new Verso.Application.Assistant.AssistantOptions());
 builder.Services.AddVersoPersistence(builder.Configuration);
 builder.Services.AddVersoWorkerUseCases();
 

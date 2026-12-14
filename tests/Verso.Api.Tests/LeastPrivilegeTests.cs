@@ -249,6 +249,34 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
     }
 
     [Fact]
+    public async Task Assistant_AsksAnswersAndCleansUpUnderTheApiAndWorkerRoles()
+    {
+        await using var api = grants.Api.WithWebHostBuilder(b => b.UseSetting("Assistant:Connection", "lp-model").UseSetting("Assistant:Model", "lp-model"));
+        using var client = api.CreateClient();
+        using var asked = await client.PostAsJsonAsync(new Uri("/api/v1/assistant/messages", UriKind.Relative), new { question = "Why did runs fail?" }); // API: context, record
+        Assert.Equal(HttpStatusCode.Accepted, asked.StatusCode);
+        var id = (await ExecutionTestKit.ReadAsync(asked)).GetProperty("id").GetGuid();
+
+        var completion = """{ "choices": [ { "finish_reason": "stop", "message": { "role": "assistant", "content": "{ \"answer\": \"None failed.\", \"actions\": [] }" } } ] }""";
+        var handler = new ApiFetchTests.FakeHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(completion, System.Text.Encoding.UTF8, "application/json") }));
+        var protector = grants.BaseFactory.Services.GetRequiredService<ISecretProtector>();
+        var devModel = AiExtractDevModel.Create("https://localhost:11434/v1", isDevelopment: true).Model;
+        await using (var db = grants.WorkerDb())
+        {
+            await new Verso.Application.Assistant.AssistantRunner(db, protector, new Verso.Infrastructure.Connections.HttpAiChatSender(() => handler), new ApiConnectionOptions(), TimeProvider.System, devModel)
+                .RunAsync(id, CancellationToken.None); // Worker: ask, record
+        }
+
+        using var done = await client.GetAsync(new Uri($"/api/v1/assistant/messages/{id}", UriKind.Relative)); // API: read the answer
+        Assert.Equal("None failed.", (await ExecutionTestKit.ReadAsync(done)).GetProperty("answer").GetString());
+        await using (var db = grants.WorkerDb())
+        {
+            Assert.True(await new Verso.Application.Assistant.AssistantRunner(db, protector, new Verso.Infrastructure.Connections.HttpAiChatSender(() => handler), new ApiConnectionOptions(), new ShiftedClock(TimeSpan.FromDays(2)))
+                .CleanupAsync(CancellationToken.None) >= 1); // Worker: cleanup
+        }
+    }
+
+    [Fact]
     public async Task SmsConnectionTest_RunsUnderTheApiAndWorkerRoles()
     {
         using var client = grants.Api.CreateClient();
@@ -582,6 +610,8 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
     [InlineData(LeastPrivilegeFixture.ApiUser, "INSERT INTO [ingestion].[DedupKeys] ([Id], [WorkflowId], [KeyPath], [KeyHash], [ExecutionId], [NodeId], [Iteration], [ClaimedAt], [ExpiresAt]) VALUES (NEWID(), NEWID(), N'x', REPLICATE('0', 64), NEWID(), N'x', 0, SYSDATETIMEOFFSET(), SYSDATETIMEOFFSET())")]
     [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [ingestion].[EventWaits]")] // only the Worker parks runs and removes resolved waits (ADR 0036)
     [InlineData(LeastPrivilegeFixture.ApiUser, "INSERT INTO [ingestion].[EventWaits] ([Id], [WorkflowId], [ExecutionId], [NodeId], [Iteration], [EventName], [KeyHash], [CreatedAt], [DueAt]) VALUES (NEWID(), NEWID(), NEWID(), N'x', 0, N'x', REPLICATE('0', 64), SYSDATETIMEOFFSET(), SYSDATETIMEOFFSET())")]
+    [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [assistant].[Messages]")] // only the Worker cleans up Assistant messages (ADR 0045)
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "INSERT INTO [assistant].[Messages] ([Id], [ConversationId], [ConnectionKey], [Model], [Question], [Context], [Status], [AskedBy], [AskedAt]) VALUES (NEWID(), NEWID(), N'x', N'x', N'x', N'x', N'Queued', N'x', SYSDATETIMEOFFSET())")]
     public async Task ForbiddenChanges_AreRefusedByTheDatabase(string user, string sql)
     {
         await using var db = grants.DbAs(user);

@@ -1,5 +1,6 @@
 import type { RouteObject } from 'react-router'
 
+import { AssistantPage } from '@/features/assistant/AssistantPage'
 import { AuditPage } from '@/features/audit/AuditPage'
 import { ArchivePage } from '@/features/executions/ArchivePage'
 import { ExecutionDetailPage } from '@/features/executions/ExecutionDetailPage'
@@ -19,7 +20,7 @@ import { AuthGate } from './AuthGate'
 import { NAV_ITEMS } from './navigation'
 
 /** Screens that exist; the other navigation entries get the "not built yet" placeholder. */
-const BUILT_PATHS = ['/', '/templates', '/workflows', '/executions', '/archive', '/audit', '/preview']
+const BUILT_PATHS = ['/', '/templates', '/workflows', '/executions', '/archive', '/audit', '/preview', '/assistant']
 
 export const routes: RouteObject[] = [
   {
@@ -42,6 +43,7 @@ export const routes: RouteObject[] = [
       { path: 'archive', element: <ArchivePage /> },
       { path: 'audit', element: <AuditPage /> },
       { path: 'preview', element: <DocumentPreviewPage /> },
+      { path: 'assistant', element: <AssistantPage /> },
       ...NAV_ITEMS.filter((item) => !BUILT_PATHS.includes(item.path)).map((item) => ({
         path: item.path.slice(1),
         element: <NotBuiltYetPage item={item} />,

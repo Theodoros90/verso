@@ -42,6 +42,7 @@ public static class HangfireJobs
         services.AddScoped<Verso.Application.Connections.ISmsConnectionTestJobs, HangfireSmsConnectionTestJobs>();
         services.AddScoped<Verso.Application.Mailboxes.IMailboxConnectionTestJobs, HangfireMailboxConnectionTestJobs>();
         services.AddScoped<Verso.Application.Connections.IMappingSuggestionJobs, HangfireMappingSuggestionJobs>();
+        services.AddScoped<Verso.Application.Assistant.IAssistantJobs, HangfireAssistantJobs>();
         services.AddScoped<Verso.Application.Sftp.ISftpConnectionTestJobs, HangfireSftpConnectionTestJobs>();
         services.AddScoped<Verso.Application.Signatures.ISignatureConnectionTestJobs, HangfireSignatureConnectionTestJobs>();
         return services;
@@ -73,6 +74,8 @@ public static class HangfireJobs
         services.AddScoped<MailboxConnectionTestCleanupJob>();
         services.AddScoped<MappingSuggestionJob>();
         services.AddScoped<MappingSuggestionCleanupJob>();
+        services.AddScoped<AssistantJob>();
+        services.AddScoped<AssistantCleanupJob>();
         services.AddScoped<SftpConnectionTestJob>();
         services.AddScoped<SftpConnectionTestCleanupJob>();
         services.AddScoped<SignatureConnectionTestJob>();
@@ -91,6 +94,7 @@ public static class HangfireJobs
         recurring.AddOrUpdate<SmsConnectionTestCleanupJob>(SmsConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<MailboxConnectionTestCleanupJob>(MailboxConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<MappingSuggestionCleanupJob>(MappingSuggestionCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
+        recurring.AddOrUpdate<AssistantCleanupJob>(AssistantCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<SftpConnectionTestCleanupJob>(SftpConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<SignatureConnectionTestCleanupJob>(SignatureConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<ExecutionDispatchJob>(ExecutionDispatchJobId, j => j.RunAsync(CancellationToken.None), Cron.Minutely());
@@ -103,6 +107,7 @@ public static class HangfireJobs
     public const string SmsConnectionTestCleanupJobId = "sms-connection-test-cleanup";
     public const string MailboxConnectionTestCleanupJobId = "mailbox-connection-test-cleanup";
     public const string MappingSuggestionCleanupJobId = "mapping-suggestion-cleanup";
+    public const string AssistantCleanupJobId = "assistant-cleanup";
     public const string SftpConnectionTestCleanupJobId = "sftp-connection-test-cleanup";
     public const string SignatureConnectionTestCleanupJobId = "signature-connection-test-cleanup";
 
@@ -313,6 +318,25 @@ public sealed class MappingSuggestionJob(Verso.Application.Connections.MappingSu
 
 /// <summary>Hourly: deletes mapping suggestion requests older than 24 hours.</summary>
 public sealed class MappingSuggestionCleanupJob(Verso.Application.Connections.MappingSuggestionRunner runner)
+{
+    [AutomaticRetry(Attempts = 0)]
+    public Task RunAsync(CancellationToken cancellationToken) => runner.CleanupAsync(cancellationToken);
+}
+
+internal sealed class HangfireAssistantJobs(IBackgroundJobClient client) : Verso.Application.Assistant.IAssistantJobs
+{
+    public void Enqueue(Guid messageId) => client.Enqueue<AssistantJob>(j => j.RunAsync(messageId, CancellationToken.None));
+}
+
+/// <summary>Hangfire entry point for the Assistant (ADR 0045): one model call as the Worker. Not retried (the person can ask again).</summary>
+public sealed class AssistantJob(Verso.Application.Assistant.AssistantRunner runner)
+{
+    [AutomaticRetry(Attempts = 0)]
+    public Task RunAsync(Guid messageId, CancellationToken cancellationToken) => runner.RunAsync(messageId, cancellationToken);
+}
+
+/// <summary>Hourly: deletes Assistant questions and answers older than 24 hours.</summary>
+public sealed class AssistantCleanupJob(Verso.Application.Assistant.AssistantRunner runner)
 {
     [AutomaticRetry(Attempts = 0)]
     public Task RunAsync(CancellationToken cancellationToken) => runner.CleanupAsync(cancellationToken);

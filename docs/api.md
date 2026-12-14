@@ -406,6 +406,22 @@ Suggest mappings in the Map fields step's settings ([ADR 0031](adr/0031-suggest-
 - Errors: 400 `validation` (`connection`, `model`, `sourceFields`, `targetFields`), 403 for other roles, 404 `mapping_suggestion.not_found`, 409 `mapping_suggestion.busy` (one request at a time per person; a request older than 5 minutes no longer blocks).
 - Audited `MappingSuggestionRequested` (`entityType=MappingSuggestion`): connection, model and the two field counts, never the names.
 
+## Assistant
+
+The Assistant page ([ADR 0045](adr/0045-assistant.md)). **Every Verso role.** The API builds the workspace context the person's roles allow, records the question and queues the Worker, which sends one chat-completions POST to the API connection named by the API configuration `Assistant:Connection` with the model `Assistant:Model` (or, in Development only, to `AiExtract:DevModelUrl`). Questions and answers are kept 24 hours and only the person who asked reads them. The assistant changes nothing: it can propose actions the person applies.
+
+| Method | Path | Success | Purpose |
+|---|---|---|---|
+| GET | `/api/v1/assistant` | 200 `Assistant` | Whether it is set up, the model, what it can see for this person, and their latest conversation of the last 24 hours |
+| POST | `/api/v1/assistant/messages` | 202 `AssistantMessage`, `Location` | Ask. Body `{ conversationId?, question }` (no `conversationId` starts a new conversation) |
+| GET | `/api/v1/assistant/messages/{id}` | 200 `AssistantMessage` | Poll. Only the person who asked; kept 24 hours (404 afterwards) |
+
+- `Assistant`: `{ enabled, model, seen: { templates, workflows, runs24h, problems24h, archived30d, runData }, conversation: [AssistantMessage] }`.
+- `AssistantMessage`: `{ id, conversationId, question, status, answer, actions: [ { kind, id, label } ], dropped, code, message, durationMs, askedAt, completedAt }`; `status` is `Queued`, `Running`, `Succeeded` or `Failed` (`code` and `message` are Verso's own, the `api.*` / `ai.*` codes of the Extract fields step, plus `ai.assistant_failed`). `kind` is `open-run`, `open-workflow`, `open-template` or `retry-run`; Verso keeps an action only when its id is a run, workflow or template of the context (a retry only for a run that Failed) and counts the others in `dropped`. The page applies a retry through `POST /api/v1/executions/{id}/retry`, so the person's own permission applies. The context sent to the model is never returned.
+- The context: run counts of the last 24 hours per workflow and status; up to 15 Failed / Rejected runs with Verso's failure code and message and the failed step; up to 40 templates (data field paths) and 40 workflows (steps and settings); archive counts per category and metadata names of the last 30 days; for Auditors and Admins only, the input data of those runs, **masked** (personal-data keys and email / IBAN / long-number patterns). At most `Assistant:MaxContextChars` characters (default 40,000): over it, workflow step settings go first, then the oldest entries.
+- Errors: 400 `validation` (`question`: 1 to 2,000 characters; `conversationId`: not one of this person's conversations of the last 24 hours), 404 `assistant.not_found`, 409 `assistant.not_set_up` / `assistant.busy` (one question at a time per person; one older than 5 minutes no longer blocks).
+- Audited `AssistantQuestionAsked` (`entityType=AssistantMessage`): conversation id, connection, model, the question's and the context's sizes and whether run data was included; never the question, the context or the answer.
+
 ## SMS connections
 
 SMS connections managed in Configuration, Connections (ADR [0018](adr/0018-sms-connections.md)). The provider is Brevo. **Administrators only** (the Admin role) for every endpoint below, including reading; the one exception is `sms-connection-options` (workflow authors and administrators). **"Test connection" sends one real SMS** to a number typed in the test. A connection can be used by the Send SMS workflow step (node `send-sms`, see the node table; ADR [0022](adr/0022-send-sms-step.md)) only when it is transactional, an administrator has switched `allowSending` on (off by default) and the number starts with one of its `allowedCountryPrefixes`.

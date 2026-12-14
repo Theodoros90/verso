@@ -26,14 +26,14 @@ describe('AppShell', () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response(JSON.stringify(healthy), { status: 200 }))))
   })
 
-  it('shows every navigation item from the design reference, without the deferred AI and Integrations screens', () => {
+  it('shows every navigation item from the design reference, with the Assistant and without the deferred Integrations screen', () => {
     renderAt('/')
     const nav = screen.getByRole('navigation', { name: 'Main' })
 
     for (const item of NAV_ITEMS) {
       expect(within(nav).getByRole('link', { name: item.label })).toBeInTheDocument()
     }
-    expect(within(nav).queryByRole('link', { name: /assistant/i })).not.toBeInTheDocument()
+    expect(within(nav).getByRole('link', { name: 'Assistant' })).toHaveAttribute('href', '/assistant')
     expect(within(nav).queryByRole('link', { name: /integrations/i })).not.toBeInTheDocument()
   })
 

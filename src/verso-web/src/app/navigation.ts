@@ -5,6 +5,7 @@ import {
   LayoutDashboard,
   PenTool,
   ShieldCheck,
+  Sparkles,
   Workflow,
   type LucideIcon,
 } from 'lucide-react'
@@ -29,7 +30,7 @@ export interface NavGroup {
 
 /**
  * Sidebar structure, following the design reference (Overview / Build / Run / Govern).
- * Assistant (AI) and Integrations are deferred, so they are not listed.
+ * Integrations are deferred, so they are not listed. The Assistant (ADR 0045) is in Build, as in the design.
  */
 export const NAV_GROUPS: NavGroup[] = [
   {
@@ -58,6 +59,12 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: FileText,
         milestone: 'M5',
         summary: 'Render a template with sample or typed data as HTML or PDF.',
+      },
+      {
+        path: '/assistant',
+        label: 'Assistant',
+        icon: Sparkles,
+        summary: 'Grounded in your templates, workflows and runs',
       },
     ],
   },

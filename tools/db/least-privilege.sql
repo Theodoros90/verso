@@ -33,6 +33,7 @@ GRANT SELECT, INSERT, UPDATE ON SCHEMA::executions TO verso_api;  -- submit, ret
 GRANT SELECT                 ON SCHEMA::documents  TO verso_api;  -- archive search, downloads
 GRANT SELECT, INSERT, UPDATE ON SCHEMA::mail       TO verso_api;  -- email relays managed in Configuration (ADR 0015)
 GRANT SELECT, INSERT, UPDATE ON SCHEMA::connections TO verso_api;  -- database connections managed in Configuration (ADR 0016)
+GRANT SELECT, INSERT, UPDATE ON SCHEMA::assistant  TO verso_api;  -- Assistant: records questions, marks one it could not queue, reads answers (ADR 0045)
 GRANT SELECT, INSERT         ON SCHEMA::audit      TO verso_api;
 GRANT SELECT, INSERT, UPDATE, DELETE ON SCHEMA::hangfire TO verso_api;  -- the Hangfire client queues jobs
 GRANT SELECT                 ON SCHEMA::ingestion  TO verso_api;  -- approved locations, folder status (reported by the Worker)
@@ -47,6 +48,7 @@ GRANT UPDATE, DELETE         ON OBJECT::templates.PdfPreviews TO verso_worker;  
 GRANT SELECT                 ON SCHEMA::workflows  TO verso_worker;
 GRANT SELECT                 ON SCHEMA::mail       TO verso_worker;  -- reads relays and their encrypted passwords; never changes them
 GRANT SELECT                 ON SCHEMA::connections TO verso_worker;  -- reads connections and their encrypted passwords; never changes them
+GRANT SELECT, UPDATE, DELETE ON SCHEMA::assistant  TO verso_worker;  -- Assistant: asks the model, records the answer; 24 h cleanup (ADR 0045)
 GRANT SELECT, INSERT, UPDATE ON SCHEMA::executions TO verso_worker;
 GRANT SELECT, INSERT, UPDATE ON OBJECT::documents.Documents      TO verso_worker;
 GRANT SELECT, INSERT         ON OBJECT::documents.ArchiveRecords TO verso_worker;
@@ -106,6 +108,8 @@ DENY DELETE         ON OBJECT::connections.SignatureConnectionTests TO verso_api
 DENY INSERT         ON OBJECT::connections.SignatureConnectionTests TO verso_worker;              -- only the API requests a test
 DENY DELETE         ON OBJECT::connections.MappingSuggestions      TO verso_api;                  -- only the Worker cleans up suggestion requests
 DENY INSERT         ON OBJECT::connections.MappingSuggestions      TO verso_worker;               -- only the API records a request
+DENY DELETE         ON SCHEMA::assistant                    TO verso_api;                  -- only the Worker cleans up Assistant messages (ADR 0045)
+DENY INSERT         ON SCHEMA::assistant                    TO verso_worker;               -- only the API records a question
 DENY DELETE         ON OBJECT::ingestion.FolderLocations  TO verso_api, verso_worker;  -- withdrawn locations are disabled, never deleted
 DENY UPDATE         ON OBJECT::ingestion.FolderFiles      TO verso_api;               -- only the Worker changes ingestion records
 

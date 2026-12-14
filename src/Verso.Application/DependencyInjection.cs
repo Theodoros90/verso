@@ -14,6 +14,7 @@ public static class DependencyInjection
     public static IServiceCollection AddVersoApplication(this IServiceCollection services)
     {
         services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton(new Assistant.AssistantOptions()); // the API registers the configured one first (ADR 0045)
         services.AddScoped<TemplateService>();
         services.AddScoped<DocumentCategoryService>();
         services.AddScoped<Mail.EmailRelayService>();
@@ -34,6 +35,8 @@ public static class DependencyInjection
         services.AddScoped<PdfPreviews>();
         services.AddScoped<WorkflowService>();
         services.AddScoped<Connections.MappingSuggestionService>();
+        services.AddScoped<Assistant.AssistantContextBuilder>();
+        services.AddScoped<Assistant.AssistantService>(); // needs AssistantOptions, registered by the API from Assistant:Connection / Assistant:Model (ADR 0045)
         services.AddScoped<Configuration.ConfigurationService>();
         services.AddScoped<ExecutionService>();
         services.AddScoped<EventService>(); // events for Wait for event steps (ADR 0036)
@@ -68,6 +71,7 @@ public static class DependencyInjection
         services.AddScoped<Connections.DatabaseConnectionTestRunner>();
         services.AddScoped<Connections.ApiConnectionTestRunner>();
         services.AddScoped<Connections.MappingSuggestionRunner>(); // Suggest mappings (ADR 0031); its IAiChatSender is registered only in the Worker
+        services.AddScoped<Assistant.AssistantRunner>(); // the Assistant's model call (ADR 0045); Worker only, like the above
         services.AddScoped<Connections.SmsConnectionTestRunner>();
         services.AddScoped<Mailboxes.MailboxConnectionTestRunner>();
         return services;

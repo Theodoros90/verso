@@ -242,6 +242,10 @@ Settings (defaults in `src/Verso.Api/appsettings.json` and `src/Verso.Worker/app
 
 The bytes wait in the database (`ingestion.Uploads`) until the Worker copies them into `Documents:RootPath`, so a run started by an upload needs the Worker running. There is no malware scanning. Server setup and IIS limits: [runbook B10](runbook.md#b10-file-upload).
 
+## 12. Assistant (optional)
+
+The Assistant page ([ADR 0045](adr/0045-assistant.md)) asks a language model on the bank's own server about the workspace. Apply the `Assistant` migration first (section 1). The API needs `Assistant:Connection` (the key of an API connection to the model server's OpenAI-compatible address, created in Configuration, Connections) and `Assistant:Model` (the model name the server knows); without both the page says it is not set up. In Development, `src/Verso.Api/appsettings.Development.json` sets `local-model` / `qwen2.5:3b`, and the Worker's `AiExtract:DevModelUrl` sends the call to a model on this machine (such as Ollama: `ollama pull qwen2.5:3b`) instead of the connection, as for Extract fields. Questions are answered by the Worker, so it must be running. Two settings depend on the model: `Assistant:MaxContextChars` (API, default 40,000 characters of workspace context; about 3.5 characters a token, so keep it within the model's context window) and `Assistant:TimeoutSeconds` (Worker, default 120, at most 300). Development sets 6,000 and 300: on a machine without a GPU, `qwen2.5:3b` reads about 20 tokens a second, so an answer can take two to three minutes.
+
 ## Troubleshooting
 
 | Symptom | Cause / fix |
