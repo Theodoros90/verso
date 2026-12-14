@@ -50,6 +50,7 @@ public sealed class VersoDbContext(DbContextOptions<VersoDbContext> options) : D
     public DbSet<Upload> Uploads => Set<Upload>();
     public DbSet<MailAttachment> MailAttachments => Set<MailAttachment>();
     public DbSet<MailboxWatch> MailboxWatches => Set<MailboxWatch>();
+    public DbSet<SftpWatch> SftpWatches => Set<SftpWatch>();
     public DbSet<DatabaseWatch> DatabaseWatches => Set<DatabaseWatch>();
     public DbSet<ScheduleWatch> ScheduleWatches => Set<ScheduleWatch>();
     public DbSet<DedupKey> DedupKeys => Set<DedupKey>();

@@ -26,6 +26,8 @@ public sealed class SftpConnection
     public int TimeoutSeconds { get; private set; }
     /// <summary>Whether Upload to SFTP steps may write to this server. Off by default; only an administrator changes it.</summary>
     public bool AllowUploads { get; private set; }
+    /// <summary>Whether SFTP folder inputs may read (and move) files on this server (ADR 0044). Off by default; only an administrator changes it.</summary>
+    public bool AllowReading { get; private set; }
     public bool IsActive { get; private set; }
     public string? SecretProtected { get; private set; }
     public string? PassphraseProtected { get; private set; }
@@ -82,6 +84,12 @@ public sealed class SftpConnection
     public void SetAllowUploads(bool allow, string actor, DateTimeOffset now)
     {
         AllowUploads = allow;
+        Touch(actor, now);
+    }
+
+    public void SetAllowReading(bool allow, string actor, DateTimeOffset now)
+    {
+        AllowReading = allow;
         Touch(actor, now);
     }
 

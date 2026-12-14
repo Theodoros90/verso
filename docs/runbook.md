@@ -320,6 +320,17 @@ An administrator can add an SFTP connection in **Configuration, Connections, New
 9. **A run failed with `sftp.outcome_unknown`**: the Worker had sent the rename (or stopped in the middle of the step), so the file may or may not be in the folder. Look in the folder (with the partner if needed) before retrying the run: a retry uploads again. Every other failure before the rename leaves nothing under the final name; a left-over `.verso-….part` file is overwritten by the retry.
 10. **The secret.** Never put it in the repository, a ticket or a chat. If it was exposed, ask the partner to change it and type the new one in Configure. A connection can be switched off but not deleted.
 
+### B8g2. The SFTP folder input
+
+An SFTP folder input with an SFTP connection reads a partner's files and starts one run per file ([ADR 0044](adr/0044-sftp-folder-input.md)). It uses the connections of B8g. **Nothing is verified against a live SFTP server.**
+
+1. **Apply the migration** `SftpFolderInput` (adds `connections.SftpConnections.AllowReading` and `ingestion.SftpWatches`) before starting a Worker with this version: without it every poll pass fails. Re-run `tools/db/least-privilege.sql` on a locked-down server (no new grant; the schema grants cover the table).
+2. **Ask the partner** for a login that can read the drop folder and rename into the processed and failed folders, and **create both folders** (`/inbound/processed` and `/inbound/failed` by default): Verso never creates folders. Senders should write under a temporary name (a `.` prefix, which Verso ignores) and rename when complete; files written under their final name are read only once they have not changed for `SftpInput:MinFileAge`.
+3. **Switch "Allow workflows to read files" on** in the connection's Configure dialog, only after Test connection worked. Switching it off (`sftp.reading_not_allowed`) or deactivating the connection stops every poll before anything connects.
+4. **Settings** (Worker, section `SftpInput`, all optional): `MaxFilesPerPoll` (25), `MaxListedPerPoll` (1000), `MaxFileBytes` (10485760), `MinFileAge` (`00:01:00`), `Lease` (`00:05:00`).
+5. **What happens to a file.** `.json` (an object) is the run's data; `.xml` and `.csv` become `{ "content": "..." }` for a Parse step; the file is then moved to the processed folder. Anything else (another type, empty, invalid JSON, too large, over the run data limit) is moved to the failed folder and audited `SftpFileRejected` with the reason. A name already present in the target folder gets 8 characters of the run key before its extension. Nothing is deleted: clean the folders on the partner's side.
+6. **A failing poll** keeps its code (`sftp.host_key_mismatch`, `sftp.login_failed`, `sftp.folder_not_found`, `sftp.permission_denied`, `sftp.workflow_unavailable`, ...) and is audited `SftpPollFailed` once per outage; it is tried again at the step's next interval. A file that started a run but could not be moved is moved at the next poll, never run twice.
+
 ### B8h. E-signature connections (DocuSign) and the Request e-signature step
 
 An administrator can add a DocuSign connection in **Configuration, Connections, New connection, authentication E-signature (DocuSign)** ([ADR 0042](adr/0042-request-e-signature.md)). A Request e-signature step with the connection sends the run's document to the signers named in its data and waits until they sign. **Nothing is verified against DocuSign** until the bank has a developer account to test with: start with the sandbox (`demo`).

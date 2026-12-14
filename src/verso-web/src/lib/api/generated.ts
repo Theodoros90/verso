@@ -770,6 +770,7 @@ export interface SaveSftpConnectionRequest {
   passphrase: string | null
   clearPassphrase: boolean | null
   allowUploads: boolean | null
+  allowReading?: boolean | null
 }
 
 export interface SaveSignatureConnectionRequest {
@@ -823,6 +824,7 @@ export interface SftpConnectionDto {
   hasSecret: boolean
   hasPassphrase: boolean
   allowUploads: boolean
+  allowReading: boolean
   updatedAt: string
   updatedBy: string
 }
@@ -831,6 +833,7 @@ export interface SftpConnectionOptionDto {
   key: string
   name: string
   allowsUploads: boolean
+  allowsReading: boolean
 }
 
 export interface SftpConnectionTestDto {

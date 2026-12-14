@@ -21,6 +21,7 @@ public sealed class SftpConnectionService(IVersoDbContext db, ICurrentUser user,
         public const string Updated = "SftpConnectionUpdated";
         public const string SecretChanged = "SftpConnectionSecretChanged";
         public const string UploadsChanged = "SftpConnectionUploadsChanged";
+        public const string ReadingChanged = "SftpConnectionReadingChanged";
         public const string Deactivated = "SftpConnectionDeactivated";
         public const string Activated = "SftpConnectionActivated";
     }
@@ -39,7 +40,7 @@ public sealed class SftpConnectionService(IVersoDbContext db, ICurrentUser user,
     /// <summary>What a workflow author needs to pick a connection in an Upload to SFTP step: active connections, by name. Never the host or the login.</summary>
     public async Task<IReadOnlyList<SftpConnectionOptionDto>> ListOptionsAsync(CancellationToken ct) =>
         await db.SftpConnections.AsNoTracking().Where(c => c.IsActive).OrderBy(c => c.Name)
-            .Select(c => new SftpConnectionOptionDto(c.Key, c.Name, c.AllowUploads)).ToListAsync(ct);
+            .Select(c => new SftpConnectionOptionDto(c.Key, c.Name, c.AllowUploads, c.AllowReading)).ToListAsync(ct);
 
     public async Task<Result<SftpConnectionDto>> CreateAsync(SaveSftpConnectionRequest request, CancellationToken ct)
     {
@@ -75,11 +76,22 @@ public sealed class SftpConnectionService(IVersoDbContext db, ICurrentUser user,
             connection.SetAllowUploads(true, user.Id, now);
         }
 
+        var allowReading = request.AllowReading == true;
+        if (allowReading)
+        {
+            connection.SetAllowReading(true, user.Id, now);
+        }
+
         db.SftpConnections.Add(connection);
         Audit(Actions.Created, connection.Id, now, new { key, name = f.Name, authMethod = f.AuthMethod, hostKeyPinned = f.Fingerprint.Length > 0, hasSecret });
         if (allowUploads)
         {
             Audit(Actions.UploadsChanged, connection.Id, now, new { key, allowUploads });
+        }
+
+        if (allowReading)
+        {
+            Audit(Actions.ReadingChanged, connection.Id, now, new { key, allowReading });
         }
 
         if (hasSecret)
@@ -149,6 +161,12 @@ public sealed class SftpConnectionService(IVersoDbContext db, ICurrentUser user,
         {
             connection.SetAllowUploads(wanted, user.Id, now);
             Audit(Actions.UploadsChanged, id, now, new { key = connection.Key, allowUploads = wanted });
+        }
+
+        if (request.AllowReading is { } reading && reading != connection.AllowReading)
+        {
+            connection.SetAllowReading(reading, user.Id, now);
+            Audit(Actions.ReadingChanged, id, now, new { key = connection.Key, allowReading = reading });
         }
 
         if (request.ClearSecret == true && connection.SecretProtected is not null)
@@ -304,7 +322,7 @@ public sealed class SftpConnectionService(IVersoDbContext db, ICurrentUser user,
 
     internal static SftpConnectionDto ToDto(SftpConnection c) => new(
         c.Id, c.Key, c.Name, c.Host, c.Port, c.UserName, c.AuthMethod, c.HostKeyFingerprint, c.TimeoutSeconds, c.IsActive,
-        c.SecretProtected is not null, c.PassphraseProtected is not null, c.AllowUploads, c.UpdatedAt, c.UpdatedBy);
+        c.SecretProtected is not null, c.PassphraseProtected is not null, c.AllowUploads, c.AllowReading, c.UpdatedAt, c.UpdatedBy);
 
     private void Audit(string action, Guid id, DateTimeOffset now, object details) =>
         db.AuditEntries.Add(AuditEntry.Record(

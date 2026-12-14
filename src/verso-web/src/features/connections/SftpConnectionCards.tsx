@@ -69,6 +69,7 @@ export function SftpCard({ connection, onToggle, onConfigure }: { connection: Sf
         </StatusPill>
         {connection.hasSecret && <span>Secret saved</span>}
         {connection.allowUploads && <StatusPill tone="warn">Uploads on</StatusPill>}
+                {connection.allowReading && <StatusPill tone="warn">Reading on</StatusPill>}
         <Button type="button" size="sm" className="ml-auto" onClick={onConfigure} aria-label={`Configure ${connection.name}`}>
           Configure
         </Button>

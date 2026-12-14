@@ -6,18 +6,19 @@ import type { SftpConnectionOptionDto } from '@/lib/api/generated'
 import { sftpConnectionsApi } from '@/lib/api/sftpConnections'
 
 /**
- * The SFTP connection of an Upload to SFTP step (ADR 0040): a dropdown of the active SFTP connections (key, name and uploads switch only).
- * "None" keeps the step simulated. A saved key that is not in the list (switched off) stays selected and is marked, so an old workflow doesn't silently change.
+ * The SFTP connection of an Upload to SFTP step (ADR 0040) or, with `requiresReading`, of an SFTP folder input (ADR 0044): a dropdown of the active
+ * SFTP connections (key, name and the two switches only). "None" keeps the step simulated. A saved key that is not in the list (switched off) stays selected and is marked, so an old workflow doesn't silently change.
  */
 export function SftpConnectionSelect({
   value,
   onChange,
+  requiresReading = false,
   ...rest
-}: Omit<ComponentProps<typeof Select>, 'value' | 'onChange'> & { value: string; onChange: (v: string) => void }) {
+}: Omit<ComponentProps<typeof Select>, 'value' | 'onChange'> & { value: string; onChange: (v: string) => void; requiresReading?: boolean }) {
   const [options, setOptions] = useState<SftpConnectionOptionDto[] | null>(null)
   const [failed, setFailed] = useState(false)
   const errorId = useId()
-  const uploadsId = useId()
+  const switchId = useId()
   useEffect(() => {
     const controller = new AbortController()
     sftpConnectionsApi
@@ -33,16 +34,16 @@ export function SftpConnectionSelect({
 
   const list = options ?? []
   const selected = list.find((o) => o.key === value)
-  const uploadsOff = selected !== undefined && !selected.allowsUploads
-  const describedBy = [failed && errorId, uploadsOff && uploadsId].filter(Boolean).join(' ') || undefined
+  const switchOff = selected !== undefined && !(requiresReading ? selected.allowsReading : selected.allowsUploads)
+  const describedBy = [failed && errorId, switchOff && switchId].filter(Boolean).join(' ') || undefined
   return (
     <div className="flex flex-col gap-1">
       <Select {...rest} aria-describedby={describedBy} value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="">None (simulated: nothing is uploaded)</option>
+        <option value="">{requiresReading ? 'None (simulated: nothing is read)' : 'None (simulated: nothing is uploaded)'}</option>
         {value && !selected && <option value={value}>{options === null ? value : `Unknown connection (${value})`}</option>}
         {list.map((o) => (
           <option key={o.key} value={o.key}>
-            {o.name}{o.allowsUploads ? '' : ', uploads off'}
+            {o.name}{requiresReading ? (o.allowsReading ? '' : ', reading off') : o.allowsUploads ? '' : ', uploads off'}
           </option>
         ))}
       </Select>
@@ -50,9 +51,11 @@ export function SftpConnectionSelect({
         <p className="text-xs text-ink-3">No SFTP connections yet. An administrator creates one in Configuration, Connections.</p>
       )}
       {failed && <p id={errorId} role="alert" className="text-xs text-err">The connections could not be loaded.</p>}
-      {uploadsOff && (
-        <p id={uploadsId} role="alert" className="text-xs text-err">
-          Uploads are switched off for this connection. An administrator can switch them on in Configuration, Connections; until then runs fail at this step.
+      {switchOff && (
+        <p id={switchId} role="alert" className="text-xs text-err">
+          {requiresReading
+            ? 'Reading files is switched off for this connection. An administrator can switch it on in Configuration, Connections; until then the folder is not read.'
+            : 'Uploads are switched off for this connection. An administrator can switch them on in Configuration, Connections; until then runs fail at this step.'}
         </p>
       )}
     </div>

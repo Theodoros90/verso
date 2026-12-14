@@ -24,6 +24,7 @@ const connection = (over: Partial<SftpConnectionDto> = {}): SftpConnectionDto =>
   hasSecret: true,
   hasPassphrase: false,
   allowUploads: false,
+  allowReading: false,
   updatedAt: '2026-12-13T10:00:00Z',
   updatedBy: 'dev.admin',
   ...over,
@@ -53,8 +54,8 @@ function sftpApi(initial: SftpConnectionDto[], outcome: Record<string, unknown> 
 
 describe('sftpBody and validateSftp', () => {
   it('normalises the fingerprint, sends null for an empty secret and leaves the switch to the server when untouched', () => {
-    const body = sftpBody({ ...blankSftp, key: 'p', host: ' sftp.example.test ', userName: 'u', hostKeyFingerprint: ` ${PINNED}= `, uploadsTouched: false }, ' Name ')
-    expect(body).toMatchObject({ name: 'Name', host: 'sftp.example.test', port: 0, hostKeyFingerprint: PINNED, secret: null, passphrase: null, allowUploads: null })
+    const body = sftpBody({ ...blankSftp, key: 'p', host: ' sftp.example.test ', userName: 'u', hostKeyFingerprint: ` ${PINNED}= `, uploadsTouched: false, readingTouched: false }, ' Name ')
+    expect(body).toMatchObject({ name: 'Name', host: 'sftp.example.test', port: 0, hostKeyFingerprint: PINNED, secret: null, passphrase: null, allowUploads: null, allowReading: null })
   })
 
   it('never sends a passphrase for a password login', () => {
@@ -99,7 +100,7 @@ describe('SFTP connections (real servers in the Connections tab)', () => {
 
     expect(await within(drawer).findByText(/SFTP connection “Partner SFTP” created/)).toBeInTheDocument()
     expect(api.bodies).toHaveLength(1)
-    expect(api.bodies[0]).toMatchObject({ authMethod: 'password', secret: 'pw-not-real', key: 'partner-sftp', hostKeyFingerprint: PINNED, allowUploads: false })
+    expect(api.bodies[0]).toMatchObject({ authMethod: 'password', secret: 'pw-not-real', key: 'partner-sftp', hostKeyFingerprint: PINNED, allowUploads: false, allowReading: false })
     expect(document.body.textContent).not.toContain('pw-not-real')
   }, 15000)
 
@@ -113,6 +114,29 @@ describe('SFTP connections (real servers in the Connections tab)', () => {
     expect(within(confirm).getByRole('button', { name: 'Keep uploads off' })).toHaveFocus()
     await userEvent.click(within(confirm).getByRole('button', { name: 'Allow uploads' }))
     expect(within(dialog).getByRole('switch', { name: 'Allow workflows to upload' })).toBeChecked()
+  })
+
+  it('asks before allowing workflows to read files, and keeps reading off when the administrator says so', async () => {
+    const drawer = await openConfiguration('Connections', sftpApi([connection()]).handler)
+    await userEvent.click(await within(drawer).findByRole('button', { name: 'Configure Partner SFTP' }))
+    const dialog = screen.getByRole('dialog', { name: 'Partner SFTP' })
+
+    await userEvent.click(within(dialog).getByRole('switch', { name: 'Allow workflows to read files' }))
+    const confirm = within(dialog).getByRole('group', { name: 'Confirm reading' })
+    expect(within(confirm).getByRole('button', { name: 'Keep reading off' })).toHaveFocus()
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Keep reading off' }))
+    expect(within(dialog).getByRole('switch', { name: 'Allow workflows to read files' })).not.toBeChecked()
+
+    await userEvent.click(within(dialog).getByRole('switch', { name: 'Allow workflows to read files' }))
+    await userEvent.click(within(within(dialog).getByRole('group', { name: 'Confirm reading' })).getByRole('button', { name: 'Allow reading' }))
+    expect(within(dialog).getByRole('switch', { name: 'Allow workflows to read files' })).toBeChecked()
+    expect(within(dialog).getByRole('switch', { name: 'Allow workflows to upload' })).not.toBeChecked()
+  })
+
+  it('marks a connection that workflows may read from', async () => {
+    const drawer = await openConfiguration('Connections', sftpApi([connection({ allowReading: true })]).handler)
+    const card = (await within(drawer).findByRole('heading', { name: 'Partner SFTP' })).closest('li')!
+    expect(within(card).getByText('Reading on')).toBeInTheDocument()
   })
 
   it('tests a saved connection and shows the entry count', async () => {

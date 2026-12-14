@@ -3,7 +3,7 @@
 - Status: accepted and implemented (2026-12-13); awaiting acceptance.
 - Requested by the product owner on 2026-12-13 ("fix Upload to SFTP"). The integration, the package and the connection type were approved on 2026-12-06, together with the other simulated steps: "SSH.NET package approved (MIT, Worker only, pinned); SFTP connection type with host-key pinning, then Upload to SFTP, then the SFTP folder input." The build order put SFTP after Deliver via API; the owner asked for it first.
 - New package: SSH.NET **2026.0.1** (MIT, published 2026-11-14), Worker only. Its dependencies are BouncyCastle.Cryptography (already present through MailKit) and Microsoft.Extensions.Logging.Abstractions. One migration.
-- Not in this ADR: the SFTP folder **input** (reading files from a partner's server). It stays simulated and needs its own ADR.
+- Not in this ADR: the SFTP folder **input** (reading files from a partner's server). It stays simulated and needs its own ADR (built 2026-12-14 in [ADR 0044](0044-sftp-folder-input.md)).
 
 ## Context
 

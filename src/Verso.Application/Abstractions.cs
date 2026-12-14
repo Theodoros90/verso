@@ -46,6 +46,7 @@ public interface IVersoDbContext
     DbSet<Upload> Uploads { get; }
     DbSet<MailAttachment> MailAttachments { get; }
     DbSet<MailboxWatch> MailboxWatches { get; }
+    DbSet<SftpWatch> SftpWatches { get; }
     DbSet<DatabaseWatch> DatabaseWatches { get; }
     DbSet<ScheduleWatch> ScheduleWatches { get; }
     DbSet<DedupKey> DedupKeys { get; }

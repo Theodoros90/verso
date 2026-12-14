@@ -73,6 +73,7 @@ builder.Services.AddHostedService<DedupRetentionService>();
 builder.Services.AddHostedService<EventTimeoutService>(); // Wait for event: times out due waits every 30 seconds, removes old resolved ones (ADR 0036)
 builder.Services.AddHostedService<SignaturePollingService>(); // Request e-signature: follows sent envelopes, at most once per 15 minutes each (ADR 0042)
 builder.Services.AddHostedService<MailboxPollingService>(); // Email inbox: reads the mailboxes of Email inbox steps (ADR 0024)
+builder.Services.AddHostedService<SftpPollingService>(); // SFTP folder input: reads the folders of SFTP folder inputs with a connection (ADR 0044)
 builder.Services.AddHostedService<ScheduledTriggerService>(); // Scheduled trigger: starts a run at the times of an enabled trigger's cron (ADR 0026)
 builder.Services.AddHostedService<DatabasePollingService>(); // Database query input: runs the scheduled SELECT of Database query inputs (ADR 0025)
 

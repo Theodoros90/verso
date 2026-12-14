@@ -30,6 +30,48 @@ internal sealed class RecordingSftpClient : ISftpClient
         Uploaded.Add((settings, plan));
         return Throw ? throw new InvalidOperationException("/home/partner/in is full") : Task.FromResult(UploadResult);
     }
+
+    /// <summary>The fake server's files: full path → (bytes, change time). Folders exist implicitly.</summary>
+    public Dictionary<string, (byte[] Content, DateTimeOffset Modified)> Files { get; } = new(StringComparer.Ordinal);
+    public List<SftpSettings> Opened { get; } = [];
+    public string? OpenFailure { get; set; }
+    public string? MoveFailure { get; set; }
+
+    public Task<ISftpFolderSession> OpenFolderAsync(SftpSettings settings, CancellationToken ct)
+    {
+        Opened.Add(settings);
+        return OpenFailure is { } code ? throw new SftpInputException(code) : Task.FromResult<ISftpFolderSession>(new FakeFolder(this));
+    }
+
+    private sealed class FakeFolder(RecordingSftpClient server) : ISftpFolderSession
+    {
+        private static string Join(string folder, string name) => folder.TrimEnd('/') + "/" + name;
+
+        public Task<IReadOnlyList<SftpRemoteFile>> ListAsync(string folder, int max, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<SftpRemoteFile>>([.. server.Files
+                .Where(f => f.Key.StartsWith(folder.TrimEnd('/') + "/", StringComparison.Ordinal) && !f.Key[(folder.TrimEnd('/').Length + 1)..].Contains('/', StringComparison.Ordinal))
+                .Select(f => new SftpRemoteFile(f.Key[(folder.TrimEnd('/').Length + 1)..], f.Value.Content.LongLength, f.Value.Modified))
+                .Where(f => !f.Name.StartsWith('.'))
+                .Take(max)]);
+
+        public Task<byte[]?> ReadAsync(string folder, string name, long maxBytes, CancellationToken ct) =>
+            Task.FromResult(server.Files[Join(folder, name)].Content is var c && c.LongLength <= maxBytes ? c : null);
+
+        public Task MoveAsync(string folder, string name, string toFolder, string otherName, CancellationToken ct)
+        {
+            if (server.MoveFailure is { } code)
+            {
+                throw new SftpInputException(code);
+            }
+
+            var target = server.Files.ContainsKey(Join(toFolder, name)) ? Join(toFolder, otherName) : Join(toFolder, name);
+            server.Files[target] = server.Files[Join(folder, name)];
+            server.Files.Remove(Join(folder, name));
+            return Task.CompletedTask;
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
 }
 
 /// <summary>

@@ -15,8 +15,8 @@ function stubOptions(options: unknown, status = 200) {
 }
 
 const options = [
-  { key: 'partner', name: 'Partner SFTP', allowsUploads: true },
-  { key: 'archive', name: 'Archive SFTP', allowsUploads: false },
+  { key: 'partner', name: 'Partner SFTP', allowsUploads: true, allowsReading: false },
+  { key: 'archive', name: 'Archive SFTP', allowsUploads: false, allowsReading: true },
 ]
 
 describe('SftpConnectionSelect', () => {
@@ -39,6 +39,16 @@ describe('SftpConnectionSelect', () => {
     render(<SftpConnectionSelect aria-label="SFTP connection" value="archive" onChange={() => {}} />)
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Uploads are switched off for this connection.')
+  })
+
+  it('for a folder input, marks and warns about the reading switch instead of uploads', async () => {
+    stubOptions(options)
+    render(<SftpConnectionSelect aria-label="SFTP connection" requiresReading value="partner" onChange={() => {}} />)
+
+    expect(await screen.findByRole('option', { name: 'Partner SFTP, reading off' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Archive SFTP' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'None (simulated: nothing is read)' })).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('Reading files is switched off for this connection.')
   })
 
   it('keeps a saved key that is no longer listed, marked as unknown', async () => {

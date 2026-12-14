@@ -485,6 +485,13 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 ifExists = Executions.UploadSftpStep.Overwrite(n.Config) ? Executions.UploadSftpStep.IfExistsOverwrite : Executions.UploadSftpStep.IfExistsFail,
             })
             .ToList();
+        // SFTP folder inputs with a connection (ADR 0044): which server and folder the Worker will read on its own, and where files move.
+        var sftpReads = parsed.Nodes.Where(n => n.Type == NodeCatalog.SftpFolder)
+            .Select(n => Sftp.SftpInputSettings.Parse(n.Config) is { } s
+                ? new { nodeId = n.Id, connection = s.Connection, folder = s.Folder, pattern = s.Pattern, processedFolder = s.ProcessedFolder, failedFolder = s.FailedFolder }
+                : null)
+            .OfType<object>()
+            .ToList();
         // Deliver via API steps with a connection (ADR 0041): where a workflow posts, the path TEMPLATE, what it sends and where an answer goes.
         var apiDeliveries = parsed.Nodes.Where(n => n.Type == NodeCatalog.DeliverApi && Executions.DeliverApiStep.IsReal(n.Config))
             .Select(n => new
@@ -605,6 +612,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (sftpUploads.Count > 0)
         {
             details["sftpUploads"] = sftpUploads;
+        }
+
+        if (sftpReads.Count > 0)
+        {
+            details["sftpReads"] = sftpReads;
         }
 
         if (apiDeliveries.Count > 0)

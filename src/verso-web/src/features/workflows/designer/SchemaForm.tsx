@@ -34,6 +34,8 @@ export interface FieldSchema {
   'x-requires-procedures'?: boolean
   /** On an SMS or API connection field: the step sends messages or posts (ADR 0041), so the connection must allow sending. */
   'x-requires-sending'?: boolean
+  /** An SFTP connection the step reads files through (SFTP folder input, ADR 0044): its reading switch must be on. */
+  'x-requires-reading'?: boolean
   'x-widget'?: 'multiline' | 'template' | 'template-version' | 'data-path' | 'pattern' | 'json' | 'endpoint-path' | 'mono' | 'folder-path' | 'legacy' | 'conditions' | 'branches' | 'retention' | 'email-relay' | 'database-connection' | 'api-connection' | 'sms-connection' | 'mailbox-connection' | 'sftp-connection' | 'signature-connection' | 'sql'
   /** On a database connection field: "None" is a choice (the step is then simulated, ADR 0025). */
   'x-allow-none'?: boolean
@@ -356,7 +358,7 @@ function StringInput({
     return <SignatureConnectionSelect {...common} value={value} onChange={(v) => onChange(v, path)} />
   }
   if (field['x-widget'] === 'sftp-connection') {
-    return <SftpConnectionSelect {...common} value={value} onChange={(v) => onChange(v, path)} />
+    return <SftpConnectionSelect {...common} requiresReading={field['x-requires-reading'] === true} value={value} onChange={(v) => onChange(v, path)} />
   }
 
   if (field['x-widget'] === 'sql') {

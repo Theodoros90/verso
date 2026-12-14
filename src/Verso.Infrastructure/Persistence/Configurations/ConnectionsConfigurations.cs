@@ -183,6 +183,7 @@ internal sealed class SftpConnectionConfiguration : IEntityTypeConfiguration<Sft
         builder.Property(c => c.AuthMethod).HasMaxLength(16).IsRequired();
         builder.Property(c => c.HostKeyFingerprint).HasMaxLength(64).IsRequired();
         builder.Property(c => c.AllowUploads).HasDefaultValue(false);
+        builder.Property(c => c.AllowReading).HasDefaultValue(false);
         builder.Property(c => c.SecretProtected).HasMaxLength(32000); // AES-GCM text of a private key of up to 16 KB, never the key
         builder.Property(c => c.PassphraseProtected).HasMaxLength(4000);
         builder.Property(c => c.CreatedBy).HasMaxLength(200).IsRequired();

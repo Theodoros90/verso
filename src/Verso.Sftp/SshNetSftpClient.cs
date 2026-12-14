@@ -168,6 +168,135 @@ internal sealed class SshNetSftpClient(Func<string, CancellationToken, Task<IPAd
         }
     }
 
+    public async Task<ISftpFolderSession> OpenFolderAsync(SftpSettings settings, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(settings.PinnedFingerprint))
+        {
+            throw new SftpInputException("sftp.host_key_not_pinned"); // the poll checks first; never sign in to an unpinned server
+        }
+
+        var presented = new FingerprintBox();
+        OpenResult opened;
+        try
+        {
+            opened = await OpenAsync(settings, presented, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            throw new SftpInputException(CodeFor(ex, settings, presented).Code);
+        }
+
+        return opened.Error is { } error ? throw new SftpInputException(error.Code) : new FolderSession(opened.Client!);
+    }
+
+    /// <summary>One signed-in client for an SFTP folder poll. Failures become <see cref="SftpInputException"/> with Verso's codes, never the server's text.</summary>
+    private sealed class FolderSession(SftpClient client) : ISftpFolderSession
+    {
+        public async Task<IReadOnlyList<SftpRemoteFile>> ListAsync(string folder, int max, CancellationToken ct)
+        {
+            var files = new List<SftpRemoteFile>();
+            try
+            {
+                await foreach (var entry in client.ListDirectoryAsync(SftpPaths.Folder(folder), ct))
+                {
+                    if (entry.IsRegularFile && !entry.Name.StartsWith('.') && !entry.Name.Contains('/', StringComparison.Ordinal))
+                    {
+                        files.Add(new SftpRemoteFile(entry.Name, entry.Length, new DateTimeOffset(entry.LastWriteTimeUtc, TimeSpan.Zero)));
+                        if (files.Count >= max)
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                throw Fail(ex);
+            }
+
+            return files;
+        }
+
+        public async Task<byte[]?> ReadAsync(string folder, string name, long maxBytes, CancellationToken ct)
+        {
+            var path = SftpPaths.Join(SftpPaths.Folder(folder), name);
+            try
+            {
+                if ((await client.GetAttributesAsync(path, ct)).Size > maxBytes)
+                {
+                    return null;
+                }
+
+                using var output = new MemoryStream();
+                await client.DownloadFileAsync(path, output, ct);
+                return output.Length > maxBytes ? null : output.ToArray();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                throw Fail(ex);
+            }
+        }
+
+        public async Task MoveAsync(string folder, string name, string toFolder, string otherName, CancellationToken ct)
+        {
+            var from = SftpPaths.Join(SftpPaths.Folder(folder), name);
+            var target = SftpPaths.Join(SftpPaths.Folder(toFolder), name);
+            try
+            {
+                if (await client.ExistsAsync(target, ct))
+                {
+                    target = SftpPaths.Join(SftpPaths.Folder(toFolder), otherName);
+                }
+
+                await client.RenameFileAsync(from, target, ct); // plain SFTP rename never overwrites
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                throw Fail(ex);
+            }
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            try
+            {
+                if (client.IsConnected)
+                {
+                    client.Disconnect();
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // the session is over either way
+            }
+
+            client.Dispose();
+            return ValueTask.CompletedTask;
+        }
+
+        private static SftpInputException Fail(Exception ex)
+        {
+            for (var e = ex; e is not null; e = e.InnerException)
+            {
+                switch (e)
+                {
+                    case SftpPermissionDeniedException:
+                        return new SftpInputException("sftp.permission_denied");
+                    case SftpPathNotFoundException:
+                        return new SftpInputException("sftp.folder_not_found");
+                    case SshOperationTimeoutException or TimeoutException:
+                        return new SftpInputException("sftp.timeout");
+                    case SocketException or SshConnectionException or IOException:
+                        return new SftpInputException("sftp.unreachable");
+                    case SftpException:
+                        return new SftpInputException("sftp.read_failed");
+                }
+            }
+
+            return new SftpInputException("sftp.read_failed");
+        }
+    }
+
     private sealed class FingerprintBox
     {
         public string? Value { get; set; }

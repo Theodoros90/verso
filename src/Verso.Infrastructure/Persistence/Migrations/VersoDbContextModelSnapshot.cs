@@ -581,6 +581,11 @@ namespace Verso.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<bool>("AllowReading")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
                     b.Property<bool>("AllowUploads")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bit")
@@ -1928,6 +1933,42 @@ namespace Verso.Infrastructure.Persistence.Migrations
                     b.HasKey("WorkflowId");
 
                     b.ToTable("ScheduleWatches", "ingestion");
+                });
+
+            modelBuilder.Entity("Verso.Domain.Ingestion.SftpWatch", b =>
+                {
+                    b.Property<Guid>("WorkflowId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ConnectionKey")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTimeOffset?>("FailingSince")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("LastCode")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTimeOffset?>("LastPollAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("LastStarted")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset?>("LockedUntil")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("WorkflowKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("WorkflowId");
+
+                    b.ToTable("SftpWatches", "ingestion");
                 });
 
             modelBuilder.Entity("Verso.Domain.Ingestion.SignatureRequest", b =>

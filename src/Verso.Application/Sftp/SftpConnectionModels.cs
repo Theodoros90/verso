@@ -11,15 +11,15 @@ namespace Verso.Application.Sftp;
 /// </summary>
 public sealed record SaveSftpConnectionRequest(
     string? Key, string? Name, string? Host, int? Port, string? UserName, string? AuthMethod, string? HostKeyFingerprint, int? TimeoutSeconds,
-    string? Secret, bool? ClearSecret, string? Passphrase, bool? ClearPassphrase, bool? AllowUploads);
+    string? Secret, bool? ClearSecret, string? Passphrase, bool? ClearPassphrase, bool? AllowUploads, bool? AllowReading = null);
 
 /// <summary>An SFTP connection as the Configuration screen sees it. No secret: only whether one is stored.</summary>
 public sealed record SftpConnectionDto(
     Guid Id, string Key, string Name, string Host, int Port, string UserName, string AuthMethod, string HostKeyFingerprint, int TimeoutSeconds,
-    bool IsActive, bool HasSecret, bool HasPassphrase, bool AllowUploads, DateTimeOffset UpdatedAt, string UpdatedBy);
+    bool IsActive, bool HasSecret, bool HasPassphrase, bool AllowUploads, bool AllowReading, DateTimeOffset UpdatedAt, string UpdatedBy);
 
-/// <summary>One choice in the Upload to SFTP step's connection dropdown: key, name and whether uploads are allowed. Nothing else.</summary>
-public sealed record SftpConnectionOptionDto(string Key, string Name, bool AllowsUploads);
+/// <summary>One choice in an SFTP connection dropdown (Upload to SFTP, SFTP folder input): key, name and the two switches. Nothing else.</summary>
+public sealed record SftpConnectionOptionDto(string Key, string Name, bool AllowsUploads, bool AllowsReading);
 
 /// <summary>The state of a connection test: never the host, the login or the secret. <see cref="PresentedFingerprint"/> is the server's (public) host key fingerprint.</summary>
 public sealed record SftpConnectionTestDto(
@@ -87,7 +87,8 @@ public interface ISftpUpload
 
 /// <summary>
 /// Talks SFTP (SSH.NET, in <c>Verso.Sftp</c>, Worker only). It does NOT check the "Allow uploads" switch, the allowed servers or whether a fingerprint
-/// is pinned: only <see cref="SftpUploadService"/> and <see cref="SftpConnectionTestRunner"/> call it, and nothing else may (SftpUploadTests checks the
+/// is pinned: only <see cref="SftpUploadService"/>, <see cref="SftpConnectionTestRunner"/> and <see cref="SftpFolderPolling"/> (which checks the "Allow
+/// workflows to read files" switch, ADR 0044) call it, and nothing else may (SftpUploadTests checks the
 /// engine reaches it only through <see cref="ISftpUpload"/>). It always resolves the host once, refuses <see cref="SftpAddresses.IsBlocked"/> addresses
 /// and compares the host key before signing in.
 /// </summary>
@@ -98,6 +99,9 @@ public interface ISftpClient
 
     /// <summary>Writes <see cref="SftpUploadPlan.Content"/> to the temporary name, checks its size, then renames it (ADR 0040, point 5).</summary>
     Task<SftpUploadResult> UploadAsync(SftpSettings settings, SftpUploadPlan plan, CancellationToken ct);
+
+    /// <summary>Connects, checks the pinned host key and signs in, for an SFTP folder poll (ADR 0044). Throws <see cref="SftpInputException"/> when it can't.</summary>
+    Task<ISftpFolderSession> OpenFolderAsync(SftpSettings settings, CancellationToken ct);
 }
 
 /// <summary>Verso's own wording for each code. Servers' messages can name paths, users or hosts, so they are never passed on.</summary>
@@ -125,6 +129,10 @@ public static class SftpMessages
         "sftp.write_failed" => "The server refused to write the file.",
         "sftp.connection_unavailable" => "The SFTP connection no longer exists or is switched off.",
         "sftp.uploads_not_allowed" => "An administrator has not allowed workflows to upload to this server (Configuration, Connections).",
+        "sftp.reading_not_allowed" => "An administrator has not allowed workflows to read files on this server (Configuration, Connections).",
+        "sftp.read_failed" => "The server refused to list, read or move a file.",
+        "sftp.workflow_unavailable" => "The workflow is switched off or has no published version.",
+        "sftp.run_not_started" => "A run could not be started for a file.",
         "sftp.outcome_unknown" => OutcomeUnknown,
         _ => "The SFTP server could not be used.",
     };

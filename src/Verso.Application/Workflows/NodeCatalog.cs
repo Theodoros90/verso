@@ -445,20 +445,27 @@ public static class NodeCatalog
             """{ "accept": "PDF, XML, CSV", "maxSize": "25mb", "who": "staff" }"""),
 
         Node(SftpFolder, "SFTP folder", "input",
-            "Picks up files from a watched folder. Simulated: nothing connects to an SFTP server, so runs are submitted to POST /api/v1/workflows/{key}/executions.",
+            "Starts one run for each new file in a folder on an SFTP server, through an SFTP connection an administrator created and allowed workflows to read (ADR 0044). A JSON file is the run's data; an XML or CSV file is passed as text for a Parse step. Each file is then moved to the processed folder, or to the failed folder when it can't start a run. With 'None (simulated)' nothing connects to a server and runs are submitted to POST /api/v1/workflows/{key}/executions.",
             [], [new PortDto("out", "Out", true)],
             $$"""
             { "type": "object",
               "properties": {
-                "host": { "type": "string", "title": "Host", "minLength": 1, "maxLength": 253, "pattern": "{{Escape(HostPattern)}}", "x-widget": "mono",
-                  "description": "A host name such as sftp.example.com. No user name, password or URL." },
-                "folder": { "type": "string", "title": "Folder", "minLength": 1, "maxLength": 300, "pattern": "{{Escape(FolderPattern)}}", "x-widget": "mono" },
+                "connection": { "type": "string", "title": "SFTP connection", "maxLength": 64, "pattern": "{{Escape("^$|" + Sftp.SftpRules.KeyPattern)}}", "x-widget": "sftp-connection", "x-allow-none": true, "x-requires-reading": true,
+                  "description": "Which SFTP connection to read through. Connections are created once in Configuration, Connections (authentication SFTP). None keeps the step simulated." },
+                "host": { "type": "string", "title": "Host (simulated)", "maxLength": 253, "pattern": "{{Escape("^$|" + HostPattern)}}", "x-widget": "mono", "x-showWhen": { "field": "connection", "filled": false },
+                  "description": "A host name such as sftp.example.com. No user name, password or URL. Nothing is read." },
+                "folder": { "type": "string", "title": "Folder", "minLength": 1, "maxLength": 300, "pattern": "{{Escape(FolderPattern)}}", "x-widget": "mono",
+                  "description": "The folder on the server, starting with /, such as /inbound." },
                 "pattern": { "type": "string", "title": "File pattern", "maxLength": 100, "pattern": "{{Escape(FilePatternPattern)}}", "x-widget": "mono",
-                  "description": "For example *.xml. Leave empty for every file." },
-                "poll": { "type": "string", "title": "Check for files", "enum": {{JsonSerializer.Serialize(SftpPolls.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(SftpPolls.Values)}} } },
-              "required": ["host", "folder", "poll"] }
+                  "description": "For example *.xml. Leave empty for every file. With a connection only .json, .xml and .csv files can start a run." },
+                "poll": { "type": "string", "title": "Check for files", "enum": {{JsonSerializer.Serialize(SftpPolls.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(SftpPolls.Values)}} },
+                "processedFolder": { "type": "string", "title": "Move processed files to", "maxLength": 300, "pattern": "{{Escape("^$|" + FolderPattern)}}", "x-widget": "mono", "x-showWhen": { "field": "connection", "filled": true },
+                  "description": "A folder on the server, such as /inbound/processed. It must exist and differ from the folder that is read." },
+                "failedFolder": { "type": "string", "title": "Move files that can't start a run to", "maxLength": 300, "pattern": "{{Escape("^$|" + FolderPattern)}}", "x-widget": "mono", "x-showWhen": { "field": "connection", "filled": true },
+                  "description": "A folder on the server, such as /inbound/failed: files too large, of another type or not a JSON object." } },
+              "required": ["folder", "poll"] }
             """,
-            """{ "host": "", "folder": "/inbound", "pattern": "*.xml", "poll": "every-5-minutes" }"""),
+            """{ "connection": "", "host": "", "folder": "/inbound", "pattern": "*.xml", "poll": "every-5-minutes", "processedFolder": "/inbound/processed", "failedFolder": "/inbound/failed" }"""),
 
         Node(EmailInbox, "Email inbox", "input",
             "Starts one run for each new email in a mailbox an administrator connected and allowed workflows to read (ADR 0024): the Worker reads the folder, checks the attachments and starts a run with the sender, subject, text and attachment references, then marks the email processed. Without a mailbox connection the step is simulated and runs are submitted to POST /api/v1/workflows/{key}/executions.",

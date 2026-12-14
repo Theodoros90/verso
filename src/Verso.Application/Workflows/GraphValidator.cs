@@ -768,6 +768,26 @@ public static class GraphValidator
 
                 break;
 
+            case NodeCatalog.SftpFolder:
+                // ADR 0044. A simulated step (no connection) needs the host it describes; a real one takes the host from the connection and needs the
+                // folders files move to. Whether the connection exists (or allows reading) is not checked here.
+                if (Sftp.SftpInputSettings.Parse(c) is not { } sftpInput)
+                {
+                    if (Setting(c, "host").Length == 0)
+                    {
+                        yield return new(Error, "config.invalid", "Choose an SFTP connection, or type the host of a simulated step.", NodeId: node.Id, Field: "connection");
+                    }
+
+                    break;
+                }
+
+                foreach (var (field, message) in sftpInput.Problems())
+                {
+                    yield return new(Error, "config.invalid", message, NodeId: node.Id, Field: field);
+                }
+
+                break;
+
             case NodeCatalog.UploadSftp:
                 // ADR 0040. Connection key shape, the folder pattern and the lengths are checked by the schema; whether the connection exists (or allows
                 // uploads) is not checked here. A simulated step (no connection) needs the host it describes; a real one takes the host from the connection.

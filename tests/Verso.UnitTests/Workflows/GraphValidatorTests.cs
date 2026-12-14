@@ -296,6 +296,33 @@ public sealed class GraphValidatorTests
     }
 
     [Theory]
+    [InlineData("/inbound/processed", "/inbound/failed", null)]
+    [InlineData("", "/inbound/failed", "processedFolder")]          // where processed files go is required with a connection
+    [InlineData("/inbound", "/inbound/failed", "processedFolder")]  // never the folder that is read
+    [InlineData("/inbound/processed", "", "failedFolder")]
+    public void SftpFolder_WithAConnection_NeedsNoHostButTheFoldersFilesMoveTo(string processed, string failed, string? field)
+    {
+        var definition = InvoiceStandard(TemplateId);
+        var trigger = SftpTrigger("");
+        var config = trigger["config"]!.AsObject();
+        config["connection"] = "partner-sftp";
+        config["processedFolder"] = processed;
+        config["failedFolder"] = failed;
+        definition["nodes"]![0] = trigger;
+
+        var errors = Validate(definition).Issues.Where(i => i.NodeId == "trigger" && i.Severity == GraphValidator.Error).ToList();
+
+        if (field is null)
+        {
+            Assert.Empty(errors);
+        }
+        else
+        {
+            Assert.Contains(errors, i => i.Field == field);
+        }
+    }
+
+    [Theory]
     [InlineData("Agreement request", "staff", "{\"customerId\":\"C-001\"}", true)]
     [InlineData("Agreement request", "portal-customers", "{}", true)]
     [InlineData("", "staff", "{}", false)]                  // form name is required
@@ -1165,13 +1192,12 @@ public sealed class GraphValidatorTests
         foreach (var type in NodeCatalog.All)
         {
             var errors = ConfigSchemaValidator.Validate(type.ConfigSchema, type.Defaults);
-            // These need user input: generate-pdf and generate-docx a template, sftp-folder a host, merge-data its two key fields, print-queue the key of a configured queue. (Folder input needs its paths typed; that is checked by the graph rules.)
+            // These need user input: generate-pdf and generate-docx a template, merge-data its two key fields, print-queue the key of a configured queue. (Folder input needs its paths typed; that is checked by the graph rules.)
             // Everything else is valid out of the box.
             var expected = type.Type switch
             {
                 NodeCatalog.GeneratePdf or NodeCatalog.GenerateDocx => ["templateId"],
-                NodeCatalog.SftpFolder => ["host"],
-                // Upload to SFTP (ADR 0040): a connection OR a simulated host, which the graph rules ask for (UploadSftpNodeTests), not the schema.
+                // SFTP folder (ADR 0044) and Upload to SFTP (ADR 0040): a connection OR a simulated host, which the graph rules ask for (UploadSftpNodeTests), not the schema.
                 NodeCatalog.MergeData => ["key", "lookupKey"],
                 NodeCatalog.IfElse => ["conditions[0].field"],
                 NodeCatalog.SwitchRoute => ["field"],

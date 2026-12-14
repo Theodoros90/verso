@@ -241,6 +241,37 @@ public static class DependencyInjection
         services.AddScoped<Application.Sftp.SftpConnectionTestRunner>();
         // The Upload to SFTP step (one file per run step, never repeated once renamed); scoped because it reads the connection through the scoped db context.
         services.AddScoped<Application.Sftp.ISftpUpload, Application.Sftp.SftpUploadService>();
+
+        // The SFTP folder input (ADR 0044, section SftpInput): per-poll limits, the largest file, how old a file must be, and the lease.
+        var inputSection = configuration.GetSection(Application.Sftp.SftpInputOptions.Section);
+        var input = new Application.Sftp.SftpInputOptions();
+        if (int.TryParse(inputSection[nameof(input.MaxFilesPerPoll)], CultureInfo.InvariantCulture, out var perPoll) && perPoll > 0)
+        {
+            input.MaxFilesPerPoll = perPoll;
+        }
+
+        if (int.TryParse(inputSection[nameof(input.MaxListedPerPoll)], CultureInfo.InvariantCulture, out var listed) && listed > 0)
+        {
+            input.MaxListedPerPoll = listed;
+        }
+
+        if (long.TryParse(inputSection[nameof(input.MaxFileBytes)], CultureInfo.InvariantCulture, out var maxFile) && maxFile > 0)
+        {
+            input.MaxFileBytes = maxFile;
+        }
+
+        if (TimeSpan.TryParse(inputSection[nameof(input.MinFileAge)], CultureInfo.InvariantCulture, out var age) && age >= TimeSpan.Zero)
+        {
+            input.MinFileAge = age;
+        }
+
+        if (TimeSpan.TryParse(inputSection[nameof(input.Lease)], CultureInfo.InvariantCulture, out var lease) && lease > TimeSpan.Zero)
+        {
+            input.Lease = lease;
+        }
+
+        services.AddSingleton(input);
+        services.AddScoped<Application.Sftp.SftpFolderPolling>();
         return services;
     }
 

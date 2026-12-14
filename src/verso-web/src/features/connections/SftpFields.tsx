@@ -36,11 +36,16 @@ export interface SftpForm {
   allowUploads: boolean
   /** The switch was changed in this dialog. Only then is allowUploads sent when saving an existing connection. */
   uploadsTouched: boolean
+  /** Workflows may read and move files through this connection (SFTP folder input, ADR 0044). */
+  allowReading: boolean
+  /** The switch was changed in this dialog. Only then is allowReading sent when saving an existing connection. */
+  readingTouched: boolean
 }
 
 export const blankSftp: SftpForm = {
   key: '', host: '', port: '', userName: '', authMethod: 'password', hostKeyFingerprint: '', timeoutSeconds: '20',
   secret: '', clearSecret: false, passphrase: '', clearPassphrase: false, allowUploads: false, uploadsTouched: true,
+  allowReading: false, readingTouched: true,
 }
 
 export const toSftpForm = (c: SftpConnectionDto): SftpForm => ({
@@ -57,6 +62,8 @@ export const toSftpForm = (c: SftpConnectionDto): SftpForm => ({
   clearPassphrase: false,
   allowUploads: c.allowUploads === true,
   uploadsTouched: false,
+  allowReading: c.allowReading === true,
+  readingTouched: false,
 })
 
 export type SftpErrors = Record<string, string>
@@ -94,6 +101,7 @@ export function sftpBody(form: SftpForm, name: string) {
     passphrase: form.authMethod === 'private-key' && form.passphrase !== '' ? form.passphrase : null,
     clearPassphrase: form.clearPassphrase,
     allowUploads: form.uploadsTouched ? form.allowUploads : null, // null: the server keeps the saved value
+    allowReading: form.readingTouched ? form.allowReading : null,
   }
 }
 
@@ -121,19 +129,21 @@ export function SftpFields({
   existing: SftpConnectionDto | null
   onChange: (patch: Partial<SftpForm>) => void
 }) {
-  const [confirmingUploads, setConfirmingUploads] = useState(false)
+  const [confirming, setConfirming] = useState<'uploads' | 'reading' | null>(null)
+  const confirmingUploads = confirming === 'uploads'
+  const setConfirmingUploads = (on: boolean) => setConfirming(on ? 'uploads' : null)
   const keepOff = useRef<HTMLButtonElement>(null)
   useEffect(() => {
-    if (!confirmingUploads) return
+    if (!confirming) return
     keepOff.current?.focus() // the safe choice has focus
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
       e.stopPropagation()
-      setConfirmingUploads(false)
+      setConfirming(null)
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [confirmingUploads])
+  }, [confirming])
 
   const key = form.authMethod === 'private-key'
   return (
@@ -227,6 +237,33 @@ export function SftpFields({
               </Button>
               <Button ref={keepOff} type="button" size="sm" onClick={() => setConfirmingUploads(false)}>
                 Keep uploads off
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Switch
+          checked={form.allowReading}
+          onCheckedChange={(on) => {
+            if (on) {
+              setConfirming('reading') // turning reading on asks first
+            } else {
+              if (confirming === 'reading') setConfirming(null)
+              onChange({ allowReading: false, readingTouched: true })
+            }
+          }}
+          label="Allow workflows to read files"
+        />
+        {confirming === 'reading' && (
+          <div role="group" aria-label="Confirm reading" className="flex flex-col gap-2 rounded-md border border-warn/50 bg-warn-soft p-3 text-[13px] text-ink">
+            <p className="m-0">SFTP folder inputs will be able to read the files in their folders on this server and move each one to their processed or failed folder after reading it.</p>
+            <div className="flex gap-2">
+              <Button type="button" size="sm" variant="primary" onClick={() => { setConfirming(null); onChange({ allowReading: true, readingTouched: true }) }}>
+                Allow reading
+              </Button>
+              <Button ref={keepOff} type="button" size="sm" onClick={() => setConfirming(null)}>
+                Keep reading off
               </Button>
             </div>
           </div>
