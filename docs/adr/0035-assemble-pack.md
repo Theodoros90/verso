@@ -24,3 +24,11 @@ Since 2026-11-14 the step lists example file names and makes nothing. Combine PD
 - The pack and its sources are all documents of the execution; only what Archive stores is archived.
 - "Earlier in this run" is the execution and loop item, not the path: like Combine PDFs, a pack also takes documents made on the other path of Parallel branches, a branch abandoned before a resume, and earlier packs or combined PDFs together with their sources.
 - Received files are read before the count and size checks; their size is bounded by the upload (25 MB) and mailbox (50 MB) limits.
+
+## Addendum 1 (2026-12-14): with the steps made real since
+
+Built in PR #15 on 2026-12-06 and not merged then; brought onto the current work on 2026-12-14 after the owner asked to "fix Assemble document pack". No change to the decision. Notes on the steps that became real in between:
+
+- **Request e-signature** (ADR 0042) sends only a PDF or a Word document: after a ZIP pack the run fails signature.document_unsupported (not retried). Use the Combined PDF format before it. A signed PDF the follow-up stores is a document of the run, so a pack after the signature takes it too.
+- **Upload to SFTP** (ADR 0040) and **Deliver via API** (ADR 0041, body document) send a ZIP pack as it is, with pplication/zip.
+- **Wait for branches** (ADR 0038) keeps one path's document; a pack made on a path is that path's document.
