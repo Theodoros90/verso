@@ -49,6 +49,7 @@ builder.Services.AddVersoMailboxConnections(builder.Configuration); // MailboxCo
 builder.Services.AddVersoMailboxReaders(); // Microsoft 365, Gmail, IMAP, POP3 readers (Verso.Mailboxes, ADR 0024)
 builder.Services.AddVersoSftpConnections(builder.Configuration); // SftpConnections:AllowedServers, Test connection and Upload to SFTP (ADR 0040)
 builder.Services.AddVersoSftpClient(); // the SSH.NET client (Verso.Sftp)
+builder.Services.AddVersoSignatureConnections(builder.Configuration); // DocuSign: Test connection, Request e-signature and the envelope follow-up (ADR 0042)
 
 // Print queue: PDFs and job files go to the spool folders in Print:Queues (ADR 0007); authors only name a queue key.
 builder.Services.AddVersoPrintSpooler(builder.Configuration);
@@ -70,6 +71,7 @@ builder.Services.AddHostedService<UploadRetentionService>();
 // Deduplicate keys (ADR 0033): hourly, removes expired keys and the keys runs gave back but could not delete.
 builder.Services.AddHostedService<DedupRetentionService>();
 builder.Services.AddHostedService<EventTimeoutService>(); // Wait for event: times out due waits every 30 seconds, removes old resolved ones (ADR 0036)
+builder.Services.AddHostedService<SignaturePollingService>(); // Request e-signature: follows sent envelopes, at most once per 15 minutes each (ADR 0042)
 builder.Services.AddHostedService<MailboxPollingService>(); // Email inbox: reads the mailboxes of Email inbox steps (ADR 0024)
 builder.Services.AddHostedService<ScheduledTriggerService>(); // Scheduled trigger: starts a run at the times of an enabled trigger's cron (ADR 0026)
 builder.Services.AddHostedService<DatabasePollingService>(); // Database query input: runs the scheduled SELECT of Database query inputs (ADR 0025)

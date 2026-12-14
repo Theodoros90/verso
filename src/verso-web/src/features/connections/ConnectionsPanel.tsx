@@ -9,8 +9,9 @@ import { databaseConnectionsApi } from '@/lib/api/databaseConnections'
 import { emailRelaysApi } from '@/lib/api/emailRelays'
 import { mailboxConnectionsApi } from '@/lib/api/mailboxConnections'
 import { sftpConnectionsApi } from '@/lib/api/sftpConnections'
+import { signatureConnectionsApi } from '@/lib/api/signatureConnections'
 import { smsConnectionsApi } from '@/lib/api/smsConnections'
-import type { ApiConnectionDto, DatabaseConnectionDto, EmailRelayDto, MailboxConnectionDto, SftpConnectionDto, SmsConnectionDto } from '@/lib/api/generated'
+import type { ApiConnectionDto, DatabaseConnectionDto, EmailRelayDto, MailboxConnectionDto, SftpConnectionDto, SignatureConnectionDto, SmsConnectionDto } from '@/lib/api/generated'
 
 import { newLocalId, useConnections } from '../configuration/stores'
 import { ConnectionDialog, type ConnectionDraft } from './ConnectionDialog'
@@ -19,6 +20,7 @@ import { DatabaseCard, DatabaseEditDialog, useDatabaseConnections } from './Data
 import { RelayCard, RelayEditDialog, useEmailRelays } from './EmailRelayCards'
 import { MailboxCard, MailboxEditDialog, useMailboxConnections } from './MailboxConnectionCards'
 import { SftpCard, SftpEditDialog, useSftpConnections } from './SftpConnectionCards'
+import { SignatureCard, SignatureEditDialog, useSignatureConnections } from './SignatureConnectionCards'
 import { SmsCard, SmsEditDialog, useSmsConnections } from './SmsConnectionCards'
 import {
   abbreviate,
@@ -46,6 +48,8 @@ export function ConnectionsPanel() {
   const [editingMailbox, setEditingMailbox] = useState<MailboxConnectionDto | null>(null)
   const sftps = useSftpConnections()
   const [editingSftp, setEditingSftp] = useState<SftpConnectionDto | null>(null)
+  const signatures = useSignatureConnections()
+  const [editingSignature, setEditingSignature] = useState<SignatureConnectionDto | null>(null)
 
   const toggle = (id: string, enabled: boolean) => {
     setConnections((list) => list.map((c) => (c.id === id ? { ...c, enabled } : c)))
@@ -128,7 +132,17 @@ export function ConnectionsPanel() {
     }
   }
 
-  const relayNames = [...relays.map((r) => r.name), ...dbs.connections.map((c) => c.name), ...apis.connections.map((c) => c.name), ...smss.connections.map((c) => c.name), ...mailboxes.connections.map((c) => c.name), ...sftps.connections.map((c) => c.name)]
+  const toggleSignature = async (c: SignatureConnectionDto, active: boolean) => {
+    try {
+      await (active ? signatureConnectionsApi.activate(c.id) : signatureConnectionsApi.deactivate(c.id))
+      setNotice({ tone: 'ok', text: `${c.name} turned ${active ? 'on' : 'off'}.` })
+      await signatures.reload()
+    } catch {
+      setNotice({ tone: 'err', text: `Could not change ${c.name}.` })
+    }
+  }
+
+  const relayNames = [...relays.map((r) => r.name), ...dbs.connections.map((c) => c.name), ...apis.connections.map((c) => c.name), ...smss.connections.map((c) => c.name), ...mailboxes.connections.map((c) => c.name), ...sftps.connections.map((c) => c.name), ...signatures.connections.map((c) => c.name)]
 
   return (
     <div className="px-5 py-4">
@@ -156,7 +170,8 @@ export function ConnectionsPanel() {
         const groupSms = group.name === 'Delivery channels' ? smss.connections : []
         const groupMailboxes = group.name === 'Data sources' ? mailboxes.connections : []
         const groupSftps = group.name === 'Delivery channels' ? sftps.connections : []
-        if (items.length === 0 && groupRelays.length === 0 && groupDbs.length === 0 && groupApis.length === 0 && groupSms.length === 0 && groupMailboxes.length === 0 && groupSftps.length === 0) return null
+        const groupSignatures = group.name === 'Delivery channels' ? signatures.connections : []
+        if (items.length === 0 && groupRelays.length === 0 && groupDbs.length === 0 && groupApis.length === 0 && groupSms.length === 0 && groupMailboxes.length === 0 && groupSftps.length === 0 && groupSignatures.length === 0) return null
         return (
           <section key={group.name} aria-labelledby={groupId(group.name)} className="mt-5 first-of-type:mt-0">
             <div className="mb-3 flex items-baseline gap-2.5">
@@ -169,6 +184,9 @@ export function ConnectionsPanel() {
               ))}
               {groupSftps.map((c) => (
                 <SftpCard key={c.id} connection={c} onToggle={(active) => void toggleSftp(c, active)} onConfigure={() => setEditingSftp(c)} />
+              ))}
+              {groupSignatures.map((c) => (
+                <SignatureCard key={c.id} connection={c} onToggle={(active) => void toggleSignature(c, active)} onConfigure={() => setEditingSignature(c)} />
               ))}
               {groupMailboxes.map((c) => (
                 <MailboxCard key={c.id} connection={c} onToggle={(active) => void toggleMailbox(c, active)} onConfigure={() => setEditingMailbox(c)} />
@@ -223,9 +241,9 @@ export function ConnectionsPanel() {
         )
       })}
 
-      {(loadError || dbs.loadError || apis.loadError || smss.loadError || mailboxes.loadError || sftps.loadError) && <p role="alert" className="mt-4 text-[13px] text-err">Could not load the email, database, API, SMS, mailbox or SFTP connections.</p>}
+      {(loadError || dbs.loadError || apis.loadError || smss.loadError || mailboxes.loadError || sftps.loadError || signatures.loadError) && <p role="alert" className="mt-4 text-[13px] text-err">Could not load the email, database, API, SMS, mailbox, SFTP or e-signature connections.</p>}
 
-      <p className="mt-6 text-xs text-ink-3">Prototype: these connections are synthetic, kept in this browser only, and the test is simulated. No external service is contacted and no secret is stored. The exceptions are an email connection (authentication SMTP credentials), a database connection (authentication Database login) an API connection (authentication HTTP API), an SMS connection (authentication SMS (Brevo)), a mailbox connection (authentication Mailbox (Email inbox)) and an SFTP connection (authentication SFTP (SSH)): they are real, stored on the server, and their passwords and keys are encrypted and never shown again.</p>
+      <p className="mt-6 text-xs text-ink-3">Prototype: these connections are synthetic, kept in this browser only, and the test is simulated. No external service is contacted and no secret is stored. The exceptions are an email connection (authentication SMTP credentials), a database connection (authentication Database login) an API connection (authentication HTTP API), an SMS connection (authentication SMS (Brevo)), a mailbox connection (authentication Mailbox (Email inbox)), an SFTP connection (authentication SFTP (SSH)) and an e-signature connection (authentication E-signature (DocuSign)): they are real, stored on the server, and their passwords and keys are encrypted and never shown again.</p>
 
       {editing && (
         <ConnectionDialog
@@ -247,6 +265,11 @@ export function ConnectionsPanel() {
             setEditing(null)
             setNotice({ tone: 'ok', text: `SFTP connection “${name}” created.` })
             void sftps.reload()
+          }}
+          onSignatureCreated={(name) => {
+            setEditing(null)
+            setNotice({ tone: 'ok', text: `E-signature connection “${name}” created.` })
+            void signatures.reload()
           }}
           onSmsCreated={(name) => {
             setEditing(null)
@@ -289,6 +312,19 @@ export function ConnectionsPanel() {
             setEditingSftp(null)
             setNotice({ tone: 'ok', text: `Settings saved for ${name}.` })
             await sftps.reload()
+          }}
+        />
+      )}
+
+      {editingSignature && (
+        <SignatureEditDialog
+          key={editingSignature.id}
+          connection={editingSignature}
+          onClose={() => setEditingSignature(null)}
+          onSaved={async (name) => {
+            setEditingSignature(null)
+            setNotice({ tone: 'ok', text: `Settings saved for ${name}.` })
+            await signatures.reload()
           }}
         />
       )}

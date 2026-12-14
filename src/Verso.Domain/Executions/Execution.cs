@@ -451,4 +451,8 @@ public static class ExecutionEventTypes
     public const string EventAwaited = "EventAwaited";
     /// <summary>A waiting Wait for event step received its event or timed out (ADR 0036).</summary>
     public const string EventResolved = "EventResolved";
+    /// <summary>A Request e-signature step sent its envelope and started waiting for the signers (ADR 0042).</summary>
+    public const string SignatureRequested = "SignatureRequested";
+    /// <summary>A waiting Request e-signature step's envelope was completed, declined, voided or is past due (ADR 0042).</summary>
+    public const string SignatureResolved = "SignatureResolved";
 }

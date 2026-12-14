@@ -277,6 +277,60 @@ function EventWaitPanel({ step: s }: { step: ExecutionStepDto }) {
   return null
 }
 
+interface SignatureResult {
+  envelopeId?: string
+  signers?: number
+  dueAt?: string
+  sentAt?: string
+  requestKey?: string
+  envelopeStatus?: string
+  resolvedAt?: string
+  signedDocument?: { fileName?: string; sizeBytes?: number }
+}
+
+const ENVELOPE_OUTCOME: Record<string, string> = {
+  completed: 'Signed by everyone',
+  declined: 'Declined by a signer',
+  voided: 'Voided in DocuSign',
+  deleted: 'Deleted in DocuSign',
+  expired: 'Not signed in time',
+  unchecked: 'Its status could not be read, so the run went on as not signed. Look the envelope up in DocuSign',
+}
+
+/**
+ * A real Request e-signature step (ADR 0042): the envelope sent, how many signers and until when the run waits; then how it ended and the signed document.
+ * No names or addresses: the result holds none. Nothing to do here: DocuSign tells the signers, and the Worker checks the envelope.
+ */
+function SignaturePanel({ step: s }: { step: ExecutionStepDto }) {
+  const result = (s.result ?? {}) as SignatureResult
+  if (!result.envelopeId) return null
+  const signers = typeof result.signers === 'number' ? `${result.signers} signer${result.signers === 1 ? '' : 's'}` : 'the signers'
+  if (s.status === 'Waiting') {
+    return (
+      <p className="mt-2 rounded-md border border-warn/30 bg-warn-soft px-3 py-2.5 text-xs text-ink" data-testid="signature-wait-panel">
+        Sent to {signers} through DocuSign; waiting for them to sign. Envelope <span className="font-mono">{result.envelopeId}</span>.
+        {result.dueAt && <> The run stops waiting on {formatDateTime(result.dueAt)}.</>}
+      </p>
+    )
+  }
+
+  if (!result.envelopeStatus) return null
+  return (
+    <div className="mt-1.5 rounded-md bg-surface-2 px-2.5 py-1.5 text-xs text-ink-2" data-testid="signature-outcome">
+      <p className="m-0">
+        {ENVELOPE_OUTCOME[result.envelopeStatus] ?? result.envelopeStatus}
+        {result.resolvedAt && <> · {formatDateTime(result.resolvedAt)}</>} · envelope <span className="font-mono">{result.envelopeId}</span>
+      </p>
+      {result.signedDocument?.fileName && (
+        <p className="m-0">
+          Signed document: <span className="font-medium text-ink">{result.signedDocument.fileName}</span>
+          {typeof result.signedDocument.sizeBytes === 'number' && <> ({formatBytes(result.signedDocument.sizeBytes)})</>}
+        </p>
+      )}
+    </div>
+  )
+}
+
 interface ResultIssue {
   path?: string | null
   rule?: string | null
@@ -405,6 +459,7 @@ function Step({ step: s, executionId, onChanged }: { step: ExecutionStepDto; exe
         {s.type === 'approval' && <ApprovalPanel step={s} executionId={executionId} onChanged={onChanged} />}
         {s.type === 'human-review' && <ReviewPanel step={s} executionId={executionId} onChanged={onChanged} />}
         {s.type === 'wait-event' && <EventWaitPanel step={s} />}
+        {s.type === 'request-signature' && <SignaturePanel step={s} />}
         {s.type === 'file-upload' && result?.fileName && (
           <p className="mt-1 text-xs text-ink-2">
             Uploaded file: <span className="font-medium text-ink">{result.fileName}</span>

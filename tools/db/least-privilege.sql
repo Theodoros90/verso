@@ -58,12 +58,14 @@ GRANT DELETE                 ON OBJECT::ingestion.FolderAccessTests TO verso_wor
 GRANT DELETE                 ON OBJECT::ingestion.Uploads           TO verso_worker;  -- retention removes uploads no run took (ADR 0023)
 GRANT DELETE                 ON OBJECT::ingestion.DedupKeys         TO verso_worker;  -- Deduplicate: released and expired keys (ADR 0033)
 GRANT DELETE                 ON OBJECT::ingestion.EventWaits        TO verso_worker;  -- Wait for event: resolved waits removed after 7 days (ADR 0036)
+GRANT DELETE                 ON OBJECT::ingestion.SignatureRequests TO verso_worker;  -- Request e-signature: resolved requests removed after 7 days (ADR 0042)
 GRANT UPDATE, DELETE         ON OBJECT::mail.EmailRelayTests        TO verso_worker;  -- runs the test and records the result; 24 h cleanup
 GRANT UPDATE, DELETE         ON OBJECT::connections.DatabaseConnectionTests TO verso_worker;  -- runs the test and records the result; 24 h cleanup
 GRANT UPDATE, DELETE         ON OBJECT::connections.ApiConnectionTests      TO verso_worker;  -- runs the test and records the result; 24 h cleanup
 GRANT UPDATE, DELETE         ON OBJECT::connections.SmsConnectionTests      TO verso_worker;  -- runs the test and records the result; 24 h cleanup
 GRANT UPDATE, DELETE         ON OBJECT::connections.MailboxConnectionTests  TO verso_worker;  -- runs the test and records the result; 24 h cleanup
 GRANT UPDATE, DELETE         ON OBJECT::connections.SftpConnectionTests     TO verso_worker;  -- runs the test and records the result; 24 h cleanup (ADR 0040)
+GRANT UPDATE, DELETE         ON OBJECT::connections.SignatureConnectionTests TO verso_worker;  -- runs the test and records the result; 24 h cleanup (ADR 0042)
 GRANT UPDATE, DELETE         ON OBJECT::connections.MappingSuggestions      TO verso_worker;  -- Suggest mappings: runs the model call and records the result; 24 h cleanup (ADR 0031)
 
 -- ----- Write-once and no-delete rules (DENY wins over any GRANT, including future ones) -----
@@ -98,6 +100,10 @@ DENY DELETE         ON OBJECT::connections.SftpConnections         TO verso_api,
 DENY UPDATE         ON OBJECT::connections.SftpConnections         TO verso_worker;               -- only the API changes a connection
 DENY DELETE         ON OBJECT::connections.SftpConnectionTests     TO verso_api;                  -- only the Worker cleans up tests
 DENY INSERT         ON OBJECT::connections.SftpConnectionTests     TO verso_worker;               -- only the API requests a test
+DENY DELETE         ON OBJECT::connections.SignatureConnections    TO verso_api, verso_worker;  -- connections are deactivated, never deleted (ADR 0042)
+DENY UPDATE         ON OBJECT::connections.SignatureConnections    TO verso_worker;               -- only the API changes a connection
+DENY DELETE         ON OBJECT::connections.SignatureConnectionTests TO verso_api;                 -- only the Worker cleans up tests
+DENY INSERT         ON OBJECT::connections.SignatureConnectionTests TO verso_worker;              -- only the API requests a test
 DENY DELETE         ON OBJECT::connections.MappingSuggestions      TO verso_api;                  -- only the Worker cleans up suggestion requests
 DENY INSERT         ON OBJECT::connections.MappingSuggestions      TO verso_worker;               -- only the API records a request
 DENY DELETE         ON OBJECT::ingestion.FolderLocations  TO verso_api, verso_worker;  -- withdrawn locations are disabled, never deleted

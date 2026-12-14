@@ -43,6 +43,7 @@ public static class HangfireJobs
         services.AddScoped<Verso.Application.Mailboxes.IMailboxConnectionTestJobs, HangfireMailboxConnectionTestJobs>();
         services.AddScoped<Verso.Application.Connections.IMappingSuggestionJobs, HangfireMappingSuggestionJobs>();
         services.AddScoped<Verso.Application.Sftp.ISftpConnectionTestJobs, HangfireSftpConnectionTestJobs>();
+        services.AddScoped<Verso.Application.Signatures.ISignatureConnectionTestJobs, HangfireSignatureConnectionTestJobs>();
         return services;
     }
 
@@ -74,6 +75,8 @@ public static class HangfireJobs
         services.AddScoped<MappingSuggestionCleanupJob>();
         services.AddScoped<SftpConnectionTestJob>();
         services.AddScoped<SftpConnectionTestCleanupJob>();
+        services.AddScoped<SignatureConnectionTestJob>();
+        services.AddScoped<SignatureConnectionTestCleanupJob>();
         return services;
     }
 
@@ -89,6 +92,7 @@ public static class HangfireJobs
         recurring.AddOrUpdate<MailboxConnectionTestCleanupJob>(MailboxConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<MappingSuggestionCleanupJob>(MappingSuggestionCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<SftpConnectionTestCleanupJob>(SftpConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
+        recurring.AddOrUpdate<SignatureConnectionTestCleanupJob>(SignatureConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<ExecutionDispatchJob>(ExecutionDispatchJobId, j => j.RunAsync(CancellationToken.None), Cron.Minutely());
     }
 
@@ -100,6 +104,7 @@ public static class HangfireJobs
     public const string MailboxConnectionTestCleanupJobId = "mailbox-connection-test-cleanup";
     public const string MappingSuggestionCleanupJobId = "mapping-suggestion-cleanup";
     public const string SftpConnectionTestCleanupJobId = "sftp-connection-test-cleanup";
+    public const string SignatureConnectionTestCleanupJobId = "signature-connection-test-cleanup";
 
     /// <summary>The SQL that creates the Hangfire schema; used by the migration so the schema is versioned with ours.</summary>
     internal static string InstallScript() => SqlServerObjectsInstaller.GetInstallScript(Schemas.Jobs, enableHeavyMigrations: false);
@@ -270,6 +275,25 @@ public sealed class SftpConnectionTestJob(Verso.Application.Sftp.SftpConnectionT
 
 /// <summary>Hourly: deletes SFTP connection tests older than 24 hours.</summary>
 public sealed class SftpConnectionTestCleanupJob(Verso.Application.Sftp.SftpConnectionTestRunner runner)
+{
+    [AutomaticRetry(Attempts = 0)]
+    public Task RunAsync(CancellationToken cancellationToken) => runner.CleanupAsync(cancellationToken);
+}
+
+internal sealed class HangfireSignatureConnectionTestJobs(IBackgroundJobClient client) : Verso.Application.Signatures.ISignatureConnectionTestJobs
+{
+    public void Enqueue(Guid testId) => client.Enqueue<SignatureConnectionTestJob>(j => j.RunAsync(testId, CancellationToken.None));
+}
+
+/// <summary>Hangfire entry point for "Test connection" of an e-signature connection (ADR 0042): signs in to DocuSign and reads the account. Not retried (the user can test again).</summary>
+public sealed class SignatureConnectionTestJob(Verso.Application.Signatures.SignatureConnectionTestRunner runner)
+{
+    [AutomaticRetry(Attempts = 0)]
+    public Task RunAsync(Guid testId, CancellationToken cancellationToken) => runner.RunAsync(testId, cancellationToken);
+}
+
+/// <summary>Hourly: deletes e-signature connection tests older than 24 hours.</summary>
+public sealed class SignatureConnectionTestCleanupJob(Verso.Application.Signatures.SignatureConnectionTestRunner runner)
 {
     [AutomaticRetry(Attempts = 0)]
     public Task RunAsync(CancellationToken cancellationToken) => runner.CleanupAsync(cancellationToken);

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { NodeTypeDto } from '@/lib/api/generated'
 
-import { addNode, asDefinition, classifyPorts, connect, procedurePorts, moveNode, nextPosition, outputPorts, removeEdges, removeNodes, switchPorts, updateNode, type WorkflowDefinition } from './definition'
+import { addNode, asDefinition, classifyPorts, connect, procedurePorts, signaturePorts, moveNode, nextPosition, outputPorts, removeEdges, removeNodes, switchPorts, updateNode, type WorkflowDefinition } from './definition'
 
 const validateType: NodeTypeDto = {
   type: 'validate',
@@ -185,5 +185,28 @@ describe('Call stored procedure outputs (ADR 0039)', () => {
 
     expect(updateNode(def, 'sp', { config: { effect: 'changes' } }).edges.map((e) => e.id)).toEqual(['e3'])
     expect(updateNode(def, 'sp', { config: { effect: 'reads', procedure: 'dbo.Other' } }).edges.map((e) => e.id)).toEqual(['e1', 'e2', 'e3'])
+  })
+})
+describe('Request e-signature outputs (ADR 0042)', () => {
+  it('are Signed, Not signed and Failed with a connection, Submitted and Failed without one', () => {
+    expect(signaturePorts({ connection: 'docusign' }).map((p) => p.id)).toEqual(['signed', 'not-signed', 'failed'])
+    expect(signaturePorts({ connection: ' ' }).map((p) => p.id)).toEqual(['submitted', 'failed'])
+    expect(signaturePorts({}).map((p) => p.id)).toEqual(['submitted', 'failed'])
+    expect(outputPorts(undefined, { type: 'request-signature', config: { connection: 'docusign' } })[0]).toEqual({ id: 'signed', label: 'Signed', required: true })
+  })
+
+  it('picking or clearing a connection drops the connections from outputs that are gone, and keeps Failed', () => {
+    const def: WorkflowDefinition = {
+      nodes: [
+        { id: 's', type: 'request-signature', title: 'Sign', position: { x: 0, y: 0 }, config: { connection: '' } },
+        { id: 'a', type: 'validate', title: 'A', position: { x: 0, y: 0 }, config: {} },
+      ],
+      edges: [
+        { id: 'e1', source: 's', sourcePort: 'submitted', target: 'a', targetPort: 'in' },
+        { id: 'e2', source: 's', sourcePort: 'failed', target: 'a', targetPort: 'in' },
+      ],
+    }
+
+    expect(updateNode(def, 's', { config: { connection: 'docusign' } }).edges.map((e) => e.id)).toEqual(['e2'])
   })
 })

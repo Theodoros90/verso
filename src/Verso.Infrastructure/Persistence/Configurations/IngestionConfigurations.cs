@@ -235,3 +235,23 @@ internal sealed class EventWaitConfiguration : IEntityTypeConfiguration<EventWai
         builder.HasIndex(w => w.ResolvedAt).HasDatabaseName("IX_EventWaits_Resolved");
     }
 }
+
+internal sealed class SignatureRequestConfiguration : IEntityTypeConfiguration<SignatureRequest>
+{
+    public void Configure(EntityTypeBuilder<SignatureRequest> builder)
+    {
+        // ADR 0042. As EventWaits: in ingestion (the Worker removes resolved rows), run ids by value, no foreign key. No signer, subject or message.
+        builder.ToTable("SignatureRequests", Schemas.Ingestion);
+        builder.HasKey(r => r.Id);
+        builder.Property(r => r.Id).ValueGeneratedNever();
+        builder.Property(r => r.NodeId).HasMaxLength(SignatureRequest.MaxNodeIdLength).IsRequired();
+        builder.Property(r => r.ConnectionKey).HasMaxLength(64).IsRequired();
+        builder.Property(r => r.EnvelopeId).HasMaxLength(SignatureRequest.MaxEnvelopeIdLength).IsUnicode(false).IsRequired();
+        builder.Property(r => r.LastError).HasMaxLength(SignatureRequest.MaxCodeLength);
+
+        // One request per run, step and loop item; the Worker looks up the open ones by their next check.
+        builder.HasIndex(r => new { r.ExecutionId, r.NodeId, r.Iteration }).IsUnique().HasDatabaseName("UX_SignatureRequests_Step");
+        builder.HasIndex(r => r.NextCheckAt).HasFilter("[ResolvedAt] IS NULL").HasDatabaseName("IX_SignatureRequests_NextCheck");
+        builder.HasIndex(r => r.ResolvedAt).HasDatabaseName("IX_SignatureRequests_Resolved");
+    }
+}

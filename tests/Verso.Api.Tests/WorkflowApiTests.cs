@@ -391,6 +391,46 @@ public sealed class WorkflowApiTests(MigratedDatabaseFixture fixture)
     }
 
     [Fact]
+    public async Task Publish_AuditsTheConnectionAndSignerTemplatesOfEachRealSignatureRequest()
+    {
+        var id = await CreateWorkflowAsync();
+        var definition = JsonNode.Parse("""
+            { "nodes": [
+                { "id": "trigger", "type": "api-trigger", "title": "API trigger", "position": { "x": 0, "y": 80 }, "config": { "path": "/hooks/x", "auth": "none" } },
+                { "id": "real", "type": "request-signature", "title": "Sign", "position": { "x": 260, "y": 80 },
+                  "config": { "connection": "docusign-demo", "recipients": "{{customer.name}} <{{customer.email}}>", "subject": "Please sign {{invoice.number}}", "message": "", "anchor": "/sn{n}/", "order": "any", "expires": "30d" } },
+                { "id": "sim", "type": "request-signature", "title": "Simulated", "position": { "x": 520, "y": 80 },
+                  "config": { "connection": "", "conn": "Qualified e-signature", "document": "a.pdf", "signers": "a@b.example", "order": "sequential", "expires": "7d" } },
+                { "id": "archive", "type": "archive", "title": "Archive", "position": { "x": 780, "y": 80 }, "config": { "folderPattern": "x", "retention": "7y", "metadata": [] } } ],
+              "edges": [
+                { "id": "e1", "source": "trigger", "sourcePort": "out", "target": "real", "targetPort": "in" },
+                { "id": "e2", "source": "real", "sourcePort": "signed", "target": "sim", "targetPort": "in" },
+                { "id": "e3", "source": "sim", "sourcePort": "submitted", "target": "archive", "targetPort": "in" } ] }
+            """)!;
+        var draft = await GetDraftAsync(id);
+        using (var save = await PutDraftAsync(id, draft.ETag, definition))
+        {
+            Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+        }
+
+        using var published = await PublishAsync(id, (await GetDraftAsync(id)).ETag);
+        Assert.Equal(HttpStatusCode.OK, published.StatusCode);
+
+        using var scope = fixture.Factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<Verso.Application.IVersoDbContext>();
+        var entry = Assert.Single(await db.AuditEntries.AsNoTracking().Where(a => a.EntityId == id.ToString() && a.Action == "WorkflowPublished").ToListAsync());
+        using var details = JsonDocument.Parse(entry.Details!);
+        var request = Assert.Single(details.RootElement.GetProperty("signatureRequests").EnumerateArray()); // the simulated step sends nothing
+        Assert.Equal(["anchor", "connection", "expiresInDays", "nodeId", "order", "recipients"], request.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+        Assert.Equal("real", request.GetProperty("nodeId").GetString());
+        Assert.Equal("docusign-demo", request.GetProperty("connection").GetString());
+        Assert.Equal("{{customer.name}} <{{customer.email}}>", request.GetProperty("recipients").GetString());
+        Assert.Equal("any", request.GetProperty("order").GetString());
+        Assert.Equal(30, request.GetProperty("expiresInDays").GetInt32());
+        Assert.Equal("/sn{n}/", request.GetProperty("anchor").GetString());
+    }
+
+    [Fact]
     public async Task Publish_AuditsTheConnectionPathAndBodyOfEachRealApiDelivery()
     {
         var id = await CreateWorkflowAsync();

@@ -244,6 +244,28 @@ public static class DependencyInjection
         return services;
     }
 
+    /// <summary>
+    /// Worker only: the DocuSign client, Test connection, the Request e-signature step and the polling of sent envelopes (ADR 0042, section
+    /// <c>ESignature</c>: <c>PollInterval</c>, at least 15 minutes).
+    /// </summary>
+    public static IServiceCollection AddVersoSignatureConnections(this IServiceCollection services, IConfiguration configuration)
+    {
+        var options = new Application.Signatures.SignaturePollingOptions();
+        if (TimeSpan.TryParse(configuration.GetSection(Application.Signatures.SignaturePollingOptions.Section)[nameof(options.PollInterval)], CultureInfo.InvariantCulture, out var interval))
+        {
+            options.PollInterval = interval; // raised to 15 minutes when shorter (DocuSign's rule)
+        }
+
+        services.AddSingleton(options);
+        services.AddSingleton<Application.Signatures.IDocuSignClient>(new Connections.HttpDocuSignClient());
+        services.AddScoped<Application.Signatures.SignatureConnectionTestRunner>();
+        // The Request e-signature step (one envelope per run step, never repeated) and the follow-up; scoped because they read through the scoped db context.
+        services.AddScoped<Application.Signatures.SignatureService>();
+        services.AddScoped<Application.Signatures.ISignatureSend>(sp => sp.GetRequiredService<Application.Signatures.SignatureService>());
+        services.AddScoped<Application.Signatures.SignaturePolling>();
+        return services;
+    }
+
     private static Email.EmailOptions ReadEmailRelay(IConfiguration section)
     {
         var defaults = new Email.EmailOptions();

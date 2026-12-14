@@ -414,6 +414,8 @@ public static class GraphValidator
         (NodeCatalog.CombinePdfs, "failed") => "A run with fewer than two PDFs to combine ends here as Rejected.",
         (NodeCatalog.UploadSftp, "failed") => "A file name the data can't make, or a file already in the folder (when not overwriting), will end the run as Rejected.",
         (NodeCatalog.DeliverApi, "failed") => "Data that can't make the request (a missing path value or data path), or a delivery the API refuses as invalid, will end the run as Rejected.",
+        (NodeCatalog.RequestSignature, "failed") => "Data that can't make the envelope (a missing signer, an address that isn't one), or an envelope DocuSign refuses as invalid, will end the run as Rejected.",
+        (NodeCatalog.RequestSignature, "not-signed") => "A document that is declined, voided or not signed in time will end the run as Rejected.",
         _ => $"'{port.Label}' isn't connected; the run ends there.",
     };
 
@@ -887,10 +889,44 @@ public static class GraphValidator
                 break;
 
             case NodeCatalog.RequestSignature:
-                var signers = c.TryGetProperty("signers", out var signersElement) && signersElement.ValueKind == JsonValueKind.String ? signersElement.GetString()!.Trim() : "";
-                if (signers.Length > 0 && Executions.EmailAddresses.Parse(signers).Problem is { } signersProblem)
+                if (!Executions.RequestSignatureStep.IsReal(c))
                 {
-                    yield return new(Error, "config.invalid", signersProblem, NodeId: node.Id, Field: "signers");
+                    // Simulated (every step saved before ADR 0042): its own settings are required, as they were.
+                    foreach (var (field, label) in new[] { ("conn", "the signing provider"), ("document", "the document reference"), ("signers", "the signer emails") })
+                    {
+                        if (Executions.RequestSignatureStep.Text(c, field).Trim().Length == 0)
+                        {
+                            yield return new(Error, "config.invalid", $"Enter {label}, or pick an e-signature connection.", NodeId: node.Id, Field: field);
+                        }
+                    }
+
+                    var signers = Executions.RequestSignatureStep.Text(c, "signers").Trim();
+                    if (signers.Length > 0 && Executions.EmailAddresses.Parse(signers).Problem is { } signersProblem)
+                    {
+                        yield return new(Error, "config.invalid", signersProblem, NodeId: node.Id, Field: "signers");
+                    }
+
+                    break;
+                }
+
+                if (Executions.RequestSignatureStep.ValidateRecipients(Executions.RequestSignatureStep.Text(c, "recipients")) is { } recipientsProblem)
+                {
+                    yield return new(Error, "config.invalid", recipientsProblem, NodeId: node.Id, Field: "recipients");
+                }
+
+                if (Executions.RequestSignatureStep.ValidateText(Executions.RequestSignatureStep.Text(c, "subject"), "subject", Executions.RequestSignatureStep.MaxSubjectTemplateLength, required: true) is { } subjectProblem)
+                {
+                    yield return new(Error, "config.invalid", subjectProblem, NodeId: node.Id, Field: "subject");
+                }
+
+                if (Executions.RequestSignatureStep.ValidateText(Executions.RequestSignatureStep.Text(c, "message"), "message", Executions.RequestSignatureStep.MaxMessageLength, required: false) is { } messageProblem)
+                {
+                    yield return new(Error, "config.invalid", messageProblem, NodeId: node.Id, Field: "message");
+                }
+
+                if (Executions.RequestSignatureStep.ValidateAnchor(Executions.RequestSignatureStep.Text(c, "anchor").Trim()) is { } anchorProblem)
+                {
+                    yield return new(Error, "config.invalid", anchorProblem, NodeId: node.Id, Field: "anchor");
                 }
 
                 break;

@@ -207,6 +207,42 @@ internal sealed class SftpConnectionTestConfiguration : IEntityTypeConfiguration
     }
 }
 
+/// <summary>E-signature connections (ADR 0042): DocuSign accounts; the private key only as AES-GCM text.</summary>
+internal sealed class SignatureConnectionConfiguration : IEntityTypeConfiguration<SignatureConnection>
+{
+    public void Configure(EntityTypeBuilder<SignatureConnection> builder)
+    {
+        builder.ToTable("SignatureConnections", Schemas.Connections);
+        builder.HasKey(c => c.Id);
+        builder.Property(c => c.Id).ValueGeneratedNever();
+        builder.Property(c => c.Key).HasMaxLength(64).IsRequired().UseCollation("Latin1_General_100_CI_AS");
+        builder.HasIndex(c => c.Key).IsUnique().HasDatabaseName("UX_SignatureConnections_Key");
+        builder.Property(c => c.Name).HasMaxLength(100).IsRequired();
+        builder.Property(c => c.Environment).HasMaxLength(16).IsRequired();
+        builder.Property(c => c.AllowSending).HasDefaultValue(false);
+        builder.Property(c => c.PrivateKeyProtected).HasMaxLength(32000); // AES-GCM text of a key of up to 16 KB, never the key
+        builder.Property(c => c.CreatedBy).HasMaxLength(200).IsRequired();
+        builder.Property(c => c.UpdatedBy).HasMaxLength(200).IsRequired();
+    }
+}
+
+internal sealed class SignatureConnectionTestConfiguration : IEntityTypeConfiguration<SignatureConnectionTest>
+{
+    public void Configure(EntityTypeBuilder<SignatureConnectionTest> builder)
+    {
+        builder.ToTable("SignatureConnectionTests", Schemas.Connections);
+        builder.HasKey(t => t.Id);
+        builder.Property(t => t.Id).ValueGeneratedNever();
+        builder.Property(t => t.ConnectionKey).HasMaxLength(64).IsRequired();
+        builder.Property(t => t.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(t => t.Code).HasMaxLength(64);
+        builder.Property(t => t.Message).HasMaxLength(SignatureConnectionTest.MaxMessageLength);
+        builder.Property(t => t.AccountName).HasMaxLength(SignatureConnectionTest.MaxAccountNameLength);
+        builder.Property(t => t.RequestedBy).HasMaxLength(200).IsRequired();
+        builder.HasIndex(t => t.RequestedAt).HasDatabaseName("IX_SignatureConnectionTests_RequestedAt"); // cleanup
+    }
+}
+
 /// <summary>Suggest mappings requests (ADR 0031): field names only, deleted after 24 hours.</summary>
 internal sealed class MappingSuggestionConfiguration : IEntityTypeConfiguration<MappingSuggestion>
 {

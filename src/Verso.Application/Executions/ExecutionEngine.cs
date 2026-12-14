@@ -34,7 +34,7 @@ public sealed class StepException(string code, string message, bool retryable) :
 /// Hangfire's own retry is off for this job); data problems end the run as Rejected.
 /// </summary>
 public sealed partial class ExecutionEngine(
-    IVersoDbContext db, IPdfPrinter printer, IDocxWriter docx, IPdfCombiner combiner, IEmailSender email, IPrintSpooler spooler, IDatabaseQuery query, IDatabaseWrite write, IApiFetch apiFetch, IApiDelivery apiDelivery, IAiExtract aiExtract, ISmsSend sms, Sftp.ISftpUpload sftp, IDedupKeys dedup, IDocumentStore store, IExecutionJobs jobs, TimeProvider clock, ILogger<ExecutionEngine> logger)
+    IVersoDbContext db, IPdfPrinter printer, IDocxWriter docx, IPdfCombiner combiner, IEmailSender email, IPrintSpooler spooler, IDatabaseQuery query, IDatabaseWrite write, IApiFetch apiFetch, IApiDelivery apiDelivery, IAiExtract aiExtract, ISmsSend sms, Sftp.ISftpUpload sftp, Signatures.ISignatureSend signatures, IDedupKeys dedup, IDocumentStore store, IExecutionJobs jobs, TimeProvider clock, ILogger<ExecutionEngine> logger)
 {
     /// <summary>Attempts per step (plan §6.3), within one execution attempt.</summary>
     public const int MaxStepAttempts = 3;
@@ -237,7 +237,7 @@ public sealed partial class ExecutionEngine(
 
                 var next = step.Port is null ? null : run.Plan.Next(current.Id, step.Port);
                 // A declined approval, a Lookup / enrich miss or failure or a Deduplicate failure with a path connected continues down it; every other rejecting output ends the run.
-                if (Rejects(current, step.Port) && (current.Type is not (NodeCatalog.ApprovalStep or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.WaitEvent) || next is null))
+                if (Rejects(current, step.Port) && (current.Type is not (NodeCatalog.ApprovalStep or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.WaitEvent or NodeCatalog.RequestSignature) || next is null))
                 {
                     await FinishAsync(run, current, step, shutdown);
                     return false;
@@ -288,7 +288,7 @@ public sealed partial class ExecutionEngine(
 
                 var next = step.Port is null ? null : run.Plan.Next(current.Id, step.Port);
                 // A declined approval, a Lookup / enrich miss or failure or a Deduplicate failure with a path connected continues down it; every other rejecting output ends the run.
-                if (Rejects(current, step.Port) && (current.Type is not (NodeCatalog.ApprovalStep or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.WaitEvent) || next is null))
+                if (Rejects(current, step.Port) && (current.Type is not (NodeCatalog.ApprovalStep or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.WaitEvent or NodeCatalog.RequestSignature) || next is null))
                 {
                     await FinishAsync(run, current, step, shutdown);
                     return (false, null);
@@ -354,7 +354,7 @@ public sealed partial class ExecutionEngine(
             {
                 await RestoreAsync(run, node, step, shutdown);
             }
-            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.CallProcedure or NodeCatalog.FetchApi or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.WaitBranches or NodeCatalog.DeliverApi)
+            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.CallProcedure or NodeCatalog.FetchApi or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.WaitBranches or NodeCatalog.DeliverApi or NodeCatalog.RequestSignature)
             {
                 // A query read again (or an API fetched again) on resume can fail for reasons outside the run (the database is down, the row is gone). The step stays Succeeded
                 // (it did succeed); the run fails technically, so an operator retry resumes here and reads again.
@@ -393,6 +393,11 @@ public sealed partial class ExecutionEngine(
             }
 
             // An unusable key: the step runs as an ordinary step and takes 'failed' (see WaitEventKeyInvalid).
+        }
+
+        if (node.Type == NodeCatalog.RequestSignature && step.Status == StepStatus.Waiting)
+        {
+            return null; // the envelope was sent and the step waits (a re-delivered job); SignaturePolling queues the run again (ADR 0042)
         }
 
         if (node.Type == NodeCatalog.HumanReviewStep)
@@ -547,6 +552,7 @@ public sealed partial class ExecutionEngine(
         or (NodeCatalog.QueryDatabase, "failed") or (NodeCatalog.WriteDatabase, "failed") or (NodeCatalog.CallProcedure, StoredProcedureStep.Failed) or (NodeCatalog.FetchApi, "failed") or (NodeCatalog.SendSms, "failed") or (NodeCatalog.EmailInbox, "failed")
         or (NodeCatalog.UploadSftp, UploadSftpStep.Failed)
         or (NodeCatalog.DeliverApi, DeliverApiStep.Failed)
+        or (NodeCatalog.RequestSignature, RequestSignatureStep.Failed or RequestSignatureStep.NotSigned)
         or (NodeCatalog.AiExtract, "failed" or "needs-review")
         or (NodeCatalog.AiClassify, ClassifyDocumentStep.Failed or ClassifyDocumentStep.Unsure)
         or (NodeCatalog.AiDraft, DraftTextStep.Failed)
@@ -559,7 +565,11 @@ public sealed partial class ExecutionEngine(
     private static bool RealWaitRejects(Workflows.WorkflowNode node, string? port) =>
         node.Type == NodeCatalog.WaitEvent && port is WaitEventStep.Failed or WaitEventStep.TimedOut && WaitEventStep.Mode(node.Config) == WaitEventStep.ModeReal;
 
-    private sealed record Outcome(string? Port, object? Result, Func<Task>? AfterSave = null);
+    /// <param name="Wait">
+    /// Set by a step that sent something and now waits for the outside world (a real Request e-signature, ADR 0042): instead of succeeding, the step waits
+    /// with <see cref="Result"/> as its request, the run is parked and this row is saved with it.
+    /// </param>
+    private sealed record Outcome(string? Port, object? Result, Func<Task>? AfterSave = null, SignatureRequest? Wait = null);
 
     /// <summary>State of one run: the execution, its plan and data, and the document produced so far.</summary>
     private sealed class Run(Execution execution, ExecutionPlan plan, JsonElement data, IReadOnlyDictionary<string, Guid> templates)
@@ -663,6 +673,18 @@ public sealed partial class ExecutionEngine(
         {
             var outcome = await ExecuteNodeAsync(run, node, timeoutToken);
             now = clock.GetUtcNow();
+            if (outcome.Wait is { } wait)
+            {
+                // Sent, and now waiting for the outside world (ADR 0042): parked like an Approval, the request row saved in the same transaction. A save
+                // that fails here leaves the step Running, so the next run fails it with an unknown outcome and never sends a second time.
+                step.Wait(JsonSerializer.Serialize(outcome.Result, Json));
+                execution.AwaitApproval();
+                db.SignatureRequests.Add(wait);
+                Event(execution, ExecutionEventTypes.SignatureRequested, now, node.Id, Data(step, ("dueAt", wait.DueAt)));
+                await SaveAsync(execution, CancellationToken.None);
+                return null; // the run stops until the envelope comes to an end (SignaturePolling queues it again)
+            }
+
             step.Succeed(outcome.Port, outcome.Result is null ? null : JsonSerializer.Serialize(outcome.Result, Json), now);
             execution.RenewLock(now, Lease);
             Event(execution, ExecutionEventTypes.StepSucceeded, now, node.Id, Data(step, ("port", outcome.Port)));
@@ -758,7 +780,7 @@ public sealed partial class ExecutionEngine(
         NodeCatalog.PrintQueue => PrintQueueAsync(run, node, ct),
         NodeCatalog.UploadSftp => UploadSftpStep.IsReal(node.Config) ? UploadSftpAsync(run, node, ct) : Task.FromResult(UploadSftp(node)),
         NodeCatalog.DeliverApi => DeliverApiStep.IsReal(node.Config) ? DeliverApiAsync(run, node, ct) : Task.FromResult(DeliverApi(node)),
-        NodeCatalog.RequestSignature => Task.FromResult(RequestSignature(node)),
+        NodeCatalog.RequestSignature => RequestSignatureStep.IsReal(node.Config) ? RequestSignatureAsync(run, node, ct) : Task.FromResult(RequestSignature(node)),
         NodeCatalog.AssemblePack => Task.FromResult(AssemblePack(node)),
         NodeCatalog.Archive => ArchiveAsync(run, node, ct),
         _ => throw new StepException("node.unsupported", $"Node type '{node.Type}' can't run in this version of Verso.", retryable: false),
@@ -2034,6 +2056,8 @@ public sealed partial class ExecutionEngine(
                 $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the file may or may not be in the SFTP folder. Check the folder before retrying."),
             NodeCatalog.DeliverApi => ("api.outcome_unknown", ApiDeliveryMessages.OutcomeUnknown,
                 $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the delivery may or may not have reached the API. Check with the receiving system before retrying."),
+            NodeCatalog.RequestSignature => ("signature.outcome_unknown", Signatures.SignatureMessages.OutcomeUnknown,
+                $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the envelope may or may not have been sent. Search DocuSign for the custom field verso-request = {RequestSignatureStep.RequestKey(run.Execution.Id, node.Id, run.Iteration)} before retrying."),
             NodeCatalog.CallProcedure => ("procedure.outcome_unknown", DatabaseQueryMessages.OutcomeUnknown,
                 $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the procedure may or may not have changed data. Check the database before retrying."),
             _ => ("write.outcome_unknown", DatabaseQueryMessages.OutcomeUnknown,
@@ -2132,6 +2156,107 @@ public sealed partial class ExecutionEngine(
     {
         string Text(string name) => node.Config.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
         return new Outcome("submitted", new { simulated = true, sent = false, document = Text("document"), signers = EmailAddresses.Parse(Text("signers")).Addresses.Count, order = Text("order") });
+    }
+
+    /// <summary>
+    /// Request e-signature with a connection (ADR 0042): the run's current document goes to DocuSign as ONE envelope to the signers built from the run data,
+    /// and the step then waits (<see cref="Outcome.Wait"/>) until the Worker's follow-up finds the envelope completed, declined, voided or past due. A signer,
+    /// subject or message the data can't make, or an envelope DocuSign refuses as invalid, is the data's fault: port 'failed' (the run ends Rejected unless
+    /// handled), nothing sent. Every other failure fails the run and is never retried: known not sent, or outcome unknown (the request key in the hidden custom
+    /// field finds the envelope). The result and the audit hold the connection, the envelope id, the number of signers and the request key; never a name,
+    /// an address, the subject or the message.
+    /// </summary>
+    private async Task<Outcome> RequestSignatureAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        var config = node.Config;
+        var connection = RequestSignatureStep.Connection(config);
+        var anchor = RequestSignatureStep.Text(config, "anchor").Trim();
+        if (RequestSignatureStep.ValidateAnchor(anchor) is { } anchorProblem)
+        {
+            throw new StepException("signature.bad_settings", anchorProblem, retryable: false); // checked at publish: only a definition changed outside Verso
+        }
+
+        var document = run.Document
+            ?? throw new StepException("signature.no_document", "There is no generated document to sign: put a Generate PDF, Generate DOCX or Combine PDFs step before Request e-signature on this path.", retryable: false);
+        if (document.ContentType is not (Domain.Documents.Document.PdfContentType or Domain.Documents.Document.DocxContentType))
+        {
+            throw new StepException("signature.document_unsupported", "Only a PDF or a Word document can be sent for signature, not an HTML email.", retryable: false);
+        }
+
+        if (document.SizeBytes > RequestSignatureStep.MaxDocumentBytes)
+        {
+            throw new StepException("signature.document_too_large", "The document is larger than 25 MB, the most DocuSign accepts.", retryable: false);
+        }
+
+        var (signers, signerIssues) = RequestSignatureStep.Recipients(RequestSignatureStep.Text(config, "recipients"), run.Data);
+        var (subject, subjectIssues) = RequestSignatureStep.Build(RequestSignatureStep.Text(config, "subject"), run.Data, "subject", RequestSignatureStep.MaxSubjectLength, singleLine: true);
+        var (message, messageIssues) = RequestSignatureStep.Build(RequestSignatureStep.Text(config, "message"), run.Data, "message", RequestSignatureStep.MaxMessageLength, singleLine: false);
+        var issues = signerIssues.Concat(subjectIssues).Concat(messageIssues).ToList();
+        if (issues.Count == 0 && string.IsNullOrWhiteSpace(subject))
+        {
+            issues.Add(new { code = "signature.subject_empty", message = "The subject is empty once the values are filled in.", field = "subject" });
+        }
+
+        if (issues.Count > 0)
+        {
+            return new Outcome(RequestSignatureStep.Failed, new { issues });
+        }
+
+        // Read last, once the data is known to make an envelope: nothing has been sent yet, so a missing file can be retried.
+        var bytes = await store.ReadAsync(document.StorageKey, ct)
+            ?? throw new StepException("storage.missing", "The generated document is missing from storage.", retryable: true);
+        if (DocumentKeys.Sha256Hex(bytes) != document.Sha256)
+        {
+            throw new StepException("storage.integrity", "The stored document doesn't match its recorded SHA-256.", retryable: true);
+        }
+
+        var sequential = RequestSignatureStep.Order(config) == RequestSignatureStep.OrderSequential;
+        var execution = run.Execution;
+        var requestKey = RequestSignatureStep.RequestKey(execution.Id, node.Id, run.Iteration);
+        var expireDays = RequestSignatureStep.ExpireDays(config);
+        var draft = new Signatures.EnvelopeDraft(
+            subject!, message is { Length: > 0 } ? message : null, document.FileName, document.ContentType == Domain.Documents.Document.DocxContentType ? "docx" : "pdf", bytes,
+            [.. signers.Select((s, i) => new Signatures.EnvelopeSigner(s.Name, s.Email, sequential ? i + 1 : 1))], expireDays, anchor.Length > 0 ? anchor : null, requestKey);
+
+        Signatures.SignatureSendResult sent;
+        try
+        {
+            sent = await signatures.RunAsync(connection, draft, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new StepException("signature.outcome_unknown", Signatures.SignatureMessages.OutcomeUnknown + $" Request key: {requestKey}.", retryable: false);
+        }
+
+        if (!sent.Ok)
+        {
+            if (sent.Rejected)
+            {
+                // DocuSign said no: nothing created, and the same envelope would be refused again. The data's fault, the run ends Rejected unless handled.
+                return new Outcome(RequestSignatureStep.Failed, new
+                {
+                    issues = new[] { new { code = sent.Code, message = sent.Message, field = "recipients", errorCode = sent.ErrorCode } },
+                    connection, status = sent.HttpStatus, requestKey,
+                });
+            }
+
+            var text = sent.OutcomeUnknown ? $"{sent.Message} Request key: {requestKey}." : $"{sent.Message}{(sent.HttpStatus is { } s ? $" (HTTP {s})" : "")}";
+            throw new StepException(sent.Code!, text, retryable: false); // never retried automatically (ADR 0042)
+        }
+
+        var now = clock.GetUtcNow();
+        var dueAt = RequestSignatureStep.DueAt(now, config);
+        db.AuditEntries.Add(AuditEntry.Record(
+            ExecutionService.Actions.SignatureRequestSent, ExecutionService.EntityType, execution.Id.ToString(), ActorId, ActorName, now,
+            JsonSerializer.Serialize(new { executionId = execution.Id, nodeId = node.Id, iteration = run.Iteration, connection, envelopeId = sent.EnvelopeId, signers = signers.Count, requestKey }),
+            execution.CorrelationId));
+        var wait = SignatureRequest.Create(execution.WorkflowId, execution.Id, node.Id, run.Iteration, connection, sent.EnvelopeId!, now, dueAt,
+            now + Signatures.SignaturePollingOptions.FirstCheck);
+        return new Outcome(null, new
+        {
+            connection, envelopeId = sent.EnvelopeId, signers = signers.Count, order = RequestSignatureStep.Order(config), expiresInDays = expireDays,
+            sentAt = now, dueAt, requestKey, documentName = document.FileName, documentId = document.Id,
+        }, Wait: wait);
     }
 
     /// <summary>Wait for event is simulated: nothing is awaited. The step takes the path chosen in 'preview' ('received' unless set to 'timeout').</summary>
@@ -2654,6 +2779,13 @@ public sealed partial class ExecutionEngine(
                 run.Data = WithResult(run.Data, DeliverApiStep.Text(node.Config, "resultName"), saved["answer"]?.DeepClone(), "deliver.data_not_object");
             }
 
+            // A signed envelope (ADR 0042): the signed PDF the Worker stored is the run's document from here on.
+            if (node.Type == NodeCatalog.RequestSignature && step.OutputPort == RequestSignatureStep.SignedPort)
+            {
+                run.Document = await FindDocumentAsync(run.Execution.Id, node.Id, run.Iteration, ct)
+                    ?? throw new StepException("signature.restore", $"Step '{node.Title}' was signed, but the signed document can't be found.", retryable: false);
+            }
+
             return;
         }
 
@@ -2957,6 +3089,14 @@ public sealed partial class ExecutionEngine(
                 execution.Reject("data.deliver_invalid", $"The delivery in step '{last.Title}' could not be made from the data or was refused by the API as invalid (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
+            case (NodeCatalog.RequestSignature, RequestSignatureStep.Failed):
+                execution.Reject("data.signature_invalid", $"The envelope in step '{last.Title}' could not be made from the data or was refused by DocuSign as invalid (see its issues).", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
+            case (NodeCatalog.RequestSignature, RequestSignatureStep.NotSigned):
+                execution.Reject("signature.not_signed", $"The document in step '{last.Title}' was not signed (declined, voided or expired; see its result).", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
             case (NodeCatalog.EmailInbox, "failed"):
                 execution.Reject("data.mail_no_attachment", $"The email has no accepted attachment, which step '{last.Title}' requires.", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
@@ -3047,6 +3187,7 @@ public sealed partial class ExecutionEngine(
                 NodeCatalog.SendSms => (SmsSendMessages.OutcomeUnknown, "sms.unreachable", "the message was being sent"),
                 NodeCatalog.UploadSftp => (Sftp.SftpMessages.OutcomeUnknown, "sftp.outcome_unknown", "the file was being uploaded"),
                 NodeCatalog.DeliverApi => (ApiDeliveryMessages.OutcomeUnknown, "api.outcome_unknown", "the delivery was being sent"),
+                NodeCatalog.RequestSignature => (Signatures.SignatureMessages.OutcomeUnknown, "signature.outcome_unknown", "the envelope was being sent"),
                 _ => (DatabaseQueryMessages.OutcomeUnknown, "db.query_failed", "the statement was running"),
             };
             return ex is OperationCanceledException && timeoutToken.IsCancellationRequested

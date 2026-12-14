@@ -586,6 +586,47 @@ describe('Execution detail', () => {
     expect(screen.queryByTestId('event-wait-panel')).not.toBeInTheDocument()
   })
 
+  it('shows a sent envelope while the run waits for the signers, without names or addresses', async () => {
+    stubApi(
+      execution('AwaitingApproval', [
+        step('sign', 'request-signature', 'Waiting', {
+          title: 'Request e-signature',
+          result: { connection: 'docusign', envelopeId: '4f1c2a9e-0b7d-4e55-9a31-2c6f0e8d1b42', signers: 2, order: 'sequential', dueAt: '2099-01-01T00:00:00Z', requestKey: 'verso-' + '0'.repeat(32) },
+        }),
+      ]),
+      [],
+    )
+    open()
+
+    const panel = await screen.findByTestId('signature-wait-panel')
+    expect(panel).toHaveTextContent('Sent to 2 signers through DocuSign')
+    expect(panel).toHaveTextContent('4f1c2a9e-0b7d-4e55-9a31-2c6f0e8d1b42')
+    expect(panel).toHaveTextContent('The run stops waiting on')
+    expect(within(panel).queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('shows how the envelope ended and the signed document', async () => {
+    stubApi(
+      execution('Succeeded', [
+        step('sign', 'request-signature', 'Succeeded', {
+          title: 'Request e-signature',
+          outputPort: 'signed',
+          result: {
+            envelopeId: '4f1c2a9e-0b7d-4e55-9a31-2c6f0e8d1b42', signers: 1, envelopeStatus: 'completed', resolvedAt: '2026-12-13T12:00:00Z',
+            signedDocument: { fileName: 'INV-1-signed.pdf', sizeBytes: 2048 },
+          },
+        }),
+      ]),
+      [],
+    )
+    open()
+
+    const outcome = await screen.findByTestId('signature-outcome')
+    expect(outcome).toHaveTextContent('Signed by everyone')
+    expect(outcome).toHaveTextContent('Signed document: INV-1-signed.pdf')
+    expect(screen.queryByTestId('signature-wait-panel')).not.toBeInTheDocument()
+  })
+
   it('says so when the execution does not exist', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => (url === '/api/health' ? json({ status: 'Healthy', totalDurationMs: 1, checks: [] }) : json({ code: 'execution.not_found' }, 404))))
     open()

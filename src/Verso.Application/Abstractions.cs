@@ -26,6 +26,8 @@ public interface IVersoDbContext
     DbSet<Verso.Domain.Connections.MailboxConnectionTest> MailboxConnectionTests { get; }
     DbSet<Verso.Domain.Connections.SftpConnection> SftpConnections { get; }
     DbSet<Verso.Domain.Connections.SftpConnectionTest> SftpConnectionTests { get; }
+    DbSet<Verso.Domain.Connections.SignatureConnection> SignatureConnections { get; }
+    DbSet<Verso.Domain.Connections.SignatureConnectionTest> SignatureConnectionTests { get; }
     DbSet<AuditEntry> AuditEntries { get; }
     DbSet<PdfPreview> PdfPreviews { get; }
     DbSet<Workflow> Workflows { get; }
@@ -48,6 +50,7 @@ public interface IVersoDbContext
     DbSet<ScheduleWatch> ScheduleWatches { get; }
     DbSet<DedupKey> DedupKeys { get; }
     DbSet<EventWait> EventWaits { get; }
+    DbSet<SignatureRequest> SignatureRequests { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 

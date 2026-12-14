@@ -494,6 +494,18 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 resultName = Executions.DeliverApiStep.Text(n.Config, "resultName"),
             })
             .ToList();
+        // Request e-signature steps with a connection (ADR 0042): which DocuSign connection, the signer TEMPLATES (never values), order, expiry and anchor.
+        var signatureRequests = parsed.Nodes.Where(n => n.Type == NodeCatalog.RequestSignature && Executions.RequestSignatureStep.IsReal(n.Config))
+            .Select(n => new
+            {
+                nodeId = n.Id,
+                connection = Executions.RequestSignatureStep.Connection(n.Config),
+                recipients = Executions.RequestSignatureStep.Text(n.Config, "recipients"),
+                order = Executions.RequestSignatureStep.Order(n.Config),
+                expiresInDays = Executions.RequestSignatureStep.ExpireDays(n.Config),
+                anchor = Executions.RequestSignatureStep.Text(n.Config, "anchor").Trim(),
+            })
+            .ToList();
         // Email inbox steps with a mailbox connection (ADR 0024): which mailbox and folder a workflow reads, its filters and what happens to a read email.
         string? MailText(Workflows.WorkflowNode n, string name) => n.Config.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         var mailboxReads = parsed.Nodes.Where(n => n.Type == NodeCatalog.EmailInbox && MailText(n, "connection") is { Length: > 0 })
@@ -595,6 +607,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (apiDeliveries.Count > 0)
         {
             details["apiDeliveries"] = apiDeliveries;
+        }
+
+        if (signatureRequests.Count > 0)
+        {
+            details["signatureRequests"] = signatureRequests;
         }
 
         Audit(Actions.Published, workflow.Id, now, details);

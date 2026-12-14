@@ -30,6 +30,8 @@ public sealed class VersoDbContext(DbContextOptions<VersoDbContext> options) : D
     public DbSet<Verso.Domain.Connections.MailboxConnectionTest> MailboxConnectionTests => Set<Verso.Domain.Connections.MailboxConnectionTest>();
     public DbSet<Verso.Domain.Connections.SftpConnection> SftpConnections => Set<Verso.Domain.Connections.SftpConnection>();
     public DbSet<Verso.Domain.Connections.SftpConnectionTest> SftpConnectionTests => Set<Verso.Domain.Connections.SftpConnectionTest>();
+    public DbSet<Verso.Domain.Connections.SignatureConnection> SignatureConnections => Set<Verso.Domain.Connections.SignatureConnection>();
+    public DbSet<Verso.Domain.Connections.SignatureConnectionTest> SignatureConnectionTests => Set<Verso.Domain.Connections.SignatureConnectionTest>();
     public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
     public DbSet<PdfPreview> PdfPreviews => Set<PdfPreview>();
     public DbSet<Workflow> Workflows => Set<Workflow>();
@@ -52,6 +54,7 @@ public sealed class VersoDbContext(DbContextOptions<VersoDbContext> options) : D
     public DbSet<ScheduleWatch> ScheduleWatches => Set<ScheduleWatch>();
     public DbSet<DedupKey> DedupKeys => Set<DedupKey>();
     public DbSet<EventWait> EventWaits => Set<EventWait>();
+    public DbSet<SignatureRequest> SignatureRequests => Set<SignatureRequest>();
 
     public void SetOriginalRowVersion(TemplateVersion version, byte[] rowVersion) =>
         Entry(version).Property(v => v.RowVersion).OriginalValue = rowVersion;

@@ -759,6 +759,19 @@ export interface SaveSftpConnectionRequest {
   allowUploads: boolean | null
 }
 
+export interface SaveSignatureConnectionRequest {
+  key: string | null
+  name: string | null
+  environment: string | null
+  integrationKey: string | null
+  userId: string | null
+  accountId: string | null
+  timeoutSeconds: number | null
+  privateKey: string | null
+  clearPrivateKey: boolean | null
+  allowSending: boolean | null
+}
+
 export interface SaveSmsConnectionRequest {
   key: string | null
   name: string | null
@@ -815,6 +828,39 @@ export interface SftpConnectionTestDto {
   message: string | null
   presentedFingerprint: string | null
   entryCount: number | null
+  requestedAt: string
+  completedAt: string | null
+}
+
+export interface SignatureConnectionDto {
+  id: string
+  key: string
+  name: string
+  environment: string
+  integrationKey: string
+  userId: string
+  accountId: string
+  timeoutSeconds: number
+  isActive: boolean
+  hasPrivateKey: boolean
+  allowSending: boolean
+  updatedAt: string
+  updatedBy: string
+}
+
+export interface SignatureConnectionOptionDto {
+  key: string
+  name: string
+  allowsSending: boolean
+}
+
+export interface SignatureConnectionTestDto {
+  id: string
+  connectionKey: string
+  status: string
+  code: string | null
+  message: string | null
+  accountName: string | null
   requestedAt: string
   completedAt: string | null
 }

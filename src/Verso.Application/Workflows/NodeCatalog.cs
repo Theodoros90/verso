@@ -21,7 +21,7 @@ public sealed record NodeTypeDto(
 
 /// <summary>
 /// The node catalog is code, not data (plan §4). Types: api-trigger, erp-connector, file-upload, sftp-folder, email-inbox, database-query, form-submission and scheduled-trigger (simulated), manual-trigger (real: a Run… button submits the typed value, ADR 0034),
-/// folder-input (real: the Worker reads approved folders, see Ingestion), parse (real: JSON/XML/CSV text in a field of the data), map-fields (real: copies and transforms fields), transform (real: calculates and reshapes values with fixed rules), lookup-enrich (simulated: configures a keyed lookup, nothing is looked up), deduplicate (simulated: the outcome is the one chosen in the step, nothing is stored), merge-data (real: joins the data with a lookup table typed into the step), query-database (real: one SELECT typed into the step, run by the Worker on a Database connection, ADR 0019), call-procedure (real: calls one stored procedure by name on a Database connection that allows procedures, reads or changes data, ADR 0039), if-else (real: sends the run down a yes or no path by comparing one field), switch (real: routes the run by a field's value into one of several branches), for-each (real: repeats the steps after it once per item of a list), parallel-branches (real: runs two paths one after the other, ADR 0009), wait-branches (real: the join of the two paths, ADR 0009), wait-event (simulated, or real: pauses the run until an event with the same key is posted to the API, ADR 0036), approval (real: pauses the run until a person approves or declines, ADR 0002), validate, generate-pdf, generate-docx (real, ADR 0003), generate-email (real: an HTML email body built from the step's own text, ADR 0004; never sent), combine-pdfs (real: joins the PDFs the run generated into one, ADR 0005), send-email (real: SMTP through the relay in the Worker's configuration, ADR 0006), print-queue (real: PDF and job file into a configured spool folder, ADR 0007), ai-extract (real: a model on the bank's model server reads named values from the run's document, Verso checks them, ADR 0027), ai-classify (real: the same model sorts the run's document into one of the author's categories, one output per category, ADR 0028), human-review (real: pauses the run until a person corrects and approves the values under one field, next to the run's document, ADR 0029), ai-draft (real: the model drafts a short text from facts picked from the run data; its output must lead straight to a Human review, ADR 0030), request-signature (simulated: nothing is sent to a signing provider), assemble-pack (simulated: nothing is assembled), archive.
+/// folder-input (real: the Worker reads approved folders, see Ingestion), parse (real: JSON/XML/CSV text in a field of the data), map-fields (real: copies and transforms fields), transform (real: calculates and reshapes values with fixed rules), lookup-enrich (simulated: configures a keyed lookup, nothing is looked up), deduplicate (simulated: the outcome is the one chosen in the step, nothing is stored), merge-data (real: joins the data with a lookup table typed into the step), query-database (real: one SELECT typed into the step, run by the Worker on a Database connection, ADR 0019), call-procedure (real: calls one stored procedure by name on a Database connection that allows procedures, reads or changes data, ADR 0039), if-else (real: sends the run down a yes or no path by comparing one field), switch (real: routes the run by a field's value into one of several branches), for-each (real: repeats the steps after it once per item of a list), parallel-branches (real: runs two paths one after the other, ADR 0009), wait-branches (real: the join of the two paths, ADR 0009), wait-event (simulated, or real: pauses the run until an event with the same key is posted to the API, ADR 0036), approval (real: pauses the run until a person approves or declines, ADR 0002), validate, generate-pdf, generate-docx (real, ADR 0003), generate-email (real: an HTML email body built from the step's own text, ADR 0004; never sent), combine-pdfs (real: joins the PDFs the run generated into one, ADR 0005), send-email (real: SMTP through the relay in the Worker's configuration, ADR 0006), print-queue (real: PDF and job file into a configured spool folder, ADR 0007), ai-extract (real: a model on the bank's model server reads named values from the run's document, Verso checks them, ADR 0027), ai-classify (real: the same model sorts the run's document into one of the author's categories, one output per category, ADR 0028), human-review (real: pauses the run until a person corrects and approves the values under one field, next to the run's document, ADR 0029), ai-draft (real: the model drafts a short text from facts picked from the run data; its output must lead straight to a Human review, ADR 0030), request-signature (simulated, or real: sends one DocuSign envelope through a signature connection and waits for the signers, ADR 0042), assemble-pack (simulated: nothing is assembled), archive.
 /// Adding a type here (with a handler in M7) needs no schema change.
 /// </summary>
 public static class NodeCatalog
@@ -93,7 +93,8 @@ public static class NodeCatalog
         ChangesOutsideWorld(type)
         || (type == CallProcedure && Executions.StoredProcedureStep.ChangesData(config))
         || (type == UploadSftp && Executions.UploadSftpStep.IsReal(config))
-        || (type == DeliverApi && Executions.DeliverApiStep.IsReal(config));
+        || (type == DeliverApi && Executions.DeliverApiStep.IsReal(config))
+        || (type == RequestSignature && Executions.RequestSignatureStep.IsReal(config));
 
     /// <summary>Every step that leaves a document for a later Archive step: the template steps and the HTML email (which needs no template).</summary>
     public static bool ProducesDocument(string type) => IsDocumentStep(type) || type is GenerateEmail or CombinePdfs;
@@ -337,6 +338,7 @@ public static class NodeCatalog
 
     private const string PhonePieceExample = "{{customer.mobile}}";
     private const string NamePieceExample = "{{customer.name}}";
+    private const string SignerEmailExample = "{{customer.email}}";
     private const string FileNameExample = "{{invoice.number}}"; // likewise
     private const string PathPieceExample = "{{customer.number}}";// kept out of the raw schema text, where {{ }} means interpolation
     private const string DataPathPattern =@"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$";
@@ -1124,22 +1126,34 @@ public static class NodeCatalog
             """{ "connection": "", "url": "", "path": "/documents", "body": "document", "dataPath": "", "resultName": "", "maxResponseKB": 64, "timeoutSeconds": 30 }"""),
 
         Node(RequestSignature, "Request e-signature", "output",
-            "Asks people to sign a document through a shared signing connection. Simulated: nothing is sent to a signing provider and no credentials are stored, so the step takes the 'Submitted' path and its result says so.",
-            [In], [new PortDto("submitted", "Submitted", true), new PortDto("failed", "Failed", false)],
+            "Sends the generated document to DocuSign for signature, through an e-signature connection an administrator created and allowed sending for (ADR 0042), and waits until the signers have signed, declined or the request expired. The signed PDF then becomes the run's document. It is never sent twice automatically. With 'None (simulated)' nothing is sent and the step takes 'Submitted'.",
+            [In], [new PortDto(Executions.RequestSignatureStep.Submitted, "Submitted", true), new PortDto(Executions.RequestSignatureStep.Failed, "Failed", false)],
             $$"""
             { "type": "object",
               "properties": {
-                "conn": { "type": "string", "title": "Signing provider", "minLength": 1, "maxLength": 100,
-                  "description": "The name of a shared connection, such as Qualified e-signature. No connection string or password." },
-                "document": { "type": "string", "title": "Document reference", "minLength": 1, "maxLength": 200, "pattern": "{{Escape(DocumentRefPattern)}}", "x-widget": "mono",
-                  "description": "A file name such as agreement.pdf. Nothing is sent in this version." },
-                "signers": { "type": "string", "title": "Signer emails", "minLength": 1, "maxLength": 500,
+                "connection": { "type": "string", "title": "E-signature connection", "maxLength": 64, "pattern": "{{Escape("^$|" + Signatures.SignatureRules.KeyPattern)}}", "x-widget": "signature-connection", "x-allow-none": true,
+                  "description": "Which DocuSign connection sends the envelope. Connections are created once in Configuration, Connections (authentication E-signature), and an administrator must switch 'Allow workflows to send for signature' on. None keeps the step simulated." },
+                "conn": { "type": "string", "title": "Signing provider (simulated)", "maxLength": 100, "x-showWhen": { "field": "connection", "filled": false },
+                  "description": "The name of a shared connection, such as Qualified e-signature. No connection string or password. Nothing is sent." },
+                "document": { "type": "string", "title": "Document reference (simulated)", "maxLength": 200, "pattern": "{{Escape("^$|" + DocumentRefPattern)}}", "x-widget": "mono", "x-showWhen": { "field": "connection", "filled": false },
+                  "description": "A file name such as agreement.pdf. Nothing is sent." },
+                "signers": { "type": "string", "title": "Signer emails (simulated)", "maxLength": 500, "x-showWhen": { "field": "connection", "filled": false },
                   "description": "Up to 10 addresses separated by commas." },
-                "order": { "type": "string", "title": "Signing order", "enum": {{JsonSerializer.Serialize(SignOrders.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(SignOrders.Values)}} },
-                "expires": { "type": "string", "title": "Expires after", "enum": {{JsonSerializer.Serialize(SignExpiries.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(SignExpiries.Values)}} } },
-              "required": ["conn", "document", "signers", "order", "expires"] }
+                "recipients": { "type": "string", "title": "Signers (one per line)", "maxLength": {{Executions.RequestSignatureStep.MaxRecipientsText}}, "x-widget": "multiline", "x-showWhen": { "field": "connection", "filled": true },
+                  "description": "One signer per line, as Name <email>, with values from the data such as {{NamePieceExample}} <{{SignerEmailExample}}>. A line that is empty once filled in is left out. Up to {{Executions.RequestSignatureStep.MaxSigners}}." },
+                "subject": { "type": "string", "title": "Email subject", "maxLength": {{Executions.RequestSignatureStep.MaxSubjectTemplateLength}}, "x-widget": "pattern", "x-showWhen": { "field": "connection", "filled": true },
+                  "description": "The subject of the email DocuSign sends, such as Please sign {{FileNameExample}}. At most {{Executions.RequestSignatureStep.MaxSubjectLength}} characters once filled in." },
+                "message": { "type": "string", "title": "Email message (optional)", "maxLength": {{Executions.RequestSignatureStep.MaxMessageLength}}, "x-widget": "multiline", "x-showWhen": { "field": "connection", "filled": true },
+                  "description": "Plain text shown in DocuSign's email, with values such as {{NamePieceExample}}." },
+                "anchor": { "type": "string", "title": "Signature text in the document (optional)", "maxLength": {{Executions.RequestSignatureStep.MaxAnchorLength}}, "x-widget": "mono", "x-showWhen": { "field": "connection", "filled": true },
+                  "description": "Text printed in the document where each signer signs, with {n} for the signer's number, such as /sn{n}/ (write it in white in the template). Empty: signers place their signature themselves." },
+                "order": { "type": "string", "title": "Signing order", "enum": {{JsonSerializer.Serialize(SignOrders.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(SignOrders.Values)}},
+                  "description": "Sequential: each signer gets the document after the one before has signed." },
+                "expires": { "type": "string", "title": "Expires after", "enum": {{JsonSerializer.Serialize(SignExpiries.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(SignExpiries.Values)}},
+                  "description": "After this the request can no longer be signed and the step takes 'Not signed'." } },
+              "required": ["order", "expires"] }
             """,
-            """{ "conn": "Qualified e-signature", "document": "agreement.pdf", "signers": "customer@example.com", "order": "sequential", "expires": "7d" }"""),
+            """{ "connection": "", "conn": "Qualified e-signature", "document": "agreement.pdf", "signers": "customer@example.com", "recipients": "{{customer.name}} <{{customer.email}}>", "subject": "Please sign {{invoice.number}}", "message": "", "anchor": "", "order": "sequential", "expires": "7d" }"""),
 
         Node(Archive, "Archive", "output",
             "Stores the document in the Verso archive with metadata and a retention period.",
@@ -1264,6 +1278,7 @@ public static class NodeCatalog
         ForEach => Executions.ForEach.Ports(config),
         AiClassify => Executions.ClassifyDocumentStep.Ports(config),
         CallProcedure => Executions.StoredProcedureStep.Ports(config),
+        RequestSignature => Executions.RequestSignatureStep.Ports(config),
         _ => type.Outputs,
     };
 

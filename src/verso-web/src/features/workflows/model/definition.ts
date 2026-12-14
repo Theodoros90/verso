@@ -155,20 +155,38 @@ export function procedurePorts(config: Record<string, unknown>): OutputPort[] {
       ]
 }
 
-/** The outputs that come from a node's settings (Switch, Classify document, Call stored procedure); undefined for the others. */
+/**
+ * A Request e-signature step's outputs (ADR 0042): with a connection it waits for the signers and leaves by Signed, Not signed or Failed; without one it
+ * is simulated and leaves by Submitted or Failed. Mirrors RequestSignatureStep.Ports on the server.
+ */
+export function signaturePorts(config: Record<string, unknown>): OutputPort[] {
+  return typeof config.connection === 'string' && config.connection.trim() !== ''
+    ? [
+        { id: 'signed', label: 'Signed', required: true },
+        { id: 'not-signed', label: 'Not signed', required: false },
+        { id: 'failed', label: 'Failed', required: false },
+      ]
+    : [
+        { id: 'submitted', label: 'Submitted', required: true },
+        { id: 'failed', label: 'Failed', required: false },
+      ]
+}
+
+/** The outputs that come from a node's settings (Switch, Classify document, Call stored procedure, Request e-signature); undefined for the others. */
 function settingPorts(node: Pick<DefNode, 'type' | 'config'>): OutputPort[] | undefined {
   if (node.type === 'switch') return switchPorts(node.config)
   if (node.type === 'ai-classify') return classifyPorts(node.config)
   if (node.type === 'call-procedure') return procedurePorts(node.config)
+  if (node.type === 'request-signature') return signaturePorts(node.config)
   return undefined
 }
 
-/** The outputs of one node: the catalog's, except for a Switch, a Classify document and a Call stored procedure step, whose outputs come from their settings. */
+/** The outputs of one node: the catalog's, except for a Switch, a Classify document, a Call stored procedure and a Request e-signature step, whose outputs come from their settings. */
 export function outputPorts(nodeType: NodeTypeDto | undefined, node: Pick<DefNode, 'type' | 'config'>): OutputPort[] {
   return settingPorts(node) ?? nodeType?.outputs ?? []
 }
 
-/** Changes a node. Connections from an output that no longer exists (a removed Switch branch or category, "Other" turned off, a procedure's effect changed) go with it. */
+/** Changes a node. Connections from an output that no longer exists (a removed Switch branch or category, "Other" turned off, a procedure's effect changed, an e-signature connection picked or cleared) go with it. */
 export function updateNode(def: WorkflowDefinition, id: string, patch: Partial<Pick<DefNode, 'title' | 'config'>>): WorkflowDefinition {
   const nodes = def.nodes.map((n) => (n.id === id ? { ...n, ...patch } : n))
   const updated = nodes.find((n) => n.id === id)

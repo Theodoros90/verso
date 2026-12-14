@@ -40,6 +40,7 @@ public sealed class QueryDatabaseWiringTests
         services.AddVersoSmsConnections(configuration);
         services.AddVersoSftpConnections(configuration); // Upload to SFTP (ADR 0040)
         services.AddVersoSftpClient();
+        services.AddVersoSignatureConnections(configuration); // Request e-signature (ADR 0042)
         services.AddSingleton<IPdfPrinter, FakePdfPrinter>();
         services.AddSingleton<IDocxWriter, FakeDocxWriter>();
         services.AddSingleton<IPdfCombiner, FakePdfCombiner>();
@@ -190,6 +191,44 @@ public sealed class QueryDatabaseWiringTests
     }
 
     [Fact]
+    public void Worker_DI_resolves_the_engine_with_ISignatureSend_and_the_polling()
+    {
+        // Request e-signature step (ADR 0042): the engine needs ISignatureSend. With the Worker's registrations it resolves the real, scoped SignatureService,
+        // which is also what the follow-up uses; without ISignatureSend the engine does not resolve. Resolving connects to nothing.
+        using (var provider = WorkerServices().BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true }))
+        using (var scope = provider.CreateScope())
+        {
+            Assert.NotNull(scope.ServiceProvider.GetRequiredService<ExecutionEngine>());
+            Assert.IsType<Verso.Application.Signatures.SignatureService>(scope.ServiceProvider.GetRequiredService<Verso.Application.Signatures.ISignatureSend>());
+            Assert.NotNull(scope.ServiceProvider.GetRequiredService<Verso.Application.Signatures.SignaturePolling>());
+            Assert.NotNull(scope.ServiceProvider.GetRequiredService<Verso.Application.Signatures.SignatureConnectionTestRunner>());
+            Assert.Equal(Verso.Application.Signatures.SignaturePollingOptions.MinPollInterval, scope.ServiceProvider.GetRequiredService<Verso.Application.Signatures.SignaturePollingOptions>().PollInterval);
+        }
+
+        var without = WorkerServices();
+        without.RemoveAll<Verso.Application.Signatures.ISignatureSend>();
+        using var broken = without.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        using var brokenScope = broken.CreateScope();
+        var ex = Assert.Throws<InvalidOperationException>(() => brokenScope.ServiceProvider.GetRequiredService<ExecutionEngine>());
+        Assert.Contains(nameof(Verso.Application.Signatures.ISignatureSend), ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_poll_interval_below_fifteen_minutes_is_raised()
+    {
+        // DocuSign's polling rule (ADR 0042, point 4): an envelope's status at most once per 15 minutes, whatever ESignature:PollInterval says.
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["ESignature:PollInterval"] = "00:01:00" }).Build();
+        var services = new ServiceCollection();
+        services.AddVersoSignatureConnections(configuration);
+        Assert.Equal(TimeSpan.FromMinutes(15), services.BuildServiceProvider().GetRequiredService<Verso.Application.Signatures.SignaturePollingOptions>().PollInterval);
+
+        configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["ESignature:PollInterval"] = "01:00:00" }).Build();
+        services = new ServiceCollection();
+        services.AddVersoSignatureConnections(configuration);
+        Assert.Equal(TimeSpan.FromHours(1), services.BuildServiceProvider().GetRequiredService<Verso.Application.Signatures.SignaturePollingOptions>().PollInterval);
+    }
+
+    [Fact]
     public void TheApi_DoesNotReference_TheSftpClient()
     {
         using var stream = File.OpenRead(typeof(Program).Assembly.Location);
@@ -223,6 +262,7 @@ public sealed class QueryDatabaseWiringTests
         services.AddVersoSmsConnections(configuration);
         services.AddVersoSftpConnections(configuration); // Upload to SFTP (ADR 0040)
         services.AddVersoSftpClient();
+        services.AddVersoSignatureConnections(configuration); // Request e-signature (ADR 0042)
         services.AddSingleton<IPdfPrinter, FakePdfPrinter>();
         services.AddSingleton<IDocxWriter, FakeDocxWriter>();
         services.AddSingleton<IPdfCombiner, FakePdfCombiner>();
