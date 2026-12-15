@@ -98,6 +98,42 @@ describe('Shared images tab', () => {
     expect(api.calls.some((c) => c.method === 'POST' && c.url === '/api/v1/shared-images/logo/republish')).toBe(true)
   })
 
+  it('adds an image from pasted base64, as the bare base64 with spaces and line breaks', async () => {
+    const api = imagesApi()
+    const drawer = await openConfiguration('Shared images', api.handler)
+    await within(drawer).findByRole('list', { name: 'Shared images' })
+
+    const bare = PNG.split(',')[1]!
+    await userEvent.type(within(drawer).getByLabelText('Key'), 'stamp')
+    await userEvent.type(within(drawer).getByLabelText('Name'), 'Paid stamp')
+    await userEvent.click(within(drawer).getByLabelText('Or paste base64'))
+    await userEvent.paste(`${bare.slice(0, 30)}\n  ${bare.slice(30)}`)
+    await userEvent.click(within(drawer).getByRole('button', { name: 'Add image' }))
+
+    await waitFor(() => expect(api.calls.some((c) => c.method === 'POST' && c.url === '/api/v1/shared-images')).toBe(true))
+    expect(api.calls.find((c) => c.method === 'POST')!.body).toEqual({ key: 'stamp', name: 'Paid stamp', dataUri: PNG })
+  })
+
+  it('replaces the picture from pasted base64, and shows a mistake in the dialog', async () => {
+    const api = imagesApi()
+    const drawer = await openConfiguration('Shared images', api.handler)
+    await userEvent.click(await within(drawer).findByRole('button', { name: 'Paste base64 for Company logo' }))
+    const dialog = await within(document.body).findByRole('dialog', { name: 'Paste base64' })
+
+    await userEvent.click(within(dialog).getByLabelText('Base64'))
+    await userEvent.paste('R0lGODlhAQABAAAAACw=') // a GIF
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save picture' }))
+    expect(await within(dialog).findByText('The base64 is not a PNG or JPEG picture.')).toBeInTheDocument()
+    expect(api.calls.some((c) => c.method === 'PUT')).toBe(false)
+
+    await userEvent.clear(within(dialog).getByLabelText('Base64'))
+    await userEvent.paste(PNG)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save picture' }))
+
+    await waitFor(() => expect(api.calls.find((c) => c.method === 'PUT')).toMatchObject({ body: { name: 'Company logo', dataUri: PNG } }))
+    await waitFor(() => expect(within(document.body).queryByRole('dialog', { name: 'Paste base64' })).not.toBeInTheDocument())
+  })
+
   it('is read-only for people who are not administrators', async () => {
     setSession({
       mode: 'Development',
