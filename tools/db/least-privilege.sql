@@ -79,6 +79,7 @@ DENY DELETE         ON SCHEMA::workflows                 TO verso_api, verso_wor
 DENY DELETE         ON OBJECT::templates.Templates       TO verso_api, verso_worker;
 DENY DELETE         ON OBJECT::templates.TemplateVersions TO verso_api, verso_worker;
 DENY DELETE         ON OBJECT::templates.DocumentCategories TO verso_api, verso_worker;  -- categories are deactivated, never deleted
+DENY DELETE         ON OBJECT::templates.FormatSettings  TO verso_api, verso_worker;  -- one row, changed in place, never removed (ADR 0049)
 DENY DELETE         ON OBJECT::mail.EmailRelays          TO verso_api, verso_worker;  -- relays are deactivated, never deleted
 DENY DELETE         ON OBJECT::mail.EmailRelayTests      TO verso_api;                 -- only the Worker cleans up tests
 DENY INSERT         ON OBJECT::mail.EmailRelayTests      TO verso_worker;              -- only the API requests a test

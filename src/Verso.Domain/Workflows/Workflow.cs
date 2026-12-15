@@ -77,11 +77,12 @@ public sealed class Workflow
         return draft;
     }
 
-    public WorkflowVersion Publish(string contentHash, string actor, DateTimeOffset now)
+    /// <param name="formats">The format settings to freeze on the version (JSON, ADR 0049).</param>
+    public WorkflowVersion Publish(string contentHash, string actor, DateTimeOffset now, string? formats = null)
     {
         var draft = Draft ?? throw NoDraft();
         var next = (LatestPublished?.VersionNumber ?? 0) + 1;
-        draft.MarkPublished(next, contentHash, actor, now);
+        draft.MarkPublished(next, contentHash, actor, now, formats);
         return draft;
     }
 
@@ -137,6 +138,10 @@ public sealed class WorkflowVersion
     public string UpdatedBy { get; private set; } = "";
     public DateTimeOffset? PublishedAt { get; private set; }
     public string? PublishedBy { get; private set; }
+
+    /// <summary>The format settings in force when it was published (JSON, ADR 0049); null for drafts and versions published before.</summary>
+    public string? Formats { get; private set; }
+
     public byte[] RowVersion { get; private set; } = [];
 
     internal void Update(string definition, string actor, DateTimeOffset now)
@@ -147,12 +152,13 @@ public sealed class WorkflowVersion
         UpdatedBy = actor;
     }
 
-    internal void MarkPublished(int versionNumber, string contentHash, string actor, DateTimeOffset now)
+    internal void MarkPublished(int versionNumber, string contentHash, string actor, DateTimeOffset now, string? formats = null)
     {
         EnsureDraft();
         Status = WorkflowVersionStatus.Published;
         VersionNumber = versionNumber;
         ContentHash = contentHash;
+        Formats = formats;
         PublishedAt = UpdatedAt = now;
         PublishedBy = UpdatedBy = actor;
     }

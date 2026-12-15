@@ -43,6 +43,12 @@ public sealed class TemplateVersion
     public DateTimeOffset? PublishedAt { get; private set; }
     public string? PublishedBy { get; private set; }
 
+    /// <summary>
+    /// The format settings in force when it was published (JSON, ADR 0049): how its documents write dates, times, numbers and money.
+    /// Null for drafts and for versions published before the setting existed (they keep English / EUR). Not part of <see cref="ContentHash"/>.
+    /// </summary>
+    public string? Formats { get; private set; }
+
     /// <summary>Optimistic concurrency token (SQL Server rowversion); exposed to clients as the ETag.</summary>
     public byte[] RowVersion { get; private set; } = [];
 
@@ -54,12 +60,13 @@ public sealed class TemplateVersion
         UpdatedBy = actor;
     }
 
-    internal void MarkPublished(int versionNumber, string contentHash, string actor, DateTimeOffset now)
+    internal void MarkPublished(int versionNumber, string contentHash, string actor, DateTimeOffset now, string? formats = null)
     {
         EnsureDraft();
         Status = TemplateVersionStatus.Published;
         VersionNumber = versionNumber;
         ContentHash = contentHash;
+        Formats = formats;
         PublishedAt = UpdatedAt = now;
         PublishedBy = UpdatedBy = actor;
     }

@@ -50,6 +50,7 @@ internal sealed class TemplateVersionConfiguration : IEntityTypeConfiguration<Te
         builder.Property(v => v.CreatedBy).HasMaxLength(200).IsRequired();
         builder.Property(v => v.UpdatedBy).HasMaxLength(200).IsRequired();
         builder.Property(v => v.PublishedBy).HasMaxLength(200);
+        builder.Property(v => v.Formats).HasMaxLength(1000);
         builder.Property(v => v.RowVersion).IsRowVersion();
 
         builder.ComplexProperty(v => v.Content, content =>
@@ -71,6 +72,18 @@ internal sealed class TemplateVersionConfiguration : IEntityTypeConfiguration<Te
         // At most one draft per template, and version numbers unique per template: enforced by the database too.
         builder.HasIndex(v => v.TemplateId).IsUnique().HasFilter("[Status] = 'Draft'").HasDatabaseName("UX_TemplateVersions_OneDraft");
         builder.HasIndex(v => new { v.TemplateId, v.VersionNumber }).IsUnique().HasFilter("[VersionNumber] IS NOT NULL").HasDatabaseName("UX_TemplateVersions_Number");
+    }
+}
+
+internal sealed class FormatSettingsConfiguration : IEntityTypeConfiguration<FormatSettings>
+{
+    public void Configure(EntityTypeBuilder<FormatSettings> builder)
+    {
+        builder.ToTable("FormatSettings", Schemas.Templates, t => t.HasCheckConstraint("CK_FormatSettings_Singleton", $"[Id] = {FormatSettings.SingletonId}"));
+        builder.HasKey(s => s.Id);
+        builder.Property(s => s.Id).ValueGeneratedNever();
+        builder.Property(s => s.Value).HasMaxLength(1000).IsRequired();
+        builder.Property(s => s.UpdatedBy).HasMaxLength(200).IsRequired();
     }
 }
 

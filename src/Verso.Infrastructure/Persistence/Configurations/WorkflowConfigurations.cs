@@ -43,6 +43,7 @@ internal sealed class WorkflowVersionConfiguration : IEntityTypeConfiguration<Wo
         builder.Property(v => v.CreatedBy).HasMaxLength(200).IsRequired();
         builder.Property(v => v.UpdatedBy).HasMaxLength(200).IsRequired();
         builder.Property(v => v.PublishedBy).HasMaxLength(200);
+        builder.Property(v => v.Formats).HasMaxLength(1000);
         builder.Property(v => v.RowVersion).IsRowVersion();
 
         builder.HasIndex(v => v.WorkflowId).IsUnique().HasFilter("[Status] = 'Draft'").HasDatabaseName("UX_WorkflowVersions_OneDraft");

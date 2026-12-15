@@ -402,7 +402,9 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
             parsed.Nodes.Where(n => n.Type == NodeCatalog.FolderInput).SelectMany(n => Ingestion.FolderInputSettings.TypedPaths(n.Config)), ct);
 
         var now = clock.GetUtcNow();
-        var published = workflow.Publish(CanonicalJson.Sha256Hex(draft.Definition), user.Id, now);
+        // The format settings in force now are frozen on the version (ADR 0049): file names, email text and other text its runs write.
+        var formats = await Configuration.FormatSettingsService.CurrentAsync(db, ct);
+        var published = workflow.Publish(CanonicalJson.Sha256Hex(draft.Definition), user.Id, now, formats.ToJson());
         db.SetOriginalRowVersion(draft, expected);
         // The SQL text and connection key of each Query database step are audited (ADR 0019); parameter values never exist at design time and data paths are left out.
         var databaseQueries = parsed.Nodes.Where(n => n.Type == NodeCatalog.QueryDatabase)

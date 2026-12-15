@@ -145,6 +145,7 @@ app.MapHealthEndpoints();
 app.MapAuthEndpoints();
 app.MapTemplateEndpoints();
 app.MapDocumentCategoryEndpoints();
+app.MapFormatSettingsEndpoints();
 app.MapEmailRelayEndpoints();
 app.MapDatabaseConnectionEndpoints();
 app.MapMailboxConnectionEndpoints();

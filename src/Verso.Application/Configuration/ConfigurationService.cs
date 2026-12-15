@@ -158,6 +158,8 @@ public sealed class ConfigurationService(IVersoDbContext db, ICurrentUser user, 
         var now = clock.GetUtcNow();
         var results = new List<ImportItemResult>();
         var warnings = new List<string>();
+        // Imported versions are published here, so they freeze this environment's format settings (ADR 0049).
+        var formats = (await FormatSettingsService.CurrentAsync(db, ct)).ToJson();
 
         var keys = templates.Select(t => t.Key!).ToList();
         var existingTemplates = await db.Templates.Include(t => t.Versions).Where(t => keys.Contains(t.Key)).ToDictionaryAsync(t => t.Key, ct);
@@ -175,7 +177,7 @@ public sealed class ConfigurationService(IVersoDbContext db, ICurrentUser user, 
                 Audit(TemplateService.EntityType, TemplateService.Actions.Created, template.Id, now, new { key, viaImport = true });
                 if (item.Published)
                 {
-                    Publish(template, content, now);
+                    Publish(template, content, now, formats);
                 }
 
                 idsByKey[key] = template.Id;
@@ -202,7 +204,7 @@ public sealed class ConfigurationService(IVersoDbContext db, ICurrentUser user, 
             Audit(TemplateService.EntityType, TemplateService.Actions.DraftSaved, template.Id, now, new { versionId = draft.Id, viaImport = true });
             if (item.Published)
             {
-                var published = Publish(template, content, now);
+                var published = Publish(template, content, now, formats);
                 results.Add(new("template", key, template.Name, "updated", $"Published as version {published.VersionNumber}."));
             }
             else
@@ -267,9 +269,9 @@ public sealed class ConfigurationService(IVersoDbContext db, ICurrentUser user, 
         return new ConfigurationImportResult(dryRun, results, warnings);
     }
 
-    private TemplateVersion Publish(Template template, TemplateContent content, DateTimeOffset now)
+    private TemplateVersion Publish(Template template, TemplateContent content, DateTimeOffset now, string formats)
     {
-        var published = template.Publish(TemplateService.ComputeContentHash(content), user.Id, now);
+        var published = template.Publish(TemplateService.ComputeContentHash(content), user.Id, now, formats);
         Audit(TemplateService.EntityType, TemplateService.Actions.Published, template.Id, now,
             new { versionId = published.Id, versionNumber = published.VersionNumber, contentHash = published.ContentHash, viaImport = true });
         return published;

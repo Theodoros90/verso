@@ -2381,6 +2381,32 @@ namespace Verso.Infrastructure.Persistence.Migrations
                     b.ToTable("DocumentCategories", "templates");
                 });
 
+            modelBuilder.Entity("Verso.Domain.Templates.FormatSettings", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("UpdatedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("Value")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("FormatSettings", "templates", t =>
+                        {
+                            t.HasCheckConstraint("CK_FormatSettings_Singleton", "[Id] = 1");
+                        });
+                });
+
             modelBuilder.Entity("Verso.Domain.Templates.PdfPreview", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2556,6 +2582,10 @@ namespace Verso.Infrastructure.Persistence.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<string>("Formats")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
                     b.Property<DateTimeOffset?>("PublishedAt")
                         .HasColumnType("datetimeoffset");
 
@@ -2725,6 +2755,10 @@ namespace Verso.Infrastructure.Persistence.Migrations
                     b.Property<string>("Definition")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Formats")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
 
                     b.Property<DateTimeOffset?>("PublishedAt")
                         .HasColumnType("datetimeoffset");

@@ -17,6 +17,7 @@ public static class DependencyInjection
         services.TryAddSingleton(new Assistant.AssistantOptions()); // the API registers the configured one first (ADR 0045)
         services.AddScoped<TemplateService>();
         services.AddScoped<DocumentCategoryService>();
+        services.AddScoped<Configuration.FormatSettingsService>();
         services.AddScoped<Mail.EmailRelayService>();
         services.AddScoped<Mail.EmailRelayTests>();
         services.AddScoped<Connections.DatabaseConnectionService>();

@@ -81,11 +81,12 @@ public sealed class Template
     }
 
     /// <summary>Freezes the draft as the next version number.</summary>
-    public TemplateVersion Publish(string contentHash, string actor, DateTimeOffset now)
+    /// <param name="formats">The format settings to freeze on the version (JSON, ADR 0049).</param>
+    public TemplateVersion Publish(string contentHash, string actor, DateTimeOffset now, string? formats = null)
     {
         var draft = Draft ?? throw NoDraft();
         var next = (LatestPublished?.VersionNumber ?? 0) + 1;
-        draft.MarkPublished(next, contentHash, actor, now);
+        draft.MarkPublished(next, contentHash, actor, now, formats);
         return draft;
     }
 

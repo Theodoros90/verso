@@ -18,6 +18,7 @@ public sealed class VersoDbContext(DbContextOptions<VersoDbContext> options) : D
     public DbSet<Template> Templates => Set<Template>();
     public DbSet<TemplateVersion> TemplateVersions => Set<TemplateVersion>();
     public DbSet<DocumentCategory> DocumentCategories => Set<DocumentCategory>();
+    public DbSet<FormatSettings> FormatSettings => Set<FormatSettings>();
     public DbSet<Verso.Domain.Mail.EmailRelay> EmailRelays => Set<Verso.Domain.Mail.EmailRelay>();
     public DbSet<Verso.Domain.Mail.EmailRelayTest> EmailRelayTests => Set<Verso.Domain.Mail.EmailRelayTest>();
     public DbSet<Verso.Domain.Connections.DatabaseConnection> DatabaseConnections => Set<Verso.Domain.Connections.DatabaseConnection>();

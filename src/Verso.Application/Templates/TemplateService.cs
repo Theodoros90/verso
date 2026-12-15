@@ -234,7 +234,9 @@ public sealed class TemplateService(IVersoDbContext db, ICurrentUser user, TimeP
         }
 
         var now = clock.GetUtcNow();
-        var published = template.Publish(ComputeContentHash(draft.Content), user.Id, now);
+        // The format settings in force now are frozen on the version (ADR 0049), so its documents never change when they do.
+        var formats = await Configuration.FormatSettingsService.CurrentAsync(db, ct);
+        var published = template.Publish(ComputeContentHash(draft.Content), user.Id, now, formats.ToJson());
         db.SetOriginalRowVersion(draft, expected);
         Audit(Actions.Published, template.Id, now, new { versionId = published.Id, versionNumber = published.VersionNumber, contentHash = published.ContentHash });
 
