@@ -86,10 +86,22 @@ public static class HtmlRenderer
         GridElement g => RenderGrid(g, data, ctx),
         DividerElement d => $"<div class=\"v-divider\" data-id=\"{Encode(d.Id)}\" style=\"border-top:{Pt(d.ThicknessPt)} solid {d.Color}\"></div>",
         BoxElement b => $"<div class=\"v-box\" data-id=\"{Encode(b.Id)}\" style=\"border:0.75pt solid {b.BorderColor};background:{b.Fill ?? "transparent"};border-radius:{Mm(b.RadiusMm)}\"></div>",
-        ImageElement i => $"<img class=\"v-image\" data-id=\"{Encode(i.Id)}\" alt=\"{Encode(i.Alt)}\" style=\"object-fit:{(i.Fit == ImageFit.Cover ? "cover" : "contain")}\" src=\"{i.DataUri}\">",
+        ImageElement i => RenderImage(i, ctx),
         SignatureElement s => $"<div class=\"v-signature\" data-id=\"{Encode(s.Id)}\"><div class=\"v-sigline\"></div><div class=\"v-siglabel\">{Encode(s.Label)}</div></div>",
         _ => throw new ArgumentOutOfRangeException(nameof(element), element.GetType().Name, "Unknown element type."),
     };
+
+    private static string RenderImage(ImageElement i, RenderContext ctx)
+    {
+        if (i.DataUri.Length == 0)
+        {
+            // A shared image (ADR 0050) the caller had no picture for: an error, shown as an empty frame rather than a broken picture.
+            ctx.Report(IssueSeverity.Error, "image.shared_missing", SharedImages.MissingMessage(i.Shared ?? ""), i.Id, null);
+            return $"<div class=\"v-image\" data-id=\"{Encode(i.Id)}\" style=\"border:0.75pt dashed #C4CDD6;min-height:10mm\"></div>";
+        }
+
+        return $"<img class=\"v-image\" data-id=\"{Encode(i.Id)}\" alt=\"{Encode(i.Alt)}\" style=\"object-fit:{(i.Fit == ImageFit.Cover ? "cover" : "contain")}\" src=\"{i.DataUri}\">";
+    }
 
     /// <summary>Text with <c>{{path}}</c> tokens, encoded; issues are reported against <paramref name="elementId"/>.</summary>
     private static string RenderText(string text, string elementId, JsonElement data, RenderContext ctx, PageNumberMode pages)

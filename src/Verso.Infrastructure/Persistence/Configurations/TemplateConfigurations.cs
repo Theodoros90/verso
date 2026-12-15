@@ -51,6 +51,7 @@ internal sealed class TemplateVersionConfiguration : IEntityTypeConfiguration<Te
         builder.Property(v => v.UpdatedBy).HasMaxLength(200).IsRequired();
         builder.Property(v => v.PublishedBy).HasMaxLength(200);
         builder.Property(v => v.Formats).HasMaxLength(1000);
+        builder.Property(v => v.Images).HasMaxLength(4000);
         builder.Property(v => v.RowVersion).IsRowVersion();
 
         builder.ComplexProperty(v => v.Content, content =>
@@ -84,6 +85,42 @@ internal sealed class FormatSettingsConfiguration : IEntityTypeConfiguration<For
         builder.Property(s => s.Id).ValueGeneratedNever();
         builder.Property(s => s.Value).HasMaxLength(1000).IsRequired();
         builder.Property(s => s.UpdatedBy).HasMaxLength(200).IsRequired();
+    }
+}
+
+internal sealed class SharedImageConfiguration : IEntityTypeConfiguration<SharedImage>
+{
+    public void Configure(EntityTypeBuilder<SharedImage> builder)
+    {
+        builder.ToTable("SharedImages", Schemas.Templates);
+        builder.HasKey(i => i.Id);
+        builder.Property(i => i.Id).ValueGeneratedNever();
+        builder.Property(i => i.Key).HasMaxLength(48).IsUnicode(false).IsRequired();
+        builder.HasIndex(i => i.Key).IsUnique().HasDatabaseName("UX_SharedImages_Key");
+        builder.Property(i => i.Name).HasMaxLength(100).IsRequired();
+        builder.Property(i => i.CreatedBy).HasMaxLength(200).IsRequired();
+        builder.Property(i => i.UpdatedBy).HasMaxLength(200).IsRequired();
+        builder.Property(i => i.RowVersion).IsRowVersion();
+    }
+}
+
+internal sealed class SharedImageRevisionConfiguration : IEntityTypeConfiguration<SharedImageRevision>
+{
+    public void Configure(EntityTypeBuilder<SharedImageRevision> builder)
+    {
+        builder.ToTable("SharedImageRevisions", Schemas.Templates, t =>
+            t.HasCheckConstraint("CK_SharedImageRevisions_ContentType", $"[ContentType] IN ('{SharedImageRevision.Png}', '{SharedImageRevision.Jpeg}')"));
+        builder.HasKey(r => r.Id);
+        builder.Property(r => r.Id).ValueGeneratedNever();
+        builder.Property(r => r.ContentType).HasMaxLength(16).IsUnicode(false).IsRequired();
+        builder.Property(r => r.Content).IsRequired();
+        builder.Property(r => r.Sha256).HasMaxLength(64).IsFixedLength().IsUnicode(false).IsRequired();
+        builder.Property(r => r.CreatedBy).HasMaxLength(200).IsRequired();
+        builder.Ignore(r => r.DataUri);
+
+        builder.HasOne<SharedImage>().WithMany().HasForeignKey(r => r.SharedImageId).OnDelete(DeleteBehavior.Restrict);
+        // Two administrators replacing the picture at once can't both create revision n.
+        builder.HasIndex(r => new { r.SharedImageId, r.Number }).IsUnique().HasDatabaseName("UX_SharedImageRevisions_Number");
     }
 }
 

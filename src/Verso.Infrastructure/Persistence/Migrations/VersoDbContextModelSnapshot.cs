@@ -2518,6 +2518,110 @@ namespace Verso.Infrastructure.Persistence.Migrations
                     b.ToTable("PdfPreviews", "templates");
                 });
 
+            modelBuilder.Entity("Verso.Domain.Templates.SharedImage", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<int>("CurrentRevision")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("CurrentRevisionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasMaxLength(48)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(48)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("UpdatedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Key")
+                        .IsUnique()
+                        .HasDatabaseName("UX_SharedImages_Key");
+
+                    b.ToTable("SharedImages", "templates");
+                });
+
+            modelBuilder.Entity("Verso.Domain.Templates.SharedImageRevision", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<byte[]>("Content")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(16)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<int>("Number")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Sha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("char(64)")
+                        .IsFixedLength();
+
+                    b.Property<Guid>("SharedImageId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("SizeBytes")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SharedImageId", "Number")
+                        .IsUnique()
+                        .HasDatabaseName("UX_SharedImageRevisions_Number");
+
+                    b.ToTable("SharedImageRevisions", "templates", t =>
+                        {
+                            t.HasCheckConstraint("CK_SharedImageRevisions_ContentType", "[ContentType] IN ('image/png', 'image/jpeg')");
+                        });
+                });
+
             modelBuilder.Entity("Verso.Domain.Templates.Template", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2585,6 +2689,10 @@ namespace Verso.Infrastructure.Persistence.Migrations
                     b.Property<string>("Formats")
                         .HasMaxLength(1000)
                         .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("Images")
+                        .HasMaxLength(4000)
+                        .HasColumnType("nvarchar(4000)");
 
                     b.Property<DateTimeOffset?>("PublishedAt")
                         .HasColumnType("datetimeoffset");
@@ -2842,6 +2950,15 @@ namespace Verso.Infrastructure.Persistence.Migrations
                     b.HasOne("Verso.Domain.Templates.TemplateVersion", null)
                         .WithMany()
                         .HasForeignKey("TemplateVersionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Verso.Domain.Templates.SharedImageRevision", b =>
+                {
+                    b.HasOne("Verso.Domain.Templates.SharedImage", null)
+                        .WithMany()
+                        .HasForeignKey("SharedImageId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

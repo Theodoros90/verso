@@ -146,6 +146,7 @@ app.MapAuthEndpoints();
 app.MapTemplateEndpoints();
 app.MapDocumentCategoryEndpoints();
 app.MapFormatSettingsEndpoints();
+app.MapSharedImageEndpoints();
 app.MapEmailRelayEndpoints();
 app.MapDatabaseConnectionEndpoints();
 app.MapMailboxConnectionEndpoints();

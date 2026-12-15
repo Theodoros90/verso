@@ -62,7 +62,13 @@ public static partial class LayoutParser
             ctx.Error("", $"Too many elements ({ctx.ElementCount}); at most {MaxElements}.");
         }
 
-        return ctx.Errors.Count == 0 ? (new TemplateLayout(header, body, footer), ctx.Errors) : (null, ctx.Errors);
+        var layout = new TemplateLayout(header, body, footer);
+        if (SharedImages.Keys(layout).Count > SharedImages.MaxPerLayout)
+        {
+            ctx.Error("", $"Too many different shared images; at most {SharedImages.MaxPerLayout}.");
+        }
+
+        return ctx.Errors.Count == 0 ? (layout, ctx.Errors) : (null, ctx.Errors);
     }
 
     public static (TemplateLayout? Layout, IReadOnlyList<LayoutError> Errors) Parse(string json)
@@ -371,10 +377,29 @@ public static partial class LayoutParser
 
     private static ImageElement? ParseImage(string id, JsonElement props, string path, Context ctx)
     {
-        ctx.AllowOnly(props, path, "src", "alt", "fit");
-        var src = ctx.String(props, path, "src", required: true, maxLength: MaxImageDataUriChars);
+        ctx.AllowOnly(props, path, "src", "shared", "alt", "fit");
         var alt = ctx.String(props, path, "alt", required: false, maxLength: 200, allowEmpty: true) ?? "";
         var fit = ctx.Enum(props, path, "fit", ImageFit.Contain);
+        if (props.TryGetProperty("shared", out _))
+        {
+            // A shared image (ADR 0050): the layout names it by key and holds no picture of its own.
+            var key = ctx.String(props, path, "shared", required: true, maxLength: SharedImages.MaxKeyLength);
+            if (props.TryGetProperty("src", out _))
+            {
+                ctx.Error($"{path}.src", "An image uses either its own picture (src) or a shared image (shared), not both.");
+                return null;
+            }
+
+            if (key is not null && !SharedImages.IsValidKey(key))
+            {
+                ctx.Error($"{path}.shared", SharedImages.KeyRule);
+                return null;
+            }
+
+            return key is null ? null : new ImageElement(id, "", alt, fit, key);
+        }
+
+        var src = ctx.String(props, path, "src", required: true, maxLength: MaxImageDataUriChars);
         if (src is null)
         {
             return null;
