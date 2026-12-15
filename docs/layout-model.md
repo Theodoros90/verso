@@ -50,10 +50,12 @@ A data path is dotted property names: `invoice.number`, `customer.address`. No i
 | `money` | number or numeric string | `€1,234.50`, `-€12.00` (2 decimals, half away from zero) |
 | `number` | number or numeric string | `18,450`, `0.2185` |
 | `date` | `YYYY-MM-DD` or ISO 8601 date-time | `02 Nov 2026` (the date as written; no time-zone shift) |
+| `time` | ISO 8601 date-time or `HH:mm[:ss]` | `14:05` (the clock as written; no time-zone shift) |
+| `datetime` | ISO 8601 date-time or `YYYY-MM-DD` (midnight) | `02 Nov 2026 14:05` |
 | `year` / `month` / `day` | same as `date` | `2026` / `11` / `02` |
 | `upper` / `lower` | any single value | case-converted text |
 
-Formatting is fixed (English, EUR) and doesn't depend on the server's culture. Other locales and currencies are an open decision (plan §10).
+The examples are the defaults. An administrator sets the date, time and date-and-time patterns, the separators and the currency symbol in Configuration, Formats ([ADR 0049](adr/0049-format-settings.md)); each template version keeps the settings in force when it was published (versions published before keep the defaults). Formatting never depends on the server's culture. Per-template locales are an open decision (plan §10).
 
 ## Rendering
 

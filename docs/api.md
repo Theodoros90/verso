@@ -324,6 +324,21 @@ An optional, flat label on templates (for example Invoices, Statements). Categor
 - Audited: `CategoryCreated`, `CategoryRenamed`, `CategoryDeactivated`, `CategoryActivated` (`entityType=DocumentCategory`) and `TemplateCategoryChanged` (`entityType=Template`). Repeating an action, or setting the category a template already has, changes nothing and writes no entry.
 - Assigning a category doesn't touch the draft or any version: no ETag or `If-Match` is involved.
 
+## Format settings
+
+How the `date`, `time`, `datetime`, `money` and `number` filters write values by default. Template and workflow versions copy them when published, so a change applies only to versions published afterwards. See [ADR 0049](adr/0049-format-settings.md).
+
+| Method | Path | Success | Purpose |
+|---|---|---|---|
+| GET | `/api/v1/format-settings` | 200 `FormatSettings` | The settings in force (the defaults until an administrator saves) |
+| PUT | `/api/v1/format-settings` | 200 `FormatSettings` | Replace them with `{ datePattern, timePattern, dateTimePattern, decimalSeparator, thousandsSeparator, currencySymbol, currencyPosition, currencySpaced }` |
+
+- `FormatSettings`: the eight fields plus `updatedAt` (null while the defaults apply). Defaults: `dd MMM yyyy`, `HH:mm`, `dd MMM yyyy HH:mm`, `.`, `,`, `€`, `before`, `false`.
+- Patterns: tokens `dd MM MMM MMMM yy yyyy` (date), `HH hh mm ss tt` (time), both (date and time), separated by `/ - . : ,` or a space; 1–40 characters. Decimal separator `.` or `,`; thousands separator `,` `.` space `'` or empty, different from the decimal one; symbol 1–5 characters without `< > & " { }`; position `before` or `after`.
+- Reads need any role; `PUT` needs the Admin role (403 otherwise). No ETag: last write wins.
+- Errors: 400 `validation` naming each bad field.
+- Audited: `FormatSettingsChanged` (`entityType=FormatSettings`, `entityId=1`) with `from` and `to`. Saving the same values again writes no entry.
+
 ## Email relays
 
 SMTP relays the Send email step can use by key, managed in Configuration, Connections (ADR [0015](adr/0015-email-relays-in-the-app.md); ADR 0006 addendum 1). **Administrators only** (the Admin role) for every endpoint, including reading.
