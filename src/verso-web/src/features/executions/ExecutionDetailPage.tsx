@@ -51,8 +51,11 @@ function Detail({ execution: e, events, onChanged }: { execution: ExecutionDto; 
         <StatusPill tone={statusTone(e.status)}>{statusLabel(e.status)}</StatusPill>
         {live && <span className="text-xs text-ink-3">Updating live</span>}
         <span className="text-ink-2">
-          <span className="font-mono text-[12.5px]">{e.workflow.key}</span> v{e.workflow.version}
+          <span className="font-mono text-[12.5px]">{e.workflow.key}</span> {e.isTest ? 'draft' : `v${e.workflow.version}`}
         </span>
+        {e.isTest && (
+          <StatusPill tone="neutral">Test run: nothing was sent, written or archived</StatusPill>
+        )}
         {e.status === 'Failed' && permissions.operate && <RetryButton id={e.id} onChanged={onChanged} />}
       </header>
 
@@ -81,7 +84,7 @@ function Detail({ execution: e, events, onChanged }: { execution: ExecutionDto; 
             ) : (
               <ul className="flex flex-col gap-3">
                 {e.documents.map((d) => (
-                  <DocumentRow key={d.id} document={d} />
+                  <DocumentRow key={d.id} document={d} testRun={e.isTest === true} />
                 ))}
               </ul>
             )}
@@ -498,7 +501,8 @@ function Step({ step: s, executionId, onChanged }: { step: ExecutionStepDto; exe
   )
 }
 
-function DocumentRow({ document: d }: { document: ExecutionDocumentDto }) {
+/** A test run's document (ADR 0047) is never archived, yet it can be downloaded: it is what the author tested. */
+function DocumentRow({ document: d, testRun }: { document: ExecutionDocumentDto; testRun: boolean }) {
   return (
     <li className="rounded-lg border border-line bg-surface-2 p-3 text-[13px]">
       <div className="flex flex-wrap items-center gap-2">
@@ -506,7 +510,7 @@ function DocumentRow({ document: d }: { document: ExecutionDocumentDto }) {
         {d.iteration > 0 && <span className="text-ink-3">item {d.iteration}</span>}
         <StatusPill tone={d.status === 'Archived' ? 'ok' : 'neutral'}>{d.status}</StatusPill>
         <span className="text-ink-3">{formatBytes(d.sizeBytes)}</span>
-        {d.status === 'Archived' && <DownloadButton documentId={d.id} fileName={d.fileName} className="ml-auto" />}
+        {(d.status === 'Archived' || testRun) && <DownloadButton documentId={d.id} fileName={d.fileName} className="ml-auto" />}
       </div>
       <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
         <Row label="SHA-256" mono>{d.sha256}</Row>

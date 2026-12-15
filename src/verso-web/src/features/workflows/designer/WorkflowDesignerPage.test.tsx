@@ -1,10 +1,13 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { routes } from '@/app/routes'
 import type { NodeTypeDto, WorkflowIssueDto } from '@/lib/api/generated'
+import { replaySettings } from './useTestReplay'
+
+vi.mock('@microsoft/signalr', async () => (await import('@/test/fakeHub')).fakeSignalR)
 
 const WF = '11111111-1111-1111-1111-111111111111'
 const TPL = '22222222-2222-2222-2222-222222222222'
@@ -443,6 +446,26 @@ const definition = {
   ],
 }
 
+const RUN = '33333333-3333-3333-3333-333333333333'
+
+const step = (nodeId: string, title: string, sequence: number, outputPort: string, result: unknown = null) => ({
+  nodeId, type: 'x', title, sequence, status: 'Succeeded', outputPort, attempt: 1, startedAt: '2026-12-15T10:31:00Z', completedAt: '2026-12-15T10:31:00.2Z',
+  durationMs: 12, error: null, result, iteration: 0,
+})
+
+/** A finished test run of the draft (ADR 0047): three steps, one PDF that was not archived. */
+const testExecution = {
+  id: RUN, status: 'Succeeded', workflow: { id: WF, key: 'invoice-standard', version: 0, versionId: 'v1' }, templateVersions: {}, idempotencyKey: 'test:x',
+  correlationId: 'c1', inputHash: 'h', submittedAt: '2026-12-15T10:31:00Z', submittedBy: 'u', startedAt: '2026-12-15T10:31:00Z', completedAt: '2026-12-15T10:31:00.7Z',
+  attempt: 1, failureCode: null, failureMessage: null, isTest: true,
+  steps: [
+    step('trigger', 'ERP webhook', 1, 'out'),
+    step('validate', 'Validate invoice data', 2, 'valid'),
+    step('pdf', 'Generate invoice PDF', 3, 'success', { simulated: true, test: true, note: 'Test run: the email was not sent.' }),
+  ],
+  documents: [{ id: 'd1', nodeId: 'pdf', templateVersionId: 't2', fileName: 'INV-9.pdf', contentType: 'application/pdf', sizeBytes: 1200, sha256: 'ab', status: 'Generated', createdAt: '', archive: null, iteration: 0 }],
+}
+
 const issue = (over: Partial<WorkflowIssueDto>): WorkflowIssueDto => ({ severity: 'error', code: 'x', message: 'x', nodeId: null, edgeId: null, port: null, field: null, ...over })
 
 interface Call {
@@ -471,7 +494,7 @@ const extractFieldsType: NodeTypeDto = {
   defaults: { connection: '', model: '', source: 'upload', attachment: 1, fields: 'invoiceNumber: text required\ninvoiceDate: date required\ntotal: number required', resultName: 'extracted' },
 }
 
-function mockApi(opts: { issues?: WorkflowIssueDto[]; publish?: 'ok' | 'invalid'; inactive?: boolean; extraTypes?: NodeTypeDto[] } = {}) {
+function mockApi(opts: { issues?: WorkflowIssueDto[]; publish?: 'ok' | 'invalid'; inactive?: boolean; extraTypes?: NodeTypeDto[]; testRun?: 'ok' | 'invalid' } = {}) {
   const calls: Call[] = []
   let active = !opts.inactive
   const json = (b: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json', ...headers } })
@@ -502,6 +525,14 @@ function mockApi(opts: { issues?: WorkflowIssueDto[]; publish?: 'ok' | 'invalid'
         const issues = opts.issues ?? []
         return json({ valid: !issues.some((i) => i.severity === 'error'), issues })
       }
+      if (url === `/api/v1/workflows/${WF}/test-runs` && method === 'POST')
+        return opts.testRun === 'invalid'
+          ? json({ title: 'Conflict', code: 'workflow.invalid', detail: "The workflow has 1 error(s), so it can't be tested.", issues: [issue({ nodeId: 'pdf', code: 'port.unconnected', message: "Connect 'Success' to the next step." })] }, 409)
+          : json({ executionId: RUN, status: 'Queued', workflowKey: 'invoice-standard', workflowVersion: 0, correlationId: 'c1' }, 202)
+      if (url === `/api/v1/executions/${RUN}`) return json(testExecution)
+      if (url.startsWith(`/api/v1/executions/${RUN}/events`)) return json([])
+      if (url.startsWith('/api/v1/executions?'))
+        return json({ items: [{ id: RUN, status: 'Succeeded', workflowKey: 'invoice-standard', workflowVersion: 0, correlationId: 'c1', submittedAt: '2026-12-15T10:31:00Z', completedAt: '2026-12-15T10:31:01Z', attempt: 1, failureCode: null, failureMessage: null, isTest: true }], page: 1, pageSize: 15, total: 1 })
       if (url === `/api/v1/workflows/${WF}/draft/publish`) {
         return opts.publish === 'invalid'
           ? json({ title: 'Conflict', code: 'workflow.invalid', detail: 'The workflow has 1 error(s) and can\'t be published.', issues: [issue({ nodeId: 'pdf', code: 'template.not_published', message: "'Commercial invoice' has no published version yet." })] }, 409)
@@ -531,11 +562,16 @@ async function open() {
 }
 
 describe('Workflow designer', { timeout: 20_000 }, () => {
+  // Show a test run as it is; the step-by-step playback has its own tests (useTestReplay.test.tsx).
+  beforeEach(() => {
+    replaySettings.stepMs = 0
+  })
+
   it('shows each node with its status from server validation, and per-node issues', async () => {
     mockApi({ issues: [issue({ nodeId: 'pdf', port: 'success', code: 'port.unconnected', message: "Connect 'Success' to the next step." }), issue({ severity: 'warning', nodeId: 'validate', port: 'invalid', message: 'Invalid records will end the run as Rejected.' })] })
     await open()
 
-    await waitFor(() => expect(screen.getByLabelText(/^Generate invoice PDF, Generate PDF: Needs attention/)).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByLabelText(/^Generate invoice PDF, Generate PDF: Incomplete/)).toBeInTheDocument())
     expect(screen.getByLabelText(/^Validate invoice data, Validate data: Check/)).toBeInTheDocument()
     expect(screen.getByLabelText(/^ERP webhook, API submission: Configured/)).toBeInTheDocument()
     const issues = screen.getByRole('region', { name: 'Issues' })
@@ -1060,6 +1096,81 @@ describe('Workflow designer', { timeout: 20_000 }, () => {
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
     const saved = (calls.find((c) => c.method === 'PUT')!.body as { definition: typeof definition }).definition
     expect(saved.nodes.at(-1)).toMatchObject({ type: 'combine-pdfs', config: { order: 'reverse', bookmarks: true, fileName: '{{invoice.number}}-pack.pdf' } })
+  })
+
+  it('runs a test of the draft as it is on screen, with the default input, and shows the steps, the outcome and the cards as they ran', async () => {
+    const calls = mockApi()
+    await open()
+    const user = userEvent.setup()
+
+    const testRun = screen.getByRole('button', { name: /^Test run$/ })
+    await waitFor(() => expect(testRun).toBeEnabled())
+    // No trigger sample: the template's sample data is the input.
+    await waitFor(() => expect((screen.getByLabelText('Test input') as HTMLTextAreaElement).value).toContain('INV-9'))
+    await user.click(testRun)
+
+    const post = await waitFor(() => {
+      const c = calls.find((x) => x.method === 'POST' && x.url === `/api/v1/workflows/${WF}/test-runs`)
+      expect(c).toBeDefined()
+      return c!
+    })
+    const body = post.body as { definition: { nodes: { id: string }[] }; data: { invoice: { number: string } } }
+    expect(body.definition.nodes.map((n) => n.id)).toEqual(['trigger', 'validate', 'pdf'])
+    expect(body.data.invoice.number).toBe('INV-9')
+
+    const steps = await screen.findByRole('list', { name: 'Test steps' })
+    expect(within(steps).getByText('Done: left by Valid')).toBeInTheDocument()
+    expect(within(steps).getByText('Test run: the email was not sent.')).toBeInTheDocument()
+    const outcome = await screen.findByText('Test passed')
+    expect(outcome.closest('[role="status"]')).toHaveTextContent('Nothing was sent, written or archived')
+    expect(screen.getByText('INV-9.pdf')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Open the run/ })).toHaveAttribute('href', `/executions/${RUN}`)
+    expect(screen.getByTestId('test-summary')).toHaveTextContent('Last test passed in 700 ms')
+    expect(screen.getByLabelText(/^Generate invoice PDF, Generate PDF: .*test run: Succeeded$/)).toBeInTheDocument()
+  })
+
+  it('a test the server refuses as invalid shows its issues in the Validation tab', async () => {
+    mockApi({ testRun: 'invalid' })
+    await open()
+    const user = userEvent.setup()
+
+    const testRun = screen.getByRole('button', { name: /^Test run$/ })
+    await waitFor(() => expect(testRun).toBeEnabled())
+    await user.click(testRun)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent("can't be tested")
+    expect(screen.getByRole('tab', { name: /Validation/ })).toHaveAttribute('aria-selected', 'true')
+    expect(within(screen.getByRole('list', { name: 'Validation issues' })).getByText("Connect 'Success' to the next step.")).toBeInTheDocument()
+  })
+
+  it('does not start a test when the test input is not a JSON object', async () => {
+    const calls = mockApi()
+    await open()
+    const user = userEvent.setup()
+
+    const input = screen.getByLabelText('Test input')
+    fireEvent.change(input, { target: { value: '[1, 2]' } })
+    const testRun = screen.getByRole('button', { name: /^Test run$/ })
+    await waitFor(() => expect(testRun).toBeEnabled())
+    await user.click(testRun)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('must be a JSON object')
+    expect(calls.some((c) => c.url.endsWith('/test-runs'))).toBe(false)
+  })
+
+  it('disables the test while the draft has errors, and lists runs and test runs in Run history', async () => {
+    mockApi({ issues: [issue({ nodeId: 'pdf', message: 'Choose a template.' })] })
+    await open()
+    const user = userEvent.setup()
+
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Test run$/ })).toHaveAttribute('title', 'Fix 1 error before running a test.'))
+    expect(screen.getByRole('button', { name: /^Test run$/ })).toBeDisabled()
+
+    await user.click(screen.getByRole('tab', { name: 'Run history' }))
+    const row = (await screen.findByRole('link', { name: '33333333' })).closest('tr')!
+    expect(row).toHaveTextContent('Test')
+    expect(row).toHaveTextContent('Draft')
+    expect(row).toHaveTextContent('Succeeded')
   })
 
   it('shows the server issues when publishing is refused', async () => {

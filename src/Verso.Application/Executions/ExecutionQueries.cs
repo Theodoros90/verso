@@ -7,7 +7,7 @@ namespace Verso.Application.Executions;
 
 public sealed record ExecutionSummaryDto(
     Guid Id, string Status, string WorkflowKey, int WorkflowVersion, string CorrelationId,
-    DateTimeOffset SubmittedAt, DateTimeOffset? CompletedAt, int Attempt, string? FailureCode, string? FailureMessage);
+    DateTimeOffset SubmittedAt, DateTimeOffset? CompletedAt, int Attempt, string? FailureCode, string? FailureMessage, bool IsTest = false);
 
 public sealed record ExecutionEventDto(long Id, Guid ExecutionId, string? NodeId, string Type, DateTimeOffset OccurredAt, JsonElement? Data);
 
@@ -15,7 +15,8 @@ public sealed record ExecutionEventDto(long Id, Guid ExecutionId, string? NodeId
 public sealed record RelayEvent(
     long Id, Guid ExecutionId, Guid WorkflowId, string Type, string? NodeId, string? Data, string ExecutionStatus);
 
-public sealed record ExecutionFilter(string? Workflow, string? Status, DateTimeOffset? From, DateTimeOffset? To, string? CorrelationId);
+/// <param name="IncludeTests">Also the designer's test runs (ADR 0047); without it only real runs are listed.</param>
+public sealed record ExecutionFilter(string? Workflow, string? Status, DateTimeOffset? From, DateTimeOffset? To, string? CorrelationId, bool IncludeTests = false);
 
 /// <summary>Read side of executions: history list, event timeline, and the feed the live-progress relay polls.</summary>
 public sealed class ExecutionQueries(IVersoDbContext db)
@@ -28,6 +29,11 @@ public sealed class ExecutionQueries(IVersoDbContext db)
         pageSize = Math.Clamp(pageSize, 1, 100);
 
         var query = db.Executions.AsNoTracking();
+        if (!filter.IncludeTests)
+        {
+            query = query.Where(e => !e.IsTest); // ADR 0047: test runs only when asked for (the designer's run history)
+        }
+
         if (!string.IsNullOrWhiteSpace(filter.Status))
         {
             if (!Enum.TryParse<ExecutionStatus>(filter.Status, ignoreCase: true, out var status) || !Enum.IsDefined(status))
@@ -72,7 +78,7 @@ public sealed class ExecutionQueries(IVersoDbContext db)
             .Skip((page - 1) * pageSize).Take(pageSize)
             .Select(e => new ExecutionSummaryDto(
                 e.Id, e.Status.ToString(), e.WorkflowKey, e.WorkflowVersionNumber, e.CorrelationId,
-                e.SubmittedAt, e.CompletedAt, e.Attempt, e.FailureCode, e.FailureMessage))
+                e.SubmittedAt, e.CompletedAt, e.Attempt, e.FailureCode, e.FailureMessage, e.IsTest))
             .ToListAsync(ct);
         return new PageResult<ExecutionSummaryDto>(rows, page, pageSize, total);
     }

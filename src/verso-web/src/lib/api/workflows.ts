@@ -5,6 +5,7 @@ import type {
   DuplicateWorkflowRequest,
   NodeTypeDto,
   PageResultOfWorkflowSummaryDto,
+  SubmissionDto,
   WorkflowDto,
   WorkflowValidationDto,
   WorkflowVersionDto,
@@ -51,4 +52,11 @@ export const workflowsApi = {
 
   publish: (id: string, etag: string): Promise<Tagged<WorkflowVersionDto>> =>
     request<WorkflowVersionDto>(`${base}/${id}/draft/publish`, { method: 'POST', ifMatch: etag }),
+
+  /**
+   * Starts a test run (ADR 0047) of the given (possibly unsaved) definition with the given data: the Worker runs it with every step that sends, writes,
+   * archives or waits for a person simulated. 409 `workflow.invalid` with `issues` when the definition has errors.
+   */
+  testRun: (id: string, definition: unknown, data: Record<string, unknown>) =>
+    request<SubmissionDto>(`${base}/${id}/test-runs`, { method: 'POST', body: { definition, data } }).then((r) => r.body),
 }

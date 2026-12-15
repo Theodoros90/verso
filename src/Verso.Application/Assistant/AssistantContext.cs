@@ -35,13 +35,13 @@ public sealed class AssistantContextBuilder(IVersoDbContext db, ICurrentUser use
 
         // ----- Runs of the last 24 hours -----
         var counts = await db.Executions.AsNoTracking()
-            .Where(e => e.SubmittedAt >= since)
+            .Where(e => e.SubmittedAt >= since && !e.IsTest) // test runs (ADR 0047) are not the workspace's runs
             .GroupBy(e => new { e.WorkflowKey, e.Status })
             .Select(g => new { g.Key.WorkflowKey, g.Key.Status, Count = g.Count() })
             .ToListAsync(ct);
 
         var problems = await db.Executions.AsNoTracking()
-            .Where(e => e.SubmittedAt >= since && (e.Status == ExecutionStatus.Failed || e.Status == ExecutionStatus.Rejected))
+            .Where(e => e.SubmittedAt >= since && !e.IsTest && (e.Status == ExecutionStatus.Failed || e.Status == ExecutionStatus.Rejected))
             .OrderByDescending(e => e.SubmittedAt)
             .Take(MaxProblems)
             .Select(e => new
@@ -196,9 +196,9 @@ public sealed class AssistantContextBuilder(IVersoDbContext db, ICurrentUser use
         var now = clock.GetUtcNow();
         var since = now.AddHours(-24);
         var archiveSince = now.AddDays(-30);
-        var runs = await db.Executions.AsNoTracking().CountAsync(e => e.SubmittedAt >= since, ct);
+        var runs = await db.Executions.AsNoTracking().CountAsync(e => e.SubmittedAt >= since && !e.IsTest, ct);
         var problems = await db.Executions.AsNoTracking()
-            .CountAsync(e => e.SubmittedAt >= since && (e.Status == ExecutionStatus.Failed || e.Status == ExecutionStatus.Rejected), ct);
+            .CountAsync(e => e.SubmittedAt >= since && !e.IsTest && (e.Status == ExecutionStatus.Failed || e.Status == ExecutionStatus.Rejected), ct);
         return new AssistantSeenDto(
             await db.Templates.AsNoTracking().CountAsync(ct),
             await db.Workflows.AsNoTracking().CountAsync(ct),

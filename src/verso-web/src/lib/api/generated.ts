@@ -325,6 +325,7 @@ export interface ExecutionDto {
   failureMessage: string | null
   steps: ExecutionStepDto[]
   documents: ExecutionDocumentDto[]
+  isTest?: boolean
 }
 
 export interface ExecutionEventDto {
@@ -369,6 +370,7 @@ export interface ExecutionSummaryDto {
   attempt: number
   failureCode: string | null
   failureMessage: string | null
+  isTest?: boolean
 }
 
 export interface ExecutionWorkflowDto {
@@ -963,6 +965,11 @@ export interface SmsConnectionTestDto {
   remainingCredits: number | null
   requestedAt: string
   completedAt: string | null
+}
+
+export interface StartTestRunRequest {
+  definition: null | JsonElement
+  data: null | JsonElement
 }
 
 export interface SubmissionDto {

@@ -66,8 +66,8 @@ public static class ExecutionEndpoints
         group.MapGet("/", async (
                     ExecutionQueries queries, CancellationToken ct,
                     string? workflow = null, string? status = null, DateTimeOffset? from = null, DateTimeOffset? to = null,
-                    string? correlationId = null, int page = 1, int pageSize = 25) =>
-                (await queries.ListAsync(new ExecutionFilter(workflow, status, from, to, correlationId), page, pageSize, ct)).ToResult())
+                    string? correlationId = null, int page = 1, int pageSize = 25, bool includeTests = false) =>
+                (await queries.ListAsync(new ExecutionFilter(workflow, status, from, to, correlationId, includeTests), page, pageSize, ct)).ToResult())
             .WithName("ListExecutions")
             .Produces<PageResult<ExecutionSummaryDto>>()
             .ProducesValidationProblem();

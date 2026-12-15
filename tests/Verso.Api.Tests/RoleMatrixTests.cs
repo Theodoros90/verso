@@ -129,6 +129,7 @@ public sealed class RoleMatrixTests(MigratedDatabaseFixture fixture)
         { "PUT", "/api/v1/workflows/{id:guid}/draft", $"/api/v1/workflows/{Id}/draft", "WX" },
         { "POST", "/api/v1/workflows/{id:guid}/draft/validate", $"/api/v1/workflows/{Id}/draft/validate", "WX" },
         { "POST", "/api/v1/workflows/{id:guid}/draft/publish", $"/api/v1/workflows/{Id}/draft/publish", "WX" },
+        { "POST", "/api/v1/workflows/{id:guid}/test-runs", $"/api/v1/workflows/{Id}/test-runs", "WX" },
 
         { "POST", "/api/v1/workflows/{id:guid}/duplicate", $"/api/v1/workflows/{Id}/duplicate", "WX" },
         { "POST", "/api/v1/workflows/{id:guid}/activate", $"/api/v1/workflows/{Id}/activate", "WX" },

@@ -85,6 +85,15 @@ public sealed class Execution
 
     public byte[] RowVersion { get; private set; } = [];
 
+    /// <summary>
+    /// A designer's test run (ADR 0047): it runs <see cref="TestDefinition"/>, not a published version, and every step that sends, writes or waits for a
+    /// person or an event is simulated. Kept out of the run history, the dashboard and the Assistant unless asked for.
+    /// </summary>
+    public bool IsTest { get; private set; }
+
+    /// <summary>The workflow definition a test run runs, copied when it was started (the draft may change afterwards). Null for every other run.</summary>
+    public string? TestDefinition { get; private set; }
+
     public IReadOnlyList<ExecutionStep> Steps => _steps;
 
     public bool IsFinished => Status is ExecutionStatus.Succeeded or ExecutionStatus.Rejected or ExecutionStatus.Failed;
@@ -119,6 +128,22 @@ public sealed class Execution
             execution._steps.Add(new ExecutionStep(execution.Id, step, sequence++, now));
         }
 
+        return execution;
+    }
+
+    /// <summary>
+    /// A test run of a workflow definition that need not be published (ADR 0047): <paramref name="workflowVersionId"/> is the draft (or the published version
+    /// the definition came from) and the version number is 0. The definition is copied onto the run so a later edit of the draft can't change what it runs.
+    /// </summary>
+    public static Execution SubmitTest(
+        Guid workflowId, string workflowKey, Guid workflowVersionId, string definition, string resolvedTemplateVersions,
+        string idempotencyKey, string correlationId, string inputPayload, string inputHash,
+        IReadOnlyList<PlannedStep> steps, string actor, DateTimeOffset now)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(definition);
+        var execution = Submit(workflowId, workflowKey, workflowVersionId, 0, resolvedTemplateVersions, idempotencyKey, correlationId, inputPayload, inputHash, steps, actor, now);
+        execution.IsTest = true;
+        execution.TestDefinition = definition;
         return execution;
     }
 

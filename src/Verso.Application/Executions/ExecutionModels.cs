@@ -7,6 +7,9 @@ namespace Verso.Application.Executions;
 /// <summary>Body of a submission: <c>{ "data": { … } }</c>, synthetic data only.</summary>
 public sealed record SubmitExecutionRequest(JsonElement? Data);
 
+/// <summary>Body of a test run (ADR 0047): the definition to test (unsaved edits; without one, the saved draft or the latest published version) and the data.</summary>
+public sealed record StartTestRunRequest(JsonElement? Definition, JsonElement? Data);
+
 /// <summary>Body of an approval decision: <c>approved</c> or <c>declined</c>, an optional comment, and the loop item (0 outside a For each).</summary>
 public sealed record DecideApprovalRequest(string? Decision, string? Comment, int? Iteration);
 
@@ -48,7 +51,8 @@ public sealed record ExecutionDto(
     string? FailureCode,
     string? FailureMessage,
     IReadOnlyList<ExecutionStepDto> Steps,
-    IReadOnlyList<ExecutionDocumentDto> Documents);
+    IReadOnlyList<ExecutionDocumentDto> Documents,
+    bool IsTest = false);
 
 /// <summary>The submitted payload of an execution (restricted: Auditor/Admin).</summary>
 public sealed record ExecutionInputDto(Guid ExecutionId, string InputHash, JsonElement Data);

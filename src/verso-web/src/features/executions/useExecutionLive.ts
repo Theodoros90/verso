@@ -22,14 +22,16 @@ export type LiveState =
   | { kind: 'ready'; execution: ExecutionDto; events: ExecutionEventDto[] }
 
 /**
- * One execution kept current. The REST API is the source of truth: a notification (or the slow poll) only makes this
+ * One execution kept current (none while <code>id</code> is null). The REST API is the source of truth: a notification (or the slow poll) only makes this
  * read again, and events are fetched "after the last one seen", so a reconnect or a missed message can't lose steps.
  */
-export function useExecutionLive(id: string) {
+export function useExecutionLive(id: string | null) {
   const [state, setState] = useState<LiveState>({ kind: 'loading' })
   const reload = useRef<() => void>(() => undefined)
 
   useEffect(() => {
+    setState({ kind: 'loading' }) // a new run (the designer starts one per test, ADR 0047): never show the previous one meanwhile
+    if (!id) return // no run to follow yet (the workflow designer before its first test run)
     const controller = new AbortController()
     let lastEventId = 0
     let finished = false

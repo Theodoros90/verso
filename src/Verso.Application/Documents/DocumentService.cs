@@ -106,7 +106,9 @@ public sealed class DocumentService(IVersoDbContext db, IDocumentStore store, IC
             return AppError.NotFound("document.not_found", $"Document {id} was not found.");
         }
 
-        if (document.Status != DocumentStatus.Archived)
+        // A test run's document (ADR 0047) is never archived (its Archive step is simulated), yet it is what the author tests: it is served like an archived one.
+        if (document.Status != DocumentStatus.Archived
+            && !await db.Executions.AsNoTracking().AnyAsync(e => e.Id == document.ExecutionId && e.IsTest, ct))
         {
             return AppError.Conflict("document.not_archived", "This document isn't archived yet.");
         }

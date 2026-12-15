@@ -17,6 +17,8 @@ export interface ExecutionFilter {
   from?: string
   to?: string
   correlationId?: string
+  /** Also list the designer's test runs (ADR 0047). */
+  includeTests?: boolean
 }
 
 function query(params: Record<string, string | number | undefined>): string {
@@ -32,7 +34,7 @@ export const executionsApi = {
     request<SubmissionDto>(`/api/v1/workflows/${encodeURIComponent(workflowKey)}/executions`, { method: 'POST', body: { data }, idempotencyKey }).then((r) => r.body),
 
   list: (filter: ExecutionFilter, page = 1, pageSize = 25, signal?: AbortSignal) =>
-    request<PageResultOfExecutionSummaryDto>(`/api/v1/executions${query({ ...filter, page, pageSize })}`, { signal }).then((r) => r.body),
+    request<PageResultOfExecutionSummaryDto>(`/api/v1/executions${query({ ...filter, includeTests: filter.includeTests ? 'true' : undefined, page, pageSize })}`, { signal }).then((r) => r.body),
 
   get: (id: string, signal?: AbortSignal) => request<ExecutionDto>(`/api/v1/executions/${id}`, { signal }).then((r) => r.body),
 

@@ -169,6 +169,66 @@ public sealed partial class ExecutionService(IVersoDbContext db, IExecutionJobs 
         return new Submission(ToSubmission(execution), Created: true);
     }
 
+    /// <summary>
+    /// Starts a test run (ADR 0047) of a definition <see cref="WorkflowService.TestDefinitionAsync"/> checked: the same limits on the data as a submission,
+    /// the templates pinned the same way (published versions only), the definition copied onto the run, a fresh idempotency key (every test is a new run),
+    /// whether or not the workflow is active. Audited as a submission with <c>test: true</c>; the Worker runs it with its outside-world steps simulated.
+    /// </summary>
+    public async Task<Result<Submission>> SubmitTestAsync(TestRunDefinition definition, JsonElement? data, string? correlationId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        if (data is not { ValueKind: JsonValueKind.Object } input)
+        {
+            return Invalid("validation", "data", "Required: a JSON object (synthetic data only).");
+        }
+
+        var payload = input.GetRawText();
+        if (payload.Length > MaxDataChars)
+        {
+            return Invalid("validation", "data", $"At most {MaxDataChars:N0} characters.");
+        }
+
+        if (Depth(input) > MaxDataDepth)
+        {
+            return Invalid("validation", "data", $"Nested at most {MaxDataDepth} levels deep.");
+        }
+
+        if (correlationId is not null && !CorrelationIdPattern().IsMatch(correlationId))
+        {
+            correlationId = null;
+        }
+
+        var plan = ExecutionPlan.Create(definition.Parsed);
+        var templates = await ResolveTemplatesAsync(plan, ct);
+        if (templates.Error is not null)
+        {
+            return templates.Error;
+        }
+
+        var now = clock.GetUtcNow();
+        var inputHash = CanonicalJson.Sha256Hex(input);
+        var execution = Execution.SubmitTest(
+            definition.WorkflowId, definition.WorkflowKey, definition.VersionId, definition.Definition, JsonSerializer.Serialize(templates.Value),
+            TestIdempotencyPrefix + Guid.CreateVersion7(now).ToString("N"), correlationId ?? Guid.NewGuid().ToString("N"), payload, inputHash, plan.Steps, user.Id, now);
+        db.Executions.Add(execution);
+        db.ExecutionEvents.Add(ExecutionEvent.Record(execution.Id, ExecutionEventTypes.Submitted, now,
+            data: JsonSerializer.Serialize(new { workflowVersion = 0, test = true })));
+        Audit(Actions.Submitted, execution, now, new
+        {
+            workflowKey = execution.WorkflowKey,
+            workflowVersionId = execution.WorkflowVersionId,
+            test = true,
+            inputHash,
+            correlationId = execution.CorrelationId,
+        });
+        await db.SaveChangesAsync(ct);
+        Dispatch(execution.Id);
+        return new Submission(ToSubmission(execution), Created: true);
+    }
+
+    /// <summary>The idempotency key of every test run starts with this (ADR 0047); a caller's own keys can't collide with it in practice, and none is ever replayed.</summary>
+    public const string TestIdempotencyPrefix = "test:";
+
     public async Task<Result<ExecutionDto>> GetAsync(Guid id, CancellationToken ct)
     {
         var execution = await db.Executions.AsNoTracking().Include(e => e.Steps).SingleOrDefaultAsync(e => e.Id == id, ct);
@@ -528,7 +588,8 @@ public sealed partial class ExecutionService(IVersoDbContext db, IExecutionJobs 
             archives.TryGetValue(d.Id, out var a)
                 ? new ArchiveDto(a.ArchivedAt, a.FolderPath, a.Retention, a.RetentionUntil, JsonSerializer.Deserialize<Dictionary<string, string>>(a.Metadata) ?? [])
                 : null,
-            d.Iteration))]);
+            d.Iteration))],
+        e.IsTest);
 
     private static JsonElement? ParseResult(string? json)
     {

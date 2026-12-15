@@ -21,6 +21,9 @@ public sealed record SaveWorkflowDraftRequest(JsonElement? Definition);
 /// <summary>Optional body of the validate endpoint: without a definition, the saved draft is validated.</summary>
 public sealed record ValidateWorkflowRequest(JsonElement? Definition);
 
+/// <summary>A definition checked for a test run (ADR 0047): the workflow, the version it came from (draft or published), its text and its parsed form.</summary>
+public sealed record TestRunDefinition(Guid WorkflowId, string WorkflowKey, Guid VersionId, string Definition, ParsedDefinition Parsed);
+
 /// <summary>
 /// <see cref="AcceptsUpload"/>: the workflow is active and its latest published version starts with a File upload step for signed-in staff (ADR 0023).
 /// <see cref="ManualRun"/>: what the Run button asks for, when the workflow is active and its latest published version starts with a Manual trigger; null otherwise.
@@ -330,6 +333,41 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         }
 
         return await ValidateGraphAsync(parsed, ct);
+    }
+
+    /// <summary>
+    /// The definition a test run runs (ADR 0047): the supplied one (unsaved edits), else the saved draft, else the latest published version. It must pass
+    /// validation as for publishing: with an error the answer is 409 <c>workflow.invalid</c> with the issues, so nothing runs that couldn't be published.
+    /// </summary>
+    public async Task<Result<TestRunDefinition>> TestDefinitionAsync(Guid id, JsonElement? supplied, CancellationToken ct)
+    {
+        if (await LoadAsync(id, ct) is not { } workflow)
+        {
+            return NotFound(id);
+        }
+
+        var source = workflow.Draft ?? workflow.LatestPublished;
+        if (source is null)
+        {
+            return NoDraft();
+        }
+
+        var text = supplied is { ValueKind: not JsonValueKind.Undefined and not JsonValueKind.Null } given ? given.GetRawText() : source.Definition;
+        var (parsed, structure) = WorkflowDefinitionParser.Parse(text);
+        if (parsed is null)
+        {
+            return AppError.Validation(structure);
+        }
+
+        var validation = await ValidateGraphAsync(parsed, ct);
+        if (!validation.Valid)
+        {
+            return new AppError(ErrorKind.Conflict, "workflow.invalid",
+                $"The workflow has {validation.Issues.Count(i => i.Severity == GraphValidator.Error)} error(s), so it can't be tested. Fix them and try again.",
+                Extensions: new Dictionary<string, object?> { ["issues"] = validation.Issues });
+        }
+
+        return new TestRunDefinition(workflow.Id, workflow.Key, source.Id, text, parsed);
     }
 
     public async Task<Result<Versioned<WorkflowVersionDto>>> PublishAsync(Guid id, string? ifMatch, CancellationToken ct)

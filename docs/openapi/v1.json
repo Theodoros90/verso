@@ -4601,6 +4601,90 @@
         }
       }
     },
+    "/api/v1/workflows/{id}/test-runs": {
+      "post": {
+        "tags": [
+          "Workflows"
+        ],
+        "operationId": "StartWorkflowTestRun",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-Correlation-Id",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/StartTestRunRequest"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmissionDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/workflows/{id}/draft/publish": {
       "post": {
         "tags": [
@@ -5131,6 +5215,14 @@
               ],
               "format": "int32",
               "default": 25
+            }
+          },
+          {
+            "name": "includeTests",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
             }
           }
         ],
@@ -7504,6 +7596,10 @@
             "items": {
               "$ref": "#/components/schemas/ExecutionDocumentDto"
             }
+          },
+          "isTest": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -7742,6 +7838,10 @@
               "null",
               "string"
             ]
+          },
+          "isTest": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -10715,6 +10815,35 @@
               "string"
             ],
             "format": "date-time"
+          }
+        }
+      },
+      "StartTestRunRequest": {
+        "required": [
+          "definition",
+          "data"
+        ],
+        "type": "object",
+        "properties": {
+          "definition": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/JsonElement"
+              }
+            ]
+          },
+          "data": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/JsonElement"
+              }
+            ]
           }
         }
       },

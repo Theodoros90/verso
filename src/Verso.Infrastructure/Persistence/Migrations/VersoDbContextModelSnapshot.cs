@@ -1261,6 +1261,9 @@ namespace Verso.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<bool>("IsTest")
+                        .HasColumnType("bit");
+
                     b.Property<DateTimeOffset?>("LockedUntil")
                         .HasColumnType("datetimeoffset");
 
@@ -1289,6 +1292,9 @@ namespace Verso.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("TestDefinition")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<Guid>("WorkflowId")
                         .HasColumnType("uniqueidentifier");

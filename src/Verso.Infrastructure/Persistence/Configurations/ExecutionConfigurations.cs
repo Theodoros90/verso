@@ -29,6 +29,8 @@ internal sealed class ExecutionConfiguration : IEntityTypeConfiguration<Executio
         builder.Property(e => e.FailureCode).HasMaxLength(64).IsUnicode(false);
         builder.Property(e => e.FailureMessage).HasMaxLength(Execution.MaxFailureMessageLength);
         builder.Property(e => e.RowVersion).IsRowVersion();
+        // ADR 0047: IsTest (the migration fills existing rows with false: every run before test runs is a real one) and TestDefinition (null for real runs).
+        builder.Property(e => e.TestDefinition);
 
         builder.HasMany(e => e.Steps).WithOne().HasForeignKey(s => s.ExecutionId).OnDelete(DeleteBehavior.Cascade);
         builder.Navigation(e => e.Steps).HasField("_steps").UsePropertyAccessMode(PropertyAccessMode.Field);

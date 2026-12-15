@@ -1,5 +1,5 @@
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
-import { Archive, ArrowLeftRight, CalendarClock, Circle, CloudDownload, Clock, CopyCheck, Database, DatabaseZap, ClipboardList, FileBraces, FileCode, Files, FilePenLine, Folders, FileSignature, FileText, LayoutTemplate, FolderInput, FolderSync, GitBranch, GitFork, GitMerge, Inbox, Merge, Mail, MessageSquareText, MousePointerClick, PencilLine, PenLine, Printer, Repeat, ScanEye, ScanText, Send, Server, Shuffle, ShieldCheck, Search, Split, SquareFunction, TableProperties, Tags, Upload, UserCheck, Webhook, type LucideIcon } from 'lucide-react'
+import { Archive, Check, CircleCheck, CircleDashed, CircleX, Hourglass, LoaderCircle, TriangleAlert, ArrowLeftRight, CalendarClock, Circle, CloudDownload, Clock, CopyCheck, Database, DatabaseZap, ClipboardList, FileBraces, FileCode, Files, FilePenLine, Folders, FileSignature, FileText, LayoutTemplate, FolderInput, FolderSync, GitBranch, GitFork, GitMerge, Inbox, Merge, Mail, MessageSquareText, MousePointerClick, PencilLine, PenLine, Printer, Repeat, ScanEye, ScanText, Send, Server, Shuffle, ShieldCheck, Search, Split, SquareFunction, TableProperties, Tags, Upload, UserCheck, Webhook, type LucideIcon } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 import type { NodeTypeDto, WorkflowIssueDto } from '@/lib/api/generated'
@@ -118,15 +118,42 @@ export interface NodeCardData extends Record<string, unknown> {
   issues: WorkflowIssueDto[]
   /** Edges from this node, to mark connected outputs. */
   outgoing: DefEdge[]
+  /** How the step went in the test run shown in the designer (ADR 0047); absent when it has not run. */
+  run?: NodeRunState
 }
+
+export type NodeRunState = 'running' | 'succeeded' | 'failed' | 'waiting'
+
+const RUN_TEXT: Record<NodeRunState, string> = { running: 'Running', succeeded: 'Succeeded', failed: 'Failed', waiting: 'Waiting' }
 
 export type VersoFlowNode = Node<NodeCardData, 'verso'>
 
-const STATUS_TEXT: Record<NodeStatus, string> = { configured: 'Configured', warning: 'Check', error: 'Needs attention' }
+const STATUS_TEXT: Record<NodeStatus, string> = { configured: 'Configured', warning: 'Check', error: 'Incomplete' }
+
+// Prototype v14 `.wf-status`: an icon and a coloured label, the Running loader turning.
+const STATE_LOOK: Record<NodeStatus | NodeRunState, { Icon: LucideIcon; className: string; spin?: boolean }> = {
+  error: { Icon: CircleDashed, className: 'text-warn' },
+  warning: { Icon: TriangleAlert, className: 'text-warn' },
+  configured: { Icon: Check, className: 'text-ink-2' },
+  running: { Icon: LoaderCircle, className: 'text-cyan', spin: true },
+  waiting: { Icon: Hourglass, className: 'text-warn' },
+  succeeded: { Icon: CircleCheck, className: 'text-ok' },
+  failed: { Icon: CircleX, className: 'text-err' },
+}
+
+function StateLabel({ state, label, testId }: { state: NodeStatus | NodeRunState; label: string; testId?: string }) {
+  const { Icon, className, spin } = STATE_LOOK[state]
+  return (
+    <span data-testid={testId} className={cn('inline-flex items-center gap-1 font-medium', className)}>
+      <Icon aria-hidden="true" className={cn('size-3.5', spin && 'animate-spin')} strokeWidth={2} />
+      {label}
+    </span>
+  )
+}
 
 /** Node card (prototype: category stripe, icon, title, status; typed output ports on the right). */
 export function NodeCard({ data, selected }: NodeProps<VersoFlowNode>) {
-  const { node, nodeType, issues, outgoing } = data
+  const { node, nodeType, issues, outgoing, run } = data
   const Icon = NODE_ICONS[node.type] ?? Circle
   const color = CATEGORY_COLORS[nodeType?.category ?? 'logic'] ?? 'var(--cat-logic)'
   const status = nodeType ? nodeStatus(issues) : 'error'
@@ -137,9 +164,15 @@ export function NodeCard({ data, selected }: NodeProps<VersoFlowNode>) {
     <div
       className={cn(
         'w-[220px] rounded-[10px] border bg-surface text-ink shadow-[0_1px_2px_rgba(19,32,43,.08)]',
-        selected ? 'border-cyan ring-2 ring-cyan/30' : status === 'error' ? 'border-err/60' : 'border-line',
+        // In a test run the border says how the step went (prototype v14 `.wf-node.s-running` / `s-succeeded` / `s-failed`).
+        run === 'running' && 'border-cyan ring-2 ring-cyan/25',
+        run === 'succeeded' && 'border-ok',
+        run === 'failed' && 'border-err ring-[3px] ring-err-soft',
+        run === 'waiting' && 'border-warn',
+        !run && (selected ? 'border-cyan ring-2 ring-cyan/30' : status === 'error' ? 'border-err/60' : 'border-line'),
+        run && selected && 'outline-2 outline-offset-2 outline-cyan/40',
       )}
-      aria-label={`${node.title}, ${nodeType?.label ?? node.type}: ${STATUS_TEXT[status]}${errors ? `, ${errors} error${errors === 1 ? '' : 's'}` : ''}`}
+      aria-label={`${node.title}, ${nodeType?.label ?? node.type}: ${STATUS_TEXT[status]}${errors ? `, ${errors} error${errors === 1 ? '' : 's'}` : ''}${run ? `, test run: ${RUN_TEXT[run]}` : ''}`}
     >
       <div className="flex items-center gap-2 rounded-t-[10px] border-b border-line px-2.5 py-2" style={{ boxShadow: `inset 3px 0 0 ${color}` }}>
         <span className="grid size-6 flex-none place-items-center rounded-md" style={{ background: `color-mix(in srgb, ${color} 14%, transparent)`, color }}>
@@ -151,18 +184,11 @@ export function NodeCard({ data, selected }: NodeProps<VersoFlowNode>) {
         </div>
       </div>
       <div className="flex items-center gap-1.5 px-2.5 py-1.5 text-[11.5px]">
-        <span
-          className={cn(
-            'inline-flex items-center gap-1 rounded-full px-1.5 py-px font-medium',
-            status === 'configured' && 'bg-ok-soft text-ok',
-            status === 'warning' && 'bg-warn-soft text-warn',
-            status === 'error' && 'bg-err-soft text-err',
-          )}
-        >
-          <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
-          {STATUS_TEXT[status]}
-          {errors > 1 ? ` (${errors})` : ''}
-        </span>
+        {run && status !== 'error' ? (
+          <StateLabel state={run} label={RUN_TEXT[run]} testId="node-run-state" />
+        ) : (
+          <StateLabel state={status} label={`${STATUS_TEXT[status]}${errors > 1 ? ` (${errors})` : ''}`} />
+        )}
       </div>
       {node.type === 'query-database' && (
         <div className="truncate px-2.5 pb-1.5 font-mono text-[11px] text-ink-3">
@@ -242,3 +268,4 @@ export function NodeCard({ data, selected }: NodeProps<VersoFlowNode>) {
     </div>
   )
 }
+

@@ -533,6 +533,7 @@ A workflow is a graph of steps: a trigger, then steps connected output → input
 | PUT | `/api/v1/workflows/{id}/draft` | 200 `WorkflowVersion` + new `ETag` | Save `{ definition }` (`If-Match`) |
 | POST | `/api/v1/workflows/{id}/draft/validate` | 200 `WorkflowValidation` | Validate `{ definition }` (unsaved edits) or, without a body, the saved draft |
 | POST | `/api/v1/workflows/{id}/draft/publish` | 200 `WorkflowVersion` (published) | Validate and freeze (`If-Match`) |
+| POST | `/api/v1/workflows/{id}/test-runs` | 202 `Submission`, `Location` | Test run (ADR 0047): run `{ definition?, data }` in the Worker as a test, see [Test runs](#test-runs) |
 | POST | `/api/v1/workflows/{id}/duplicate` | 201 `Workflow`, `Location` | Copy into a new workflow `{ key, name }`: starts as a draft with the source's current graph (its draft, else its latest published version), active; description copied, versions and runs not. 409 `workflow.key_taken`. Audited (`WorkflowDuplicated`) |
 | POST | `/api/v1/workflows/{id}/deactivate` | 200 `Workflow` | Stop accepting new runs and the folder trigger's scanning, and move it to the deactivated list. Nothing is deleted; the key stays reserved; still editable |
 | POST | `/api/v1/workflows/{id}/activate` | 200 `Workflow` | Accept runs again and return to the main list |
@@ -633,9 +634,25 @@ Saving checks only the **structure** (400 `validation` with paths like `definiti
 
 `valid` is true when there are no errors. Publishing a draft with errors returns **409 `workflow.invalid`** with the same `issues` array in the problem body.
 
+### Test runs
+
+`POST /api/v1/workflows/{id}/test-runs` (WorkflowAuthoring role, the submissions rate limit, body at most 1,700,000 bytes) runs a definition in the Worker as a **test run** ([ADR 0047](adr/0047-designer-test-runs.md)), the Test run button of the workflow designer:
+
+```json
+{ "definition": { "nodes": [ … ], "edges": [ … ] }, "data": { "invoice": { "number": "INV-9" } } }
+```
+
+- `definition`: the graph to run, such as the designer's unsaved edits. Without it, the saved draft, else the latest published version. It must pass the same validation as publishing: with an error the answer is **409 `workflow.invalid`** with the `issues` array, and nothing runs. 400 for a definition that isn't a workflow graph.
+- `data`: a JSON object, with the same limits as a submission (1,000,000 characters, 32 levels). Synthetic data only.
+- The answer is a `Submission` with `workflowVersion` 0; follow the run with `GET /api/v1/executions/{id}` and its events, as for any run.
+- The workflow need not be active. Every test is a new run (the idempotency key is generated, `test:` + 32 hex). Templates are pinned as for a submission (published versions only, 409 `workflow.template_unavailable`).
+- The definition is copied onto the run (`TestDefinition`), so a later edit of the draft doesn't change it.
+- In the Worker, every step that sends, writes, archives or waits for a person or an event is **simulated** whatever its settings: Send email, Send SMS, Write to database, Call stored procedure that changes data, Print queue, Upload to SFTP, Write metadata file, Deliver via API, Request e-signature, Archive, Approval, Human review, Wait for event, Deduplicate. Such a step takes its main output (`sent`, `written`, `done`, `queued`, `success`, `delivered`, `signed` / `submitted`, `approved`, `received`, `unique`; Archive ends the path) and its result is `{ "simulated": true, "test": true, "note": "Test run: …" }`. Everything else runs for real: validation, mapping, branching, loops, the documents (rendered and stored, never archived), and the steps that only read (Query database, Call stored procedure that reads, Fetch from API, Lookup / enrich, Extract fields, Classify document, Draft text).
+- Audited as `ExecutionSubmitted` with `test: true` and the version id the definition came from. Test runs are left out of `GET /api/v1/executions` unless `includeTests=true`, out of the Overview dashboard and out of the Assistant's context. A test run's document can be downloaded like an archived one ([Documents](#documents-archive)).
+
 ## Executions
 
-An execution is one run of a workflow's **latest published version** with one submitted payload. It records the exact workflow version and template versions it used. The Worker runs it; the API only stores and reads it.
+An execution is one run of a workflow's **latest published version** with one submitted payload (a designer's [test run](#test-runs) runs a definition copied onto it instead). It records the exact workflow version and template versions it used. The Worker runs it; the API only stores and reads it.
 
 | Method | Path | Success | Purpose |
 |---|---|---|---|
@@ -651,7 +668,7 @@ An execution is one run of a workflow's **latest published version** with one su
 
 ### History: `GET /api/v1/executions`
 
-Query (all optional): `workflow` (workflow key), `status` (`Queued`, `Running`, `Succeeded`, `Rejected`, `Failed`; case-insensitive), `from` (inclusive) and `to` (exclusive) as ISO 8601 instants on the submission time, `correlationId` (exact), `page`, `pageSize` (max 100, default 25). Newest first. 400 `validation` for an unknown status or `to` not after `from`.
+Query (all optional): `workflow` (workflow key), `status` (`Queued`, `Running`, `Succeeded`, `Rejected`, `Failed`; case-insensitive), `from` (inclusive) and `to` (exclusive) as ISO 8601 instants on the submission time, `correlationId` (exact), `includeTests` (default false: the designer's [test runs](#test-runs) are left out), `page`, `pageSize` (max 100, default 25). Newest first. Each item and each `Execution` carries `isTest`. 400 `validation` for an unknown status or `to` not after `from`.
 
 ```json
 { "items": [ { "id": "…", "status": "Rejected", "workflowKey": "invoice-standard", "workflowVersion": 1, "correlationId": "…",
@@ -829,7 +846,7 @@ A Worker that stops mid-file is taken over after a 2-minute lease, and every ste
 
 ## Documents (archive)
 
-Archived documents only: a PDF that is generated but not yet archived isn't listed and can't be downloaded.
+Archived documents only: a PDF that is generated but not yet archived isn't listed and can't be downloaded, except the document of a [test run](#test-runs) (ADR 0047), which is never archived: its `content` is served (checked and audited) like an archived one.
 
 | Method | Path | Success | Purpose |
 |---|---|---|---|

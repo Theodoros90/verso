@@ -129,11 +129,14 @@ public sealed partial class ExecutionEngine(
             return;
         }
 
-        var version = await db.WorkflowVersions.AsNoTracking().SingleAsync(v => v.Id == execution.WorkflowVersionId, ct);
-        var plan = ExecutionPlan.Create(WorkflowDefinitionParser.Parse(version.Definition).Definition
-            ?? throw new InvalidOperationException($"Published workflow version {version.Id} has an invalid definition."));
+        // A test run (ADR 0047) runs the definition copied onto it when it was started; every other run its pinned published version.
+        var definition = execution.TestDefinition
+            ?? (await db.WorkflowVersions.AsNoTracking().Where(v => v.Id == execution.WorkflowVersionId).Select(v => v.Definition).SingleAsync(ct));
+        var plan = ExecutionPlan.Create(WorkflowDefinitionParser.Parse(definition).Definition
+            ?? throw new InvalidOperationException($"The workflow definition of execution {execution.Id} is invalid."));
         // ADR 0033: decided by the workflow, not by what this job reached, so a run that ends before its Deduplicate step is restored still gives its keys back.
-        _usesDedup = plan.Ordered.Any(n => n.Type == NodeCatalog.Deduplicate && DeduplicateStep.Mode(n.Config) == DeduplicateStep.ModeReal);
+        // A test run claims no key (its Deduplicate steps are simulated), so it has none to give back.
+        _usesDedup = !execution.IsTest && plan.Ordered.Any(n => n.Type == NodeCatalog.Deduplicate && DeduplicateStep.Mode(n.Config) == DeduplicateStep.ModeReal);
         using var input = JsonDocument.Parse(execution.InputPayload);
         var run = new Run(execution, plan, input.RootElement,
             JsonSerializer.Deserialize<Dictionary<string, Guid>>(execution.ResolvedTemplateVersions) ?? []);
@@ -363,6 +366,13 @@ public sealed partial class ExecutionEngine(
             }
 
             return new StepResult(step.OutputPort, step);
+        }
+
+        if (TestRunStep.Simulates(run.Execution.IsTest, node.Type, node.Config))
+        {
+            // A test run (ADR 0047): the step sends, writes or waits for nothing, so it runs as an ordinary step (and may safely run again on resume).
+            var simulated = await RunStepAsync(run, node, step, timeoutToken, shutdown);
+            return simulated is null ? null : new StepResult(simulated.Port, step);
         }
 
         if (NodeCatalog.ChangesOutsideWorld(node.Type, node.Config) && step.Status == StepStatus.Running)
@@ -727,7 +737,7 @@ public sealed partial class ExecutionEngine(
             // continues here (or the dispatcher re-queues it if that doesn't happen).
             // A step that changes the outside world (Write to database, Send SMS) stays Running: its statement or message may already have left, so the next run
             // must not send it again (StepAsync fails the run with write.outcome_unknown / sms.outcome_unknown when it finds the step Running).
-            if (step.Status == StepStatus.Running && !NodeCatalog.ChangesOutsideWorld(node.Type, node.Config))
+            if (step.Status == StepStatus.Running && (!NodeCatalog.ChangesOutsideWorld(node.Type, node.Config) || TestRunStep.Simulates(execution.IsTest, node.Type, node.Config)))
             {
                 step.Interrupt();
             }
@@ -766,7 +776,12 @@ public sealed partial class ExecutionEngine(
         }
     }
 
-    private Task<Outcome> ExecuteNodeAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct) => node.Type switch
+    private Task<Outcome> ExecuteNodeAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct) =>
+        TestRunStep.Simulates(run.Execution.IsTest, node.Type, node.Config)
+            ? Task.FromResult(new Outcome(TestRunStep.Port(node.Type, node.Config), TestRunStep.Result(node.Type)))
+            : ExecuteRealNodeAsync(run, node, ct);
+
+    private Task<Outcome> ExecuteRealNodeAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct) => node.Type switch
     {
         // The payload arrived with the submission (for folder-input, the Worker read the file and submitted it).
         NodeCatalog.ApiTrigger or NodeCatalog.ErpConnector or NodeCatalog.SftpFolder or NodeCatalog.DatabaseQuery or NodeCatalog.ScheduledTrigger
@@ -3054,6 +3069,11 @@ public sealed partial class ExecutionEngine(
     /// <summary>Re-establishes what a step that already succeeded produced (the parsed data or the document, for later steps).</summary>
     private async Task RestoreAsync(Run run, Workflows.WorkflowNode node, ExecutionStep step, CancellationToken ct)
     {
+        if (TestRunStep.Simulates(run.Execution.IsTest, node.Type, node.Config))
+        {
+            return; // a step a test run simulated (ADR 0047) made nothing to put back: its recorded output is followed
+        }
+
         if (NodeCatalog.ChangesOutsideWorld(node.Type, node.Config))
         {
             // A Write to database or Send SMS step that succeeded is only replayed (its recorded port is followed): it changed nothing in the run's data, and

@@ -25,9 +25,12 @@ import { ApiError } from '@/lib/api/client'
 import type { NodeTypeDto, WorkflowDto, WorkflowIssueDto, WorkflowVersionDto } from '@/lib/api/generated'
 import { templatesApi } from '@/lib/api/templates'
 import { workflowsApi } from '@/lib/api/workflows'
+import { useExecutionLive } from '@/features/executions/useExecutionLive'
 import { inferSchema, modelFields, scalarPaths, schemaFields } from '@/features/templates/model/schema'
 
-import { addNode, asDefinition, connect, moveNode, nextPosition, removeEdges, removeNodes, updateNode, type WorkflowDefinition } from '../model/definition'
+import { addNode, asDefinition, connect, moveNode, nextPosition, outputPorts, removeEdges, removeNodes, updateNode, type WorkflowDefinition } from '../model/definition'
+import { edgeRunStates, runStates, TestRunPanel, type PanelTab } from './TestRunPanel'
+import { useTestReplay } from './useTestReplay'
 import { backEdges, canConnect } from '../model/loops'
 import { sampleLists, sampleValue, sourceFields } from '../model/sourceFields'
 import { AI_PREVIEW_CATEGORY, AI_PREVIEW_STEPS } from './aiPreviewSteps'
@@ -96,7 +99,7 @@ export function WorkflowDesignerPage() {
     return () => controller.abort()
   }, [id])
 
-  if (state.kind === 'loading') return <p className="p-6 text-ink-3">Loading workflow…</p>
+  if (state.kind === 'loading') return <p className="p-6 text-ink-3">Loading workflowâ€¦</p>
   if (state.kind === 'error')
     return (
       <div className="p-6">
@@ -125,6 +128,8 @@ async function latestTemplateVersion(templateId: string, signal: AbortSignal) {
 
 type Banner = { tone: 'ok' | 'warn' | 'err'; message: string; action?: { label: string; run: () => void } } | null
 
+// Connections a test run used: travelled green, the one being followed cyan and moving, the one into a failed step red (prototype v14).
+const EDGE_RUN_STROKE: Readonly<Record<string, string>> = { done: 'var(--ok)', flow: 'var(--cyan)', failed: 'var(--err)' }
 const nodeTypesForFlow = { verso: NodeCard }
 const isEditable = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))
 
@@ -154,6 +159,18 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
   const [templateSampleData, setTemplateSampleData] = useState<unknown>(undefined)
   const [templateFields, setTemplateFields] = useState<string[] | undefined>(undefined)
   const dragOrigin = useRef<WorkflowDefinition | null>(null)
+
+  // ---------- test runs (ADR 0047): the draft runs in the Worker, every step that sends, writes or waits simulated ----------
+  const [panelOpen, setPanelOpen] = useState(!readOnly)
+  const [panelTab, setPanelTab] = useState<PanelTab>('test')
+  const [testData, setTestData] = useState<string | null>(null) // null: the default input (the trigger's sample or the template's sample data)
+  const [testRunId, setTestRunId] = useState<string | null>(null)
+  const [startingTest, setStartingTest] = useState(false)
+  const live = useExecutionLive(testRunId)
+  // Played back step by step: a test usually ends before the designer reads it once, and the canvas would jump to the end.
+  const testRun = useTestReplay(testRunId ? live.state : null)
+  const testExecution = testRun?.kind === 'ready' ? testRun.execution : null
+  const stepRunStates = useMemo(() => runStates(testExecution), [testExecution])
 
   // ---------- live validation (server is the source of truth) ----------
   useEffect(() => {
@@ -266,12 +283,16 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
         draggable: !readOnly,
         deletable: !readOnly,
         measured: measured[n.id],
-        data: { node: n, nodeType: typeOf.get(n.type), issues: issuesByNode.get(n.id) ?? [], outgoing: def.edges.filter((e) => e.source === n.id) },
+        data: { node: n, nodeType: typeOf.get(n.type), issues: issuesByNode.get(n.id) ?? [], outgoing: def.edges.filter((e) => e.source === n.id), run: stepRunStates.get(n.id) },
       })),
-    [def, state.selection, readOnly, measured, typeOf, issuesByNode],
+    [def, state.selection, readOnly, measured, typeOf, issuesByNode, stepRunStates],
   )
   const loopBackIds = useMemo(() => new Set(backEdges(def).map((e) => e.id)), [def])
   const edgeIssues = useMemo(() => new Set(issues.filter((i) => i.edgeId && i.severity === 'error').map((i) => i.edgeId!)), [issues])
+  const edgeRuns = useMemo(
+    () => edgeRunStates(testExecution, def.edges, (id) => def.nodes.find((n) => n.id === id)?.type),
+    [testExecution, def.edges, def.nodes],
+  )
   const edges: Edge[] = useMemo(
     () => {
       const sourceNodes = new Map(def.nodes.map((n) => [n.id, n]))
@@ -282,15 +303,17 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
         target: e.target,
         targetHandle: e.targetPort,
         deletable: !readOnly,
+        animated: edgeRuns.get(e.id) === 'flow',
+        className: edgeRuns.has(e.id) ? `test-edge-${edgeRuns.get(e.id)}` : undefined,
         label: loopBackIds.has(e.id)
           ? 'repeat'
           : e.sourcePort === 'out' || e.sourcePort === 'success' || e.sourcePort === 'valid'
             ? undefined
             : sourceNodes.get(e.source) ? portLabel(sourceNodes.get(e.source)!, e.sourcePort, e.sourcePort) : e.sourcePort,
         style: {
-          stroke: edgeIssues.has(e.id) ? 'var(--err)' : 'var(--line-strong)',
-          strokeWidth: 1.75,
-          ...(loopBackIds.has(e.id) ? { strokeDasharray: '6 4' } : {}),
+          stroke: edgeIssues.has(e.id) ? 'var(--err)' : (EDGE_RUN_STROKE[edgeRuns.get(e.id) ?? ''] ?? 'var(--line-strong)'),
+          strokeWidth: edgeRuns.has(e.id) ? 2.5 : 1.75,
+          ...(loopBackIds.has(e.id) || edgeRuns.get(e.id) === 'flow' ? { strokeDasharray: '6 4' } : {}),
         },
         labelStyle: { fontSize: 11, fill: 'var(--ink-2)' },
         labelBgStyle: { fill: 'var(--surface)', stroke: 'var(--line)' },
@@ -298,7 +321,7 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
         labelBgBorderRadius: 4,
       }))
     },
-    [def.edges, def.nodes, readOnly, edgeIssues, loopBackIds],
+    [def.edges, def.nodes, readOnly, edgeIssues, loopBackIds, edgeRuns],
   )
 
   const onNodesChange = useCallback(
@@ -405,6 +428,55 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
     } catch (e) {
       setBanner({ tone: 'err', message: e instanceof Error ? e.message : 'Could not start a draft.' })
       setBusy(null)
+    }
+  }
+
+  // The default test input: the API trigger's sample payload, else the template's sample data, else an empty object.
+  const defaultTest = useMemo(() => {
+    const sample = typeof triggerSample === 'string' ? parseJsonObject(triggerSample) : undefined
+    if (sample) return { text: JSON.stringify(sample, null, 2), source: "the trigger's sample" }
+    if (templateSampleData && typeof templateSampleData === 'object' && !Array.isArray(templateSampleData))
+      return { text: JSON.stringify(templateSampleData, null, 2), source: "the template's sample data" }
+    return { text: '{}', source: 'an empty object' }
+  }, [triggerSample, templateSampleData])
+
+  const testDisabledReason = readOnly
+    ? 'Test runs are for drafts: start a new draft to test changes.'
+    : !def.nodes.some((n) => typeOf.get(n.type)?.category === 'input')
+      ? 'Add a trigger step before running a test.'
+      : errorCount > 0
+        ? `Fix ${errorCount} error${errorCount === 1 ? '' : 's'} before running a test.`
+        : null
+
+  /** Runs the draft as it is on screen (unsaved edits included) in the Worker, with every step that sends, writes or waits simulated (ADR 0047). */
+  const startTest = async () => {
+    if (testDisabledReason || startingTest) return
+    setPanelOpen(true)
+    setPanelTab('test')
+    let data: unknown
+    try {
+      data = JSON.parse(testData ?? defaultTest.text)
+    } catch (e) {
+      setBanner({ tone: 'err', message: `The test input is not valid JSON: ${e instanceof Error ? e.message : 'it could not be read'}.` })
+      return
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      setBanner({ tone: 'err', message: 'The test input must be a JSON object, such as { "invoice": { â€¦ } }.' })
+      return
+    }
+    setStartingTest(true)
+    try {
+      const submission = await workflowsApi.testRun(workflow.id, def, data as Record<string, unknown>)
+      setTestRunId(submission.executionId)
+      setBanner(null)
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'workflow.invalid' && Array.isArray((e.problem as { issues?: unknown }).issues)) {
+        setIssues((e.problem as { issues: WorkflowIssueDto[] }).issues)
+        setPanelTab('validation')
+      }
+      setBanner({ tone: 'err', message: e instanceof Error ? e.message : 'The test run could not be started.' })
+    } finally {
+      setStartingTest(false)
     }
   }
 
@@ -555,7 +627,7 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
               {allCollapsed ? 'Expand all' : 'Collapse all'}
             </button>
           </div>
-          {searching && visibleGroups.length === 0 && aiSteps.length === 0 && <p className="text-[12.5px] text-ink-3">No steps match “{stepSearch.trim()}”.</p>}
+          {searching && visibleGroups.length === 0 && aiSteps.length === 0 && <p className="text-[12.5px] text-ink-3">No steps match â€œ{stepSearch.trim()}â€.</p>}
           {otherGroups.map(([category, types]) => (
             <div key={category} className="mb-3">
               <button
@@ -619,7 +691,7 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
             <p className="text-[12.5px] text-ink-3">Published versions passed validation.</p>
           ) : issues.length === 0 ? (
             <p className="flex items-center gap-1.5 text-[12.5px] text-ok">
-              <CircleCheck className="size-3.5" aria-hidden="true" /> {validating ? 'Checking…' : 'No issues'}
+              <CircleCheck className="size-3.5" aria-hidden="true" /> {validating ? 'Checkingâ€¦' : 'No issues'}
             </p>
           ) : (
             <ul className="flex flex-col gap-1 text-[12.5px]">
@@ -684,7 +756,15 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
           ) : (
             <>
               <Button size="sm" disabled={!dirty || busy !== null} onClick={() => void save()}>
-                <Save /> {busy === 'save' ? 'Saving…' : 'Save draft'}
+                <Save /> {busy === 'save' ? 'Savingâ€¦' : 'Save draft'}
+              </Button>
+              <Button
+                size="sm"
+                disabled={testDisabledReason !== null || validating || startingTest || busy !== null}
+                title={testDisabledReason ?? 'Run this draft (unsaved changes included) with the test input; nothing is sent, written or archived'}
+                onClick={() => void startTest()}
+              >
+                <Play /> {startingTest ? 'Startingâ€¦' : 'Test run'}
               </Button>
               <Button
                 size="sm"
@@ -693,7 +773,7 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
                 title={errorCount > 0 ? `Fix ${errorCount} error${errorCount === 1 ? '' : 's'} before publishing.` : 'Freeze this draft as the next version'}
                 onClick={() => void publish()}
               >
-                <UploadCloud /> {busy === 'publish' ? 'Publishing…' : 'Publish'}
+                <UploadCloud /> {busy === 'publish' ? 'Publishingâ€¦' : 'Publish'}
               </Button>
             </>
           )}
@@ -756,6 +836,36 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
             <Controls showInteractive={false} />
           </ReactFlow>
         </div>
+
+        <TestRunPanel
+          open={panelOpen}
+          onOpenChange={setPanelOpen}
+          tab={panelTab}
+          onTabChange={setPanelTab}
+          data={testData ?? defaultTest.text}
+          onDataChange={setTestData}
+          onResetData={() => setTestData(null)}
+          dataSource={defaultTest.source}
+          canTest={!readOnly}
+          testDisabledReason={testDisabledReason ?? (validating ? 'Checking the workflowâ€¦' : null)}
+          starting={startingTest}
+          onStart={() => void startTest()}
+          run={testRun}
+          issues={issues}
+          readOnly={readOnly}
+          validating={validating}
+          nodeTitle={(id) => def.nodes.find((n) => n.id === id)?.title ?? ''}
+          portLabel={(id, port) => {
+            const node = def.nodes.find((n) => n.id === id)
+            if (!node) return port
+            const fallback = outputPorts(typeOf.get(node.type), node).find((p) => p.id === port)?.label ?? port
+            return portLabel(node, port, fallback)
+          }}
+          onShowStep={(id) => {
+            if (def.nodes.some((n) => n.id === id)) actions.select(id)
+          }}
+          workflowKey={workflow.key}
+        />
 
         <div className="flex flex-none flex-wrap items-center gap-4 border-t border-line bg-surface px-3.5 py-1.5 text-[12.5px] text-ink-2">
           <span>

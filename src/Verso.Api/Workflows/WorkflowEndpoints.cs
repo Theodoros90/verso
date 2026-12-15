@@ -9,6 +9,9 @@ namespace Verso.Api.Workflows;
 /// <summary>Workflow API, <c>/api/v1/workflows</c> and <c>/api/v1/node-types</c>. Contract documented in docs/api.md.</summary>
 public static class WorkflowEndpoints
 {
+    /// <summary>Request body cap for a test run: a definition (at most 500,000 characters) and data (at most 1,000,000).</summary>
+    public const long MaxTestRunBodyBytes = 1_700_000;
+
     public static IEndpointRouteBuilder MapWorkflowEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapGet("/api/v1/node-types", () => Results.Ok(WorkflowService.NodeTypes()))
@@ -102,6 +105,33 @@ public static class WorkflowEndpoints
             .WithName("ValidateWorkflowDraft")
             .RequireAuthorization(Policies.WorkflowAuthoring)
             .Produces<WorkflowValidationDto>()
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        // A designer's test run (ADR 0047): the definition (unsaved edits, else the draft, else the latest published version) runs in the Worker with every
+        // step that sends, writes or waits for a person or an event simulated. 409 workflow.invalid with the issues when it couldn't be published either.
+        group.MapPost("/{id:guid}/test-runs", async (
+                    Guid id, Application.Executions.StartTestRunRequest? request,
+                    [FromHeader(Name = CorrelationId.Header)] string? correlationId,
+                    WorkflowService workflows, Application.Executions.ExecutionService executions, HttpContext http, CancellationToken ct) =>
+            {
+                var definition = await workflows.TestDefinitionAsync(id, request?.Definition, ct);
+                if (!definition.IsSuccess)
+                {
+                    return definition.Error!.ToProblem();
+                }
+
+                var result = await executions.SubmitTestAsync(definition.Value!, request?.Data, correlationId ?? CorrelationId.Get(http), ct);
+                return result.IsSuccess
+                    ? Results.Accepted($"/api/v1/executions/{result.Value!.Execution.ExecutionId}", result.Value.Execution)
+                    : result.Error!.ToProblem();
+            })
+            .WithName("StartWorkflowTestRun")
+            .RequireAuthorization(Policies.WorkflowAuthoring)
+            .RequireRateLimiting(Executions.ExecutionEndpoints.SubmissionRateLimit)
+            .WithMetadata(new RequestSizeLimitAttribute(MaxTestRunBodyBytes))
+            .Produces<Application.Executions.SubmissionDto>(StatusCodes.Status202Accepted)
             .ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
