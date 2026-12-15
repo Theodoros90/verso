@@ -1681,6 +1681,64 @@
         }
       }
     },
+    "/api/v1/format-settings": {
+      "get": {
+        "tags": [
+          "Format settings"
+        ],
+        "operationId": "GetFormatSettings",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormatSettingsDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Format settings"
+        ],
+        "operationId": "UpdateFormatSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateFormatSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormatSettingsDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/email-relays": {
       "get": {
         "tags": [
@@ -8253,6 +8311,53 @@
           }
         }
       },
+      "FormatSettingsDto": {
+        "required": [
+          "datePattern",
+          "timePattern",
+          "dateTimePattern",
+          "decimalSeparator",
+          "thousandsSeparator",
+          "currencySymbol",
+          "currencyPosition",
+          "currencySpaced",
+          "updatedAt"
+        ],
+        "type": "object",
+        "properties": {
+          "datePattern": {
+            "type": "string"
+          },
+          "timePattern": {
+            "type": "string"
+          },
+          "dateTimePattern": {
+            "type": "string"
+          },
+          "decimalSeparator": {
+            "type": "string"
+          },
+          "thousandsSeparator": {
+            "type": "string"
+          },
+          "currencySymbol": {
+            "type": "string"
+          },
+          "currencyPosition": {
+            "type": "string"
+          },
+          "currencySpaced": {
+            "type": "boolean"
+          },
+          "updatedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
       "FormRunDto": {
         "required": [
           "name",
@@ -11173,6 +11278,69 @@
           }
         }
       },
+      "UpdateFormatSettingsRequest": {
+        "required": [
+          "datePattern",
+          "timePattern",
+          "dateTimePattern",
+          "decimalSeparator",
+          "thousandsSeparator",
+          "currencySymbol",
+          "currencyPosition",
+          "currencySpaced"
+        ],
+        "type": "object",
+        "properties": {
+          "datePattern": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "timePattern": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "dateTimePattern": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "decimalSeparator": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "thousandsSeparator": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "currencySymbol": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "currencyPosition": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "currencySpaced": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          }
+        }
+      },
       "UploadSettingsDto": {
         "required": [
           "accept",
@@ -11581,6 +11749,9 @@
     },
     {
       "name": "Document categories"
+    },
+    {
+      "name": "Format settings"
     },
     {
       "name": "Previews"

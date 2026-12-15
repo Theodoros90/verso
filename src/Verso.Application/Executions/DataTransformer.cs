@@ -58,7 +58,8 @@ public static partial class DataTransformer
     };
 
     /// <param name="scripts">Runs JavaScript rules; null where no script may run (the API), which fails such a rule.</param>
-    public static TransformResult Apply(JsonElement config, JsonElement data, IScriptRunner? scripts = null)
+    /// <param name="formats">How "Build text from fields" writes {{x|date}} and the like (ADR 0049); null = the defaults.</param>
+    public static TransformResult Apply(JsonElement config, JsonElement data, IScriptRunner? scripts = null, FormatOptions? formats = null)
     {
         if (data.ValueKind != JsonValueKind.Object)
         {
@@ -72,7 +73,7 @@ public static partial class DataTransformer
         {
             index++;
             var current = JsonSerializer.Deserialize<JsonElement>(root.ToJsonString());
-            var outcome = Run(rule, current, scripts);
+            var outcome = Run(rule, current, scripts, formats);
             if (outcome.Failure is { } failure)
             {
                 issues.Add(new(failure.Code, $"Rule {index + 1}: {failure.Message}", $"rules[{index}]"));
@@ -123,7 +124,7 @@ public static partial class DataTransformer
 
     private static Outcome Ok(JsonNode? value) => new(value, null);
 
-    private static Outcome Run(Rule rule, JsonElement data, IScriptRunner? scripts)
+    private static Outcome Run(Rule rule, JsonElement data, IScriptRunner? scripts, FormatOptions? formats)
     {
         switch (rule.Operation)
         {
@@ -143,7 +144,7 @@ public static partial class DataTransformer
 
             case "text":
                 {
-                    var resolved = PatternText.Resolve(rule.Text, data);
+                    var resolved = PatternText.Resolve(rule.Text, data, formats);
                     if (resolved.Missing.Count > 0)
                     {
                         return Fail("transform.missing", $"no value for '{resolved.Missing[0]}' (Build text from fields).");

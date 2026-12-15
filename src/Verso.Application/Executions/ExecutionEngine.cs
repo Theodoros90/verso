@@ -130,8 +130,21 @@ public sealed partial class ExecutionEngine(
         }
 
         // A test run (ADR 0047) runs the definition copied onto it when it was started; every other run its pinned published version.
-        var definition = execution.TestDefinition
-            ?? (await db.WorkflowVersions.AsNoTracking().Where(v => v.Id == execution.WorkflowVersionId).Select(v => v.Definition).SingleAsync(ct));
+        // ADR 0049: a published version writes text with the format settings frozen on it; a test run with the settings in force now.
+        string definition;
+        FormatOptions formats;
+        if (execution.TestDefinition is { } testDefinition)
+        {
+            definition = testDefinition;
+            formats = await Configuration.FormatSettingsService.CurrentAsync(db, ct);
+        }
+        else
+        {
+            var version = await db.WorkflowVersions.AsNoTracking().Where(v => v.Id == execution.WorkflowVersionId).Select(v => new { v.Definition, v.Formats }).SingleAsync(ct);
+            definition = version.Definition;
+            formats = FormatOptions.OrDefault(version.Formats);
+        }
+
         var plan = ExecutionPlan.Create(WorkflowDefinitionParser.Parse(definition).Definition
             ?? throw new InvalidOperationException($"The workflow definition of execution {execution.Id} is invalid."));
         // ADR 0033: decided by the workflow, not by what this job reached, so a run that ends before its Deduplicate step is restored still gives its keys back.
@@ -139,7 +152,7 @@ public sealed partial class ExecutionEngine(
         _usesDedup = !execution.IsTest && plan.Ordered.Any(n => n.Type == NodeCatalog.Deduplicate && DeduplicateStep.Mode(n.Config) == DeduplicateStep.ModeReal);
         using var input = JsonDocument.Parse(execution.InputPayload);
         var run = new Run(execution, plan, input.RootElement,
-            JsonSerializer.Deserialize<Dictionary<string, Guid>>(execution.ResolvedTemplateVersions) ?? []);
+            JsonSerializer.Deserialize<Dictionary<string, Guid>>(execution.ResolvedTemplateVersions) ?? [], formats);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(RunTimeout);
@@ -603,10 +616,12 @@ public sealed partial class ExecutionEngine(
     private sealed record Outcome(string? Port, object? Result, Func<Task>? AfterSave = null, SignatureRequest? Wait = null);
 
     /// <summary>State of one run: the execution, its plan and data, and the document produced so far.</summary>
-    private sealed class Run(Execution execution, ExecutionPlan plan, JsonElement data, IReadOnlyDictionary<string, Guid> templates)
+    private sealed class Run(Execution execution, ExecutionPlan plan, JsonElement data, IReadOnlyDictionary<string, Guid> templates, FormatOptions formats)
     {
         public Execution Execution { get; } = execution;
         public ExecutionPlan Plan { get; } = plan;
+        /// <summary>How the run writes dates, times, numbers and money in text it builds (file names, email text, archive folders and metadata; ADR 0049).</summary>
+        public FormatOptions Formats { get; } = formats;
         /// <summary>The submitted data; a Parse step replaces it with the parsed record.</summary>
         public JsonElement Data { get; set; } = data;
         public IReadOnlyDictionary<string, Guid> Templates { get; } = templates;
@@ -996,7 +1011,7 @@ public sealed partial class ExecutionEngine(
     /// <summary>A rule that can't be applied is a data problem (port 'failed', the run ends Rejected unless the workflow handles it). The result holds no values.</summary>
     private static Outcome Transform(Run run, Workflows.WorkflowNode node, IScriptRunner scripts)
     {
-        var result = DataTransformer.Apply(node.Config, run.Data, scripts);
+        var result = DataTransformer.Apply(node.Config, run.Data, scripts, run.Formats);
         if (result.Data is not { } transformed)
         {
             return new Outcome("failed", new { issues = result.Issues.Select(i => new { code = i.Code, message = i.Message, field = i.Field }) });
@@ -1130,13 +1145,15 @@ public sealed partial class ExecutionEngine(
         var page = TemplatePreview.ToPageSetup(version.Content.PageSettings);
         ResolvedDocument? resolved = null;
         RenderResult? rendered = null;
+        // The document is written with the formats frozen on its template version (ADR 0049); versions published before have none and keep English / EUR.
+        var formats = FormatOptions.OrDefault(version.Formats);
         if (isDocx)
         {
-            resolved = DocumentResolver.Resolve(layout, page, run.Data, templateName);
+            resolved = DocumentResolver.Resolve(layout, page, run.Data, templateName, formats);
         }
         else
         {
-            rendered = HtmlRenderer.Render(layout, page, run.Data, RenderMode.Final, templateName);
+            rendered = HtmlRenderer.Render(layout, page, run.Data, RenderMode.Final, templateName, formats);
         }
 
         var issues = resolved?.Issues ?? rendered!.Issues;
@@ -1167,7 +1184,7 @@ public sealed partial class ExecutionEngine(
         var key = DocumentKeys.Staging(execution.Id, node.Id, run.Iteration, extension);
         await store.WriteAsync(key, content, ct);
 
-        var pattern = PatternText.Resolve(node.Config.GetProperty("fileName").GetString()!, run.Data);
+        var pattern = PatternText.Resolve(node.Config.GetProperty("fileName").GetString()!, run.Data, run.Formats);
         var document = Document.Generate(
             execution.Id, node.Id, templateVersionId, DocumentNames.FileName(pattern.Text, extension), content.LongLength,
             DocumentKeys.Sha256Hex(content), store.Provider, key, clock.GetUtcNow(), iteration: run.Iteration,
@@ -1201,7 +1218,7 @@ public sealed partial class ExecutionEngine(
         };
         var dark = node.Config.TryGetProperty("darkMode", out var d) && d.ValueKind == JsonValueKind.True;
         var email = EmailRenderer.Render(
-            new EmailSpec(layout, Text("subject"), Text("preheader"), Text("body"), Text("buttonLabel"), Text("buttonUrl"), Text("footer"), dark), run.Data);
+            new EmailSpec(layout, Text("subject"), Text("preheader"), Text("body"), Text("buttonLabel"), Text("buttonUrl"), Text("footer"), dark), run.Data, run.Formats);
 
         var errors = email.Issues.Where(i => i.Severity == IssueSeverity.Error).ToList();
         if (errors.Count > 0)
@@ -1213,7 +1230,7 @@ public sealed partial class ExecutionEngine(
         var key = DocumentKeys.Staging(execution.Id, node.Id, run.Iteration, DocumentNames.Html);
         await store.WriteAsync(key, content, ct);
 
-        var pattern = PatternText.Resolve(Text("fileName"), run.Data);
+        var pattern = PatternText.Resolve(Text("fileName"), run.Data, run.Formats);
         var document = Document.Generate(
             execution.Id, node.Id, templateVersionId: null, DocumentNames.FileName(pattern.Text, DocumentNames.Html), content.LongLength,
             DocumentKeys.Sha256Hex(content), store.Provider, key, clock.GetUtcNow(), iteration: run.Iteration, contentType: Document.HtmlContentType);
@@ -1281,7 +1298,7 @@ public sealed partial class ExecutionEngine(
         var key = DocumentKeys.Staging(execution.Id, node.Id, run.Iteration, DocumentNames.Pdf);
         await store.WriteAsync(key, combined.Content, ct);
 
-        var pattern = PatternText.Resolve(node.Config.GetProperty("fileName").GetString()!, run.Data);
+        var pattern = PatternText.Resolve(node.Config.GetProperty("fileName").GetString()!, run.Data, run.Formats);
         var document = Document.Generate(
             execution.Id, node.Id, templateVersionId: null, DocumentNames.FileName(pattern.Text, DocumentNames.Pdf), combined.Content.LongLength,
             DocumentKeys.Sha256Hex(combined.Content), store.Provider, key, clock.GetUtcNow(), iteration: run.Iteration, contentType: Document.PdfContentType);
@@ -1379,7 +1396,7 @@ public sealed partial class ExecutionEngine(
         var key = DocumentKeys.Staging(execution.Id, node.Id, run.Iteration, extension);
         await store.WriteAsync(key, content, ct);
 
-        var pattern = PatternText.Resolve(QuerySetting(node, "filename"), run.Data);
+        var pattern = PatternText.Resolve(QuerySetting(node, "filename"), run.Data, run.Formats);
         var document = Document.Generate(
             execution.Id, node.Id, templateVersionId: null, DocumentNames.FileName(pattern.Text, extension), content.LongLength,
             DocumentKeys.Sha256Hex(content), store.Provider, key, clock.GetUtcNow(), iteration: run.Iteration,
@@ -1453,21 +1470,21 @@ public sealed partial class ExecutionEngine(
         string Text(string name) => node.Config.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
         var issues = new List<object>();
 
-        var to = PatternText.Resolve(Text("to"), run.Data);
+        var to = PatternText.Resolve(Text("to"), run.Data, run.Formats);
         var (recipients, problem) = EmailAddresses.Parse(to.Text);
         if (problem is not null || recipients.Count == 0)
         {
             issues.Add(new { code = "email.recipient_invalid", message = problem ?? "There is no recipient: the 'To' setting resolved to nothing." });
         }
 
-        var subject = PatternText.Resolve(Text("subject"), run.Data);
+        var subject = PatternText.Resolve(Text("subject"), run.Data, run.Formats);
         var subjectLine = EmailAddresses.OneLine(subject.Text);
         if (subjectLine.Length == 0)
         {
             issues.Add(new { code = "email.subject_empty", message = "The subject resolved to nothing." });
         }
 
-        var body = PatternText.Resolve(Text("body"), run.Data);
+        var body = PatternText.Resolve(Text("body"), run.Data, run.Formats);
         if (issues.Count > 0)
         {
             return new Outcome("failed", new { issues });
@@ -2986,7 +3003,7 @@ public sealed partial class ExecutionEngine(
         }
 
         var warnings = new List<string>();
-        var folder = PatternText.Resolve(node.Config.GetProperty("folderPattern").GetString()!, run.Data);
+        var folder = PatternText.Resolve(node.Config.GetProperty("folderPattern").GetString()!, run.Data, run.Formats);
         warnings.AddRange(folder.Missing.Select(p => $"folderPattern: no value for '{p}'"));
         var metadata = new Dictionary<string, string>(StringComparer.Ordinal);
         var matched = new List<KeyValuePair<string, string>>();
@@ -2994,7 +3011,7 @@ public sealed partial class ExecutionEngine(
         foreach (var pair in node.Config.GetProperty("metadata").EnumerateArray())
         {
             var key = pair.GetProperty("key").GetString()!;
-            var value = PatternText.Resolve(pair.GetProperty("value").GetString()!, run.Data);
+            var value = PatternText.Resolve(pair.GetProperty("value").GetString()!, run.Data, run.Formats);
             warnings.AddRange(value.Missing.Select(p => $"metadata {key}: no value for '{p}'"));
             metadata[key] = value.Text.Length > 300 ? value.Text[..300] : value.Text;
             if (pair.TryGetProperty("match", out var match) && match.ValueKind == JsonValueKind.True)
@@ -3129,7 +3146,7 @@ public sealed partial class ExecutionEngine(
         else if (node.Type == NodeCatalog.TransformData && step.OutputPort == "success")
         {
             // Transforming is deterministic, like mapping: the data is rebuilt rather than stored again.
-            run.Data = DataTransformer.Apply(node.Config, run.Data, scripts).Data
+            run.Data = DataTransformer.Apply(node.Config, run.Data, scripts, run.Formats).Data
                 ?? throw new StepException("transform.restore", $"Step '{node.Title}' succeeded before but its rules can't be applied again.", retryable: false);
         }
         else if (node.Type == NodeCatalog.MergeData && step.OutputPort == "success")

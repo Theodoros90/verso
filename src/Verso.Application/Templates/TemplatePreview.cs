@@ -50,7 +50,9 @@ public sealed class TemplatePreview(IVersoDbContext db)
 
         using var sample = JsonDocument.Parse(draft.Content.SampleData);
         var input = request?.Data ?? sample.RootElement;
-        var result = HtmlRenderer.Render(layout, ToPageSetup(draft.Content.PageSettings), input, RenderMode.Preview, template.Name);
+        // A draft is shown with the format settings in force now; publishing freezes them on the version (ADR 0049).
+        var formats = await Configuration.FormatSettingsService.CurrentAsync(db, ct);
+        var result = HtmlRenderer.Render(layout, ToPageSetup(draft.Content.PageSettings), input, RenderMode.Preview, template.Name, formats);
 
         return new HtmlPreviewDto(
             result.Html,

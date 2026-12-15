@@ -475,6 +475,18 @@ export interface FormRunFieldDto {
   options: string[]
 }
 
+export interface FormatSettingsDto {
+  datePattern: string
+  timePattern: string
+  dateTimePattern: string
+  decimalSeparator: string
+  thousandsSeparator: string
+  currencySymbol: string
+  currencyPosition: string
+  currencySpaced: boolean
+  updatedAt: string | null
+}
+
 export interface HealthCheckEntry {
   name: string
   status: string
@@ -1037,6 +1049,17 @@ export interface TemplateVersionSummaryDto {
   updatedBy: string
   publishedAt: string | null
   publishedBy: string | null
+}
+
+export interface UpdateFormatSettingsRequest {
+  datePattern: string | null
+  timePattern: string | null
+  dateTimePattern: string | null
+  decimalSeparator: string | null
+  thousandsSeparator: string | null
+  currencySymbol: string | null
+  currencyPosition: string | null
+  currencySpaced: boolean | null
 }
 
 export interface UploadSettingsDto {

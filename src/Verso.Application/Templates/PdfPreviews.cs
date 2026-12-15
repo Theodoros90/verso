@@ -182,9 +182,10 @@ public sealed class PdfPreviewRunner(IVersoDbContext db, IPdfPrinter printer, Ti
         }
 
         RenderResult rendered;
+        var formats = await Configuration.FormatSettingsService.CurrentAsync(db, ct); // a draft: the settings in force now (ADR 0049)
         using (var data = JsonDocument.Parse(preview.Data))
         {
-            rendered = HtmlRenderer.Render(layout, TemplatePreview.ToPageSetup(preview.PageSettings), data.RootElement, RenderMode.Preview, preview.TemplateName);
+            rendered = HtmlRenderer.Render(layout, TemplatePreview.ToPageSetup(preview.PageSettings), data.RootElement, RenderMode.Preview, preview.TemplateName, formats);
         }
 
         try
