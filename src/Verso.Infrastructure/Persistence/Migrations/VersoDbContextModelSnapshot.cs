@@ -2801,6 +2801,40 @@ namespace Verso.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Verso.Domain.Workflows.ScriptLibrary", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("Script")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("UpdatedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("ScriptLibrary", "workflows", t =>
+                        {
+                            t.HasCheckConstraint("CK_ScriptLibrary_Singleton", "[Id] = 1");
+                        });
+                });
+
             modelBuilder.Entity("Verso.Domain.Workflows.Workflow", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2880,6 +2914,9 @@ namespace Verso.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("rowversion");
+
+                    b.Property<string>("Scripts")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("Status")
                         .IsRequired()

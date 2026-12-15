@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
+import { forgetSharedFunctionNames } from '@/lib/api/scriptLibrary'
 import { json } from '@/test/configuration'
 
 import type { FieldSchema, FormContext } from './SchemaForm'
@@ -134,5 +135,16 @@ describe('SchemaForm x-showWhen inside list rows', () => {
     expect(screen.getByLabelText('Rules 2: JavaScript')).toHaveValue("return 'High';")
     expect(screen.queryByLabelText('Rules 2: A: field or number')).not.toBeInTheDocument()
     expect(screen.getByText('14 / 10000')).toBeInTheDocument()
+  })
+
+  it('lists the shared JavaScript functions the rule can call (ADR 0051)', async () => {
+    forgetSharedFunctionNames()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => json({ script: 'function riskBand(amount) { return 1; }\nconst label = (code, lang) => code', revision: 4, workflows: 0, outdated: 0 })),
+    )
+    render(<SchemaForm schema={rulesSchema} value={{ rules: [{ target: 'band', operation: 'script', script: 'return riskBand(data.amount);' }] }} onChange={() => {}} ctx={ctx} />)
+    expect(await screen.findByText('riskBand(amount), label(code, lang)')).toBeInTheDocument()
+    forgetSharedFunctionNames()
   })
 })

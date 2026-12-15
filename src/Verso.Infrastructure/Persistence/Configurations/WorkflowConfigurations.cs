@@ -44,9 +44,23 @@ internal sealed class WorkflowVersionConfiguration : IEntityTypeConfiguration<Wo
         builder.Property(v => v.UpdatedBy).HasMaxLength(200).IsRequired();
         builder.Property(v => v.PublishedBy).HasMaxLength(200);
         builder.Property(v => v.Formats).HasMaxLength(1000);
+        builder.Property(v => v.Scripts); // nvarchar(max): the shared JavaScript functions frozen at publish (ADR 0051)
         builder.Property(v => v.RowVersion).IsRowVersion();
 
         builder.HasIndex(v => v.WorkflowId).IsUnique().HasFilter("[Status] = 'Draft'").HasDatabaseName("UX_WorkflowVersions_OneDraft");
         builder.HasIndex(v => new { v.WorkflowId, v.VersionNumber }).IsUnique().HasFilter("[VersionNumber] IS NOT NULL").HasDatabaseName("UX_WorkflowVersions_Number");
+    }
+}
+
+internal sealed class ScriptLibraryConfiguration : IEntityTypeConfiguration<ScriptLibrary>
+{
+    public void Configure(EntityTypeBuilder<ScriptLibrary> builder)
+    {
+        builder.ToTable("ScriptLibrary", Schemas.Workflows, t => t.HasCheckConstraint("CK_ScriptLibrary_Singleton", $"[Id] = {ScriptLibrary.SingletonId}"));
+        builder.HasKey(s => s.Id);
+        builder.Property(s => s.Id).ValueGeneratedNever();
+        builder.Property(s => s.Script).IsRequired(); // nvarchar(max); the service caps it at ScriptLimits.MaxLibraryLength
+        builder.Property(s => s.UpdatedBy).HasMaxLength(200).IsRequired();
+        builder.Property(s => s.RowVersion).IsRowVersion();
     }
 }

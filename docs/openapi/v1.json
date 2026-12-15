@@ -1976,6 +1976,104 @@
         }
       }
     },
+    "/api/v1/script-library": {
+      "get": {
+        "tags": [
+          "Shared JavaScript functions"
+        ],
+        "operationId": "GetScriptLibrary",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScriptLibraryDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Shared JavaScript functions"
+        ],
+        "operationId": "UpdateScriptLibrary",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateScriptLibraryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScriptLibraryDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/script-library/republish": {
+      "post": {
+        "tags": [
+          "Shared JavaScript functions"
+        ],
+        "operationId": "RepublishScriptLibraryWorkflows",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScriptLibraryRepublishDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/email-relays": {
       "get": {
         "tags": [
@@ -9864,6 +9962,35 @@
           }
         }
       },
+      "RepublishedWorkflowDto": {
+        "required": [
+          "workflowId",
+          "key",
+          "name",
+          "versionNumber"
+        ],
+        "type": "object",
+        "properties": {
+          "workflowId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "versionNumber": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
+        }
+      },
       "RequestMappingSuggestionsRequest": {
         "required": [
           "connection",
@@ -10688,6 +10815,82 @@
                 "$ref": "#/components/schemas/JsonElement"
               }
             ]
+          }
+        }
+      },
+      "ScriptLibraryDto": {
+        "required": [
+          "script",
+          "revision",
+          "updatedAt",
+          "updatedBy",
+          "workflows",
+          "outdated"
+        ],
+        "type": "object",
+        "properties": {
+          "script": {
+            "type": "string"
+          },
+          "revision": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "updatedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "updatedBy": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "workflows": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "outdated": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "ScriptLibraryRepublishDto": {
+        "required": [
+          "revision",
+          "workflows"
+        ],
+        "type": "object",
+        "properties": {
+          "revision": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "workflows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RepublishedWorkflowDto"
+            }
           }
         }
       },
@@ -11796,6 +11999,30 @@
           }
         }
       },
+      "UpdateScriptLibraryRequest": {
+        "required": [
+          "script",
+          "revision"
+        ],
+        "type": "object",
+        "properties": {
+          "script": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "revision": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
+        }
+      },
       "UpdateSharedImageRequest": {
         "required": [
           "name",
@@ -12231,6 +12458,9 @@
     },
     {
       "name": "Shared images"
+    },
+    {
+      "name": "Shared JavaScript functions"
     },
     {
       "name": "Previews"

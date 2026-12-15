@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Field, Input, Select, Switch, Textarea } from '@/components/ui/form'
 import { emailRelaysApi } from '@/lib/api/emailRelays'
 import type { EmailRelayOptionDto } from '@/lib/api/generated'
+import { sharedFunctionNames } from '@/lib/api/scriptLibrary'
 import { parseRetention, retentionUnits } from '@/lib/retention'
 import { cn } from '@/lib/utils'
 
@@ -195,6 +196,24 @@ function PropertyField({
     <Field label={label} htmlFor={id} hint={field.description} error={errors[0]}>
       <StringInput id={id} path={path} field={field} value={typeof value === 'string' ? value : ''} parent={parent} writes={writes} sends={sends} onChange={onChange} ctx={ctx} listId={listId} invalid={errors.length > 0} />
     </Field>
+  )
+}
+
+/** Under a Run JavaScript rule: the shared functions it can call (Configuration, JavaScript functions; ADR 0051). Nothing when there are none. */
+function SharedFunctionsHint() {
+  const [names, setNames] = useState<string[]>([])
+  useEffect(() => {
+    let live = true
+    void sharedFunctionNames().then((n) => live && setNames(n))
+    return () => {
+      live = false
+    }
+  }, [])
+  if (names.length === 0) return null
+  return (
+    <p className="text-xs text-ink-3">
+      Shared functions you can call: <span className="font-mono">{names.join(', ')}</span>
+    </p>
   )
 }
 
@@ -404,6 +423,7 @@ function StringInput({
             {value.length} / {max}
           </span>
         </div>
+        <SharedFunctionsHint />
       </div>
     )
   }

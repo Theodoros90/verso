@@ -61,6 +61,6 @@ A resumed run rebuilds the data by running the rules again, as before (`transfor
 
 - No syntax check before the first run (the API has no parser); Test run is the way to try a script.
 - The memory limit counts allocations on the Worker thread (Jint's `LimitMemory`), not a hard process quota. A script can still use up to 2 s of one Worker thread per rule, and up to 100 rules per step.
-- No shared helper library or reusable functions across rules or workflows; each rule is self-contained.
+- No shared helper library or reusable functions across rules or workflows; each rule is self-contained. (Superseded by ADR 0051: administrators keep shared functions every rule can call, frozen on a workflow version when it is published.)
 - Map fields, Switch, If / else and Validate do not run scripts. Only Transform data does.
 - The bank's security review should accept the sandbox (an in-process interpreter, not an isolated process). If it does not, the fallback is the structured "Choose a value" rule offered on 2026-12-15.

@@ -35,6 +35,7 @@ public interface IVersoDbContext
     DbSet<PdfPreview> PdfPreviews { get; }
     DbSet<Workflow> Workflows { get; }
     DbSet<WorkflowVersion> WorkflowVersions { get; }
+    DbSet<ScriptLibrary> ScriptLibraries { get; }
     DbSet<Execution> Executions { get; }
     DbSet<ExecutionStep> ExecutionSteps { get; }
     DbSet<ExecutionEvent> ExecutionEvents { get; }

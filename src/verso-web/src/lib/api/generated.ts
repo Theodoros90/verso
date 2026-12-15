@@ -743,6 +743,13 @@ export interface RepublishedTemplateDto {
   versionNumber: number
 }
 
+export interface RepublishedWorkflowDto {
+  workflowId: string
+  key: string
+  name: string
+  versionNumber: number
+}
+
 export interface RequestMappingSuggestionsRequest {
   connection: string | null
   model: string | null
@@ -873,6 +880,20 @@ export interface SaveSmsConnectionRequest {
 
 export interface SaveWorkflowDraftRequest {
   definition: null | JsonElement
+}
+
+export interface ScriptLibraryDto {
+  script: string
+  revision: number
+  updatedAt: string | null
+  updatedBy: string | null
+  workflows: number
+  outdated: number
+}
+
+export interface ScriptLibraryRepublishDto {
+  revision: number
+  workflows: RepublishedWorkflowDto[]
 }
 
 export interface SetTemplateCategoryRequest {
@@ -1105,6 +1126,11 @@ export interface UpdateFormatSettingsRequest {
   currencySymbol: string | null
   currencyPosition: string | null
   currencySpaced: boolean | null
+}
+
+export interface UpdateScriptLibraryRequest {
+  script: string | null
+  revision: number | null
 }
 
 export interface UpdateSharedImageRequest {

@@ -36,7 +36,12 @@ internal sealed class JintScriptRunner : IScriptRunner
         "Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "URIError", "EvalError", "AggregateError",
     };
 
-    public ScriptOutcome Run(string script, JsonElement data)
+    /// <summary>The source name of the shared functions (ADR 0051), so an error in them is told apart from one in the rule.</summary>
+    private const string LibrarySource = "shared-functions";
+
+    private const string RuleSource = "rule";
+
+    public ScriptOutcome Run(string script, JsonElement data, string? library = null)
     {
         if (string.IsNullOrWhiteSpace(script))
         {
@@ -46,6 +51,11 @@ internal sealed class JintScriptRunner : IScriptRunner
         if (script.Length > ScriptLimits.MaxLength)
         {
             return ScriptOutcome.Fail("transform.script_too_long", $"the script is longer than {ScriptLimits.MaxLength} characters.");
+        }
+
+        if (library is { Length: > ScriptLimits.MaxLibraryLength })
+        {
+            return ScriptOutcome.Fail("transform.script_library_too_long", $"the shared functions are longer than {ScriptLimits.MaxLibraryLength} characters.");
         }
 
         using var deadline = new CancellationTokenSource(ScriptLimits.Timeout); // the whole rule; TimeoutInterval below is per call
@@ -62,10 +72,19 @@ internal sealed class JintScriptRunner : IScriptRunner
             options.LocalTimeZone(TimeZoneInfo.Utc);
         });
 
+        var source = RuleSource;
         try
         {
             engine.SetValue("__input", data.GetRawText());
-            engine.Execute(Prefix + script + "\n};");
+            if (!string.IsNullOrWhiteSpace(library))
+            {
+                // ADR 0051: the shared functions run first in this rule's own engine, so their declarations are globals the rule can call. Same limits.
+                source = LibrarySource;
+                engine.Execute(library, LibrarySource);
+                source = RuleSource;
+            }
+
+            engine.Execute(Prefix + script + "\n};", RuleSource);
             var result = engine.Evaluate("JSON.stringify(__verso(JSON.parse(__input)))");
             if (!result.IsString())
             {
@@ -81,14 +100,21 @@ internal sealed class JintScriptRunner : IScriptRunner
         {
             var name = ex.Error is ObjectInstance error && error.Get("name") is { } n && n.IsString() && ErrorNames.Contains(n.AsString()) ? n.AsString() : null;
             var line = ex.Location.Start.Line;
-            var where = line > 0 ? $" at line {line}" : "";
+            if (name == "SyntaxError" && source == LibrarySource)
+            {
+                return ScriptOutcome.Fail("transform.script_library_syntax", $"the shared functions have a syntax error{(line > 0 ? $" at line {line}" : "")}.");
+            }
+
+            var where = line <= 0 ? "" : ex.Location.SourceFile == LibrarySource ? $" at line {line} of the shared functions" : $" at line {line}";
             return ScriptOutcome.Fail(
                 name == "SyntaxError" ? "transform.script_syntax" : "transform.script_error",
                 name is null ? $"the script threw an error{where}." : $"the script stopped with {(name[0] is 'E' or 'A' or 'U' ? "an" : "a")} {name}{where}.");
         }
         catch (Acornima.ParseErrorException ex)
         {
-            return ScriptOutcome.Fail("transform.script_syntax", $"the script has a syntax error at line {ex.LineNumber}.");
+            return source == LibrarySource
+                ? ScriptOutcome.Fail("transform.script_library_syntax", $"the shared functions have a syntax error at line {ex.LineNumber}.")
+                : ScriptOutcome.Fail("transform.script_syntax", $"the script has a syntax error at line {ex.LineNumber}.");
         }
         catch (Exception ex) when (ex is TimeoutException or ExecutionCanceledException)
         {

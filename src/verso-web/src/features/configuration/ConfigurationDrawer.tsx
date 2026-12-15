@@ -9,10 +9,11 @@ import { CategoriesPanel } from '../categories/CategoriesPanel'
 import { ConnectionsPanel } from '../connections/ConnectionsPanel'
 import { VariablesPanel } from '../variables/VariablesPanel'
 import { FormatsPanel } from './FormatsPanel'
+import { ScriptLibraryPanel } from './ScriptLibraryPanel'
 import { SharedImagesPanel } from './SharedImagesPanel'
 import { TransferPanel } from './TransferPanel'
 
-export type ConfigurationTab = 'categories' | 'formats' | 'images' | 'connections' | 'variables' | 'transfer'
+export type ConfigurationTab = 'categories' | 'formats' | 'images' | 'scripts' | 'connections' | 'variables' | 'transfer'
 
 // Document categories come first and open by default: they are the one server-backed tab; Connections and
 // Global variables are simulated.
@@ -20,6 +21,7 @@ const TABS: { id: ConfigurationTab; label: string }[] = [
   { id: 'categories', label: 'Document categories' },
   { id: 'formats', label: 'Formats' },
   { id: 'images', label: 'Shared images' },
+  { id: 'scripts', label: 'JavaScript functions' },
   { id: 'connections', label: 'Connections' },
   { id: 'variables', label: 'Global variables' },
   { id: 'transfer', label: 'Export / import' },
@@ -40,7 +42,7 @@ export function ConfigurationDrawer({ open, onOpenChange }: { open: boolean; onO
             <Settings className="mt-0.5 size-5 text-ink-2" aria-hidden="true" />
             <div className="min-w-0 flex-1">
               <D.Title className="text-[15px] font-semibold">Configuration</D.Title>
-              <D.Description className="mt-0.5 text-[13px] text-ink-2">Document categories, formats, shared images, connections, global variables, and moving settings between environments.</D.Description>
+              <D.Description className="mt-0.5 text-[13px] text-ink-2">Document categories, formats, shared images, JavaScript functions, connections, global variables, and moving settings between environments.</D.Description>
             </div>
             <D.Close asChild>
               <Button variant="ghost" size="icon" aria-label="Close configuration" className="-mt-1 -mr-2">
@@ -73,6 +75,7 @@ export function ConfigurationDrawer({ open, onOpenChange }: { open: boolean; onO
             {tab === 'categories' && <CategoriesPanel />}
             {tab === 'formats' && <FormatsPanel />}
             {tab === 'images' && <SharedImagesPanel />}
+            {tab === 'scripts' && <ScriptLibraryPanel />}
             {tab === 'connections' && <ConnectionsPanel />}
             {tab === 'variables' && <VariablesPanel />}
             {tab === 'transfer' && <TransferPanel />}

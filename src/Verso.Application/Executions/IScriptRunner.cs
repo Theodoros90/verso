@@ -10,7 +10,11 @@ namespace Verso.Application.Executions;
 /// </summary>
 public interface IScriptRunner
 {
-    ScriptOutcome Run(string script, JsonElement data);
+    /// <param name="library">
+    /// The shared JavaScript functions (ADR 0051) to run before the rule, in the same engine, so the rule can call them; null or empty for none.
+    /// A published version's frozen copy, or the current one for a test run.
+    /// </param>
+    ScriptOutcome Run(string script, JsonElement data, string? library = null);
 }
 
 /// <summary>The value the script returned (JSON), or why it gave none. <see cref="Message"/> never holds a data value or the script's own error text.</summary>
@@ -28,6 +32,9 @@ public static class ScriptLimits
 {
     /// <summary>The longest script a rule may hold, in characters.</summary>
     public const int MaxLength = 10_000;
+
+    /// <summary>The longest shared JavaScript functions library (ADR 0051), in characters.</summary>
+    public const int MaxLibraryLength = 50_000;
 
     /// <summary>Wall-clock time per rule.</summary>
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(2);

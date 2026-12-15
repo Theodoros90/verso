@@ -39,6 +39,7 @@ public sealed class VersoDbContext(DbContextOptions<VersoDbContext> options) : D
     public DbSet<PdfPreview> PdfPreviews => Set<PdfPreview>();
     public DbSet<Workflow> Workflows => Set<Workflow>();
     public DbSet<WorkflowVersion> WorkflowVersions => Set<WorkflowVersion>();
+    public DbSet<ScriptLibrary> ScriptLibraries => Set<ScriptLibrary>();
     public DbSet<Execution> Executions => Set<Execution>();
     public DbSet<ExecutionStep> ExecutionSteps => Set<ExecutionStep>();
     public DbSet<ExecutionEvent> ExecutionEvents => Set<ExecutionEvent>();

@@ -59,7 +59,8 @@ public static partial class DataTransformer
 
     /// <param name="scripts">Runs JavaScript rules; null where no script may run (the API), which fails such a rule.</param>
     /// <param name="formats">How "Build text from fields" writes {{x|date}} and the like (ADR 0049); null = the defaults.</param>
-    public static TransformResult Apply(JsonElement config, JsonElement data, IScriptRunner? scripts = null, FormatOptions? formats = null)
+    /// <param name="library">The shared JavaScript functions JavaScript rules can call (ADR 0051); null = none.</param>
+    public static TransformResult Apply(JsonElement config, JsonElement data, IScriptRunner? scripts = null, FormatOptions? formats = null, string? library = null)
     {
         if (data.ValueKind != JsonValueKind.Object)
         {
@@ -73,7 +74,7 @@ public static partial class DataTransformer
         {
             index++;
             var current = JsonSerializer.Deserialize<JsonElement>(root.ToJsonString());
-            var outcome = Run(rule, current, scripts, formats);
+            var outcome = Run(rule, current, scripts, formats, library);
             if (outcome.Failure is { } failure)
             {
                 issues.Add(new(failure.Code, $"Rule {index + 1}: {failure.Message}", $"rules[{index}]"));
@@ -94,6 +95,9 @@ public static partial class DataTransformer
             ? new(null, issues)
             : new(JsonSerializer.Deserialize<JsonElement>(root.ToJsonString()), []);
     }
+
+    /// <summary>Whether a Transform data step's settings hold a Run JavaScript rule (and so may call the shared functions, ADR 0051).</summary>
+    public static bool HasScriptRule(JsonElement config) => Rules(config).Any(r => r.Operation == Script);
 
     private readonly record struct Rule(string Target, string Operation, string A, string B, string Text, string Script);
 
@@ -124,7 +128,7 @@ public static partial class DataTransformer
 
     private static Outcome Ok(JsonNode? value) => new(value, null);
 
-    private static Outcome Run(Rule rule, JsonElement data, IScriptRunner? scripts, FormatOptions? formats)
+    private static Outcome Run(Rule rule, JsonElement data, IScriptRunner? scripts, FormatOptions? formats, string? library)
     {
         switch (rule.Operation)
         {
@@ -138,7 +142,7 @@ public static partial class DataTransformer
                         return Fail("transform.script_unavailable", "JavaScript rules run only in the Worker.");
                     }
 
-                    var ran = scripts.Run(rule.Script, data);
+                    var ran = scripts.Run(rule.Script, data, library);
                     return ran.Failed ? Fail(ran.Code!, $"{ran.Message} (Run JavaScript)") : Ok(ran.Value);
                 }
 

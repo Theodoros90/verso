@@ -131,18 +131,22 @@ public sealed partial class ExecutionEngine(
 
         // A test run (ADR 0047) runs the definition copied onto it when it was started; every other run its pinned published version.
         // ADR 0049: a published version writes text with the format settings frozen on it; a test run with the settings in force now.
+        // ADR 0051: likewise its JavaScript rules call the shared functions frozen on it; a test run's the current ones.
         string definition;
         FormatOptions formats;
+        string? library;
         if (execution.TestDefinition is { } testDefinition)
         {
             definition = testDefinition;
             formats = await Configuration.FormatSettingsService.CurrentAsync(db, ct);
+            library = (await Workflows.ScriptLibraryFreezer.CurrentAsync(db, ct))?.Script;
         }
         else
         {
-            var version = await db.WorkflowVersions.AsNoTracking().Where(v => v.Id == execution.WorkflowVersionId).Select(v => new { v.Definition, v.Formats }).SingleAsync(ct);
+            var version = await db.WorkflowVersions.AsNoTracking().Where(v => v.Id == execution.WorkflowVersionId).Select(v => new { v.Definition, v.Formats, v.Scripts }).SingleAsync(ct);
             definition = version.Definition;
             formats = FormatOptions.OrDefault(version.Formats);
+            library = Workflows.ScriptLibraryFreezer.Read(version.Scripts)?.Script;
         }
 
         var plan = ExecutionPlan.Create(WorkflowDefinitionParser.Parse(definition).Definition
@@ -152,7 +156,7 @@ public sealed partial class ExecutionEngine(
         _usesDedup = !execution.IsTest && plan.Ordered.Any(n => n.Type == NodeCatalog.Deduplicate && DeduplicateStep.Mode(n.Config) == DeduplicateStep.ModeReal);
         using var input = JsonDocument.Parse(execution.InputPayload);
         var run = new Run(execution, plan, input.RootElement,
-            JsonSerializer.Deserialize<Dictionary<string, Guid>>(execution.ResolvedTemplateVersions) ?? [], formats);
+            JsonSerializer.Deserialize<Dictionary<string, Guid>>(execution.ResolvedTemplateVersions) ?? [], formats, library);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(RunTimeout);
@@ -616,12 +620,14 @@ public sealed partial class ExecutionEngine(
     private sealed record Outcome(string? Port, object? Result, Func<Task>? AfterSave = null, SignatureRequest? Wait = null);
 
     /// <summary>State of one run: the execution, its plan and data, and the document produced so far.</summary>
-    private sealed class Run(Execution execution, ExecutionPlan plan, JsonElement data, IReadOnlyDictionary<string, Guid> templates, FormatOptions formats)
+    private sealed class Run(Execution execution, ExecutionPlan plan, JsonElement data, IReadOnlyDictionary<string, Guid> templates, FormatOptions formats, string? library)
     {
         public Execution Execution { get; } = execution;
         public ExecutionPlan Plan { get; } = plan;
         /// <summary>How the run writes dates, times, numbers and money in text it builds (file names, email text, archive folders and metadata; ADR 0049).</summary>
         public FormatOptions Formats { get; } = formats;
+        /// <summary>The shared JavaScript functions its Run JavaScript rules can call (ADR 0051); null for none.</summary>
+        public string? Library { get; } = library;
         /// <summary>The submitted data; a Parse step replaces it with the parsed record.</summary>
         public JsonElement Data { get; set; } = data;
         public IReadOnlyDictionary<string, Guid> Templates { get; } = templates;
@@ -1011,7 +1017,7 @@ public sealed partial class ExecutionEngine(
     /// <summary>A rule that can't be applied is a data problem (port 'failed', the run ends Rejected unless the workflow handles it). The result holds no values.</summary>
     private static Outcome Transform(Run run, Workflows.WorkflowNode node, IScriptRunner scripts)
     {
-        var result = DataTransformer.Apply(node.Config, run.Data, scripts, run.Formats);
+        var result = DataTransformer.Apply(node.Config, run.Data, scripts, run.Formats, run.Library);
         if (result.Data is not { } transformed)
         {
             return new Outcome("failed", new { issues = result.Issues.Select(i => new { code = i.Code, message = i.Message, field = i.Field }) });
@@ -3152,7 +3158,7 @@ public sealed partial class ExecutionEngine(
         else if (node.Type == NodeCatalog.TransformData && step.OutputPort == "success")
         {
             // Transforming is deterministic, like mapping: the data is rebuilt rather than stored again.
-            run.Data = DataTransformer.Apply(node.Config, run.Data, scripts, run.Formats).Data
+            run.Data = DataTransformer.Apply(node.Config, run.Data, scripts, run.Formats, run.Library).Data
                 ?? throw new StepException("transform.restore", $"Step '{node.Title}' succeeded before but its rules can't be applied again.", retryable: false);
         }
         else if (node.Type == NodeCatalog.MergeData && step.OutputPort == "success")
