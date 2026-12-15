@@ -49,6 +49,7 @@ public sealed class ExecutionWorkerFixture : IAsyncLifetime
         builder.Services.AddSingleton<IPdfCombiner, FakePdfCombiner>();
         builder.Services.AddSingleton<IEmailSender, FakeEmailSender>();
         builder.Services.AddSingleton<IPrintSpooler, FakePrintSpooler>();
+        builder.Services.AddSingleton<IMetadataFolderWriter, FakeMetadataFolderWriter>(); // Write metadata file, local location (ADR 0046)
         builder.Services.AddSingleton<Verso.Application.Connections.IDatabaseQuery, FakeDatabaseQuery>();
         builder.Services.AddSingleton<Verso.Application.Connections.IDatabaseWrite, FakeDatabaseWrite>(); // the engine needs one (Write to database step); never called here
         builder.Services.AddSingleton<Verso.Application.Connections.IApiFetch, FakeApiFetch>(); // the engine needs one (Fetch from API step); never called here

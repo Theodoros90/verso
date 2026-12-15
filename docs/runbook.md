@@ -345,6 +345,27 @@ An administrator can add a DocuSign connection in **Configuration, Connections, 
 8. **A run failed with `signature.outcome_unknown`**: the Worker had sent the envelope request (or stopped in the middle of the step), so an envelope may exist. In DocuSign, search the envelopes for the custom field `verso-request` with the `requestKey` from the failure message before retrying the run: a retry sends a new envelope.
 9. **The private key.** Never put it in the repository, a ticket or a chat. If it was exposed, remove the key pair from the app in DocuSign, generate a new one and paste it in Configure. A connection can be switched off but not deleted.
 
+### B8i. Write metadata file (an XML file next to the document)
+
+The `write-metadata` step ([ADR 0046](adr/0046-write-metadata-file.md)) writes **one XML file of the author's own design** (a control or metadata file) to an SFTP server or a local folder. It never writes the document: put it **after** the Upload to SFTP or Print queue step, so a receiver that polls the folder sees the document first. The file holds the run data the author put in it (nothing is masked): treat it as you treat the document.
+
+- **To an SFTP server** it uses an SFTP connection ([B8g](#b8g-sftp-connections-and-the-upload-to-sftp-step)): the same pinned host key, and the same **Allow workflows to upload** switch. Nothing else to set up.
+- **To a local folder** the author types only a **location key**; the folder behind it is yours to set, as for print queues:
+  1. Create the folder (never a drive or share root) and give the Worker's service account **Modify** on it. Folders below it are never created by Verso: authors may name an existing sub-folder (`invoices/2026`), and a link or junction inside the location is refused.
+  2. Configure the Worker (`appsettings.Production.json` or service environment variables). Keys are 2 to 64 lower-case letters, digits and `-`; tell workflow authors the keys. Every Worker needs the same locations. Restart the Worker after changing them:
+
+     ```json
+     "FileOutput": {
+       "Locations": {
+         "dms-inbox": { "Name": "Document management inbox", "Path": "\\\\fileserver\\dms\\verso-in" }
+       }
+     }
+     ```
+- **The receiver's side.** Files are written under a dot-name ending in `.part` and renamed when complete: ignore dot-files and `.part` files. Act on a document only once its XML file has appeared: the two files are not written together, so a failure between them leaves a document without its XML file (the run fails and shows it).
+- **A run failed with `metadata.outcome_unknown`**: the Worker had started the rename (or stopped in the middle of the step), so the file may be in place. Look in the folder before retrying the run: a retry writes again, and the receiver may already have taken the first file.
+- Other codes: `file.location_unknown` (the key isn't in `FileOutput:Locations`), `file.folder_not_found`, `file.permission_denied`, `file.path_not_allowed`, `file.exists` (the file is already there and the step says not to overwrite: the run ends Rejected unless the Failed output is connected).
+- **Check:** run a workflow with the step and open the XML file; the step result shows the target, folder, file name, size and SHA-256, never the content. The publish audit records each step's target and its XML template (structure and field paths, no values).
+
 ### B9. Print queue
 
 The `print-queue` step ([ADR 0007](adr/0007-print-queue.md)) makes the **Worker** write a PDF and a small job file into a spool folder that the print system (or the print house's import job) picks up. Workflow authors type only a queue **key**; the folder behind it is yours to set. Without a matching queue, a run reaching the step fails with `print.queue_unknown`.

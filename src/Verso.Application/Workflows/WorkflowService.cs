@@ -485,6 +485,20 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 ifExists = Executions.UploadSftpStep.Overwrite(n.Config) ? Executions.UploadSftpStep.IfExistsOverwrite : Executions.UploadSftpStep.IfExistsFail,
             })
             .ToList();
+        // Write metadata file steps (ADR 0046): where a workflow writes run data to, the file-name TEMPLATE and the XML TEMPLATE (structure and field paths, no values).
+        var metadataFiles = parsed.Nodes.Where(n => n.Type == NodeCatalog.WriteMetadata)
+            .Select(n => new
+            {
+                nodeId = n.Id,
+                target = Executions.MetadataFileStep.Target(n.Config),
+                connection = Executions.MetadataFileStep.Text(n.Config, "connection"),
+                location = Executions.MetadataFileStep.Text(n.Config, "location"),
+                folder = Executions.MetadataFileStep.Text(n.Config, "folder"),
+                fileName = Executions.MetadataFileStep.Text(n.Config, "fileName"),
+                ifExists = Executions.MetadataFileStep.Overwrite(n.Config) ? Executions.UploadSftpStep.IfExistsOverwrite : Executions.UploadSftpStep.IfExistsFail,
+                xml = Executions.MetadataFileStep.Text(n.Config, "xml"),
+            })
+            .ToList();
         // SFTP folder inputs with a connection (ADR 0044): which server and folder the Worker will read on its own, and where files move.
         var sftpReads = parsed.Nodes.Where(n => n.Type == NodeCatalog.SftpFolder)
             .Select(n => Sftp.SftpInputSettings.Parse(n.Config) is { } s
@@ -607,6 +621,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (smsSends.Count > 0)
         {
             details["smsSends"] = smsSends;
+        }
+
+        if (metadataFiles.Count > 0)
+        {
+            details["metadataFiles"] = metadataFiles;
         }
 
         if (sftpUploads.Count > 0)

@@ -419,6 +419,7 @@ public static class GraphValidator
         (NodeCatalog.CallProcedure, "not-found") => "A procedure that returns no row ends the run here.",
         (NodeCatalog.CombinePdfs, "failed") => "A run with fewer than two PDFs to combine ends here as Rejected.",
         (NodeCatalog.UploadSftp, "failed") => "A file name the data can't make, or a file already in the folder (when not overwriting), will end the run as Rejected.",
+        (NodeCatalog.WriteMetadata, "failed") => "A value the data can't give, or a file already in the folder (when not overwriting), will end the run as Rejected.",
         (NodeCatalog.DeliverApi, "failed") => "Data that can't make the request (a missing path value or data path), or a delivery the API refuses as invalid, will end the run as Rejected.",
         (NodeCatalog.RequestSignature, "failed") => "Data that can't make the envelope (a missing signer, an address that isn't one), or an envelope DocuSign refuses as invalid, will end the run as Rejected.",
         (NodeCatalog.RequestSignature, "not-signed") => "A document that is declined, voided or not signed in time will end the run as Rejected.",
@@ -810,6 +811,51 @@ public static class GraphValidator
                 if (Executions.UploadSftpStep.ValidateFileNameTemplate(Executions.UploadSftpStep.Text(c, "fileName")) is { } fileNameProblem)
                 {
                     yield return new(Error, "config.invalid", fileNameProblem, NodeId: node.Id, Field: "fileName");
+                }
+
+                break;
+
+            case NodeCatalog.WriteMetadata:
+                // ADR 0046. The target, the lengths and the key shapes are checked by the schema; whether the connection or the location exists is not checked here.
+                if (!Executions.MetadataFileStep.IsSftp(c) && !Executions.MetadataFileStep.IsFolder(c))
+                {
+                    yield return new(Error, "config.invalid", "Choose where to write the file: an SFTP server or a local folder.", NodeId: node.Id, Field: "target");
+                    break;
+                }
+
+                if (Executions.MetadataFileStep.IsSftp(c))
+                {
+                    if (Executions.MetadataFileStep.Text(c, "connection").Length == 0)
+                    {
+                        yield return new(Error, "config.invalid", "Choose an SFTP connection.", NodeId: node.Id, Field: "connection");
+                    }
+
+                    if (!Executions.UploadSftpStep.IsValidFolder(Executions.MetadataFileStep.Text(c, "folder")))
+                    {
+                        yield return new(Error, "config.invalid", "The folder starts with / and has no empty, '.' or '..' part, such as /in/invoices.", NodeId: node.Id, Field: "folder");
+                    }
+                }
+                else
+                {
+                    if (!Executions.PrintQueues.IsValidKey(Executions.MetadataFileStep.Text(c, "location")))
+                    {
+                        yield return new(Error, "config.invalid", "Type the key of a local location (lower-case letters, digits and hyphens), as the administrator configured it.", NodeId: node.Id, Field: "location");
+                    }
+
+                    if (!Executions.MetadataFileStep.IsValidSubFolder(Executions.MetadataFileStep.Text(c, "folder").Trim('/')))
+                    {
+                        yield return new(Error, "config.invalid", "The sub-folder is made of plain folder names such as invoices/2026: no '..', no name starting with '.' or '~'.", NodeId: node.Id, Field: "folder");
+                    }
+                }
+
+                if (Executions.MetadataFileStep.ValidateFileNameTemplate(Executions.MetadataFileStep.Text(c, "fileName")) is { } metadataNameProblem)
+                {
+                    yield return new(Error, "config.invalid", metadataNameProblem, NodeId: node.Id, Field: "fileName");
+                }
+
+                if (Executions.MetadataFileStep.ValidateTemplate(Executions.MetadataFileStep.Text(c, "xml")) is { } xmlProblem)
+                {
+                    yield return new(Error, xmlProblem.Code, xmlProblem.Message, NodeId: node.Id, Field: "xml");
                 }
 
                 break;

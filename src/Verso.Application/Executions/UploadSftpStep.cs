@@ -109,14 +109,14 @@ public static partial class UploadSftpStep
     /// The file name for this run: the template filled in from <paramref name="data"/> (trimmed), or <paramref name="documentFileName"/> when the template is
     /// empty. Issues (code, message, field), never a value: <c>sftp.value_missing</c>, <c>sftp.value_invalid</c>, <c>sftp.file_name_invalid</c>.
     /// </summary>
-    public static (string? Name, IReadOnlyList<object> Issues) ResolveFileName(string template, JsonElement data, string documentFileName)
+    public static (string? Name, IReadOnlyList<object> Issues) ResolveFileName(string template, JsonElement data, string documentFileName, string codePrefix = "sftp")
     {
         var issues = new List<object>();
         if (string.IsNullOrWhiteSpace(template))
         {
             return IsValidFileName(documentFileName)
                 ? (documentFileName, issues)
-                : (null, [Issue("sftp.file_name_invalid", "The document's file name can't be used on the server. Set a file name in the step.", "fileName")]);
+                : (null, [Issue(codePrefix + ".file_name_invalid", "The document's file name can't be used on the server. Set a file name in the step.", "fileName")]);
         }
 
         var result = new StringBuilder();
@@ -132,20 +132,20 @@ public static partial class UploadSftpStep
             var close = template.IndexOf("}}", i + 2, StringComparison.Ordinal);
             if (close < 0)
             {
-                return (null, [Issue("sftp.file_name_invalid", "The file name has a {{ without a closing }}.", "fileName")]);
+                return (null, [Issue(codePrefix + ".file_name_invalid", "The file name has a {{ without a closing }}.", "fileName")]);
             }
 
             var path = template[(i + 2)..close].Trim();
             i = close + 2;
             if (!DataPath.IsValid(path) || !DataPath.TryResolve(data, path, out var value) || value.ValueKind == JsonValueKind.Null)
             {
-                issues.Add(Issue("sftp.value_missing", $"The file name needs a value, but '{Short(path)}' is missing or null in the data.", path));
+                issues.Add(Issue(codePrefix + ".value_missing", $"The file name needs a value, but '{Short(path)}' is missing or null in the data.", path));
                 continue;
             }
 
             if (ApiFetchStep.ScalarText(value) is not { } text)
             {
-                issues.Add(Issue("sftp.value_invalid", $"'{Short(path)}' holds {(value.ValueKind == JsonValueKind.Array ? "a list" : "a group of fields")}; only text, a number or true/false can be used in a file name.", path));
+                issues.Add(Issue(codePrefix + ".value_invalid", $"'{Short(path)}' holds {(value.ValueKind == JsonValueKind.Array ? "a list" : "a group of fields")}; only text, a number or true/false can be used in a file name.", path));
                 continue;
             }
 
@@ -160,7 +160,7 @@ public static partial class UploadSftpStep
         var name = result.ToString().Trim();
         return IsValidFileName(name)
             ? (name, issues)
-            : (null, [Issue("sftp.file_name_invalid", "Once the values are filled in, the file name has a character that isn't allowed (letters, digits, spaces, '.', '-' and '_' only), starts with '.', contains '..', or is longer than 200 characters.", "fileName")]);
+            : (null, [Issue(codePrefix + ".file_name_invalid", "Once the values are filled in, the file name has a character that isn't allowed (letters, digits, spaces, '.', '-' and '_' only), starts with '.', contains '..', or is longer than 200 characters.", "fileName")]);
     }
 
     private static object Issue(string code, string message, string field) => new { code, message, field };

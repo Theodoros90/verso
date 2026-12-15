@@ -246,6 +246,10 @@ The bytes wait in the database (`ingestion.Uploads`) until the Worker copies the
 
 The Assistant page ([ADR 0045](adr/0045-assistant.md)) asks a language model on the bank's own server about the workspace. Apply the `Assistant` migration first (section 1). The API needs `Assistant:Connection` (the key of an API connection to the model server's OpenAI-compatible address, created in Configuration, Connections) and `Assistant:Model` (the model name the server knows); without both the page says it is not set up. In Development, `src/Verso.Api/appsettings.Development.json` sets `local-model` / `qwen2.5:3b`, and the Worker's `AiExtract:DevModelUrl` sends the call to a model on this machine (such as Ollama: `ollama pull qwen2.5:3b`) instead of the connection, as for Extract fields. Questions are answered by the Worker, so it must be running. Two settings depend on the model: `Assistant:MaxContextChars` (API, default 40,000 characters of workspace context; about 3.5 characters a token, so keep it within the model's context window) and `Assistant:TimeoutSeconds` (Worker, default 120, at most 300). Development sets 6,000 and 300: on a machine without a GPU, `qwen2.5:3b` reads about 20 tokens a second, so an answer can take two to three minutes.
 
+## 13. Write metadata file (optional)
+
+The Write metadata file step ([ADR 0046](adr/0046-write-metadata-file.md)) needs nothing for an SFTP target beyond an SFTP connection that allows uploads. For a **local folder** target the Worker needs `FileOutput:Locations` (key, `Name`, `Path`): in Development add, for example, `"FileOutput": { "Locations": { "dms-inbox": { "Name": "Local inbox", "Path": "C:\\Temp\\verso-meta" } } }` to the Worker's `appsettings.Development.json` and create the folder first (Verso never creates it). Details for servers: runbook B8i.
+
 ## Troubleshooting
 
 | Symptom | Cause / fix |

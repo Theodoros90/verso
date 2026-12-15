@@ -47,6 +47,7 @@ public sealed class QueryDatabaseWiringTests
         services.AddSingleton<IPdfTextReader, FakePdfTextReader>(); // Extract fields (ADR 0027): PdfPig in the Worker
         services.AddSingleton<IEmailSender, FakeEmailSender>();
         services.AddSingleton<IPrintSpooler, FakePrintSpooler>();
+        services.AddVersoFileOutput(configuration); // Write metadata file, local location (ADR 0046)
         services.AddSingleton<IDocumentStore, TestDocumentStore>();
         services.AddSingleton<IExecutionJobs, RecordingExecutionJobs>();
 
@@ -269,6 +270,7 @@ public sealed class QueryDatabaseWiringTests
         services.AddSingleton<IPdfTextReader, FakePdfTextReader>(); // Extract fields (ADR 0027): PdfPig in the Worker
         services.AddSingleton<IEmailSender, FakeEmailSender>();
         services.AddSingleton<IPrintSpooler, FakePrintSpooler>();
+        services.AddVersoFileOutput(configuration); // Write metadata file, local location (ADR 0046)
         services.AddSingleton<IDocumentStore, TestDocumentStore>();
         services.AddSingleton<IExecutionJobs, RecordingExecutionJobs>();
         return services;

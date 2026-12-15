@@ -61,6 +61,24 @@ public static class DependencyInjection
         return services;
     }
 
+    /// <summary>Worker only: the local locations (<c>FileOutput:Locations:{key}:Path</c>) of the Write metadata file step (ADR 0046). The API never writes to them.</summary>
+    public static IServiceCollection AddVersoFileOutput(this IServiceCollection services, IConfiguration configuration)
+    {
+        var options = new Ingestion.FileOutputOptions();
+        foreach (var child in configuration.GetSection(Ingestion.FileOutputOptions.Section).GetSection(nameof(Ingestion.FileOutputOptions.Locations)).GetChildren())
+        {
+            options.Locations[child.Key] = new Ingestion.FileOutputLocation
+            {
+                Name = child[nameof(Ingestion.FileOutputLocation.Name)] ?? "",
+                Path = child[nameof(Ingestion.FileOutputLocation.Path)] ?? "",
+            };
+        }
+
+        services.AddSingleton(Options.Create(options));
+        services.AddSingleton<IMetadataFolderWriter, Ingestion.LocalMetadataFolderWriter>();
+        return services;
+    }
+
     /// <summary>Worker only: the SMTP relay of the Send email step (<c>Email</c> section). The API never sends mail.</summary>
     public static IServiceCollection AddVersoEmail(this IServiceCollection services, IConfiguration configuration)
     {

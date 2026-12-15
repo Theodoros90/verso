@@ -55,6 +55,8 @@ builder.Services.AddVersoSignatureConnections(builder.Configuration); // DocuSig
 
 // Print queue: PDFs and job files go to the spool folders in Print:Queues (ADR 0007); authors only name a queue key.
 builder.Services.AddVersoPrintSpooler(builder.Configuration);
+// Write metadata file: local locations in FileOutput:Locations (ADR 0046); authors only name a location key.
+builder.Services.AddVersoFileOutput(builder.Configuration);
 
 // Archived documents (local file system in the MVP; Documents:RootPath). Only the Worker writes.
 builder.Services.AddVersoDocumentStore(builder.Configuration);

@@ -67,6 +67,7 @@ public static class NodeCatalog
     public const string SendEmail = "send-email";
     public const string PrintQueue = "print-queue";
     public const string UploadSftp = "upload-sftp";
+    public const string WriteMetadata = "write-metadata";
     public const string DeliverApi = "deliver-api";
     public const string RequestSignature = "request-signature";
     public const string Archive = "archive";
@@ -82,7 +83,7 @@ public static class NodeCatalog
     /// a final failure, a succeeded one is only replayed on resume, and a For each containing one checks that its list is unchanged before resuming (ADR 0020).
     /// (A step may still ask for a retry with a retryable <c>StepException</c> when it knows nothing has changed yet, as Upload to SFTP does before its rename.)
     /// </summary>
-    public static bool ChangesOutsideWorld(string type) => type is WriteDatabase or SendSms;
+    public static bool ChangesOutsideWorld(string type) => type is WriteDatabase or SendSms or WriteMetadata;
 
     /// <summary>
     /// <see cref="ChangesOutsideWorld(string)"/> for one node: also a Call stored procedure step whose effect is "Changes data" (ADR 0039) and an Upload to SFTP
@@ -347,6 +348,7 @@ public static class NodeCatalog
     private const string NamePieceExample = "{{customer.name}}";
     private const string SignerEmailExample = "{{customer.email}}";
     private const string FileNameExample = "{{invoice.number}}"; // likewise
+    private static readonly string MetadataXmlExample = Escape("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<document>\n  <id>{{invoice.number}}</id>\n  <file name=\"{{verso.document.fileName}}\" sha256=\"{{verso.document.sha256}}\"/>\n</document>");
     private const string PathPieceExample = "{{customer.number}}";// kept out of the raw schema text, where {{ }} means interpolation
     private const string DataPathPattern =@"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$";
 
@@ -1134,6 +1136,29 @@ public static class NodeCatalog
               "required": ["folder"] }
             """,
             """{ "connection": "", "host": "", "folder": "/in", "fileName": "", "ifExists": "fail" }"""),
+
+        Node(WriteMetadata, "Write metadata file", "output",
+            "Writes one XML file of your own design (a control or metadata file) to an SFTP server or a local folder an administrator set up (ADR 0046). Put it after the step that sends the document, so a receiver that polls the folder sees the document first. The file is written under a temporary name and renamed when complete; once renamed it is never written again automatically. It contains the run data you put in it, exactly as it is.",
+            [In], [new PortDto(Executions.MetadataFileStep.Written, "Written", true), new PortDto(Executions.MetadataFileStep.Failed, "Failed", false)],
+            $$"""
+            { "type": "object",
+              "properties": {
+                "target": { "type": "string", "title": "Write to", "enum": {{JsonSerializer.Serialize(Executions.MetadataFileStep.Targets.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.MetadataFileStep.Targets.Values)}}, "default": "{{Executions.MetadataFileStep.TargetSftp}}" },
+                "connection": { "type": "string", "title": "SFTP connection", "maxLength": 64, "pattern": "{{Escape("^$|" + Sftp.SftpRules.KeyPattern)}}", "x-widget": "sftp-connection", "x-showWhen": { "field": "target", "equals": "{{Executions.MetadataFileStep.TargetSftp}}" },
+                  "description": "Which SFTP connection to write through. It must allow workflows to upload (Configuration, Connections)." },
+                "location": { "type": "string", "title": "Local location", "maxLength": 64, "pattern": "{{Escape("^$|" + Executions.MetadataFileStep.LocationKeyPattern)}}", "x-widget": "mono", "x-showWhen": { "field": "target", "equals": "{{Executions.MetadataFileStep.TargetFolder}}" },
+                  "description": "The location's key as the administrator configured it (FileOutput:Locations), such as dms-inbox. Lower-case letters, digits and hyphens." },
+                "folder": { "type": "string", "title": "Folder", "maxLength": 300, "x-widget": "mono",
+                  "description": "SFTP: the folder on the server, starting with /, such as /in. Local folder: an optional sub-folder of the location, such as invoices/2026. It must already exist: Verso never creates folders." },
+                "fileName": { "type": "string", "title": "File name (optional)", "maxLength": {{Executions.UploadSftpStep.MaxFileNameTemplateLength}}, "x-widget": "pattern",
+                  "description": "Use fields such as {{FileNameExample}}.xml. Letters, digits, spaces, '.', '-' and '_' only, ending in .xml. Leave empty to use the document's own file name with .xml." },
+                "ifExists": { "type": "string", "title": "If the file is already there", "enum": {{JsonSerializer.Serialize(Executions.UploadSftpStep.IfExists.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.UploadSftpStep.IfExists.Values)}}, "default": "{{Executions.UploadSftpStep.IfExistsFail}}",
+                  "description": "Fail takes the Failed output (the run ends Rejected when it isn't connected) and leaves the old file as it is." },
+                "xml": { "type": "string", "title": "XML of the file", "minLength": 1, "maxLength": {{Executions.MetadataFileStep.MaxXmlTemplateLength}}, "x-widget": "multiline",
+                  "description": "The whole XML document, with fields such as {{FileNameExample}} in text and attribute values only. Values are encoded for XML and written exactly as they are in the data (nothing is masked); a missing value stops the step. Values Verso fills in: {{string.Join(", ", Executions.MetadataFileStep.ReservedNames)}}." } },
+              "required": ["target", "xml"] }
+            """,
+            $$"""{ "target": "sftp", "connection": "", "location": "", "folder": "/in", "fileName": "", "ifExists": "fail", "xml": "{{MetadataXmlExample}}" }"""),
 
         Node(DeliverApi, "Deliver via API", "output",
             "Posts the generated document, or data as JSON, to another system's API with one POST, through an API connection an administrator created and allowed workflows to send through (ADR 0041). It is never retried automatically and never repeated on resume: when the outcome is unknown, check with the receiving system before running it again. With 'None (simulated)' nothing is sent.",
