@@ -48,6 +48,7 @@ public sealed class FormatOptionsTests
     [InlineData("time", "\"2026-11-02\"")]
     [InlineData("time", "\"abc\"")]
     [InlineData("datetime", "\"02/11/2026\"")]
+    [InlineData("datetime", "\"14:05\"")]
     public void NewFilters_RejectUnsuitableValues(string filter, string json) =>
         Assert.False(Filters.TryApply(filter, Json(json), out _));
 

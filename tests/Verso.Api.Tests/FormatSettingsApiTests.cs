@@ -136,6 +136,26 @@ public sealed partial class FormatSettingsApiTests(MigratedDatabaseFixture fixtu
         Assert.Equal("dd/MM/yyyy", FormatOptions.FromJson(frozen)!.DatePattern);
     }
 
+    [Fact]
+    public async Task ArchiveReplaceMatching_UsesTheDefaultFormats_SoAFormatChangeStillMatchesOlderDocuments()
+    {
+        // ADR 0014's match key must not depend on the format settings: a version published after a format change has to keep
+        // replacing documents archived by versions published before it.
+        await PutAsync(European);
+        var templateId = await Kit.PublishInvoiceTemplateAsync();
+        var definition = Definition(templateId);
+        definition["nodes"]![2]!["config"]!["metadata"] = JsonNode.Parse("""[ { "key": "Period", "value": "{{invoice.date|date}}", "match": true } ]""");
+        var key = await Kit.PublishDefinitionAsync(definition);
+
+        var id = await Kit.SubmitNewAsync(key, ExecutionTestKit.Sample);
+        await Kit.RunEngineAsync(id, new CapturingPrinter(), _store, _jobs);
+
+        var record = await Kit.WithDbAsync(db => db.ArchiveRecords.Join(db.Documents.Where(d => d.ExecutionId == id), a => a.DocumentId, d => d.Id, (a, _) => a).SingleAsync());
+        var workflowId = await Kit.WithDbAsync(db => db.Workflows.Where(w => w.Key == key).Select(w => w.Id).SingleAsync());
+        Assert.Contains("02/11/2026", record.Metadata, StringComparison.Ordinal); // shown with the version's formats
+        Assert.Equal(Verso.Application.Documents.ArchiveMatch.Key(workflowId, [new("Period", "02 Nov 2026")]), record.MatchKey);
+    }
+
     [GeneratedRegex(@"\d,\d\d €")]
     private static partial Regex EuropeanMoney();
 

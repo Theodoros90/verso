@@ -121,8 +121,8 @@ public static class Filters
     }
 
     /// <summary>
-    /// The clock time as written, never shifted to another time zone: an ISO 8601 date-time, a time of day (<c>HH:mm</c> or
-    /// <c>HH:mm:ss</c>), or, when <paramref name="dateOnlyAllowed"/>, a <c>yyyy-MM-dd</c> date at midnight.
+    /// The clock time as written, never shifted to another time zone: an ISO 8601 date-time; for <c>time</c> also a time of day
+    /// (<c>HH:mm</c> or <c>HH:mm:ss</c>); for <c>datetime</c> (<paramref name="dateOnlyAllowed"/>) also a <c>yyyy-MM-dd</c> date at midnight.
     /// </summary>
     private static bool TryGetClock(string text, out DateTime value, bool dateOnlyAllowed)
     {
@@ -134,7 +134,8 @@ public static class Filters
             return true;
         }
 
-        if (TimeOnly.TryParseExact(text, ["HH:mm", "HH:mm:ss"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var time))
+        // A bare time of day has no date, so it suits 'time' only: 'datetime' would print year 1.
+        if (!dateOnlyAllowed && TimeOnly.TryParseExact(text, ["HH:mm", "HH:mm:ss"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var time))
         {
             value = DateTime.MinValue.Add(time.ToTimeSpan());
             return true;

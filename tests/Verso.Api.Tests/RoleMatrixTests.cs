@@ -56,6 +56,8 @@ public sealed class RoleMatrixTests(MigratedDatabaseFixture fixture)
         { "PUT", "/api/v1/document-categories/{id:guid}", $"/api/v1/document-categories/{Id}", "TX" },
         { "POST", "/api/v1/document-categories/{id:guid}/deactivate", $"/api/v1/document-categories/{Id}/deactivate", "TX" },
         { "POST", "/api/v1/document-categories/{id:guid}/activate", $"/api/v1/document-categories/{Id}/activate", "TX" },
+        { "GET", "/api/v1/format-settings/", "/api/v1/format-settings", AnyRole },
+        { "PUT", "/api/v1/format-settings/", "/api/v1/format-settings", "X" },
         { "GET", "/api/v1/email-relays/", "/api/v1/email-relays", "X" },
         { "GET", "/api/v1/email-relay-options", "/api/v1/email-relay-options", AnyRole },
         { "POST", "/api/v1/email-relays/", "/api/v1/email-relays", "X" },

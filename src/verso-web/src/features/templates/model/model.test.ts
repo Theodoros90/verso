@@ -266,6 +266,8 @@ describe('sample values', () => {
     expect(formatValue('2026-11-02T14:05:00+02:00', 'time')).toBe('14:05')
     expect(formatValue('2026-11-02', 'datetime')).toBe('02 Nov 2026 00:00')
     expect(formatValue('2026-11-02', 'time')).toBe('2026-11-02')
+    expect(formatValue('14:05', 'time')).toBe('14:05')
+    expect(formatValue('14:05', 'datetime')).toBe('14:05')
     expect(resolvePath(sample, 'customer.name')).toBe('Kestrel Logistics Ltd')
     expect(resolvePath(sample, 'customer.missing')).toBeUndefined()
   })

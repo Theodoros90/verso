@@ -91,6 +91,8 @@ Every endpoint names a policy; one with no policy would still require a Verso ro
 | Folder "Test access" (`/folder-access-tests`) |  |  |  | ✓ |  | ✓ |
 | Export a configuration package (`/configuration/export`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Import a configuration package (`/configuration/import`) |  |  |  |  |  | ✓ |
+| Read the format settings (`GET /format-settings`, ADR 0049) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Change the format settings (`PUT /format-settings`) |  |  |  |  |  | ✓ |
 
 ## Health
 

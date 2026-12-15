@@ -3024,7 +3024,10 @@ public sealed partial class ExecutionEngine(
                 }
                 else
                 {
-                    matched.Add(new KeyValuePair<string, string>(key, metadata[key]));
+                    // The match key is built with the default formats, not the version's (ADR 0049): a version published after a format
+                    // change must still match the documents archived before it. Versions without frozen formats get the same text as before.
+                    var canonical = PatternText.Resolve(pair.GetProperty("value").GetString()!, run.Data).Text;
+                    matched.Add(new KeyValuePair<string, string>(key, canonical.Length > 300 ? canonical[..300] : canonical));
                 }
             }
         }

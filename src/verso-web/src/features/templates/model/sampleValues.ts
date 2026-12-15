@@ -87,7 +87,8 @@ function parseMoment(raw: string, need: 'date' | 'time' | 'datetime'): Moment | 
   const date = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw)
   const clockAfter = /^T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(raw.slice(10))
   const bareClock = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(raw)
-  const clock = date ? clockAfter : bareClock
+  // A bare time of day has no date, so it suits 'time' only (as on the server).
+  const clock = date ? clockAfter : need === 'time' ? bareClock : null
   if (need === 'date') return date ? { y: +date[1]!, mo: +date[2]!, d: +date[3]!, h: 0, mi: 0, s: 0 } : undefined
   if (!clock && !(need === 'datetime' && date && raw.length === 10)) return undefined
   return {
