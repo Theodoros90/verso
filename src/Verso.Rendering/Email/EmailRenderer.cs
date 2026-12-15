@@ -44,14 +44,14 @@ public static class EmailRenderer
         _ => ("Invoice", "#1A3442"),
     };
 
-    public static EmailResult Render(EmailSpec spec, JsonElement data)
+    public static EmailResult Render(EmailSpec spec, JsonElement data, FormatOptions? formats = null)
     {
         ArgumentNullException.ThrowIfNull(spec);
         var issues = new List<RenderIssue>();
 
         string Resolve(string field, string pattern)
         {
-            var resolved = PatternText.Resolve(pattern ?? "", data);
+            var resolved = PatternText.Resolve(pattern ?? "", data, formats);
             foreach (var path in resolved.Missing)
             {
                 issues.Add(new(IssueSeverity.Error, "binding.missing", $"No value for '{path}' in {field}.", field, path));

@@ -13,7 +13,7 @@ public sealed record ResolvedPattern(string Text, IReadOnlyList<string> Missing)
 /// </summary>
 public static class PatternText
 {
-    public static ResolvedPattern Resolve(string pattern, JsonElement data)
+    public static ResolvedPattern Resolve(string pattern, JsonElement data, FormatOptions? formats = null)
     {
         ArgumentNullException.ThrowIfNull(pattern);
         var text = new StringBuilder();
@@ -36,7 +36,7 @@ public static class PatternText
                     }
                     else
                     {
-                        text.Append(Filters.TryApply(token.Filter, value, out var formatted) ? formatted : raw);
+                        text.Append(Filters.TryApply(token.Filter, value, out var formatted, formats) ? formatted : raw);
                     }
 
                     break;

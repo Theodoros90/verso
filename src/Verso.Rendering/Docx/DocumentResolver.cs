@@ -11,12 +11,12 @@ namespace Verso.Rendering.Docx;
 /// </summary>
 public static class DocumentResolver
 {
-    public static ResolvedDocument Resolve(TemplateLayout layout, PageSetup page, JsonElement data, string title)
+    public static ResolvedDocument Resolve(TemplateLayout layout, PageSetup page, JsonElement data, string title, FormatOptions? formats = null)
     {
         ArgumentNullException.ThrowIfNull(layout);
         ArgumentNullException.ThrowIfNull(page);
 
-        var ctx = new Html.RenderContext(RenderMode.Final);
+        var ctx = new Html.RenderContext(RenderMode.Final, formats);
         var header = Positioned(layout.Header, data, ctx);
         var body = layout.Body.Blocks.Select(b => Element(b.Element, data, ctx, b.SpaceBeforeMm, null, null)).Where(b => b is not null).Select(b => b!).ToList();
         var footer = Positioned(layout.Footer, data, ctx);
@@ -184,7 +184,7 @@ public static class DocumentResolver
 
         if (filter is not null)
         {
-            if (Filters.TryApply(filter, value, out var formatted))
+            if (Filters.TryApply(filter, value, out var formatted, ctx.Formats))
             {
                 return formatted;
             }

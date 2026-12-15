@@ -21,13 +21,14 @@ public static class HtmlRenderer
     private const string Csp =
         "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'\">\n";
 
-    public static RenderResult Render(TemplateLayout layout, PageSetup page, JsonElement data, RenderMode mode, string title)
+    /// <param name="formats">How dates, times, numbers and money are written (ADR 0049); null = <see cref="FormatOptions.Default"/>.</param>
+    public static RenderResult Render(TemplateLayout layout, PageSetup page, JsonElement data, RenderMode mode, string title, FormatOptions? formats = null)
     {
         ArgumentNullException.ThrowIfNull(layout);
         ArgumentNullException.ThrowIfNull(page);
 
         // Each region is rendered once; the fragments feed both outputs, so issues are collected once.
-        var ctx = new RenderContext(mode);
+        var ctx = new RenderContext(mode, formats);
         // Header and footer text may hold {{page}} and {{pages}}: the sheet preview shows 1 and 1, while the print
         // templates hand the numbers to Chromium, which fills in each page's own. Same elements, so issues are deduplicated.
         string Band(FixedRegion region, PageNumberMode pages) => string.Concat(region.Elements.Select(p => RenderPositioned(p, data, ctx, pages) + "\n"));
@@ -239,7 +240,7 @@ public static class HtmlRenderer
 
         if (filter is not null)
         {
-            if (Filters.TryApply(filter, value, out var formatted))
+            if (Filters.TryApply(filter, value, out var formatted, ctx.Formats))
             {
                 return Encode(formatted);
             }
@@ -295,12 +296,13 @@ public static class HtmlRenderer
     private static string Encode(string value) => Encoder.Encode(value);
 }
 
-/// <summary>Mode plus the issues collected during one render (each distinct issue once).</summary>
-internal sealed class RenderContext(RenderMode mode)
+/// <summary>Mode, formats, plus the issues collected during one render (each distinct issue once).</summary>
+internal sealed class RenderContext(RenderMode mode, FormatOptions? formats = null)
 {
     private readonly HashSet<(string, string, string?)> _seen = [];
 
     public RenderMode Mode { get; } = mode;
+    public FormatOptions Formats { get; } = formats ?? FormatOptions.Default;
     public List<RenderIssue> Issues { get; } = [];
 
     public void Report(IssueSeverity severity, string code, string message, string elementId, string? path)

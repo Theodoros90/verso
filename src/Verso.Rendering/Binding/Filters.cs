@@ -4,12 +4,12 @@ using System.Text.Json;
 namespace Verso.Rendering.Binding;
 
 /// <summary>
-/// Value formatting for bindings. Output is fixed (English, EUR) and independent of the server's culture,
-/// so the same data renders identically everywhere: money <c>€1,234.56</c>, date <c>02 Nov 2026</c>.
+/// Value formatting for bindings. Output follows the given <see cref="FormatOptions"/> (by default English, EUR: money <c>€1,234.56</c>,
+/// date <c>02 Nov 2026</c>) and is independent of the server's culture, so the same data renders identically everywhere.
 /// </summary>
 public static class Filters
 {
-    public static IReadOnlyList<string> Names { get; } = ["date", "money", "number", "upper", "lower", "year", "month", "day"];
+    public static IReadOnlyList<string> Names { get; } = ["date", "time", "datetime", "money", "number", "upper", "lower", "year", "month", "day"];
 
     public static bool IsKnown(string name) => Names.Contains(name, StringComparer.Ordinal);
 
@@ -28,7 +28,7 @@ public static class Filters
     }
 
     /// <summary>Applies <paramref name="filter"/>; false when the value doesn't suit it (e.g. <c>money</c> of "abc").</summary>
-    public static bool TryApply(string filter, JsonElement value, out string result)
+    public static bool TryApply(string filter, JsonElement value, out string result, FormatOptions? formats = null)
     {
         result = "";
         if (!TryGetScalarText(value, out var text))
@@ -36,6 +36,7 @@ public static class Filters
             return false;
         }
 
+        formats ??= FormatOptions.Default;
         switch (filter)
         {
             case "upper":
@@ -50,8 +51,7 @@ public static class Filters
                     return false;
                 }
 
-                var rounded = Math.Round(amount, 2, MidpointRounding.AwayFromZero);
-                result = (rounded < 0 ? "-" : "") + "€" + Math.Abs(rounded).ToString("#,##0.00", CultureInfo.InvariantCulture);
+                result = formats.Money(amount);
                 return true;
             case "number":
                 if (!TryGetDecimal(value, text, out var number))
@@ -59,7 +59,23 @@ public static class Filters
                     return false;
                 }
 
-                result = number.ToString("#,##0.##########", CultureInfo.InvariantCulture);
+                result = formats.Number(number);
+                return true;
+            case "time":
+                if (!TryGetClock(text, out var clock, dateOnlyAllowed: false))
+                {
+                    return false;
+                }
+
+                result = clock.ToString(formats.TimePattern, CultureInfo.InvariantCulture);
+                return true;
+            case "datetime":
+                if (!TryGetClock(text, out var moment, dateOnlyAllowed: true))
+                {
+                    return false;
+                }
+
+                result = moment.ToString(formats.DateTimePattern, CultureInfo.InvariantCulture);
                 return true;
             case "date" or "year" or "month" or "day":
                 if (!TryGetDate(text, out var date))
@@ -69,7 +85,7 @@ public static class Filters
 
                 result = filter switch
                 {
-                    "date" => date.ToString("dd MMM yyyy", CultureInfo.InvariantCulture),
+                    "date" => date.ToString(formats.DatePattern, CultureInfo.InvariantCulture),
                     "year" => date.ToString("yyyy", CultureInfo.InvariantCulture),
                     "month" => date.ToString("MM", CultureInfo.InvariantCulture),
                     _ => date.ToString("dd", CultureInfo.InvariantCulture),
@@ -101,6 +117,36 @@ public static class Filters
         }
 
         date = default;
+        return false;
+    }
+
+    /// <summary>
+    /// The clock time as written, never shifted to another time zone: an ISO 8601 date-time, a time of day (<c>HH:mm</c> or
+    /// <c>HH:mm:ss</c>), or, when <paramref name="dateOnlyAllowed"/>, a <c>yyyy-MM-dd</c> date at midnight.
+    /// </summary>
+    private static bool TryGetClock(string text, out DateTime value, bool dateOnlyAllowed)
+    {
+        if (text.Length > 10 && text[10] == 'T'
+            && DateOnly.TryParseExact(text[..10], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
+            && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
+        {
+            value = parsed.DateTime; // the offset's own clock time
+            return true;
+        }
+
+        if (TimeOnly.TryParseExact(text, ["HH:mm", "HH:mm:ss"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var time))
+        {
+            value = DateTime.MinValue.Add(time.ToTimeSpan());
+            return true;
+        }
+
+        if (dateOnlyAllowed && DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+        {
+            value = date.ToDateTime(TimeOnly.MinValue);
+            return true;
+        }
+
+        value = default;
         return false;
     }
 }
