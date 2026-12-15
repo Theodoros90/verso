@@ -96,4 +96,45 @@ public sealed class ExecutionTransformDataTests(MigratedDatabaseFixture fixture)
         Assert.Equal("INV-2026-003901.pdf", done.GetProperty("documents")[0].GetProperty("fileName").GetString());
         Assert.Equal(1, Step(done, "transform").GetProperty("attempt").GetInt32());
     }
+    /// <summary>ADR 0048: a Run JavaScript rule computes a conditional value with the real Jint runner, and later rules and steps see it.</summary>
+    private const string ScriptRules = """
+        { "rules": [
+            { "target": "totals.gross", "operation": "add", "a": "totals.net", "b": "totals.vat" },
+            { "target": "invoice.number", "operation": "script", "script": "const band = data.totals.gross > 1000 ? 'H' : 'L';\nreturn 'INV-' + band + '-' + data.seq;" } ] }
+        """;
+
+    [Theory]
+    [InlineData("4031.33", "INV-H-003901.pdf")]
+    [InlineData("10", "INV-L-003901.pdf")]
+    public async Task AJavaScriptRule_ChoosesAValue_ThatReachesTheDocument(string net, string fileName)
+    {
+        var key = await Kit.PublishInvoiceWorkflowAsync(DocumentRules, transformConfig: JsonNode.Parse(ScriptRules));
+        var id = await Kit.SubmitNewAsync(key, Record(net));
+
+        await Kit.RunEngineAsync(id, _printer, _store, _jobs);
+
+        var e = await Kit.GetExecutionAsync(id);
+        Assert.Equal("Succeeded", e.GetProperty("status").GetString());
+        Assert.Equal(fileName, e.GetProperty("documents")[0].GetProperty("fileName").GetString());
+    }
+
+    [Fact]
+    public async Task AJavaScriptRuleThatThrows_EndsRejected_WithoutEchoingValues()
+    {
+        var rules = JsonNode.Parse("""{ "rules": [ { "target": "invoice.number", "operation": "script", "script": "throw new Error('no ' + data.customer.name);" } ] }""");
+        var key = await Kit.PublishInvoiceWorkflowAsync(DocumentRules, transformConfig: rules);
+        var record = Record();
+        record["customer"]!["name"] = "Top Secret Ltd";
+        var id = await Kit.SubmitNewAsync(key, record);
+
+        await Kit.RunEngineAsync(id, _printer, _store, _jobs);
+
+        var e = await Kit.GetExecutionAsync(id);
+        Assert.Equal("Rejected", e.GetProperty("status").GetString());
+        var issue = Step(e, "transform").GetProperty("result").GetProperty("issues")[0];
+        Assert.Equal("transform.script_error", issue.GetProperty("code").GetString());
+        Assert.Equal("Rule 1: the script stopped with an Error at line 1. (Run JavaScript)", issue.GetProperty("message").GetString());
+        var steps = e.GetProperty("steps").GetRawText();
+        Assert.DoesNotContain("Top Secret", steps, StringComparison.Ordinal);
+    }
 }

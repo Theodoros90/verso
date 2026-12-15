@@ -141,6 +141,44 @@ public sealed class WorkflowApiTests(MigratedDatabaseFixture fixture)
     }
 
     [Fact]
+    public async Task Publish_AuditsTheScriptOfEachJavaScriptRule()
+    {
+        // ADR 0048: every script a published version runs is in the publish audit, with its step, rule number and target; the other rules are not.
+        const string Script = "return data.amount > 1000 ? 'High' : 'Low';";
+        var id = await CreateWorkflowAsync();
+        var definition = JsonNode.Parse($$"""
+            { "nodes": [
+                { "id": "trigger", "type": "api-trigger", "title": "API trigger", "position": { "x": 0, "y": 80 }, "config": { "path": "/hooks/x", "auth": "none" } },
+                { "id": "t", "type": "transform", "title": "Transform", "position": { "x": 260, "y": 80 },
+                  "config": { "rules": [
+                    { "target": "name", "operation": "uppercase", "a": "name" },
+                    { "target": "band", "operation": "script", "script": "{{Script}}" } ] } },
+                { "id": "archive", "type": "archive", "title": "Archive", "position": { "x": 520, "y": 80 }, "config": { "folderPattern": "x", "retention": "7y", "metadata": [] } } ],
+              "edges": [
+                { "id": "e1", "source": "trigger", "sourcePort": "out", "target": "t", "targetPort": "in" },
+                { "id": "e2", "source": "t", "sourcePort": "success", "target": "archive", "targetPort": "in" } ] }
+            """)!;
+        var draft = await GetDraftAsync(id);
+        using (var save = await PutDraftAsync(id, draft.ETag, definition))
+        {
+            Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+        }
+
+        using var published = await PublishAsync(id, (await GetDraftAsync(id)).ETag);
+        Assert.Equal(HttpStatusCode.OK, published.StatusCode);
+
+        using var scope = fixture.Factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<Verso.Application.IVersoDbContext>();
+        var entry = Assert.Single(await db.AuditEntries.AsNoTracking().Where(a => a.EntityId == id.ToString() && a.Action == "WorkflowPublished").ToListAsync());
+        using var details = JsonDocument.Parse(entry.Details!);
+        var script = Assert.Single(details.RootElement.GetProperty("scripts").EnumerateArray());
+        Assert.Equal("t", script.GetProperty("nodeId").GetString());
+        Assert.Equal(2, script.GetProperty("rule").GetInt32());
+        Assert.Equal("band", script.GetProperty("target").GetString());
+        Assert.Equal(Script, script.GetProperty("script").GetString());
+    }
+
+    [Fact]
     public async Task Publish_AuditsTheSqlAndConnectionOfAWriteDatabaseStep_NeverAParameterValueOrPath()
     {
         const string Sql = "UPDATE customers SET status = @status WHERE id = @id";

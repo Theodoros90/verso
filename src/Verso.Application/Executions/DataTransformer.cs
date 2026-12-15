@@ -13,9 +13,9 @@ public sealed record TransformIssue(string Code, string Message, string Field);
 public sealed record TransformResult(JsonElement? Data, IReadOnlyList<TransformIssue> Issues);
 
 /// <summary>
-/// The Transform data step (prototype: "Transform data": "Calculates, reformats or reshapes values"). The prototype takes a JSONata or
-/// JavaScript expression; Verso never runs author-written code, so the step is an ordered list of rules from a fixed set of operations
-/// instead. Each rule writes its result to a target field; rules run top to bottom and a rule sees what the rules above it wrote, so a
+/// The Transform data step (prototype: "Transform data": "Calculates, reformats or reshapes values"). The step is an ordered list of rules
+/// from a fixed set of operations, plus one "Run JavaScript" rule (ADR 0048, the owner's exception to "no author-written code"): its script
+/// runs only in the Worker, sandboxed by <see cref="IScriptRunner"/>, and its returned value is written like any other rule's. Each rule writes its result to a target field; rules run top to bottom and a rule sees what the rules above it wrote, so a
 /// total can be calculated and then rounded. An operand is a data path or a plain number. A rule whose operand is missing or of the
 /// wrong kind fails the step (the run ends Rejected); only <c>default</c> treats a missing field as normal.
 /// </summary>
@@ -40,7 +40,11 @@ public static partial class DataTransformer
         ["date"] = "Format date (YYYY-MM-DD)",
         ["default"] = "Use a fallback when empty",
         ["remove"] = "Remove the field",
+        [Script] = "Run JavaScript",
     };
+
+    /// <summary>The JavaScript rule (ADR 0048): its <c>script</c> runs in the Worker through <see cref="IScriptRunner"/>.</summary>
+    public const string Script = "script";
 
     /// <summary>Which settings of a rule an operation reads: A (first operand), B (second operand), T (the text).</summary>
     public static (bool A, bool B, bool Text, bool BOptional) Uses(string operation) => operation switch
@@ -50,10 +54,11 @@ public static partial class DataTransformer
         "round" => (true, true, false, true),
         "default" => (true, false, true, false),
         "text" => (false, false, true, false),
-        _ => (false, false, false, false), // remove
+        _ => (false, false, false, false), // remove, script
     };
 
-    public static TransformResult Apply(JsonElement config, JsonElement data)
+    /// <param name="scripts">Runs JavaScript rules; null where no script may run (the API), which fails such a rule.</param>
+    public static TransformResult Apply(JsonElement config, JsonElement data, IScriptRunner? scripts = null)
     {
         if (data.ValueKind != JsonValueKind.Object)
         {
@@ -67,7 +72,7 @@ public static partial class DataTransformer
         {
             index++;
             var current = JsonSerializer.Deserialize<JsonElement>(root.ToJsonString());
-            var outcome = Run(rule, current);
+            var outcome = Run(rule, current, scripts);
             if (outcome.Failure is { } failure)
             {
                 issues.Add(new(failure.Code, $"Rule {index + 1}: {failure.Message}", $"rules[{index}]"));
@@ -89,7 +94,7 @@ public static partial class DataTransformer
             : new(JsonSerializer.Deserialize<JsonElement>(root.ToJsonString()), []);
     }
 
-    private readonly record struct Rule(string Target, string Operation, string A, string B, string Text);
+    private readonly record struct Rule(string Target, string Operation, string A, string B, string Text, string Script);
 
     private static IEnumerable<Rule> Rules(JsonElement config)
     {
@@ -102,7 +107,7 @@ public static partial class DataTransformer
         {
             if (r.ValueKind == JsonValueKind.Object && Text(r, "target") is { Length: > 0 } target && Text(r, "operation") is { Length: > 0 } operation)
             {
-                yield return new(target, operation, (Text(r, "a") ?? "").Trim(), (Text(r, "b") ?? "").Trim(), Text(r, "text") ?? ""); // config is schema-validated on publish
+                yield return new(target, operation, (Text(r, "a") ?? "").Trim(), (Text(r, "b") ?? "").Trim(), Text(r, "text") ?? "", Text(r, "script") ?? ""); // config is schema-validated on publish
             }
         }
     }
@@ -118,12 +123,23 @@ public static partial class DataTransformer
 
     private static Outcome Ok(JsonNode? value) => new(value, null);
 
-    private static Outcome Run(Rule rule, JsonElement data)
+    private static Outcome Run(Rule rule, JsonElement data, IScriptRunner? scripts)
     {
         switch (rule.Operation)
         {
             case "remove":
                 return Ok(null);
+
+            case Script:
+                {
+                    if (scripts is null)
+                    {
+                        return Fail("transform.script_unavailable", "JavaScript rules run only in the Worker.");
+                    }
+
+                    var ran = scripts.Run(rule.Script, data);
+                    return ran.Failed ? Fail(ran.Code!, $"{ran.Message} (Run JavaScript)") : Ok(ran.Value);
+                }
 
             case "text":
                 {
@@ -279,7 +295,7 @@ public static partial class DataTransformer
     }
 
     /// <summary>What a rule needs that its settings don't give (used when a workflow is validated). Null when complete.</summary>
-    public static string? Incomplete(string operation, string target, string a, string b, string text)
+    public static string? Incomplete(string operation, string target, string a, string b, string text, string script = "")
     {
         if (!Operations.ContainsKey(operation))
         {
@@ -289,6 +305,13 @@ public static partial class DataTransformer
         if (!DataPath.IsValid(target))
         {
             return "The target must be a field path such as totals.gross.";
+        }
+
+        if (operation == Script)
+        {
+            return script.Trim().Length == 0
+                ? "Enter the JavaScript: the body of a function of data that returns the value to write, such as return data.amount > 1000 ? 'High' : 'Low';"
+                : script.Length > ScriptLimits.MaxLength ? $"The script is longer than {ScriptLimits.MaxLength} characters." : null;
         }
 
         var uses = Uses(operation);

@@ -36,13 +36,13 @@ export interface FieldSchema {
   'x-requires-sending'?: boolean
   /** An SFTP connection the step reads files through (SFTP folder input, ADR 0044): its reading switch must be on. */
   'x-requires-reading'?: boolean
-  'x-widget'?: 'multiline' | 'template' | 'template-version' | 'data-path' | 'pattern' | 'json' | 'endpoint-path' | 'mono' | 'folder-path' | 'legacy' | 'conditions' | 'branches' | 'retention' | 'email-relay' | 'database-connection' | 'api-connection' | 'sms-connection' | 'mailbox-connection' | 'sftp-connection' | 'signature-connection' | 'sql'
+  'x-widget'?: 'multiline' | 'template' | 'template-version' | 'data-path' | 'pattern' | 'json' | 'endpoint-path' | 'mono' | 'folder-path' | 'legacy' | 'conditions' | 'branches' | 'retention' | 'email-relay' | 'database-connection' | 'api-connection' | 'sms-connection' | 'mailbox-connection' | 'sftp-connection' | 'signature-connection' | 'sql' | 'script'
   /** On a database connection field: "None" is a choice (the step is then simulated, ADR 0025). */
   'x-allow-none'?: boolean
   /** On a SQL field: the statement may not use @parameters (it runs before any run data exists, ADR 0025). */
   'x-no-parameters'?: boolean
-  /** Shown only while another setting of the same step has this value (`equals`), or is filled in / left empty (`filled`). */
-  'x-showWhen'?: { field: string; equals?: string; filled?: boolean }
+  /** Shown only while another setting of the same step (or of the same list row) has this value (`equals`), any other value (`notEquals`), or is filled in / left empty (`filled`). */
+  'x-showWhen'?: { field: string; equals?: string; notEquals?: string; filled?: boolean }
   maxItems?: number
   maxLength?: number
   minimum?: number
@@ -124,6 +124,7 @@ function shown(rule: FieldSchema['x-showWhen'], value: Value, properties: Record
   const other = value[rule.field] ?? properties[rule.field]?.default // a step saved before the setting existed has its default
   if (rule.filled !== undefined)
     return (typeof other === 'string' ? other.trim().length > 0 : Array.isArray(other) ? other.length > 0 : other !== undefined && other !== null) === rule.filled
+  if (rule.notEquals !== undefined) return other !== rule.notEquals
   return other === rule.equals
 }
 
@@ -382,6 +383,31 @@ function StringInput({
     )
   }
 
+  if (field['x-widget'] === 'script') {
+    // A Transform data Run JavaScript rule (ADR 0048): the body of a function of `data`; it runs in the Worker only.
+    const max = field.maxLength ?? 10000
+    return (
+      <div className="flex flex-col gap-1">
+        <Textarea
+          {...common}
+          value={value}
+          rows={8}
+          maxLength={max}
+          spellCheck={false}
+          placeholder={"return data.amount > 1000 ? 'High' : 'Low';"}
+          className="font-mono text-[12px]"
+          onChange={(e) => onChange(e.target.value, path)}
+        />
+        <div className="flex items-start justify-between gap-2 text-xs text-ink-3">
+          <span>JavaScript: read the run data as data and return the value to write. No files, network or timers; at most 2 seconds. Use Test run to try it.</span>
+          <span className="flex-none tabular-nums">
+            {value.length} / {max}
+          </span>
+        </div>
+      </div>
+    )
+  }
+
   if (field['x-widget'] === 'template') {
     const known = ctx.templates.some((t) => t.id === value)
     return (
@@ -517,7 +543,9 @@ function ArrayField({
             <li key={i} className="flex items-start gap-1.5">
               <div className={cn('grid min-w-0 flex-1 gap-1.5', items.type === 'object' && 'grid-cols-2')}>
                 {items.type === 'object' ? (
-                  Object.entries(items.properties ?? {}).map(([k, f]) => {
+                  Object.entries(items.properties ?? {})
+                    .filter(([, f]) => shown(f['x-showWhen'], item as Value, items.properties ?? {})) // e.g. a rule's script only for Run JavaScript
+                    .map(([k, f]) => {
                     const sub = `${itemPath}.${k}`
                     const subErrors = ctx.errorsFor(sub)
                     if (f.type === 'boolean') {
@@ -534,7 +562,7 @@ function ArrayField({
                       )
                     }
                     return (
-                      <div key={k} className="min-w-0">
+                      <div key={k} className={cn('min-w-0', f['x-widget'] === 'script' && 'col-span-2')}>
                         <StringInput
                           path={sub}
                           field={f}

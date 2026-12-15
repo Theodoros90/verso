@@ -58,6 +58,7 @@ public sealed class ExecutionWorkerFixture : IAsyncLifetime
         builder.Services.AddSingleton<Verso.Application.Sftp.ISftpUpload, FakeSftpUpload>(); // likewise (Upload to SFTP step, ADR 0040)
         builder.Services.AddSingleton<Verso.Application.Connections.IApiDelivery, FakeApiDelivery>(); // likewise (Deliver via API step, ADR 0041)
         builder.Services.AddSingleton<Verso.Application.Signatures.ISignatureSend, FakeSignatureSend>(); // likewise (Request e-signature step, ADR 0042)
+        builder.Services.AddSingleton<Verso.Application.Executions.IScriptRunner, Verso.Scripting.JintScriptRunner>(); // the engine needs one (Transform data JavaScript rules, ADR 0048)
         builder.Services.AddVersoDocumentStore(builder.Configuration);
         builder.Services.AddVersoJobServer(builder.Configuration);
         _worker = builder.Build();

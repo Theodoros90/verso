@@ -9,6 +9,7 @@ using Verso.Rendering.PdfCombine;
 using Verso.Rendering.Pdf;
 using Verso.Databases;
 using Verso.Mailboxes;
+using Verso.Scripting;
 using Verso.Sftp;
 using Verso.Worker;
 
@@ -51,6 +52,7 @@ builder.Services.AddVersoMailboxConnections(builder.Configuration); // MailboxCo
 builder.Services.AddVersoMailboxReaders(); // Microsoft 365, Gmail, IMAP, POP3 readers (Verso.Mailboxes, ADR 0024)
 builder.Services.AddVersoSftpConnections(builder.Configuration); // SftpConnections:AllowedServers, Test connection and Upload to SFTP (ADR 0040)
 builder.Services.AddVersoSftpClient(); // the SSH.NET client (Verso.Sftp)
+builder.Services.AddVersoScripting(); // the Jint engine of Transform data JavaScript rules (Verso.Scripting, ADR 0048)
 builder.Services.AddVersoSignatureConnections(builder.Configuration); // DocuSign: Test connection, Request e-signature and the envelope follow-up (ADR 0042)
 
 // Print queue: PDFs and job files go to the spool folders in Print:Queues (ADR 0007); authors only name a queue key.

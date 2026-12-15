@@ -432,6 +432,19 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 effect = Executions.StoredProcedureStep.Effect(n.Config),
             })
             .ToList();
+        // JavaScript rules of Transform data steps (ADR 0048): the target and the script text, so a reviewer can read every script a published version runs.
+        var scripts = parsed.Nodes.Where(n => n.Type == NodeCatalog.TransformData && n.Config.TryGetProperty("rules", out var r) && r.ValueKind == JsonValueKind.Array)
+            .SelectMany(n => n.Config.GetProperty("rules").EnumerateArray()
+                .Select((rule, index) => (rule, index))
+                .Where(x => x.rule.ValueKind == JsonValueKind.Object && x.rule.TryGetProperty("operation", out var op) && op.ValueKind == JsonValueKind.String && op.GetString() == Executions.DataTransformer.Script)
+                .Select(x => new
+                {
+                    nodeId = n.Id,
+                    rule = x.index + 1,
+                    target = x.rule.TryGetProperty("target", out var target) && target.ValueKind == JsonValueKind.String ? target.GetString() : null,
+                    script = x.rule.TryGetProperty("script", out var script) && script.ValueKind == JsonValueKind.String ? script.GetString() : null,
+                }))
+            .ToList();
         // Fetch from API steps: the connection key, the path template and the query parameter NAMES; the data paths that supply values are left out.
         var apiFetches = parsed.Nodes.Where(n => n.Type == NodeCatalog.FetchApi)
             .Select(n => new
@@ -624,6 +637,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (storedProcedures.Count > 0)
         {
             details["storedProcedures"] = storedProcedures;
+        }
+
+        if (scripts.Count > 0)
+        {
+            details["scripts"] = scripts;
         }
 
         if (apiFetches.Count > 0)

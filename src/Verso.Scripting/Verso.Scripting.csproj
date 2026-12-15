@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The JavaScript engine of the Transform data step's "Run JavaScript" rule (ADR 0048), on Jint (BSD-2-Clause; Acornima, BSD-3-Clause, comes with it),
+    approved 2026-12-15. Referenced only by Verso.Worker, like Verso.Sftp: the API never loads a script engine or runs a script.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\Verso.Application\Verso.Application.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Jint" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Verso.UnitTests" />
+    <InternalsVisibleTo Include="Verso.Api.Tests" />
+  </ItemGroup>
+</Project>

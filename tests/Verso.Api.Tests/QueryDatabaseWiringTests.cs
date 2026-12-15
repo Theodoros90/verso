@@ -12,6 +12,7 @@ using Verso.Databases;
 using Verso.Infrastructure;
 using Verso.Rendering;
 using Verso.Rendering.Docx;
+using Verso.Scripting;
 using Verso.Sftp;
 
 namespace Verso.Api.Tests;
@@ -40,6 +41,7 @@ public sealed class QueryDatabaseWiringTests
         services.AddVersoSmsConnections(configuration);
         services.AddVersoSftpConnections(configuration); // Upload to SFTP (ADR 0040)
         services.AddVersoSftpClient();
+        services.AddVersoScripting(); // Transform data JavaScript rules (ADR 0048)
         services.AddVersoSignatureConnections(configuration); // Request e-signature (ADR 0042)
         services.AddSingleton<IPdfPrinter, FakePdfPrinter>();
         services.AddSingleton<IDocxWriter, FakeDocxWriter>();
@@ -241,6 +243,43 @@ public sealed class QueryDatabaseWiringTests
         Assert.DoesNotContain("Verso.Sftp", File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "Verso.Api", "Verso.Api.csproj")), StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public void Worker_DI_resolves_the_engine_with_the_Jint_script_runner()
+    {
+        // Transform data JavaScript rules (ADR 0048): the engine needs IScriptRunner; the Worker registers Jint's, and without it the engine does not resolve.
+        using (var provider = WorkerServices().BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true }))
+        using (var scope = provider.CreateScope())
+        {
+            Assert.NotNull(scope.ServiceProvider.GetRequiredService<ExecutionEngine>());
+            Assert.IsType<JintScriptRunner>(scope.ServiceProvider.GetRequiredService<IScriptRunner>());
+        }
+
+        var without = WorkerServices();
+        without.RemoveAll<IScriptRunner>();
+        using var broken = without.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        using var brokenScope = broken.CreateScope();
+        var ex = Assert.Throws<InvalidOperationException>(() => brokenScope.ServiceProvider.GetRequiredService<ExecutionEngine>());
+        Assert.Contains(nameof(IScriptRunner), ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheApi_DoesNotReference_OrResolve_AScriptEngine()
+    {
+        // ADR 0048: only the Worker runs JavaScript. The API assembly references neither Verso.Scripting nor Jint, and its host has no IScriptRunner.
+        using (var stream = File.OpenRead(typeof(Program).Assembly.Location))
+        using (var pe = new PEReader(stream))
+        {
+            var md = pe.GetMetadataReader();
+            var assemblies = md.AssemblyReferences.Select(h => md.GetString(md.GetAssemblyReference(h).Name)).ToList();
+            Assert.DoesNotContain(assemblies, a => a is "Verso.Scripting" or "Jint" or "Acornima");
+        }
+
+        Assert.DoesNotContain("Verso.Scripting", File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "Verso.Api", "Verso.Api.csproj")), StringComparison.OrdinalIgnoreCase);
+        await using var factory = new VersoApiFactory(new TestDatabase("noscript").ConnectionString); // no DB access needed
+        using var scope = factory.Services.CreateScope();
+        Assert.Null(scope.ServiceProvider.GetService<IScriptRunner>());
+    }
+
     private sealed class FakePdfTextReader : IPdfTextReader
     {
         public PdfText Read(byte[] pdf, int maxPages) => new("text", 1, null);
@@ -263,6 +302,7 @@ public sealed class QueryDatabaseWiringTests
         services.AddVersoSmsConnections(configuration);
         services.AddVersoSftpConnections(configuration); // Upload to SFTP (ADR 0040)
         services.AddVersoSftpClient();
+        services.AddVersoScripting(); // Transform data JavaScript rules (ADR 0048)
         services.AddVersoSignatureConnections(configuration); // Request e-signature (ADR 0042)
         services.AddSingleton<IPdfPrinter, FakePdfPrinter>();
         services.AddSingleton<IDocxWriter, FakeDocxWriter>();

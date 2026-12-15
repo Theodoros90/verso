@@ -34,7 +34,7 @@ public sealed class StepException(string code, string message, bool retryable) :
 /// Hangfire's own retry is off for this job); data problems end the run as Rejected.
 /// </summary>
 public sealed partial class ExecutionEngine(
-    IVersoDbContext db, IPdfPrinter printer, IDocxWriter docx, IPdfCombiner combiner, IEmailSender email, IPrintSpooler spooler, IDatabaseQuery query, IDatabaseWrite write, IApiFetch apiFetch, IApiDelivery apiDelivery, IAiExtract aiExtract, ISmsSend sms, Sftp.ISftpUpload sftp, IMetadataFolderWriter metadataFolder, Signatures.ISignatureSend signatures, IDedupKeys dedup, IDocumentStore store, IExecutionJobs jobs, TimeProvider clock, ILogger<ExecutionEngine> logger)
+    IVersoDbContext db, IPdfPrinter printer, IDocxWriter docx, IPdfCombiner combiner, IEmailSender email, IPrintSpooler spooler, IDatabaseQuery query, IDatabaseWrite write, IApiFetch apiFetch, IApiDelivery apiDelivery, IAiExtract aiExtract, ISmsSend sms, Sftp.ISftpUpload sftp, IMetadataFolderWriter metadataFolder, Signatures.ISignatureSend signatures, IScriptRunner scripts, IDedupKeys dedup, IDocumentStore store, IExecutionJobs jobs, TimeProvider clock, ILogger<ExecutionEngine> logger)
 {
     /// <summary>Attempts per step (plan §6.3), within one execution attempt.</summary>
     public const int MaxStepAttempts = 3;
@@ -795,7 +795,7 @@ public sealed partial class ExecutionEngine(
         NodeCatalog.WaitEvent => Task.FromResult(WaitEventStep.Mode(node.Config) == WaitEventStep.ModeReal ? WaitEventKeyInvalid(run, node) : WaitEvent(node)),
         NodeCatalog.ParseContent =>Task.FromResult(Parse(run, node)),
         NodeCatalog.MapFields => Task.FromResult(Map(run, node)),
-        NodeCatalog.TransformData => Task.FromResult(Transform(run, node)),
+        NodeCatalog.TransformData => Task.FromResult(Transform(run, node, scripts)),
         NodeCatalog.MergeData => Task.FromResult(Merge(run, node)),
         NodeCatalog.IfElse => Task.FromResult(Branch(run, node)),
         NodeCatalog.SwitchRoute => Task.FromResult(Route(run, node)),
@@ -994,9 +994,9 @@ public sealed partial class ExecutionEngine(
     }
 
     /// <summary>A rule that can't be applied is a data problem (port 'failed', the run ends Rejected unless the workflow handles it). The result holds no values.</summary>
-    private static Outcome Transform(Run run, Workflows.WorkflowNode node)
+    private static Outcome Transform(Run run, Workflows.WorkflowNode node, IScriptRunner scripts)
     {
-        var result = DataTransformer.Apply(node.Config, run.Data);
+        var result = DataTransformer.Apply(node.Config, run.Data, scripts);
         if (result.Data is not { } transformed)
         {
             return new Outcome("failed", new { issues = result.Issues.Select(i => new { code = i.Code, message = i.Message, field = i.Field }) });
@@ -3129,7 +3129,7 @@ public sealed partial class ExecutionEngine(
         else if (node.Type == NodeCatalog.TransformData && step.OutputPort == "success")
         {
             // Transforming is deterministic, like mapping: the data is rebuilt rather than stored again.
-            run.Data = DataTransformer.Apply(node.Config, run.Data).Data
+            run.Data = DataTransformer.Apply(node.Config, run.Data, scripts).Data
                 ?? throw new StepException("transform.restore", $"Step '{node.Title}' succeeded before but its rules can't be applied again.", retryable: false);
         }
         else if (node.Type == NodeCatalog.MergeData && step.OutputPort == "success")

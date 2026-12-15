@@ -96,3 +96,43 @@ describe('SchemaForm x-showWhen equals with a default', () => {
     expect(screen.queryByLabelText('Connection name (simulated)')).not.toBeInTheDocument()
   })
 })
+
+describe('SchemaForm x-showWhen inside list rows', () => {
+  // Transform data (ADR 0048): a Run JavaScript rule shows its script box and hides A, B and Text; every other rule is the other way round.
+  const notScript = { field: 'operation', notEquals: 'script' }
+  const rulesSchema: FieldSchema = {
+    type: 'object',
+    properties: {
+      rules: {
+        type: 'array',
+        title: 'Rules',
+        items: {
+          type: 'object',
+          properties: {
+            target: { type: 'string', title: 'Target field', 'x-widget': 'data-path' },
+            operation: { type: 'string', title: 'Operation', enum: ['add', 'script'], 'x-enumLabels': ['Add (A + B)', 'Run JavaScript'] },
+            a: { type: 'string', title: 'A: field or number', 'x-widget': 'mono', 'x-showWhen': notScript },
+            script: { type: 'string', title: 'JavaScript', maxLength: 10000, 'x-widget': 'script', 'x-showWhen': { field: 'operation', equals: 'script' } },
+          },
+        },
+      },
+    },
+    required: [],
+  }
+
+  it('shows the script box only on a Run JavaScript rule', () => {
+    render(
+      <SchemaForm
+        schema={rulesSchema}
+        value={{ rules: [{ target: 'x', operation: 'add', a: 'n' }, { target: 'band', operation: 'script', script: "return 'High';" }] }}
+        onChange={() => {}}
+        ctx={ctx}
+      />,
+    )
+    expect(screen.getByLabelText('Rules 1: A: field or number')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Rules 1: JavaScript')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Rules 2: JavaScript')).toHaveValue("return 'High';")
+    expect(screen.queryByLabelText('Rules 2: A: field or number')).not.toBeInTheDocument()
+    expect(screen.getByText('14 / 10000')).toBeInTheDocument()
+  })
+})

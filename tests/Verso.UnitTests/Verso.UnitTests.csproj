@@ -16,6 +16,7 @@
     <ProjectReference Include="..\..\src\Verso.Rendering\Verso.Rendering.csproj" />
     <ProjectReference Include="..\..\src\Verso.Rendering.Docx\Verso.Rendering.Docx.csproj" />
     <ProjectReference Include="..\..\src\Verso.Rendering.PdfCombine\Verso.Rendering.PdfCombine.csproj" />
+    <ProjectReference Include="..\..\src\Verso.Scripting\Verso.Scripting.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- Shared synthetic fixtures, copied next to the test assembly. -->

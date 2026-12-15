@@ -44,6 +44,8 @@
     <PackageVersion Include="MailKit" Version="4.18.2" />
     <!-- SFTP for the Upload to SFTP step (Worker only, in Verso.Sftp), approved 2026-12-06, ADR 0040. SSH.NET (MIT); BouncyCastle.Cryptography comes with it (as with MailKit). 2026.0.1 was published 2026-11-14. -->
     <PackageVersion Include="SSH.NET" Version="2026.0.1" />
+    <!-- JavaScript rules of the Transform data step (Worker only, in Verso.Scripting), approved 2026-12-15, ADR 0048. Jint: BSD-2-Clause; Acornima (BSD-3-Clause) comes with it. 4.18.2 is the latest stable on nuget.org. -->
+    <PackageVersion Include="Jint" Version="4.18.2" />
     <!-- Tests -->
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.14" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />

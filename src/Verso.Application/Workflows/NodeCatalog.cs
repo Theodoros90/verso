@@ -650,7 +650,7 @@ public static class NodeCatalog
             """{ "rows": [] }"""),
 
         Node(TransformData, "Transform data", "process",
-            "Calculates, reformats or reshapes values with an ordered list of rules (no scripts): each rule writes a result to a target field, and a rule sees what the rules above it wrote.",
+            "Calculates, reformats or reshapes values with an ordered list of rules: each rule writes a result to a target field, and a rule sees what the rules above it wrote. A Run JavaScript rule handles any other logic.",
             [In], [new PortDto("success", "Success", true), new PortDto("failed", "Failed", false)],
             $$$"""
             { "type": "object",
@@ -662,11 +662,17 @@ public static class NodeCatalog
                         "description": "Where the result is written, such as totals.gross." },
                       "operation": { "type": "string", "title": "Operation", "enum": {{{JsonSerializer.Serialize(Executions.DataTransformer.Operations.Keys)}}}, "x-enumLabels": {{{JsonSerializer.Serialize(Executions.DataTransformer.Operations.Values)}}} },
                       "a": { "type": "string", "title": "A: field or number", "maxLength": 200, "pattern": "{{{Escape(OperandPattern)}}}", "x-widget": "mono",
+                        "x-showWhen": { "field": "operation", "notEquals": "{{{Executions.DataTransformer.Script}}}" },
                         "description": "The field to read, or a number. Not used by Build text and Remove." },
                       "b": { "type": "string", "title": "B: field or number", "maxLength": 200, "pattern": "{{{Escape(OperandPattern)}}}", "x-widget": "mono",
+                        "x-showWhen": { "field": "operation", "notEquals": "{{{Executions.DataTransformer.Script}}}" },
                         "description": "The second value of Add, Subtract, Multiply and Divide; the decimals of Round (default 2)." },
                       "text": { "type": "string", "title": "Text", "maxLength": 500, "x-widget": "pattern",
-                        "description": "Build text: use fields such as {{customer.name}} ({{invoice.number}}). Fallback: the value to use when A is missing or empty." } } } } },
+                        "x-showWhen": { "field": "operation", "notEquals": "{{{Executions.DataTransformer.Script}}}" },
+                        "description": "Build text: use fields such as {{customer.name}} ({{invoice.number}}). Fallback: the value to use when A is missing or empty." },
+                      "script": { "type": "string", "title": "JavaScript", "maxLength": {{{Executions.ScriptLimits.MaxLength}}}, "x-widget": "script",
+                        "x-showWhen": { "field": "operation", "equals": "{{{Executions.DataTransformer.Script}}}" },
+                        "description": "The body of a function of data: return the value to write to the target, such as return data.amount > 1000 ? 'High' : 'Low';. Runs in the Worker only, with no access to files, the network or other runs, for at most 2 seconds." } } } } },
               "required": ["rules"] }
             """,
             """{ "rules": [] }"""),

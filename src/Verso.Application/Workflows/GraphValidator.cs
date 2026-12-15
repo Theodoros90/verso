@@ -576,7 +576,7 @@ public static class GraphValidator
                 foreach (var rule in c.GetProperty("rules").EnumerateArray())
                 {
                     ruleNumber++;
-                    if (Executions.DataTransformer.Incomplete(Setting(rule, "operation"), Setting(rule, "target"), Setting(rule, "a"), Setting(rule, "b"), Setting(rule, "text")) is { } problem)
+                    if (Executions.DataTransformer.Incomplete(Setting(rule, "operation"), Setting(rule, "target"), Setting(rule, "a"), Setting(rule, "b"), Setting(rule, "text"), Setting(rule, "script")) is { } problem)
                     {
                         yield return new(Error, "config.invalid", $"Rule {ruleNumber}: {problem}", NodeId: node.Id, Field: $"rules[{ruleNumber - 1}]");
                     }
