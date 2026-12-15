@@ -21,7 +21,7 @@ import {
   updateProps,
   updateStyle,
 } from './ops'
-import { formatValue, resolvePath } from './sampleValues'
+import { DEFAULT_FORMATS, formatValue, resolvePath } from './sampleValues'
 import { arrayPaths, inferSchema, rowFields, scalarPaths, schemaFields } from './schema'
 import { elementIdForServerPath, validateDesign } from './validate'
 
@@ -237,12 +237,35 @@ describe('bindings', () => {
 })
 
 describe('sample values', () => {
+  it('formats with given format settings like the server (ADR 0049)', () => {
+    const european = {
+      ...DEFAULT_FORMATS,
+      datePattern: 'dd/MM/yyyy',
+      timePattern: 'hh:mm tt',
+      dateTimePattern: 'dd.MM.yyyy HH:mm',
+      decimalSeparator: ',',
+      thousandsSeparator: '.',
+      currencyPosition: 'after',
+      currencySpaced: true,
+    }
+    expect(formatValue(1234.5, 'money', european)).toBe('1.234,50 €')
+    expect(formatValue(-12, 'money', european)).toBe('-12,00 €')
+    expect(formatValue(18450.25, 'number', european)).toBe('18.450,25')
+    expect(formatValue('2026-11-02', 'date', european)).toBe('02/11/2026')
+    expect(formatValue('2026-11-02T14:05:00+02:00', 'time', european)).toBe('02:05 PM')
+    expect(formatValue('2026-11-02T23:30:00Z', 'datetime', european)).toBe('02.11.2026 23:30')
+    expect(formatValue('2026-11-02', 'date', { ...DEFAULT_FORMATS, datePattern: 'MMMM yy' })).toBe('November 26')
+  })
+
   it('formats like the server filters', () => {
     expect(formatValue(5516.69, 'money')).toBe('€5,516.69')
     expect(formatValue(-12, 'money')).toBe('-€12.00')
     expect(formatValue('2026-11-02', 'date')).toBe('02 Nov 2026')
     expect(formatValue(18450, 'number')).toBe('18,450')
     expect(formatValue({}, undefined)).toBeUndefined()
+    expect(formatValue('2026-11-02T14:05:00+02:00', 'time')).toBe('14:05')
+    expect(formatValue('2026-11-02', 'datetime')).toBe('02 Nov 2026 00:00')
+    expect(formatValue('2026-11-02', 'time')).toBe('2026-11-02')
     expect(resolvePath(sample, 'customer.name')).toBe('Kestrel Logistics Ltd')
     expect(resolvePath(sample, 'customer.missing')).toBeUndefined()
   })

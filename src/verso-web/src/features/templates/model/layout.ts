@@ -15,7 +15,7 @@ export const MAX_GRID_CELLS = 1_200
 export const MAX_GRID_CELL_CHARS = 2_000
 export const DEFAULT_GRID_BORDER_COLOR = '#C4CDD6'
 
-export const FILTERS = ['date', 'money', 'number', 'upper', 'lower', 'year', 'month', 'day'] as const
+export const FILTERS = ['date', 'time', 'datetime', 'money', 'number', 'upper', 'lower', 'year', 'month', 'day'] as const
 export type Filter = (typeof FILTERS)[number]
 
 export type Align = 'left' | 'center' | 'right'

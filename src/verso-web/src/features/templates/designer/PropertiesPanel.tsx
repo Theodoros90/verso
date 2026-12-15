@@ -92,9 +92,12 @@ export interface PropertiesProps {
 }
 
 const FILTER_LABELS: Record<Filter, string> = {
-  money: 'Money (€1,234.50)',
-  number: 'Number (18,450)',
-  date: 'Date (02 Nov 2026)',
+  // How each is written comes from Configuration, Formats (ADR 0049), frozen when the template is published.
+  money: 'Money',
+  number: 'Number',
+  date: 'Date',
+  time: 'Time',
+  datetime: 'Date and time',
   year: 'Year',
   month: 'Month (2 digits)',
   day: 'Day (2 digits)',
