@@ -68,7 +68,8 @@ export type ElementContent =
   | { type: 'grid'; props: GridProps }
   | { type: 'divider'; props: { thicknessPt?: number; color?: string } }
   | { type: 'box'; props: { borderColor?: string; fill?: string; radiusMm?: number } }
-  | { type: 'image'; props: { src: string; alt?: string; fit?: 'contain' | 'cover' } }
+  /** An image holds its own picture (`src`) or names a shared image by key (`shared`, ADR 0050), never both. */
+  | { type: 'image'; props: { src?: string; shared?: string; alt?: string; fit?: 'contain' | 'cover' } }
   | { type: 'signature'; props: { label?: string } }
 
 export type ElementType = ElementContent['type']

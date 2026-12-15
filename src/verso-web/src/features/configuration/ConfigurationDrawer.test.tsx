@@ -83,7 +83,7 @@ describe('Configuration drawer (the gear)', () => {
     await userEvent.click(screen.getByRole('button', { name: /^Configuration/ }))
     const drawer = screen.getByRole('dialog', { name: 'Configuration' })
 
-    expect(within(drawer).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Document categories', 'Formats', 'Connections', 'Global variables', 'Export / import'])
+    expect(within(drawer).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Document categories', 'Formats', 'Shared images', 'Connections', 'Global variables', 'Export / import'])
     expect(within(drawer).getByRole('tab', { name: 'Document categories' })).toHaveAttribute('aria-selected', 'true')
   })
 

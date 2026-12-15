@@ -35,6 +35,8 @@ export interface DesignIssue {
 
 const COLOR = /^#[0-9A-Fa-f]{6}$/
 const IMAGE = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/]+={0,2})$/
+/** Shared image keys (ADR 0050), as the server's layout parser checks them. */
+export const SHARED_IMAGE_KEY = /^[a-z][a-z0-9-]{0,47}$/
 
 export function validateDesign(layout: Layout, page: PageSettings, dataSchema: unknown): DesignIssue[] {
   const issues: DesignIssue[] = []
@@ -159,7 +161,11 @@ export function validateDesign(layout: Layout, page: PageSettings, dataSchema: u
           err(id, 'box.radius', 'Corner radius must be 0–20 mm.', 'radiusMm')
         break
       case 'image':
-        if (!e.props.src) err(id, 'image.required', 'Choose a PNG or JPEG image.', 'src')
+        if (e.props.shared !== undefined) {
+          // A shared image (ADR 0050): only its key is in the layout; publishing checks that it exists.
+          if (!SHARED_IMAGE_KEY.test(e.props.shared)) err(id, 'image.shared', 'Choose a shared image.', 'shared')
+          if (e.props.src !== undefined) err(id, 'image.both', 'Use either an uploaded picture or a shared image, not both.', 'src')
+        } else if (!e.props.src) err(id, 'image.required', 'Choose a PNG or JPEG image.', 'src')
         else if (e.props.src.length > MAX_IMAGE_DATA_URI_CHARS) err(id, 'image.size', 'The image is too large (about 500 KB at most).', 'src')
         else if (!IMAGE.test(e.props.src)) err(id, 'image.format', 'Only embedded PNG or JPEG images are allowed.', 'src')
         break

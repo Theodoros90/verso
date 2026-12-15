@@ -1,6 +1,7 @@
 import { ImageIcon } from 'lucide-react'
 import type { CSSProperties, ReactNode } from 'react'
 
+import { useSharedImage } from '@/lib/api/sharedImages'
 import { cn } from '@/lib/utils'
 
 import { isMapped, isPageToken, parseText } from '../model/bindings'
@@ -12,6 +13,8 @@ export interface ViewContext {
   fields: SchemaField[]
   sampleData: unknown
   showSample: boolean
+  /** A published version's frozen shared images (key → revision id, ADR 0050); absent for a draft, which shows the current pictures. */
+  images?: Record<string, string> | null
 }
 
 const FONTS = { sans: 'var(--font)', serif: 'var(--font-serif-stack)', mono: 'var(--font-mono-stack)' }
@@ -114,6 +117,7 @@ export function ElementView({ element, ctx }: { element: LayoutElement; ctx: Vie
         />
       )
     case 'image':
+      if (element.props.shared !== undefined) return <SharedImageView element={element} revision={ctx.images?.[element.props.shared]} />
       return element.props.src ? (
         <img
           src={element.props.src}
@@ -189,6 +193,28 @@ function GridView({ element, ctx }: { element: Extract<LayoutElement, { type: 'g
 }
 
 const MAX_SAMPLE_ROWS = 8
+
+/** A shared image (ADR 0050): the frozen picture of a published version, otherwise the current one. */
+function SharedImageView({ element, revision }: { element: Extract<LayoutElement, { type: 'image' }>; revision?: string }) {
+  const key = element.props.shared || undefined
+  const picture = useSharedImage(key, revision)
+  if (picture)
+    return (
+      <img
+        src={picture}
+        alt={element.props.alt ?? ''}
+        data-shared-image={key}
+        draggable={false}
+        className="block h-full max-h-full w-full"
+        style={{ objectFit: element.props.fit ?? 'contain' }}
+      />
+    )
+  return (
+    <div className="grid h-full min-h-[10mm] w-full place-items-center border border-dashed border-[#C4CDD6] bg-[#F8FAFB] text-center text-[8pt] text-[#9AA5B0]">
+      {picture === null ? (key ? `No shared image '${key}'` : 'Choose a shared image') : <ImageIcon className="size-5" aria-hidden="true" />}
+    </div>
+  )
+}
 
 function TableView({ element, ctx }: { element: Extract<LayoutElement, { type: 'table' }>; ctx: ViewContext }) {
   const { binding, columns, emptyText, style } = element.props

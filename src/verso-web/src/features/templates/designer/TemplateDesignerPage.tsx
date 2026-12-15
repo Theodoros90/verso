@@ -172,7 +172,9 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
     for (const i of issues) if (i.elementId && m.get(i.elementId) !== 'error') m.set(i.elementId, i.severity)
     return m
   }, [issues])
-  const ctx = useMemo(() => ({ fields, sampleData: draft.sampleData, showSample }), [fields, draft.sampleData, showSample])
+  // A published version shows the shared images frozen on it (ADR 0050); a draft the current pictures.
+  const images = version.status === 'Draft' ? null : version.images
+  const ctx = useMemo(() => ({ fields, sampleData: draft.sampleData, showSample, images }), [fields, draft.sampleData, showSample, images])
 
   // ---------- adding elements ----------
 
