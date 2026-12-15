@@ -175,13 +175,15 @@ public sealed class ConfigurationService(IVersoDbContext db, ICurrentUser user, 
                 template = Template.Create(key, item.Name!.Trim(), Blank(item.Description), types[i], content, user.Id, now);
                 db.Templates.Add(template);
                 Audit(TemplateService.EntityType, TemplateService.Actions.Created, template.Id, now, new { key, viaImport = true });
+                var message = "Created as a draft.";
                 if (item.Published)
                 {
-                    Publish(template, content, now, formats);
+                    var (_, unknown) = await PublishAsync(template, content, now, formats, ct);
+                    message = unknown is null ? "Published as version 1." : NotPublished(unknown);
                 }
 
                 idsByKey[key] = template.Id;
-                results.Add(new("template", key, item.Name!, "created", item.Published ? "Published as version 1." : "Created as a draft."));
+                results.Add(new("template", key, item.Name!, "created", message));
                 continue;
             }
 
@@ -204,8 +206,8 @@ public sealed class ConfigurationService(IVersoDbContext db, ICurrentUser user, 
             Audit(TemplateService.EntityType, TemplateService.Actions.DraftSaved, template.Id, now, new { versionId = draft.Id, viaImport = true });
             if (item.Published)
             {
-                var published = Publish(template, content, now, formats);
-                results.Add(new("template", key, template.Name, "updated", $"Published as version {published.VersionNumber}."));
+                var (published, unknown) = await PublishAsync(template, content, now, formats, ct);
+                results.Add(new("template", key, template.Name, "updated", published is null ? NotPublished(unknown!) : $"Published as version {published.VersionNumber}."));
             }
             else
             {
@@ -269,13 +271,23 @@ public sealed class ConfigurationService(IVersoDbContext db, ICurrentUser user, 
         return new ConfigurationImportResult(dryRun, results, warnings);
     }
 
-    private TemplateVersion Publish(Template template, TemplateContent content, DateTimeOffset now, string formats)
+    /// <summary>Publishes the imported draft, freezing this environment's shared images (ADR 0050); a shared image missing here leaves it a draft.</summary>
+    private async Task<(TemplateVersion? Published, string? UnknownImage)> PublishAsync(Template template, TemplateContent content, DateTimeOffset now, string formats, CancellationToken ct)
     {
-        var published = template.Publish(TemplateService.ComputeContentHash(content), user.Id, now, formats);
+        var (images, unknown) = await SharedImageFreezer.FreezeAsync(db, content.Layout, ct);
+        if (unknown is not null)
+        {
+            return (null, unknown);
+        }
+
+        var published = template.Publish(TemplateService.ComputeContentHash(content), user.Id, now, formats, images);
         Audit(TemplateService.EntityType, TemplateService.Actions.Published, template.Id, now,
-            new { versionId = published.Id, versionNumber = published.VersionNumber, contentHash = published.ContentHash, viaImport = true });
-        return published;
+            new { versionId = published.Id, versionNumber = published.VersionNumber, contentHash = published.ContentHash, viaImport = true, sharedImages = SharedImageFreezer.Read(images) });
+        return (published, null);
     }
+
+    private static string NotPublished(string imageKey) =>
+        $"Saved as a draft, not published: it uses the shared image '{imageKey}', which doesn't exist here. Add it in Configuration, Shared images, then publish the draft.";
 
     private static void ValidateTemplate(PackageTemplate item, int index, Dictionary<string, string[]> errors, out TemplateContent? content, out DocumentType type)
     {

@@ -66,7 +66,10 @@ public sealed record DividerElement(string Id, decimal ThicknessPt, string Color
 
 public sealed record BoxElement(string Id, string BorderColor, string? Fill, decimal RadiusMm) : LayoutElement(Id);
 
-/// <summary>An embedded PNG or JPEG (<c>data:</c> URI). External URLs are never allowed.</summary>
-public sealed record ImageElement(string Id, string DataUri, string Alt, ImageFit Fit) : LayoutElement(Id);
+/// <summary>
+/// An embedded PNG or JPEG (<c>data:</c> URI). External URLs are never allowed. With <paramref name="Shared"/> the picture is a shared image
+/// (ADR 0050) named by its key: the layout holds no picture, <paramref name="DataUri"/> is empty until <see cref="SharedImages.Bind"/> fills it in.
+/// </summary>
+public sealed record ImageElement(string Id, string DataUri, string Alt, ImageFit Fit, string? Shared = null) : LayoutElement(Id);
 
 public sealed record SignatureElement(string Id, string Label) : LayoutElement(Id);

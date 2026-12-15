@@ -33,6 +33,7 @@ public sealed record TemplateVersionDto(
     Guid VersionId, Guid TemplateId, int? VersionNumber, string Status,
     PageSettingsDto PageSettings, JsonElement Layout, JsonElement DataSchema, JsonElement SampleData,
     string? ContentHash, DateTimeOffset CreatedAt, string CreatedBy, DateTimeOffset UpdatedAt, string UpdatedBy,
-    DateTimeOffset? PublishedAt, string? PublishedBy);
+    DateTimeOffset? PublishedAt, string? PublishedBy,
+    IReadOnlyDictionary<string, Guid>? Images = null);
 
 public sealed record PageResult<T>(IReadOnlyList<T> Items, int Page, int PageSize, int Total);

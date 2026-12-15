@@ -52,6 +52,8 @@ public sealed class TemplatePreview(IVersoDbContext db)
         var input = request?.Data ?? sample.RootElement;
         // A draft is shown with the format settings in force now; publishing freezes them on the version (ADR 0049).
         var formats = await Configuration.FormatSettingsService.CurrentAsync(db, ct);
+        // A draft shows the shared images' current pictures (ADR 0050).
+        layout = await SharedImageFreezer.BindCurrentAsync(db, layout, ct);
         var result = HtmlRenderer.Render(layout, ToPageSetup(draft.Content.PageSettings), input, RenderMode.Preview, template.Name, formats);
 
         return new HtmlPreviewDto(

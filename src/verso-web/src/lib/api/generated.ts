@@ -161,6 +161,12 @@ export interface CreateCategoryRequest {
   name: string | null
 }
 
+export interface CreateSharedImageRequest {
+  key: string | null
+  name: string | null
+  dataUri: string | null
+}
+
 export interface CreateTemplateRequest {
   key: string | null
   name: string | null
@@ -730,6 +736,13 @@ export interface RenderIssueDto {
   path: string | null
 }
 
+export interface RepublishedTemplateDto {
+  templateId: string
+  key: string
+  name: string
+  versionNumber: number
+}
+
 export interface RequestMappingSuggestionsRequest {
   connection: string | null
   model: string | null
@@ -904,6 +917,37 @@ export interface SftpConnectionTestDto {
   completedAt: string | null
 }
 
+export interface SharedImageDto {
+  key: string
+  name: string
+  revision: number
+  revisionId: string
+  contentType: string
+  sizeBytes: number
+  dataUri: string
+  updatedAt: string
+  updatedBy: string
+}
+
+export interface SharedImageRepublishDto {
+  key: string
+  revision: number
+  templates: RepublishedTemplateDto[]
+}
+
+export interface SharedImageSummaryDto {
+  key: string
+  name: string
+  revision: number
+  revisionId: string
+  contentType: string
+  sizeBytes: number
+  updatedAt: string
+  updatedBy: string
+  templates: number
+  outdated: number
+}
+
 export interface SignatureConnectionDto {
   id: string
   key: string
@@ -1038,6 +1082,7 @@ export interface TemplateVersionDto {
   updatedBy: string
   publishedAt: string | null
   publishedBy: string | null
+  images?: Record<string, string> | null
 }
 
 export interface TemplateVersionSummaryDto {
@@ -1060,6 +1105,11 @@ export interface UpdateFormatSettingsRequest {
   currencySymbol: string | null
   currencyPosition: string | null
   currencySpaced: boolean | null
+}
+
+export interface UpdateSharedImageRequest {
+  name: string | null
+  dataUri: string | null
 }
 
 export interface UploadSettingsDto {

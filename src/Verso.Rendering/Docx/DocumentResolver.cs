@@ -47,6 +47,7 @@ public static class DocumentResolver
         GridElement g => new GridBlock(g.ColumnWidthsPct, [.. g.Rows.Select(r => (IReadOnlyList<ResolvedGridCell>)[.. r.Cells.Select(c => new ResolvedGridCell(PlainText(c.Text, g.Id, data, ctx), c.Style, c.Fill, c.Span))])], g.Borders, g.BorderColor, space),
         DividerElement d => new DividerBlock(d.ThicknessPt, d.Color, space),
         BoxElement => null, // decoration only: a bordered rectangle has no content in Word's flow
+        ImageElement { DataUri.Length: 0 } i => MissingImage(i, ctx),
         ImageElement i => Image(i, widthMm, heightMm, space),
         SignatureElement s => new SignatureBlock(s.Label, space),
         _ => throw new ArgumentOutOfRangeException(nameof(element), element.GetType().Name, "Unknown element type."),
@@ -158,6 +159,13 @@ public static class DocumentResolver
         }
 
         return new TableBlock(columns, rows, t.EmptyText, t.Style, space);
+    }
+
+    /// <summary>A shared image (ADR 0050) the caller had no picture for: reported as an error and left out.</summary>
+    private static ResolvedBlock? MissingImage(ImageElement i, Html.RenderContext ctx)
+    {
+        ctx.Report(IssueSeverity.Error, "image.shared_missing", SharedImages.MissingMessage(i.Shared ?? ""), i.Id, null);
+        return null;
     }
 
     private static ImageBlock Image(ImageElement i, decimal? widthMm, decimal? heightMm, decimal space)

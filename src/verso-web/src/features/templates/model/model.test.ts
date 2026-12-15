@@ -204,6 +204,22 @@ describe('structural validation (mirrors LayoutParser)', () => {
     expect(codes).toEqual(['a:token.malformed', 'a:id.duplicate', 'a:binding.required', 'img:image.format', 't:columns.width'])
   })
 
+  it('accepts a shared image by key, and refuses a bad key or a picture of its own as well (ADR 0050)', () => {
+    const l: Layout = {
+      layoutSchemaVersion: 1,
+      body: {
+        blocks: [
+          { id: 'ok', type: 'image', props: { shared: 'logo' } },
+          { id: 'empty', type: 'image', props: { shared: '' } },
+          { id: 'upper', type: 'image', props: { shared: 'Logo' } },
+          { id: 'both', type: 'image', props: { shared: 'logo', src: 'data:image/png;base64,AAAA' } },
+        ],
+      },
+    }
+    const codes = validateDesign(l, page, { type: 'object' }).map((i) => `${i.elementId}:${i.code}`)
+    expect(codes).toEqual(['empty:image.shared', 'upper:image.shared', 'both:image.both'])
+  })
+
   it('warns when a header element is cut off by its band', () => {
     const l = setBandHeight(invoiceLayout, 'header', 30)
     const clipped = validateDesign(l, page, inferSchema(sample)).filter((i) => i.code === 'position.clipped')

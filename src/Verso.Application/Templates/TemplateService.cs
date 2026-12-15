@@ -236,9 +236,16 @@ public sealed class TemplateService(IVersoDbContext db, ICurrentUser user, TimeP
         var now = clock.GetUtcNow();
         // The format settings in force now are frozen on the version (ADR 0049), so its documents never change when they do.
         var formats = await Configuration.FormatSettingsService.CurrentAsync(db, ct);
-        var published = template.Publish(ComputeContentHash(draft.Content), user.Id, now, formats.ToJson());
+        // So are the pictures of the shared images its layout names (ADR 0050); a key with no shared image can't be published.
+        var (images, unknown) = await SharedImageFreezer.FreezeAsync(db, draft.Content.Layout, ct);
+        if (unknown is not null)
+        {
+            return SharedImageFreezer.UnknownError(unknown);
+        }
+
+        var published = template.Publish(ComputeContentHash(draft.Content), user.Id, now, formats.ToJson(), images);
         db.SetOriginalRowVersion(draft, expected);
-        Audit(Actions.Published, template.Id, now, new { versionId = published.Id, versionNumber = published.VersionNumber, contentHash = published.ContentHash });
+        Audit(Actions.Published, template.Id, now, new { versionId = published.Id, versionNumber = published.VersionNumber, contentHash = published.ContentHash, sharedImages = SharedImageFreezer.Read(images) });
 
         return await SaveWithConcurrencyAsync(published, ct);
     }
@@ -315,7 +322,8 @@ public sealed class TemplateService(IVersoDbContext db, ICurrentUser user, TimeP
             v.Id, v.TemplateId, v.VersionNumber, v.Status.ToString(),
             new PageSettingsDto(p.Size, p.Orientation, new MarginsDto(p.MarginTopMm, p.MarginRightMm, p.MarginBottomMm, p.MarginLeftMm)),
             Parse(v.Content.Layout), Parse(v.Content.DataSchema), Parse(v.Content.SampleData),
-            v.ContentHash, v.CreatedAt, v.CreatedBy, v.UpdatedAt, v.UpdatedBy, v.PublishedAt, v.PublishedBy);
+            v.ContentHash, v.CreatedAt, v.CreatedBy, v.UpdatedAt, v.UpdatedBy, v.PublishedAt, v.PublishedBy,
+            v.Images is null ? null : SharedImageFreezer.Read(v.Images));
         return new Versioned<TemplateVersionDto>(dto, ETag.From(v.RowVersion));
     }
 

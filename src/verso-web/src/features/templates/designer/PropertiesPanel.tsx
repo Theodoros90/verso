@@ -21,6 +21,8 @@ import { useEffect, useId, useState, type ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Field, Input, Kbd, Segmented, Select, Textarea } from '@/components/ui/form'
+import type { SharedImageSummaryDto } from '@/lib/api/generated'
+import { sharedImagesApi } from '@/lib/api/sharedImages'
 import { cn } from '@/lib/utils'
 
 import {
@@ -545,7 +547,7 @@ function ElementProperties(props: PropertiesProps & { element: LayoutElement; re
         </Section>
       )}
 
-      {e.type === 'image' && <ImageProperties element={e} readOnly={readOnly} invalid={has('src')} setProps={setProps} k={k} />}
+      {e.type === 'image' && <ImageProperties element={e} readOnly={readOnly} invalid={has('src')} sharedInvalid={has('shared')} setProps={setProps} k={k} />}
 
       {e.type === 'signature' && (
         <Section title="Signature">
@@ -1072,16 +1074,30 @@ function ImageProperties({
   element,
   readOnly,
   invalid,
+  sharedInvalid,
   setProps,
   k,
 }: {
   element: Extract<LayoutElement, { type: 'image' }>
   readOnly: boolean
   invalid: boolean
+  sharedInvalid: boolean
   setProps: (patch: Record<string, unknown>, key?: string) => void
   k: (n: string) => string
 }) {
   const [error, setError] = useState<string>()
+  const isShared = element.props.shared !== undefined
+  // Shared images (ADR 0050): the administrators' list, loaded when this panel opens.
+  const [shared, setShared] = useState<SharedImageSummaryDto[] | 'error'>()
+  useEffect(() => {
+    const controller = new AbortController()
+    sharedImagesApi.list(controller.signal).then(setShared, (e: unknown) => {
+      if (!(e instanceof DOMException && e.name === 'AbortError')) setShared('error')
+    })
+    return () => controller.abort()
+  }, [])
+  const choices = Array.isArray(shared) ? shared : []
+  const unknownKey = isShared && Array.isArray(shared) && element.props.shared && !choices.some((s) => s.key === element.props.shared)
   const onFile = (file: File) => {
     if (file.type !== 'image/png' && file.type !== 'image/jpeg') return setError('Choose a PNG or JPEG file.')
     if (file.size > 500 * 1024) return setError('The image is larger than 500 KB.')
@@ -1096,9 +1112,50 @@ function ImageProperties({
   return (
     <Section title="Image">
       <div className="flex flex-col gap-2">
-        <Field label="File (PNG or JPEG, up to 500 KB)" htmlFor={k('file')} error={error ?? (invalid ? 'Choose a PNG or JPEG image.' : undefined)} hint="Embedded in the template; external links aren't allowed.">
-          <Input id={k('file')} type="file" accept="image/png,image/jpeg" disabled={readOnly} onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
+        <Field label="Picture" htmlFor={k('source')}>
+          <Select
+            id={k('source')}
+            value={isShared ? 'shared' : 'upload'}
+            disabled={readOnly}
+            onChange={(e) =>
+              e.target.value === 'shared'
+                ? setProps({ src: undefined, shared: choices[0]?.key ?? '' })
+                : setProps({ shared: undefined, src: '' })
+            }
+          >
+            <option value="upload">Upload a picture for this template</option>
+            <option value="shared">Use a shared image</option>
+          </Select>
         </Field>
+        {isShared ? (
+          <Field
+            label="Shared image"
+            htmlFor={k('shared')}
+            error={
+              shared === 'error'
+                ? 'Could not load the shared images.'
+                : unknownKey
+                  ? `There is no shared image '${element.props.shared}'. Publishing will fail until an administrator adds it.`
+                  : sharedInvalid || (Array.isArray(shared) && choices.length === 0)
+                    ? 'Choose a shared image. Administrators add them in Configuration, Shared images.'
+                    : undefined
+            }
+            hint="Kept by administrators. Publishing keeps the picture of that moment; a new picture reaches this template when it is published again."
+          >
+            <Select id={k('shared')} value={element.props.shared ?? ''} disabled={readOnly} onChange={(e) => setProps({ shared: e.target.value })}>
+              {!choices.some((s) => s.key === element.props.shared) && <option value={element.props.shared ?? ''}>{element.props.shared || 'Choose…'}</option>}
+              {choices.map((s) => (
+                <option key={s.key} value={s.key}>
+                  {s.name} ({s.key})
+                </option>
+              ))}
+            </Select>
+          </Field>
+        ) : (
+          <Field label="File (PNG or JPEG, up to 500 KB)" htmlFor={k('file')} error={error ?? (invalid ? 'Choose a PNG or JPEG image.' : undefined)} hint="Embedded in the template; external links aren't allowed.">
+            <Input id={k('file')} type="file" accept="image/png,image/jpeg" disabled={readOnly} onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
+          </Field>
+        )}
         <Field label="Alternative text" htmlFor={k('alt')}>
           <Input id={k('alt')} value={element.props.alt ?? ''} disabled={readOnly} onChange={(e) => setProps({ alt: e.target.value || undefined }, k('alt'))} />
         </Field>

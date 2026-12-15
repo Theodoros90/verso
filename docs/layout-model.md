@@ -29,7 +29,7 @@ The layout is the `layout` JSON of a template version. It's parsed and validated
 | `table` | body | `binding` (path to an array), `columns`: `[{ header, binding (relative to the row), filter?, align?, widthPct? }]` (≥ 1; widths ≤ 100% total), `emptyText`?, `style`? |
 | `divider` | header, body, footer | `thicknessPt`? (0.25–6, default 0.75), `color`? |
 | `box` | header, footer | `borderColor`?, `fill`?, `radiusMm`? (0–20) |
-| `image` | header, body, footer | `src`: `data:image/png;base64,…` or `data:image/jpeg;base64,…` only (≤ ~500 KB). External URLs and SVG are rejected. `alt`?, `fit`? (`contain` \| `cover`) |
+| `image` | header, body, footer | Either `src`: `data:image/png;base64,…` or `data:image/jpeg;base64,…` only (≤ ~500 KB; external URLs and SVG are rejected), or `shared`: the key of a shared image (`^[a-z][a-z0-9-]{0,47}$`, ADR 0050; at most 20 different keys per layout), never both. `alt`?, `fit`? (`contain` \| `cover`). A shared image's picture is filled in before rendering (frozen on a published version, current for a draft); without one it renders as an empty frame with the error `image.shared_missing` |
 | `grid` (Fixed table, ADR 0037) | body | `columns`: `[{ widthPct? }]` (1..12; widths ≤ 100% total), `rows`: `[{ cells: [{ text, style?, fill?, span? }] }]` (1..200 rows; each row's spans add up to the column count; cell text ≤ 2,000 characters with `{{path}}` / `{{path\|filter}}` tokens; at most 1,200 cells), `borders`? (`all` (default) / `rows` / `none`), `borderColor`? (default `#C4CDD6`), `style`? (the default for every cell; a cell's `style` overrides it property by property) |
 | `signature` | header, body, footer | `label`? (default "Authorised signatory") |
 

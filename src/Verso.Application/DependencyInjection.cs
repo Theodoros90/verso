@@ -18,6 +18,7 @@ public static class DependencyInjection
         services.AddScoped<TemplateService>();
         services.AddScoped<DocumentCategoryService>();
         services.AddScoped<Configuration.FormatSettingsService>();
+        services.AddScoped<Templates.SharedImageService>();
         services.AddScoped<Mail.EmailRelayService>();
         services.AddScoped<Mail.EmailRelayTests>();
         services.AddScoped<Connections.DatabaseConnectionService>();

@@ -1142,6 +1142,9 @@ public sealed partial class ExecutionEngine(
             throw new StepException("template.layout_invalid", "The pinned template version has an invalid layout.", retryable: false);
         }
 
+        // Shared images are the pictures frozen on the version when it was published (ADR 0050), whatever was uploaded since.
+        layout = await SharedImageFreezer.BindFrozenAsync(db, layout, version.Images, ct);
+
         var page = TemplatePreview.ToPageSetup(version.Content.PageSettings);
         ResolvedDocument? resolved = null;
         RenderResult? rendered = null;

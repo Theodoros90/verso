@@ -82,12 +82,27 @@ public sealed class Template
 
     /// <summary>Freezes the draft as the next version number.</summary>
     /// <param name="formats">The format settings to freeze on the version (JSON, ADR 0049).</param>
-    public TemplateVersion Publish(string contentHash, string actor, DateTimeOffset now, string? formats = null)
+    /// <param name="images">The shared image revisions to freeze on the version (JSON, ADR 0050).</param>
+    public TemplateVersion Publish(string contentHash, string actor, DateTimeOffset now, string? formats = null, string? images = null)
     {
         var draft = Draft ?? throw NoDraft();
         var next = (LatestPublished?.VersionNumber ?? 0) + 1;
-        draft.MarkPublished(next, contentHash, actor, now, formats);
+        draft.MarkPublished(next, contentHash, actor, now, formats, images);
         return draft;
+    }
+
+    /// <summary>
+    /// Publishes the latest published version's content again as the next version, with other frozen shared images (ADR 0050): how a new
+    /// picture reaches a template without anyone editing it. Its format settings are kept. A draft, if any, is left as it is.
+    /// </summary>
+    public TemplateVersion Republish(string images, string actor, DateTimeOffset now)
+    {
+        var source = LatestPublished
+            ?? throw new DomainRuleException("template.nothing_published", "There is no published version to publish again.");
+        var version = new TemplateVersion(Id, source.Content, actor, now);
+        version.MarkPublished(source.VersionNumber!.Value + 1, source.ContentHash!, actor, now, source.Formats, images);
+        _versions.Add(version);
+        return version;
     }
 
     private static DomainRuleException NoDraft() =>

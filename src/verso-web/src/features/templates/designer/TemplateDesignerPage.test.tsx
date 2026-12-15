@@ -12,6 +12,8 @@ import layoutRaw from '../../../../../../tests/fixtures/invoice/layout.json?raw'
 import sampleRaw from '../../../../../../tests/fixtures/invoice/sample.json?raw'
 import { inferSchema } from '../model/schema'
 
+const CURRENT_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+const FROZEN_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
 const TEMPLATE_ID = '11111111-1111-1111-1111-111111111111'
 const VERSION_ID = '22222222-2222-2222-2222-222222222222'
 
@@ -72,6 +74,10 @@ function mockApi(initial: TemplateVersionDto, opts: { template?: TemplateDto; pu
       const body = init.body ? JSON.parse(String(init.body)) : undefined
       calls.push({ method, url, headers, body })
       if (url === '/api/health') return json({ status: 'Healthy', totalDurationMs: 1, checks: [] })
+      if (url === '/api/v1/shared-images')
+        return json([{ key: 'logo', name: 'Company logo', revision: 2, revisionId: 'rev-2', contentType: 'image/png', sizeBytes: 70, updatedAt: '', updatedBy: '', templates: 0, outdated: 0 }])
+      if (url.startsWith('/api/v1/shared-images/logo'))
+        return json({ key: 'logo', name: 'Company logo', revision: url.includes('revision=rev-1') ? 1 : 2, revisionId: 'x', contentType: 'image/png', sizeBytes: 70, dataUri: url.includes('revision=rev-1') ? FROZEN_PNG : CURRENT_PNG, updatedAt: '', updatedBy: '' })
       if (url.startsWith('/api/v1/document-categories'))
         return json([
           { id: 'c1', name: 'Invoices', isActive: true, templateCount: 1 },
@@ -251,6 +257,33 @@ describe('Template designer', { timeout: 20_000 }, () => {
     await waitFor(() => expect(api.calls.filter((c) => c.method === 'PUT')).toHaveLength(2))
     const again = (api.calls.filter((c) => c.method === 'PUT')[1]!.body as { layout: { header: object } }).layout
     expect(again.header).not.toHaveProperty('showOn') // "every page" is the default and is not written
+  })
+
+  it('switches an image to a shared image, shows its current picture and saves only its key (ADR 0050)', async () => {
+    const api = mockApi(version({ layout: { layoutSchemaVersion: 1, body: { blocks: [{ id: 'pic', type: 'image', props: { src: FROZEN_PNG } }] } } }))
+    const user = userEvent.setup()
+    await openDesigner()
+
+    await user.click(screen.getByRole('button', { name: /^Image/ }))
+    await user.selectOptions(screen.getByLabelText('Picture'), 'shared')
+    await waitFor(() => expect(screen.getByLabelText('Shared image')).toHaveValue('logo'))
+    expect(screen.getByRole('option', { name: 'Company logo (logo)' })).toBeInTheDocument()
+    await waitFor(() => expect(document.querySelector('img[data-shared-image="logo"]')).toHaveAttribute('src', CURRENT_PNG))
+
+    await user.click(screen.getByRole('button', { name: /Save draft/ }))
+    await waitFor(() => expect(api.calls.some((c) => c.method === 'PUT')).toBe(true))
+    const saved = api.calls.find((c) => c.method === 'PUT')!.body as { layout: { body: { blocks: { props: object }[] } } }
+    expect(saved.layout.body.blocks[0]!.props).toEqual({ shared: 'logo' })
+  })
+
+  it('shows a published version with the shared image picture frozen on it', async () => {
+    mockApi(
+      version({ status: 'Published', versionNumber: 3, images: { logo: 'rev-1' }, layout: { layoutSchemaVersion: 1, body: { blocks: [{ id: 'pic', type: 'image', props: { shared: 'logo' } }] } } }),
+      { template: template({ draftVersionId: null, latestPublishedVersion: 3 }) },
+    )
+    await openDesigner()
+
+    await waitFor(() => expect(document.querySelector('img[data-shared-image="logo"]')).toHaveAttribute('src', FROZEN_PNG))
   })
 
   it('shows a conflict message when someone else saved first (412)', async () => {

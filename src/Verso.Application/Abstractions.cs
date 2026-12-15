@@ -15,6 +15,8 @@ public interface IVersoDbContext
     DbSet<TemplateVersion> TemplateVersions { get; }
     DbSet<DocumentCategory> DocumentCategories { get; }
     DbSet<FormatSettings> FormatSettings { get; }
+    DbSet<SharedImage> SharedImages { get; }
+    DbSet<SharedImageRevision> SharedImageRevisions { get; }
     DbSet<Verso.Domain.Mail.EmailRelay> EmailRelays { get; }
     DbSet<Verso.Domain.Mail.EmailRelayTest> EmailRelayTests { get; }
     DbSet<Verso.Domain.Connections.DatabaseConnection> DatabaseConnections { get; }

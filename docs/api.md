@@ -341,6 +341,26 @@ How the `date`, `time`, `datetime`, `money` and `number` filters write values by
 - Errors: 400 `validation` naming each bad field.
 - Audited: `FormatSettingsChanged` (`entityType=FormatSettings`, `entityId=1`) with `from` and `to`. Saving the same values again writes no entry.
 
+## Shared images
+
+Pictures such as the company logo that templates use by key (an image element's `shared`). Publishing a template freezes the picture of each key its layout names; republishing brings a new picture to the templates still on an older one. See [ADR 0050](adr/0050-shared-images.md).
+
+| Method | Path | Success | Purpose |
+|---|---|---|---|
+| GET | `/api/v1/shared-images` | 200 `SharedImageSummary[]` | Every shared image, by key, without pictures |
+| GET | `/api/v1/shared-images/{key}?revision=` | 200 `SharedImage` | The current picture, or with `revision` (an id from a version's `images`) the one a published version froze |
+| POST | `/api/v1/shared-images` | 201 `SharedImage` | Create `{ key, name, dataUri }` |
+| PUT | `/api/v1/shared-images/{key}` | 200 `SharedImage` | `{ name, dataUri? }`: rename, and with `dataUri` a new picture (the same picture again is not a new revision) |
+| POST | `/api/v1/shared-images/{key}/republish` | 200 `{ key, revision, templates: [{ templateId, key, name, versionNumber }] }` | Publish again each template whose latest published version froze an older picture of this image |
+
+- `SharedImageSummary`: `key`, `name`, `revision` (1, 2…), `revisionId`, `contentType`, `sizeBytes`, `updatedAt`, `updatedBy`, `templates` (templates whose latest published version uses it), `outdated` (of those, the ones on an older picture). `SharedImage`: the same without the counts, plus `dataUri`.
+- Key: `^[a-z][a-z0-9-]{0,47}$`, unique, never changes. Name 1–100 characters. `dataUri`: `data:image/png;base64,…` or `data:image/jpeg;base64,…`, at most 700,000 characters, whose bytes start like a PNG or JPEG.
+- Reads need any role; changes and republish need the Admin role (403 otherwise).
+- Errors: 400 `validation` (`key`, `name`, `dataUri`); 404 `shared_image.not_found`, `shared_image.revision_not_found`; 409 `shared_image.key_taken`, `shared_image.changed` (replaced by someone else at the same moment), `shared_image.republish_conflict`.
+- Republish leaves drafts alone and keeps each version's content, content hash and formats; workflows on the latest published version get the new picture from their next run.
+- Publishing a template whose layout names an unknown key: 409 `template.shared_image_unknown`. Template versions carry `images` (key → revision id; null for drafts and versions without shared images).
+- Audited (`entityType=SharedImage`, `entityId` = key): `SharedImageCreated`, `SharedImageReplaced`, `SharedImageRenamed`, `SharedImageTemplatesRepublished`; never the picture, only sizes and SHA-256.
+
 ## Email relays
 
 SMTP relays the Send email step can use by key, managed in Configuration, Connections (ADR [0015](adr/0015-email-relays-in-the-app.md); ADR 0006 addendum 1). **Administrators only** (the Admin role) for every endpoint, including reading.

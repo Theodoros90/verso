@@ -49,6 +49,13 @@ public sealed class TemplateVersion
     /// </summary>
     public string? Formats { get; private set; }
 
+    /// <summary>
+    /// The shared images its layout uses, frozen when it was published (JSON object key → <see cref="SharedImageRevision"/> id, ADR 0050), so its
+    /// documents keep the pictures of their publishing. Null for drafts and for versions whose layout names no shared image. Not part of
+    /// <see cref="ContentHash"/>.
+    /// </summary>
+    public string? Images { get; private set; }
+
     /// <summary>Optimistic concurrency token (SQL Server rowversion); exposed to clients as the ETag.</summary>
     public byte[] RowVersion { get; private set; } = [];
 
@@ -60,13 +67,14 @@ public sealed class TemplateVersion
         UpdatedBy = actor;
     }
 
-    internal void MarkPublished(int versionNumber, string contentHash, string actor, DateTimeOffset now, string? formats = null)
+    internal void MarkPublished(int versionNumber, string contentHash, string actor, DateTimeOffset now, string? formats = null, string? images = null)
     {
         EnsureDraft();
         Status = TemplateVersionStatus.Published;
         VersionNumber = versionNumber;
         ContentHash = contentHash;
         Formats = formats;
+        Images = images;
         PublishedAt = UpdatedAt = now;
         PublishedBy = UpdatedBy = actor;
     }
