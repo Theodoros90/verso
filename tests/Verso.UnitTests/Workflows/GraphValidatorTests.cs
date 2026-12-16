@@ -1203,6 +1203,7 @@ public sealed class GraphValidatorTests
                 NodeCatalog.SwitchRoute => ["field"],
                 NodeCatalog.ForEach => ["field"],
                 NodeCatalog.PrintQueue => ["queue"],
+                NodeCatalog.RunCommand => ["command"],
                 NodeCatalog.QueryDatabase or NodeCatalog.WriteDatabase or NodeCatalog.CallProcedure or NodeCatalog.FetchApi or NodeCatalog.SendSms => ["connection"],
                 NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiDraft => ["connection", "model"], // the bank's model server and the model it runs (ADR 0027)
                 // Deliver via API (ADR 0041): a connection OR a simulated address, which the graph rules ask for (DeliverApiNodeTests), not the schema.

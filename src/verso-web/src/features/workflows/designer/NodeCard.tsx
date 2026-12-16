@@ -1,5 +1,5 @@
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
-import { Archive, Check, CircleCheck, CircleDashed, CircleX, Hourglass, LoaderCircle, TriangleAlert, ArrowLeftRight, CalendarClock, Circle, CloudDownload, Clock, CopyCheck, Database, DatabaseZap, ClipboardList, FileBraces, FileCode, Files, FilePenLine, Folders, FileSignature, FileText, LayoutTemplate, FolderInput, FolderSync, GitBranch, GitFork, GitMerge, Inbox, Merge, Mail, MessageSquareText, MousePointerClick, PencilLine, PenLine, Printer, Repeat, ScanEye, ScanText, Send, Server, Shuffle, ShieldCheck, Search, Split, SquareFunction, TableProperties, Tags, Upload, UserCheck, Webhook, type LucideIcon } from 'lucide-react'
+import { Archive, Check, CircleCheck, CircleDashed, CircleX, Hourglass, LoaderCircle, TriangleAlert, ArrowLeftRight, CalendarClock, Circle, CloudDownload, Clock, CopyCheck, Database, DatabaseZap, ClipboardList, FileBraces, FileCode, Files, FilePenLine, Folders, FileSignature, FileText, LayoutTemplate, FolderInput, FolderSync, GitBranch, GitFork, GitMerge, Inbox, Merge, Mail, MessageSquareText, MousePointerClick, PencilLine, PenLine, Printer, Repeat, ScanEye, ScanText, Send, Server, Shuffle, ShieldCheck, Search, Split, SquareFunction, SquareTerminal, TableProperties, Tags, Upload, UserCheck, Webhook, type LucideIcon } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 import type { NodeTypeDto, WorkflowIssueDto } from '@/lib/api/generated'
@@ -34,6 +34,7 @@ export const NODE_ICONS: Record<string, LucideIcon> = {
   'query-database': TableProperties,
   'write-database': PencilLine,
   'call-procedure': SquareFunction,
+  'run-command': SquareTerminal,
   'fetch-api': CloudDownload,
   'send-sms': MessageSquareText,
   'form-submission': ClipboardList,
@@ -193,6 +194,11 @@ export function NodeCard({ data, selected }: NodeProps<VersoFlowNode>) {
       {node.type === 'query-database' && (
         <div className="truncate px-2.5 pb-1.5 font-mono text-[11px] text-ink-3">
           query: {typeof node.config.connection === 'string' && node.config.connection ? node.config.connection : '(no connection)'} → {typeof node.config.resultName === 'string' && node.config.resultName ? node.config.resultName : '?'}
+        </div>
+      )}
+      {node.type === 'run-command' && (
+        <div className="truncate px-2.5 pb-1.5 font-mono text-[11px] text-ink-3">
+          command: {typeof node.config.command === 'string' && node.config.command ? node.config.command : '(no command)'} → {typeof node.config.resultName === 'string' && node.config.resultName ? node.config.resultName : '?'}
         </div>
       )}
       {node.type === 'fetch-api' && (

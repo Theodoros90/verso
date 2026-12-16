@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils'
 
 import { jsonObjectProblem } from '../model/payloadSchema'
 import { ApiConnectionSelect } from './ApiConnectionSelect'
+import { DatabaseCommandParameters, DatabaseCommandSelect } from './DatabaseCommandFields'
 import { DatabaseConnectionSelect } from './DatabaseConnectionSelect'
 import { MailboxConnectionSelect } from './MailboxConnectionSelect'
 import { SftpConnectionSelect } from './SftpConnectionSelect'
@@ -37,7 +38,7 @@ export interface FieldSchema {
   'x-requires-sending'?: boolean
   /** An SFTP connection the step reads files through (SFTP folder input, ADR 0044): its reading switch must be on. */
   'x-requires-reading'?: boolean
-  'x-widget'?: 'multiline' | 'template' | 'template-version' | 'data-path' | 'pattern' | 'json' | 'endpoint-path' | 'mono' | 'folder-path' | 'legacy' | 'conditions' | 'branches' | 'retention' | 'email-relay' | 'database-connection' | 'api-connection' | 'sms-connection' | 'mailbox-connection' | 'sftp-connection' | 'signature-connection' | 'sql' | 'script'
+  'x-widget'?: 'multiline' | 'template' | 'template-version' | 'data-path' | 'pattern' | 'json' | 'endpoint-path' | 'mono' | 'folder-path' | 'legacy' | 'conditions' | 'branches' | 'retention' | 'email-relay' | 'database-connection' | 'api-connection' | 'sms-connection' | 'mailbox-connection' | 'sftp-connection' | 'signature-connection' | 'sql' | 'script' | 'database-command' | 'command-parameters'
   /** On a database connection field: "None" is a choice (the step is then simulated, ADR 0025). */
   'x-allow-none'?: boolean
   /** On a SQL field: the statement may not use @parameters (it runs before any run data exists, ADR 0025). */
@@ -350,6 +351,24 @@ function StringInput({
         allowNone={field['x-allow-none'] === true}
         value={value}
         onChange={(v) => onChange(v, path)}
+      />
+    )
+  }
+
+  if (field['x-widget'] === 'database-command') {
+    return <DatabaseCommandSelect {...common} value={value} onChange={(v) => onChange(v, path)} />
+  }
+
+  if (field['x-widget'] === 'command-parameters') {
+    return (
+      <DatabaseCommandParameters
+        id={id}
+        command={typeof parent.command === 'string' ? parent.command : ''}
+        value={value}
+        onChange={(v) => onChange(v, path)}
+        listId={listId}
+        disabled={ctx.readOnly}
+        invalid={invalid}
       />
     )
   }

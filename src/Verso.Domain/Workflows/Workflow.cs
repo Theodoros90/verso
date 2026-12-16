@@ -79,24 +79,25 @@ public sealed class Workflow
 
     /// <param name="formats">The format settings to freeze on the version (JSON, ADR 0049).</param>
     /// <param name="scripts">The shared JavaScript functions to freeze on the version (JSON, ADR 0051); null when it has no JavaScript rule.</param>
-    public WorkflowVersion Publish(string contentHash, string actor, DateTimeOffset now, string? formats = null, string? scripts = null)
+    /// <param name="commands">The shared database commands to freeze on the version (JSON, ADR 0052); null when it has no Run command step.</param>
+    public WorkflowVersion Publish(string contentHash, string actor, DateTimeOffset now, string? formats = null, string? scripts = null, string? commands = null)
     {
         var draft = Draft ?? throw NoDraft();
         var next = (LatestPublished?.VersionNumber ?? 0) + 1;
-        draft.MarkPublished(next, contentHash, actor, now, formats, scripts);
+        draft.MarkPublished(next, contentHash, actor, now, formats, scripts, commands);
         return draft;
     }
 
     /// <summary>
-    /// Publishes the latest published version again as the next version number with other shared JavaScript functions (ADR 0051): the same
-    /// definition, content hash and formats. A draft, if there is one, is left as it is.
+    /// Publishes the latest published version again as the next version number with other shared JavaScript functions (ADR 0051) or
+    /// shared database commands (ADR 0052); the caller passes on from <see cref="LatestPublished"/> the one that stays as it was. The same definition, content hash and formats. A draft, if there is one, is left as it is.
     /// </summary>
-    public WorkflowVersion Republish(string? scripts, string actor, DateTimeOffset now)
+    public WorkflowVersion Republish(string? scripts, string? commands, string actor, DateTimeOffset now)
     {
         var source = LatestPublished
             ?? throw new DomainRuleException("workflow.nothing_published", "There is no published version to publish again.");
         var version = new WorkflowVersion(Id, source.Definition, actor, now);
-        version.MarkPublished(source.VersionNumber!.Value + 1, source.ContentHash!, actor, now, source.Formats, scripts);
+        version.MarkPublished(source.VersionNumber!.Value + 1, source.ContentHash!, actor, now, source.Formats, scripts, commands);
         _versions.Add(version);
         return version;
     }
@@ -163,6 +164,12 @@ public sealed class WorkflowVersion
     /// </summary>
     public string? Scripts { get; private set; }
 
+    /// <summary>
+    /// The shared database commands its Run command steps use, as they were when it was published (JSON by key, ADR 0052); null for drafts, versions
+    /// without such a step and versions published before.
+    /// </summary>
+    public string? Commands { get; private set; }
+
     public byte[] RowVersion { get; private set; } = [];
 
     internal void Update(string definition, string actor, DateTimeOffset now)
@@ -173,7 +180,7 @@ public sealed class WorkflowVersion
         UpdatedBy = actor;
     }
 
-    internal void MarkPublished(int versionNumber, string contentHash, string actor, DateTimeOffset now, string? formats = null, string? scripts = null)
+    internal void MarkPublished(int versionNumber, string contentHash, string actor, DateTimeOffset now, string? formats = null, string? scripts = null, string? commands = null)
     {
         EnsureDraft();
         Status = WorkflowVersionStatus.Published;
@@ -181,6 +188,7 @@ public sealed class WorkflowVersion
         ContentHash = contentHash;
         Formats = formats;
         Scripts = scripts;
+        Commands = commands;
         PublishedAt = UpdatedAt = now;
         PublishedBy = UpdatedBy = actor;
     }

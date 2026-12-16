@@ -148,6 +148,7 @@ app.MapDocumentCategoryEndpoints();
 app.MapFormatSettingsEndpoints();
 app.MapSharedImageEndpoints();
 app.MapScriptLibraryEndpoints();
+app.MapDatabaseCommandEndpoints();
 app.MapEmailRelayEndpoints();
 app.MapDatabaseConnectionEndpoints();
 app.MapMailboxConnectionEndpoints();

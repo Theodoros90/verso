@@ -135,18 +135,23 @@ public sealed partial class ExecutionEngine(
         string definition;
         FormatOptions formats;
         string? library;
+        IReadOnlyDictionary<string, Workflows.FrozenCommand> commands; // ADR 0052: likewise the shared database commands
         if (execution.TestDefinition is { } testDefinition)
         {
             definition = testDefinition;
             formats = await Configuration.FormatSettingsService.CurrentAsync(db, ct);
             library = (await Workflows.ScriptLibraryFreezer.CurrentAsync(db, ct))?.Script;
+            commands = WorkflowDefinitionParser.Parse(definition).Definition is { } tested
+                ? await Workflows.DatabaseCommandFreezer.CurrentAsync(db, tested, ct)
+                : new Dictionary<string, Workflows.FrozenCommand>(); // an invalid definition is reported just below
         }
         else
         {
-            var version = await db.WorkflowVersions.AsNoTracking().Where(v => v.Id == execution.WorkflowVersionId).Select(v => new { v.Definition, v.Formats, v.Scripts }).SingleAsync(ct);
+            var version = await db.WorkflowVersions.AsNoTracking().Where(v => v.Id == execution.WorkflowVersionId).Select(v => new { v.Definition, v.Formats, v.Scripts, v.Commands }).SingleAsync(ct);
             definition = version.Definition;
             formats = FormatOptions.OrDefault(version.Formats);
             library = Workflows.ScriptLibraryFreezer.Read(version.Scripts)?.Script;
+            commands = Workflows.DatabaseCommandFreezer.Read(version.Commands);
         }
 
         var plan = ExecutionPlan.Create(WorkflowDefinitionParser.Parse(definition).Definition
@@ -156,7 +161,7 @@ public sealed partial class ExecutionEngine(
         _usesDedup = !execution.IsTest && plan.Ordered.Any(n => n.Type == NodeCatalog.Deduplicate && DeduplicateStep.Mode(n.Config) == DeduplicateStep.ModeReal);
         using var input = JsonDocument.Parse(execution.InputPayload);
         var run = new Run(execution, plan, input.RootElement,
-            JsonSerializer.Deserialize<Dictionary<string, Guid>>(execution.ResolvedTemplateVersions) ?? [], formats, library);
+            JsonSerializer.Deserialize<Dictionary<string, Guid>>(execution.ResolvedTemplateVersions) ?? [], formats, library, commands);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(RunTimeout);
@@ -374,7 +379,7 @@ public sealed partial class ExecutionEngine(
             {
                 await RestoreAsync(run, node, step, shutdown);
             }
-            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.CallProcedure or NodeCatalog.FetchApi or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.WaitBranches or NodeCatalog.DeliverApi or NodeCatalog.RequestSignature)
+            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.RunCommand or NodeCatalog.CallProcedure or NodeCatalog.FetchApi or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.WaitBranches or NodeCatalog.DeliverApi or NodeCatalog.RequestSignature)
             {
                 // A query read again (or an API fetched again) on resume can fail for reasons outside the run (the database is down, the row is gone). The step stays Succeeded
                 // (it did succeed); the run fails technically, so an operator retry resumes here and reads again.
@@ -595,7 +600,7 @@ public sealed partial class ExecutionEngine(
     private static bool Rejects(Workflows.WorkflowNode node, string? port) => RealWaitRejects(node, port) || (node.Type, port) is
         (NodeCatalog.Validate, "invalid") or (NodeCatalog.ParseContent, "failed") or (NodeCatalog.MapFields, "failed")
         or (NodeCatalog.TransformData, "failed") or (NodeCatalog.MergeData, "failed") or (NodeCatalog.GeneratePdf or NodeCatalog.GenerateDocx or NodeCatalog.GenerateEmail or NodeCatalog.CombinePdfs or NodeCatalog.SendEmail, "failed")
-        or (NodeCatalog.QueryDatabase, "failed") or (NodeCatalog.WriteDatabase, "failed") or (NodeCatalog.CallProcedure, StoredProcedureStep.Failed) or (NodeCatalog.FetchApi, "failed") or (NodeCatalog.SendSms, "failed") or (NodeCatalog.EmailInbox, "failed")
+        or (NodeCatalog.QueryDatabase, "failed") or (NodeCatalog.RunCommand, RunCommandStep.Failed) or (NodeCatalog.WriteDatabase, "failed") or (NodeCatalog.CallProcedure, StoredProcedureStep.Failed) or (NodeCatalog.FetchApi, "failed") or (NodeCatalog.SendSms, "failed") or (NodeCatalog.EmailInbox, "failed")
         or (NodeCatalog.UploadSftp, UploadSftpStep.Failed)
         or (NodeCatalog.WriteMetadata, MetadataFileStep.Failed)
         or (NodeCatalog.DeliverApi, DeliverApiStep.Failed)
@@ -620,7 +625,7 @@ public sealed partial class ExecutionEngine(
     private sealed record Outcome(string? Port, object? Result, Func<Task>? AfterSave = null, SignatureRequest? Wait = null);
 
     /// <summary>State of one run: the execution, its plan and data, and the document produced so far.</summary>
-    private sealed class Run(Execution execution, ExecutionPlan plan, JsonElement data, IReadOnlyDictionary<string, Guid> templates, FormatOptions formats, string? library)
+    private sealed class Run(Execution execution, ExecutionPlan plan, JsonElement data, IReadOnlyDictionary<string, Guid> templates, FormatOptions formats, string? library, IReadOnlyDictionary<string, Workflows.FrozenCommand> commands)
     {
         public Execution Execution { get; } = execution;
         public ExecutionPlan Plan { get; } = plan;
@@ -628,6 +633,8 @@ public sealed partial class ExecutionEngine(
         public FormatOptions Formats { get; } = formats;
         /// <summary>The shared JavaScript functions its Run JavaScript rules can call (ADR 0051); null for none.</summary>
         public string? Library { get; } = library;
+        /// <summary>The shared database commands its Run command steps use, by key (ADR 0052).</summary>
+        public IReadOnlyDictionary<string, Workflows.FrozenCommand> Commands { get; } = commands;
         /// <summary>The submitted data; a Parse step replaces it with the parsed record.</summary>
         public JsonElement Data { get; set; } = data;
         public IReadOnlyDictionary<string, Guid> Templates { get; } = templates;
@@ -830,6 +837,7 @@ public sealed partial class ExecutionEngine(
         NodeCatalog.QueryDatabase => QueryDatabaseAsync(run, node, ct),
         NodeCatalog.WriteDatabase => WriteDatabaseAsync(run, node, ct),
         NodeCatalog.CallProcedure => CallProcedureAsync(run, node, ct),
+        NodeCatalog.RunCommand => RunCommandAsync(run, node, ct),
         NodeCatalog.SendSms => SendSmsAsync(run, node, ct),
         NodeCatalog.FetchApi => FetchApiAsync(run, node, ct),
         NodeCatalog.AiExtract => ExtractFieldsAsync(run, node, ct),
@@ -1575,6 +1583,43 @@ public sealed partial class ExecutionEngine(
         run.Data = WithQueryResult(node, run.Data, read);
         return new Outcome("found", QueryResult(read, connection));
     }
+
+    /// <summary>
+    /// Run command (ADR 0052): runs the shared database command the step names (the copy frozen on the workflow version; a test run the current one) with
+    /// values from the run data, through the same read-only query service as Query database and a Call stored procedure step that reads, with the same rules
+    /// for values, failures and retries. The result holds counts, the command's key and revision and the connection key; never a value, never the SQL.
+    /// </summary>
+    private async Task<Outcome> RunCommandAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        var (bound, issues) = QueryParameters(node, run.Data);
+        if (issues.Count > 0)
+        {
+            return new Outcome(RunCommandStep.Failed, new { issues });
+        }
+
+        var command = CommandOf(run, node);
+        var read = await RunQueryAsync(CommandQuery(command, bound), ct);
+        var result = new
+        {
+            command = RunCommandStep.Command(node.Config), revision = command.Revision, kind = command.Kind, rows = read.Rows.Count, columns = read.Columns,
+            truncated = read.Truncated, durationMs = read.DurationMs, connection = command.Connection,
+        };
+        if (read.Rows.Count == 0)
+        {
+            return new Outcome(RunCommandStep.NotFound, result);
+        }
+
+        run.Data = WithQueryResult(node, run.Data, read);
+        return new Outcome(RunCommandStep.Found, result);
+    }
+
+    private static Workflows.FrozenCommand CommandOf(Run run, Workflows.WorkflowNode node) =>
+        run.Commands.TryGetValue(RunCommandStep.Command(node.Config), out var command)
+            ? command
+            : throw new StepException("command.missing", $"Step '{node.Title}' names a database command this workflow version does not have.", retryable: false);
+
+    private static DatabaseQueryRequest CommandQuery(Workflows.FrozenCommand command, IReadOnlyDictionary<string, object?> bound) =>
+        new(command.Connection, command.Text, bound, command.MaxRows, TimeSpan.FromSeconds(command.TimeoutSeconds), Procedure: command.Kind == RunCommandStep.Procedure);
 
     private static string QuerySetting(Workflows.WorkflowNode node, string name) =>
         node.Config.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
@@ -3202,6 +3247,32 @@ public sealed partial class ExecutionEngine(
 
             run.Data = WithQueryResult(node, run.Data, read);
         }
+        else if (node.Type == NodeCatalog.RunCommand && step.OutputPort == RunCommandStep.Found)
+        {
+            // Its rows are never stored either, so a resumed run runs the command again (ADR 0052), as Query database does above.
+            var (bound, issues) = QueryParameters(node, run.Data);
+            if (issues.Count > 0)
+            {
+                throw new StepException("command.restore", $"Step '{node.Title}' found a row before, but its values can't be filled again.", retryable: false);
+            }
+
+            DatabaseQueryResult read;
+            try
+            {
+                read = await RunQueryAsync(CommandQuery(CommandOf(run, node), bound), ct);
+            }
+            catch (StepException ex)
+            {
+                throw new StepException("command.restore", $"Step '{node.Title}' found a row before, but running its command again failed: {ex.Message}", ex.Retryable);
+            }
+
+            if (read.Rows.Count == 0)
+            {
+                throw new StepException("command.restore", $"Step '{node.Title}' found a row before, but running its command again found none: the database changed while the run waited.", retryable: false);
+            }
+
+            run.Data = WithQueryResult(node, run.Data, read);
+        }
         else if (node.Type == NodeCatalog.CallProcedure && step.OutputPort == StoredProcedureStep.Found)
         {
             // A procedure that only reads: its rows are never stored (as for Query database, ADR 0019 point 9), so a resumed run calls it again (ADR 0039).
@@ -3407,6 +3478,10 @@ public sealed partial class ExecutionEngine(
                 break;
             case (NodeCatalog.QueryDatabase, "failed"):
                 execution.Reject("data.query_invalid", $"The data can't make a valid query in step '{last.Title}' (see its issues).", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
+            case (NodeCatalog.RunCommand, RunCommandStep.Failed):
+                execution.Reject("data.command_invalid", $"The data can't run the database command in step '{last.Title}' (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
             case (NodeCatalog.WriteDatabase, "failed"):

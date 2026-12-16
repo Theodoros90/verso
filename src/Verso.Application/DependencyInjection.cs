@@ -20,6 +20,7 @@ public static class DependencyInjection
         services.AddScoped<Configuration.FormatSettingsService>();
         services.AddScoped<Templates.SharedImageService>();
         services.AddScoped<Workflows.ScriptLibraryService>();
+        services.AddScoped<Workflows.DatabaseCommandService>();
         services.AddScoped<Mail.EmailRelayService>();
         services.AddScoped<Mail.EmailRelayTests>();
         services.AddScoped<Connections.DatabaseConnectionService>();

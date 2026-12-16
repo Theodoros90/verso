@@ -43,7 +43,7 @@ internal sealed class ExecutionTestKit(VersoApiFactory factory, HttpClient clien
     public static JsonNode Broken => JsonNode.Parse(Fixture("invoice/broken.json"))!;
 
     /// <summary>Publishes the invoice template (v1) and a workflow trigger → validate → generate-pdf → archive. Returns the workflow key.</summary>
-    public async Task<string> PublishInvoiceWorkflowAsync(JsonNode? rules = null, JsonNode? trigger = null, JsonNode? parseConfig = null, JsonNode? mapConfig = null, JsonNode? transformConfig = null, JsonNode? mergeConfig = null, JsonNode? ifConfig = null, JsonNode? switchConfig = null, string switchPort = "mid", JsonNode? forEachConfig = null, bool forEachBackEdge = false, JsonNode? approvalConfig = null, bool approvalDeclinedToPdf = false, string? docxEditing = null, JsonNode? emailConfig = null, JsonNode? combineConfig = null, JsonNode? sendConfig = null, JsonNode? printConfig = null, bool parallelBranches = false, bool joinBranches = false, Guid? templateCategoryId = null, bool archiveMatchInvoice = false, JsonNode? queryConfig = null, string queryAt = "after-validate", bool queryNotFoundToPdf = false, JsonNode? writeConfig = null, string writeAt = "after-validate", JsonNode? fetchConfig = null, string fetchAt = "after-validate", bool fetchNotFoundToPdf = false, JsonNode? secondFetchConfig = null, JsonNode? smsConfig = null, string smsAt = "after-validate", JsonNode? lookupConfig = null, bool lookupMissingToPdf = false, bool lookupFailedToPdf = false, string lookupAt = "after-validate", JsonNode? dedupConfig = null, string dedupAt = "after-validate", bool dedupDuplicateToPdf = false, bool dedupFailedToPdf = false, JsonNode? waitConfig = null, string waitAt = "after-validate", bool waitTimeoutToPdf = false, JsonNode? procedureConfig = null, string procedureAt = "after-validate", bool procedureNotFoundToPdf = false, JsonNode? sftpConfig = null, JsonNode? metadataConfig = null, JsonNode? deliverConfig = null, JsonNode? signatureConfig = null, bool notSignedToArchive = false, JsonNode? packConfig = null)
+    public async Task<string> PublishInvoiceWorkflowAsync(JsonNode? rules = null, JsonNode? trigger = null, JsonNode? parseConfig = null, JsonNode? mapConfig = null, JsonNode? transformConfig = null, JsonNode? mergeConfig = null, JsonNode? ifConfig = null, JsonNode? switchConfig = null, string switchPort = "mid", JsonNode? forEachConfig = null, bool forEachBackEdge = false, JsonNode? approvalConfig = null, bool approvalDeclinedToPdf = false, string? docxEditing = null, JsonNode? emailConfig = null, JsonNode? combineConfig = null, JsonNode? sendConfig = null, JsonNode? printConfig = null, bool parallelBranches = false, bool joinBranches = false, Guid? templateCategoryId = null, bool archiveMatchInvoice = false, JsonNode? queryConfig = null, string queryAt = "after-validate", bool queryNotFoundToPdf = false, JsonNode? writeConfig = null, string writeAt = "after-validate", JsonNode? fetchConfig = null, string fetchAt = "after-validate", bool fetchNotFoundToPdf = false, JsonNode? secondFetchConfig = null, JsonNode? smsConfig = null, string smsAt = "after-validate", JsonNode? lookupConfig = null, bool lookupMissingToPdf = false, bool lookupFailedToPdf = false, string lookupAt = "after-validate", JsonNode? dedupConfig = null, string dedupAt = "after-validate", bool dedupDuplicateToPdf = false, bool dedupFailedToPdf = false, JsonNode? waitConfig = null, string waitAt = "after-validate", bool waitTimeoutToPdf = false, JsonNode? procedureConfig = null, string procedureAt = "after-validate", bool procedureNotFoundToPdf = false, JsonNode? sftpConfig = null, JsonNode? metadataConfig = null, JsonNode? deliverConfig = null, JsonNode? signatureConfig = null, bool notSignedToArchive = false, JsonNode? packConfig = null, JsonNode? commandConfig = null)
     {
         var templateId = await PublishInvoiceTemplateAsync(templateCategoryId);
         var key = "inv-" + Guid.NewGuid().ToString("N")[..12];
@@ -494,6 +494,19 @@ internal sealed class ExecutionTestKit(VersoApiFactory factory, HttpClient clien
             var target = (string)before["target"]!;
             before["target"] = "sms";
             edges.Add(JsonNode.Parse($$"""{ "id": "s1", "source": "sms", "sourcePort": "sent", "target": "{{target}}", "targetPort": "in" }"""));
+        }
+
+        if (commandConfig is not null)
+        {
+            // A Run command step (ADR 0052): validate (valid) → cmd (found) → whatever validate led to; 'not-found' and 'failed' are left open.
+            var edges = definition["edges"]!.AsArray();
+            var cmd = JsonNode.Parse("""{ "id": "cmd", "type": "run-command", "title": "Run command", "position": { "x": 400, "y": 1640 }, "config": {} }""")!;
+            cmd["config"] = commandConfig.DeepClone();
+            definition["nodes"]!.AsArray().Add(cmd);
+            var before = edges.First(e => (string?)e!["id"] == "e2")!;
+            var target = (string)before["target"]!;
+            before["target"] = "cmd";
+            edges.Add(JsonNode.Parse($$"""{ "id": "c1", "source": "cmd", "sourcePort": "found", "target": "{{target}}", "targetPort": "in" }"""));
         }
 
         if (procedureConfig is not null)

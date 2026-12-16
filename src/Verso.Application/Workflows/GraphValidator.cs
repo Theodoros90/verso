@@ -25,7 +25,8 @@ public static class GraphValidator
     public const string Warning = "warning";
 
     public static WorkflowValidationDto Validate(
-        ParsedDefinition definition, IReadOnlyDictionary<Guid, TemplateRef> templates, IReadOnlyDictionary<string, FolderLocationRef>? locations = null)
+        ParsedDefinition definition, IReadOnlyDictionary<Guid, TemplateRef> templates, IReadOnlyDictionary<string, FolderLocationRef>? locations = null,
+        IReadOnlyDictionary<string, DatabaseCommandRef>? commands = null)
     {
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(templates);
@@ -45,6 +46,9 @@ public static class GraphValidator
                 issues.Add(new(Error, "node.unknown_type", $"Unknown node type '{node.Type}'.", NodeId: node.Id));
             }
         }
+
+        commands ??= new Dictionary<string, DatabaseCommandRef>();
+        issues.AddRange(definition.Nodes.Where(n => n.Type == NodeCatalog.RunCommand).SelectMany(n => CommandRules(n, commands)));
 
         // Trigger
         var triggers = definition.Nodes.Where(n => types.TryGetValue(n.Id, out var t) && t.Category == "input").ToList();
@@ -415,6 +419,8 @@ public static class GraphValidator
         (NodeCatalog.SendSms, "failed") => "Data that can't make a valid message (a missing value, an invalid number or a country that isn't allowed) will end the run as Rejected.",
         (NodeCatalog.FetchApi, "not-found") => "A request that finds nothing (HTTP 404, an empty answer or a JSON null) ends the run here.",
         (NodeCatalog.QueryDatabase, "not-found") => "A query that finds no row ends the run here.",
+        (NodeCatalog.RunCommand, "failed") => "Data that can't run the command (for example a missing value for a parameter) will end the run as Rejected.",
+        (NodeCatalog.RunCommand, "not-found") => "A command that finds no row ends the run here.",
         (NodeCatalog.CallProcedure, "failed") => "Data that can't make the call (for example a missing value for a parameter) will end the run as Rejected.",
         (NodeCatalog.CallProcedure, "not-found") => "A procedure that returns no row ends the run here.",
         (NodeCatalog.CombinePdfs, "failed") => "A run with fewer than two PDFs to combine ends here as Rejected.",
@@ -1175,7 +1181,7 @@ public static class GraphValidator
 
         var paths = node.Type switch
         {
-            NodeCatalog.QueryDatabase or NodeCatalog.FetchApi or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiDraft => [Setting(c, "resultName")],
+            NodeCatalog.QueryDatabase or NodeCatalog.RunCommand or NodeCatalog.FetchApi or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiDraft => [Setting(c, "resultName")],
             NodeCatalog.WaitEvent when Executions.WaitEventStep.Mode(c) == Executions.WaitEventStep.ModeReal =>
                 [Setting(c, "resultName") is { Length: > 0 } r ? r : Executions.WaitEventStep.DefaultResultName],
             NodeCatalog.LookupEnrich when Executions.LookupEnrichStep.Source(c) != Executions.LookupEnrichStep.SourceNone => [Setting(c, "destination")],
@@ -1300,6 +1306,37 @@ public static class GraphValidator
         foreach (var (mappedName, _) in mappings.Where(m => !placeholders.Contains(m.Name)))
         {
             yield return new(Error, "config.invalid", $"Parameter '{mappedName}' isn't used: the {noun} has no @{mappedName}.", NodeId: node.Id, Field: "parameters");
+        }
+    }
+
+    /// <summary>Run command (ADR 0052): the shared command exists and is active, the step gives exactly the values it needs, and the result name is free.</summary>
+    private static IEnumerable<WorkflowIssueDto> CommandRules(WorkflowNode node, IReadOnlyDictionary<string, DatabaseCommandRef> commands)
+    {
+        if (node.Config.ValueKind == JsonValueKind.Object && Setting(node.Config, "resultName") == "iteration")
+        {
+            yield return new(Error, "config.invalid", "'iteration' is reserved for For each loops; choose another result name.", NodeId: node.Id, Field: "resultName");
+        }
+
+        var key = Executions.RunCommandStep.Command(node.Config);
+        if (key.Length == 0)
+        {
+            yield break; // the schema check reports that it is required
+        }
+
+        if (!commands.TryGetValue(key, out var command))
+        {
+            yield return new(Error, "command.unknown", $"There is no database command '{key}'. An administrator can add it in Configuration, Database commands.", NodeId: node.Id, Field: "command");
+            yield break;
+        }
+
+        if (!command.IsActive)
+        {
+            yield return new(Error, "command.inactive", $"The database command '{key}' is deactivated. Choose another one.", NodeId: node.Id, Field: "command");
+        }
+
+        if (Executions.RunCommandStep.ParameterProblem(node.Config, command.Parameters) is { } problem)
+        {
+            yield return new(Error, "config.invalid", problem, NodeId: node.Id, Field: "parameters");
         }
     }
 

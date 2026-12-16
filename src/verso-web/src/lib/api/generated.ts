@@ -181,6 +181,30 @@ export interface CreateWorkflowRequest {
   description: string | null
 }
 
+export interface DatabaseCommandDto {
+  key: string
+  name: string
+  description: string
+  connection: string
+  kind: string
+  text: string
+  parameters: string[]
+  maxRows: number
+  timeoutSeconds: number
+  isActive: boolean
+  revision: number
+  updatedAt: string
+  updatedBy: string
+  workflows: number
+  outdated: number
+}
+
+export interface DatabaseCommandRepublishDto {
+  revision: number
+  workflows: RepublishedWorkflowDto[]
+  skipped: SkippedWorkflowDto[]
+}
+
 export interface DatabaseConnectionDto {
   id: string
   key: string
@@ -776,6 +800,19 @@ export interface SaveApiConnectionRequest {
   allowSending?: boolean | null
 }
 
+export interface SaveDatabaseCommandRequest {
+  key: string | null
+  name: string | null
+  description: string | null
+  connection: string | null
+  kind: string | null
+  text: string | null
+  parameters: string[] | null
+  maxRows: number | null
+  timeoutSeconds: number | null
+  revision: number | null
+}
+
 export interface SaveDatabaseConnectionRequest {
   key: string | null
   provider: string | null
@@ -1000,6 +1037,12 @@ export interface SignatureConnectionTestDto {
   accountName: string | null
   requestedAt: string
   completedAt: string | null
+}
+
+export interface SkippedWorkflowDto {
+  workflowId: string
+  key: string
+  name: string
 }
 
 export interface SmsConnectionDto {

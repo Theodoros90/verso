@@ -406,7 +406,9 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         var formats = await Configuration.FormatSettingsService.CurrentAsync(db, ct);
         // With a Run JavaScript rule, the shared JavaScript functions in force now are frozen on it too (ADR 0051).
         var frozenScripts = await ScriptLibraryFreezer.FreezeAsync(db, parsed, ct);
-        var published = workflow.Publish(CanonicalJson.Sha256Hex(draft.Definition), user.Id, now, formats.ToJson(), frozenScripts);
+        // With Run command steps, the shared database commands they name are frozen on it as they are now (ADR 0052).
+        var frozenCommands = await DatabaseCommandFreezer.CurrentAsync(db, parsed, ct);
+        var published = workflow.Publish(CanonicalJson.Sha256Hex(draft.Definition), user.Id, now, formats.ToJson(), frozenScripts, DatabaseCommandFreezer.Write(frozenCommands));
         db.SetOriginalRowVersion(draft, expected);
         // The SQL text and connection key of each Query database step are audited (ADR 0019); parameter values never exist at design time and data paths are left out.
         var databaseQueries = parsed.Nodes.Where(n => n.Type == NodeCatalog.QueryDatabase)
@@ -654,6 +656,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
             details["scriptLibrary"] = new { revision = library.Revision, sha256 = ScriptLibraryFreezer.Sha256(library.Script) };
         }
 
+        if (frozenCommands.Count > 0)
+        {
+            details["databaseCommands"] = frozenCommands.Select(c => DatabaseCommandFreezer.AuditDetails(c.Key, c.Value)).ToList();
+        }
+
         if (apiFetches.Count > 0)
         {
             details["apiFetches"] = apiFetches;
@@ -750,7 +757,7 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 .Select(l => new FolderLocationRef(l.Key, l.Name, l.AllowInput, l.AllowOutput, l.Enabled))
                 .ToDictionaryAsync(l => l.Key, StringComparer.Ordinal, ct)
             : [];
-        return GraphValidator.Validate(definition, templates, locations);
+        return GraphValidator.Validate(definition, templates, locations, await DatabaseCommandFreezer.RefsAsync(db, definition, ct));
     }
 
     private async Task<Result<Versioned<WorkflowVersionDto>>> SaveWithConcurrencyAsync(WorkflowVersion version, CancellationToken ct)
