@@ -33,5 +33,8 @@ export default defineConfig({
     setupFiles: ['./src/test/setup.ts'],
     css: false,
     restoreMocks: true,
+    // Form tests type with userEvent (slow under jsdom) and the whole suite runs many jsdom workers at once, so the
+    // default 5 s timed out on a loaded machine (tools/ci.ps1). A real hang still fails, just later.
+    testTimeout: 20_000,
   },
 })

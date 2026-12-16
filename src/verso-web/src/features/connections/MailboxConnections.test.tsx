@@ -100,7 +100,7 @@ describe('Mailbox connections (real mailboxes in the Connections tab)', () => {
     expect(api.bodies).toHaveLength(1)
     expect(api.bodies[0]).toMatchObject({ provider: 'imap', security: 'tls', secret: 'pw-not-real', key: 'accounts-inbox', allowReading: false })
     expect(document.body.textContent).not.toContain('pw-not-real')
-  }, 20_000) // types ~90 characters with userEvent: slow when the whole suite loads the machine
+  })
 
   it('refuses to create a connection with a bad address before calling the server', async () => {
     const api = mailboxApi([])
