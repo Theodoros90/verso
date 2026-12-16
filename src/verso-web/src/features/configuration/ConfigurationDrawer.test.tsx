@@ -87,6 +87,36 @@ describe('Configuration drawer (the gear)', () => {
     expect(within(drawer).getByRole('tab', { name: 'Document categories' })).toHaveAttribute('aria-selected', 'true')
   })
 
+  it('moves between sections with the arrow keys, Home and End', async () => {
+    // Only the tabs matter here: other sections' requests fail and their panels show an error.
+    vi.stubGlobal('fetch', vi.fn(async (url: string) =>
+      url.startsWith('/api/v1/document-categories') ? json([])
+        : url.startsWith('/api/v1/') ? json({ title: 'Unavailable' }, 503)
+          : json({ status: 'Healthy', totalDurationMs: 1, checks: [] })))
+    render(<RouterProvider router={createMemoryRouter(routes, { initialEntries: ['/'] })} />)
+    await userEvent.click(screen.getByRole('button', { name: /^Configuration/ }))
+    const drawer = screen.getByRole('dialog', { name: 'Configuration' })
+    const tab = (name: string) => within(drawer).getByRole('tab', { name })
+
+    // Only the selected section is in the Tab order.
+    expect(tab('Document categories')).toHaveAttribute('tabindex', '0')
+    expect(tab('Formats')).toHaveAttribute('tabindex', '-1')
+
+    tab('Document categories').focus()
+    await userEvent.keyboard('{ArrowDown}')
+    expect(tab('Formats')).toHaveAttribute('aria-selected', 'true')
+    expect(tab('Formats')).toHaveFocus()
+
+    await userEvent.keyboard('{End}')
+    expect(tab('Export / import')).toHaveAttribute('aria-selected', 'true')
+    await userEvent.keyboard('{ArrowDown}')
+    expect(tab('Document categories')).toHaveAttribute('aria-selected', 'true')
+    await userEvent.keyboard('{ArrowUp}')
+    expect(tab('Export / import')).toHaveAttribute('aria-selected', 'true')
+    await userEvent.keyboard('{Home}')
+    expect(tab('Document categories')).toHaveFocus()
+  })
+
   it('opens from the gear with its tabs; Connections shows the simulated connections', async () => {
     const drawer = await openConfiguration('Connections')
 
