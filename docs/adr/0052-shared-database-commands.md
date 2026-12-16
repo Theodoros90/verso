@@ -1,6 +1,6 @@
 # ADR 0052: Shared database commands (a query or stored procedure set up once, used by any workflow)
 
-- Status: accepted and implemented (2026-12-16); awaiting acceptance.
+- Status: accepted and implemented (2026-12-16).
 - Requested by the product owner on 2026-12-16: a command in the global configuration "that can make a query call SP". Owner decisions the same day: it is global and can be used in any workflow; it only reads. Everything else below is a design choice the owner can change at acceptance.
 - New package: none. New endpoints: `/api/v1/database-commands` (list, create, update, deactivate, activate, republish). Migration `DatabaseCommands`. New workflow step `run-command`.
 - Builds on ADR 0019 (Query database), ADR 0039 (Call stored procedure, reads) and ADR 0051 (shared, frozen when published).
