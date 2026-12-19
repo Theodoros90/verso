@@ -59,8 +59,8 @@ public static partial class DataTransformer
 
     /// <param name="scripts">Runs JavaScript rules; null where no script may run (the API), which fails such a rule.</param>
     /// <param name="formats">How "Build text from fields" writes {{x|date}} and the like (ADR 0049); null = the defaults.</param>
-    /// <param name="library">The shared JavaScript functions JavaScript rules can call (ADR 0051); null = none.</param>
-    public static TransformResult Apply(JsonElement config, JsonElement data, IScriptRunner? scripts = null, FormatOptions? formats = null, string? library = null)
+    /// <param name="library">The shared JavaScript functions JavaScript rules can call (ADR 0051, its files ADR 0054); null = none.</param>
+    public static TransformResult Apply(JsonElement config, JsonElement data, IScriptRunner? scripts = null, FormatOptions? formats = null, IReadOnlyList<ScriptFile>? library = null)
     {
         if (data.ValueKind != JsonValueKind.Object)
         {
@@ -128,7 +128,7 @@ public static partial class DataTransformer
 
     private static Outcome Ok(JsonNode? value) => new(value, null);
 
-    private static Outcome Run(Rule rule, JsonElement data, IScriptRunner? scripts, FormatOptions? formats, string? library)
+    private static Outcome Run(Rule rule, JsonElement data, IScriptRunner? scripts, FormatOptions? formats, IReadOnlyList<ScriptFile>? library)
     {
         switch (rule.Operation)
         {

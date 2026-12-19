@@ -10,15 +10,21 @@ using Verso.Domain.Workflows;
 
 namespace Verso.Application.Workflows;
 
-// Shared JavaScript functions (ADR 0051, docs/api.md#shared-javascript-functions): one library of JavaScript that every Run JavaScript rule can call.
+// Shared JavaScript functions (ADR 0051, docs/api.md#shared-javascript-functions): JavaScript that every Run JavaScript rule can call, kept as several
+// named files (ADR 0054).
 
+/// <summary>One file of shared functions: a name for people and error messages, and its JavaScript.</summary>
+public sealed record ScriptFileDto(string Name, string Script);
+
+/// <param name="Files">In the order they run before each rule.</param>
 /// <param name="Revision">0 while nothing was ever saved.</param>
 /// <param name="Workflows">Workflows whose latest published version has a Run JavaScript rule.</param>
 /// <param name="Outdated">Of those, the ones published with another revision: what "republish" would publish again.</param>
-public sealed record ScriptLibraryDto(string Script, int Revision, DateTimeOffset? UpdatedAt, string? UpdatedBy, int Workflows, int Outdated);
+public sealed record ScriptLibraryDto(IReadOnlyList<ScriptFileDto> Files, int Revision, DateTimeOffset? UpdatedAt, string? UpdatedBy, int Workflows, int Outdated);
 
-/// <param name="Revision">The revision this text replaces (0 when nothing was saved yet): a save over someone else's is refused.</param>
-public sealed record UpdateScriptLibraryRequest(string? Script, int? Revision);
+/// <param name="Files">Every file, in the order they run: the whole set replaces the current one (a file left out is removed).</param>
+/// <param name="Revision">The revision this replaces (0 when nothing was saved yet): a save over someone else's is refused.</param>
+public sealed record UpdateScriptLibraryRequest(IReadOnlyList<ScriptFileDto?>? Files, int? Revision);
 
 public sealed record RepublishedWorkflowDto(Guid WorkflowId, string Key, string Name, int VersionNumber);
 
@@ -44,18 +50,14 @@ public sealed class ScriptLibraryService(IVersoDbContext db, ICurrentUser user, 
         var row = await db.ScriptLibraries.AsNoTracking().SingleOrDefaultAsync(s => s.Id == ScriptLibrary.SingletonId, ct);
         var usage = await LatestPublishedUsingScriptsAsync(ct);
         var revision = row?.Revision ?? 0;
-        return new(row?.Script ?? "", revision, row?.UpdatedAt, row?.UpdatedBy, usage.Count, usage.Count(u => u.Revision != revision));
+        var files = ScriptLibraryFreezer.ParseFiles(row?.Files).Select(f => new ScriptFileDto(f.Name, f.Script)).ToList();
+        return new(files, revision, row?.UpdatedAt, row?.UpdatedBy, usage.Count, usage.Count(u => u.Revision != revision));
     }
 
     public async Task<Result<ScriptLibraryDto>> UpdateAsync(UpdateScriptLibraryRequest request, CancellationToken ct)
     {
-        var script = request.Script ?? "";
-        var errors = new Dictionary<string, string[]>();
-        if (script.Length > ScriptLimits.MaxLibraryLength)
-        {
-            errors["script"] = [$"At most {ScriptLimits.MaxLibraryLength:N0} characters."];
-        }
-
+        var files = (request.Files ?? []).Select(f => new ScriptFile((f?.Name ?? "").Trim(), f?.Script ?? "")).ToList();
+        var errors = Validate(files);
         if (request.Revision is not >= 0)
         {
             errors["revision"] = ["Give the revision you changed (0 when nothing was saved yet)."];
@@ -73,25 +75,30 @@ public sealed class ScriptLibraryService(IVersoDbContext db, ICurrentUser user, 
             return Changed();
         }
 
-        if (row is not null && row.Script == script)
+        var json = ScriptLibraryFreezer.WriteFiles(files);
+        if (row is not null && row.Files == json)
         {
             return await GetAsync(ct); // nothing changed: no new revision, no audit row
         }
 
         var now = clock.GetUtcNow();
-        var before = row?.Script ?? "";
+        var before = ScriptLibraryFreezer.ParseFiles(row?.Files);
         if (row is null)
         {
-            row = ScriptLibrary.Create(script, user.Id, now);
+            row = ScriptLibrary.Create(json, user.Id, now);
             db.ScriptLibraries.Add(row);
         }
         else
         {
-            row.Update(script, user.Id, now);
+            row.Update(json, user.Id, now);
         }
 
-        // The text is code an administrator wrote, never run data, so the audit keeps both versions for a reviewer.
-        Audit(Actions.Changed, now, new { fromRevision = current, revision = row.Revision, sha256 = ScriptLibraryFreezer.Sha256(script), from = before, to = script });
+        // The files are code an administrator wrote, never run data, so the audit keeps both versions for a reviewer.
+        Audit(Actions.Changed, now, new
+        {
+            fromRevision = current, revision = row.Revision, sha256 = ScriptLibraryFreezer.Sha256(files),
+            from = before.Select(f => new { name = f.Name, script = f.Script }), to = files.Select(f => new { name = f.Name, script = f.Script }),
+        });
         try
         {
             await db.SaveChangesAsync(ct);
@@ -102,6 +109,40 @@ public sealed class ScriptLibraryService(IVersoDbContext db, ICurrentUser user, 
         }
 
         return await GetAsync(ct);
+    }
+
+    private static Dictionary<string, string[]> Validate(List<ScriptFile> files)
+    {
+        var errors = new Dictionary<string, string[]>();
+        if (files.Count > ScriptLimits.MaxLibraryFiles)
+        {
+            errors["files"] = [$"At most {ScriptLimits.MaxLibraryFiles} files."];
+        }
+
+        if (files.Sum(f => f.Script.Length) > ScriptLimits.MaxLibraryLength)
+        {
+            errors["files"] = [$"At most {ScriptLimits.MaxLibraryLength:N0} characters in all the files together."];
+        }
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < files.Count; i++)
+        {
+            var name = files[i].Name;
+            if (name.Length == 0)
+            {
+                errors[$"files[{i}].name"] = ["Give the file a name."];
+            }
+            else if (name.Length > ScriptLimits.MaxLibraryFileName || name.Any(c => char.IsControl(c) || c == '\''))
+            {
+                errors[$"files[{i}].name"] = [$"At most {ScriptLimits.MaxLibraryFileName} characters, no quotes (')."];
+            }
+            else if (!seen.Add(name))
+            {
+                errors[$"files[{i}].name"] = ["Another file has this name."];
+            }
+        }
+
+        return errors;
     }
 
     /// <summary>
@@ -126,7 +167,7 @@ public sealed class ScriptLibraryService(IVersoDbContext db, ICurrentUser user, 
                 JsonSerializer.Serialize(new
                 {
                     versionId = version.Id, versionNumber = version.VersionNumber, contentHash = version.ContentHash,
-                    scriptLibrary = new { revision, sha256 = ScriptLibraryFreezer.Sha256(current?.Script ?? "") },
+                    scriptLibrary = new { revision, sha256 = ScriptLibraryFreezer.Sha256(current?.Files ?? []) },
                 }),
                 Activity.Current?.TraceId.ToHexString()));
             done.Add(new RepublishedWorkflowDto(workflow.Id, workflow.Key, workflow.Name, version.VersionNumber!.Value));
@@ -176,21 +217,30 @@ public sealed class ScriptLibraryService(IVersoDbContext db, ICurrentUser user, 
         AppError.Conflict("script_library.changed", "The shared functions were changed by someone else. Reload them, make your change again and save.");
 }
 
-/// <summary>The shared JavaScript functions as frozen on a workflow version (ADR 0051).</summary>
-public sealed record FrozenScripts(int Revision, string Script);
+/// <summary>The shared JavaScript functions as frozen on a workflow version (ADR 0051): its files in order (ADR 0054).</summary>
+public sealed record FrozenScripts(int Revision, IReadOnlyList<ScriptFile> Files)
+{
+    public bool Equals(FrozenScripts? other) => other is not null && Revision == other.Revision && Files.SequenceEqual(other.Files);
+
+    public override int GetHashCode() => HashCode.Combine(Revision, Files.Count);
+}
 
 /// <summary>
-/// Freezes and reads the shared JavaScript functions (ADR 0051). Publishing a workflow with a Run JavaScript rule freezes the current text on the
-/// version; its runs use that copy. Test runs use the current text.
+/// Freezes and reads the shared JavaScript functions (ADR 0051). Publishing a workflow with a Run JavaScript rule freezes the current files on the
+/// version; its runs use that copy. Test runs use the current files.
 /// </summary>
 public static class ScriptLibraryFreezer
 {
-    /// <summary>The current functions; null when none were ever saved or the text is empty.</summary>
+    /// <summary>The name a version frozen before ADR 0054 gives its single text when read as a file.</summary>
+    public const string LegacyFileName = "Shared functions";
+
+    /// <summary>The current functions; null when none were ever saved or every file is empty.</summary>
     public static async Task<FrozenScripts?> CurrentAsync(IVersoDbContext db, CancellationToken ct)
     {
         var row = await db.ScriptLibraries.AsNoTracking().Where(s => s.Id == ScriptLibrary.SingletonId)
-            .Select(s => new { s.Revision, s.Script }).SingleOrDefaultAsync(ct);
-        return row is null || row.Script.Trim().Length == 0 ? null : new FrozenScripts(row.Revision, row.Script);
+            .Select(s => new { s.Revision, s.Files }).SingleOrDefaultAsync(ct);
+        var files = ParseFiles(row?.Files);
+        return row is null || files.All(f => f.Script.Trim().Length == 0) ? null : new FrozenScripts(row.Revision, files);
     }
 
     /// <summary>What to freeze on a version of this definition: the current functions when it has a Run JavaScript rule, otherwise null.</summary>
@@ -204,8 +254,9 @@ public static class ScriptLibraryFreezer
         WorkflowDefinitionParser.Parse(definitionJson).Definition is { } parsed && UsesScripts(parsed);
 
     public static string? Write(FrozenScripts? scripts) =>
-        scripts is null ? null : JsonSerializer.Serialize(new { revision = scripts.Revision, script = scripts.Script });
+        scripts is null ? null : JsonSerializer.Serialize(new { revision = scripts.Revision, files = Plain(scripts.Files) });
 
+    /// <summary>Reads a version's frozen copy: <c>{ revision, files }</c>, or <c>{ revision, script }</c> as frozen before ADR 0054.</summary>
     public static FrozenScripts? Read(string? json)
     {
         if (json is null)
@@ -215,8 +266,32 @@ public static class ScriptLibraryFreezer
 
         using var document = JsonDocument.Parse(json);
         var root = document.RootElement;
-        return new FrozenScripts(root.GetProperty("revision").GetInt32(), root.GetProperty("script").GetString() ?? "");
+        var revision = root.GetProperty("revision").GetInt32();
+        return root.TryGetProperty("files", out var files)
+            ? new FrozenScripts(revision, ParseFiles(files))
+            : new FrozenScripts(revision, [new ScriptFile(LegacyFileName, root.GetProperty("script").GetString() ?? "")]);
     }
 
-    public static string Sha256(string script) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(script)));
+    /// <summary>The stored form of the files: <c>[{ name, script }]</c>.</summary>
+    public static string WriteFiles(IReadOnlyList<ScriptFile> files) => JsonSerializer.Serialize(Plain(files));
+
+    public static IReadOnlyList<ScriptFile> ParseFiles(string? json)
+    {
+        if (string.IsNullOrEmpty(json))
+        {
+            return [];
+        }
+
+        using var document = JsonDocument.Parse(json);
+        return ParseFiles(document.RootElement);
+    }
+
+    /// <summary>A fingerprint of the files (names and text, in order), for the audit.</summary>
+    public static string Sha256(IReadOnlyList<ScriptFile> files) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(WriteFiles(files))));
+
+    private static List<ScriptFile> ParseFiles(JsonElement array) =>
+        [.. array.EnumerateArray().Select(f => new ScriptFile(f.GetProperty("name").GetString() ?? "", f.GetProperty("script").GetString() ?? ""))];
+
+    private static IEnumerable<object> Plain(IReadOnlyList<ScriptFile> files) => files.Select(f => new { name = f.Name, script = f.Script });
 }

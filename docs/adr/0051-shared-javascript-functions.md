@@ -1,6 +1,6 @@
 # ADR 0051: Shared JavaScript functions for Run JavaScript rules, frozen when a workflow is published
 
-- Status: accepted and implemented (2026-12-15); awaiting acceptance.
+- Status: accepted and implemented (2026-12-15); awaiting acceptance. Decision 1 ("one library, not a list") superseded by [ADR 0054](0054-javascript-function-files.md) on 2026-12-19: the functions are now several named files, still one revision.
 - Requested by the product owner on 2026-12-15: "need global javascript functions". No questions asked (the owner prefers building to design Q&A); the design follows the owner's choices for ADR 0049 and ADR 0050 the same day (an administrator setting in the Configuration drawer, frozen when a version is published, with a one-click republish). The owner can change any decision below at acceptance.
 - New package: none (Jint, ADR 0048, already runs the rules). New endpoints: `GET` / `PUT /api/v1/script-library`, `POST /api/v1/script-library/republish`. Migration `ScriptLibrary`.
 - Extends the ADR 0048 exception to "no author-written code": the shared functions are JavaScript an **administrator** writes, run only as part of a Run JavaScript rule, in the same sandbox and limits.

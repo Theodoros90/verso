@@ -134,14 +134,14 @@ public sealed partial class ExecutionEngine(
         // ADR 0051: likewise its JavaScript rules call the shared functions frozen on it; a test run's the current ones.
         string definition;
         FormatOptions formats;
-        string? library;
+        IReadOnlyList<ScriptFile>? library;
         IReadOnlyDictionary<string, Workflows.FrozenCommand> commands; // ADR 0052: likewise the shared database commands
         if (execution.TestDefinition is { } testDefinition)
         {
             definition = testDefinition;
             var workflowFormatKey = await db.Workflows.AsNoTracking().Where(w => w.Id == execution.WorkflowId).Select(w => w.FormatKey).SingleOrDefaultAsync(ct);
             formats = await Configuration.FormatSettingsService.ResolveAsync(db, workflowFormatKey, ct); // the format its workflow chose, as it is now (ADR 0053)
-            library = (await Workflows.ScriptLibraryFreezer.CurrentAsync(db, ct))?.Script;
+            library = (await Workflows.ScriptLibraryFreezer.CurrentAsync(db, ct))?.Files;
             commands = WorkflowDefinitionParser.Parse(definition).Definition is { } tested
                 ? await Workflows.DatabaseCommandFreezer.CurrentAsync(db, tested, ct)
                 : new Dictionary<string, Workflows.FrozenCommand>(); // an invalid definition is reported just below
@@ -151,7 +151,7 @@ public sealed partial class ExecutionEngine(
             var version = await db.WorkflowVersions.AsNoTracking().Where(v => v.Id == execution.WorkflowVersionId).Select(v => new { v.Definition, v.Formats, v.Scripts, v.Commands }).SingleAsync(ct);
             definition = version.Definition;
             formats = FormatOptions.OrDefault(version.Formats);
-            library = Workflows.ScriptLibraryFreezer.Read(version.Scripts)?.Script;
+            library = Workflows.ScriptLibraryFreezer.Read(version.Scripts)?.Files;
             commands = Workflows.DatabaseCommandFreezer.Read(version.Commands);
         }
 
@@ -626,14 +626,14 @@ public sealed partial class ExecutionEngine(
     private sealed record Outcome(string? Port, object? Result, Func<Task>? AfterSave = null, SignatureRequest? Wait = null);
 
     /// <summary>State of one run: the execution, its plan and data, and the document produced so far.</summary>
-    private sealed class Run(Execution execution, ExecutionPlan plan, JsonElement data, IReadOnlyDictionary<string, Guid> templates, FormatOptions formats, string? library, IReadOnlyDictionary<string, Workflows.FrozenCommand> commands)
+    private sealed class Run(Execution execution, ExecutionPlan plan, JsonElement data, IReadOnlyDictionary<string, Guid> templates, FormatOptions formats, IReadOnlyList<ScriptFile>? library, IReadOnlyDictionary<string, Workflows.FrozenCommand> commands)
     {
         public Execution Execution { get; } = execution;
         public ExecutionPlan Plan { get; } = plan;
         /// <summary>How the run writes dates, times, numbers and money in text it builds (file names, email text, archive folders and metadata; ADR 0049).</summary>
         public FormatOptions Formats { get; } = formats;
         /// <summary>The shared JavaScript functions its Run JavaScript rules can call (ADR 0051); null for none.</summary>
-        public string? Library { get; } = library;
+        public IReadOnlyList<ScriptFile>? Library { get; } = library;
         /// <summary>The shared database commands its Run command steps use, by key (ADR 0052).</summary>
         public IReadOnlyDictionary<string, Workflows.FrozenCommand> Commands { get; } = commands;
         /// <summary>The submitted data; a Parse step replaces it with the parsed record.</summary>

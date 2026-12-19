@@ -11858,9 +11858,24 @@
           }
         }
       },
+      "ScriptFileDto": {
+        "required": [
+          "name",
+          "script"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "script": {
+            "type": "string"
+          }
+        }
+      },
       "ScriptLibraryDto": {
         "required": [
-          "script",
+          "files",
           "revision",
           "updatedAt",
           "updatedBy",
@@ -11869,8 +11884,11 @@
         ],
         "type": "object",
         "properties": {
-          "script": {
-            "type": "string"
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScriptFileDto"
+            }
           },
           "revision": {
             "pattern": "^-?(?:0|[1-9]\\d*)$",
@@ -13081,16 +13099,19 @@
       },
       "UpdateScriptLibraryRequest": {
         "required": [
-          "script",
+          "files",
           "revision"
         ],
         "type": "object",
         "properties": {
-          "script": {
+          "files": {
             "type": [
               "null",
-              "string"
-            ]
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ScriptFileDto"
+            }
           },
           "revision": {
             "pattern": "^-?(?:0|[1-9]\\d*)$",

@@ -11,11 +11,14 @@ namespace Verso.Application.Executions;
 public interface IScriptRunner
 {
     /// <param name="library">
-    /// The shared JavaScript functions (ADR 0051) to run before the rule, in the same engine, so the rule can call them; null or empty for none.
-    /// A published version's frozen copy, or the current one for a test run.
+    /// The shared JavaScript functions (ADR 0051, ADR 0054: several named files) to run before the rule, in order and in the same engine, so the rule
+    /// can call them; null or empty for none. A published version's frozen copy, or the current ones for a test run.
     /// </param>
-    ScriptOutcome Run(string script, JsonElement data, string? library = null);
+    ScriptOutcome Run(string script, JsonElement data, IReadOnlyList<ScriptFile>? library = null);
 }
+
+/// <summary>One named file of the shared JavaScript functions (ADR 0054). The name is an administrator's, shown in error messages; never run data.</summary>
+public sealed record ScriptFile(string Name, string Script);
 
 /// <summary>The value the script returned (JSON), or why it gave none. <see cref="Message"/> never holds a data value or the script's own error text.</summary>
 public sealed record ScriptOutcome(JsonNode? Value, string? Code, string? Message)
@@ -33,8 +36,14 @@ public static class ScriptLimits
     /// <summary>The longest script a rule may hold, in characters.</summary>
     public const int MaxLength = 10_000;
 
-    /// <summary>The longest shared JavaScript functions library (ADR 0051), in characters.</summary>
+    /// <summary>The longest shared JavaScript functions library (ADR 0051), in characters: all its files together (ADR 0054).</summary>
     public const int MaxLibraryLength = 50_000;
+
+    /// <summary>The most files the shared JavaScript functions may have (ADR 0054).</summary>
+    public const int MaxLibraryFiles = 20;
+
+    /// <summary>The longest name of a file of shared functions (ADR 0054).</summary>
+    public const int MaxLibraryFileName = 60;
 
     /// <summary>Wall-clock time per rule.</summary>
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(2);

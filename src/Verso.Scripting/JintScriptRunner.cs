@@ -36,12 +36,12 @@ internal sealed class JintScriptRunner : IScriptRunner
         "Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "URIError", "EvalError", "AggregateError",
     };
 
-    /// <summary>The source name of the shared functions (ADR 0051), so an error in them is told apart from one in the rule.</summary>
-    private const string LibrarySource = "shared-functions";
+    /// <summary>The source name prefix of the shared functions' files (ADR 0051, 0054): file i is "shared-functions:i", so an error names its file.</summary>
+    private const string LibrarySource = "shared-functions:";
 
     private const string RuleSource = "rule";
 
-    public ScriptOutcome Run(string script, JsonElement data, string? library = null)
+    public ScriptOutcome Run(string script, JsonElement data, IReadOnlyList<ScriptFile>? library = null)
     {
         if (string.IsNullOrWhiteSpace(script))
         {
@@ -53,7 +53,8 @@ internal sealed class JintScriptRunner : IScriptRunner
             return ScriptOutcome.Fail("transform.script_too_long", $"the script is longer than {ScriptLimits.MaxLength} characters.");
         }
 
-        if (library is { Length: > ScriptLimits.MaxLibraryLength })
+        library ??= [];
+        if (library.Sum(f => f.Script.Length) > ScriptLimits.MaxLibraryLength)
         {
             return ScriptOutcome.Fail("transform.script_library_too_long", $"the shared functions are longer than {ScriptLimits.MaxLibraryLength} characters.");
         }
@@ -76,13 +77,20 @@ internal sealed class JintScriptRunner : IScriptRunner
         try
         {
             engine.SetValue("__input", data.GetRawText());
-            if (!string.IsNullOrWhiteSpace(library))
+            // ADR 0051: the shared functions run first in this rule's own engine, so their declarations are globals the rule can call. Same limits.
+            // ADR 0054: file by file, in their order, each under its own source name so an error names the file.
+            for (var i = 0; i < library.Count; i++)
             {
-                // ADR 0051: the shared functions run first in this rule's own engine, so their declarations are globals the rule can call. Same limits.
-                source = LibrarySource;
-                engine.Execute(library, LibrarySource);
-                source = RuleSource;
+                if (string.IsNullOrWhiteSpace(library[i].Script))
+                {
+                    continue;
+                }
+
+                source = LibrarySource + i.ToString(CultureInfo.InvariantCulture);
+                engine.Execute(library[i].Script, source);
             }
+
+            source = RuleSource;
 
             engine.Execute(Prefix + script + "\n};", RuleSource);
             var result = engine.Evaluate("JSON.stringify(__verso(JSON.parse(__input)))");
@@ -100,20 +108,20 @@ internal sealed class JintScriptRunner : IScriptRunner
         {
             var name = ex.Error is ObjectInstance error && error.Get("name") is { } n && n.IsString() && ErrorNames.Contains(n.AsString()) ? n.AsString() : null;
             var line = ex.Location.Start.Line;
-            if (name == "SyntaxError" && source == LibrarySource)
+            if (name == "SyntaxError" && FileOf(source, library) is { } broken)
             {
-                return ScriptOutcome.Fail("transform.script_library_syntax", $"the shared functions have a syntax error{(line > 0 ? $" at line {line}" : "")}.");
+                return ScriptOutcome.Fail("transform.script_library_syntax", $"the shared functions {broken} have a syntax error{(line > 0 ? $" at line {line}" : "")}.");
             }
 
-            var where = line <= 0 ? "" : ex.Location.SourceFile == LibrarySource ? $" at line {line} of the shared functions" : $" at line {line}";
+            var where = line <= 0 ? "" : FileOf(ex.Location.SourceFile, library) is { } file ? $" at line {line} of the shared functions {file}" : $" at line {line}";
             return ScriptOutcome.Fail(
                 name == "SyntaxError" ? "transform.script_syntax" : "transform.script_error",
                 name is null ? $"the script threw an error{where}." : $"the script stopped with {(name[0] is 'E' or 'A' or 'U' ? "an" : "a")} {name}{where}.");
         }
         catch (Acornima.ParseErrorException ex)
         {
-            return source == LibrarySource
-                ? ScriptOutcome.Fail("transform.script_library_syntax", $"the shared functions have a syntax error at line {ex.LineNumber}.")
+            return FileOf(source, library) is { } broken
+                ? ScriptOutcome.Fail("transform.script_library_syntax", $"the shared functions {broken} have a syntax error at line {ex.LineNumber}.")
                 : ScriptOutcome.Fail("transform.script_syntax", $"the script has a syntax error at line {ex.LineNumber}.");
         }
         catch (Exception ex) when (ex is TimeoutException or ExecutionCanceledException)
@@ -133,4 +141,11 @@ internal sealed class JintScriptRunner : IScriptRunner
             return ScriptOutcome.Fail("transform.script_error", "the script stopped with an error.");
         }
     }
+
+    /// <summary>The quoted name of the shared functions file a source name stands for (ADR 0054), or null when it is the rule.</summary>
+    private static string? FileOf(string? source, IReadOnlyList<ScriptFile> library) =>
+        source is not null && source.StartsWith(LibrarySource, StringComparison.Ordinal)
+        && int.TryParse(source.AsSpan(LibrarySource.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var i) && i < library.Count
+            ? $"'{library[i].Name}'"
+            : null;
 }

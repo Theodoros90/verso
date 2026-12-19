@@ -1,4 +1,4 @@
-/** Shared JavaScript functions endpoints (docs/api.md#shared-javascript-functions, ADR 0051). Types come from the generated OpenAPI file. */
+/** Shared JavaScript functions endpoints (docs/api.md#shared-javascript-functions, ADR 0051; several named files, ADR 0054). Types come from the generated OpenAPI file. */
 import { request } from './client'
 import type { ScriptLibraryDto, ScriptLibraryRepublishDto, UpdateScriptLibraryRequest } from './generated'
 
@@ -17,11 +17,11 @@ export const scriptLibraryApi = {
 // The functions shown next to a Run JavaScript rule in the designer, fetched once while the page is open.
 let declared: Promise<string[]> | null = null
 
-/** The shared functions' signatures, such as `riskBand(amount)`; empty when none or when they can't be read. */
+/** The shared functions' signatures from every file, such as `riskBand(amount)`; empty when none or when they can't be read. */
 export function sharedFunctionNames(): Promise<string[]> {
   declared ??= scriptLibraryApi
     .get()
-    .then((l) => declaredFunctions(typeof l?.script === 'string' ? l.script : ''))
+    .then((l) => (Array.isArray(l?.files) ? l.files : []).flatMap((f) => declaredFunctions(typeof f?.script === 'string' ? f.script : '')))
     .catch(() => {
       declared = null
       return []

@@ -83,7 +83,8 @@ internal sealed class ScriptLibraryConfiguration : IEntityTypeConfiguration<Scri
         builder.ToTable("ScriptLibrary", Schemas.Workflows, t => t.HasCheckConstraint("CK_ScriptLibrary_Singleton", $"[Id] = {ScriptLibrary.SingletonId}"));
         builder.HasKey(s => s.Id);
         builder.Property(s => s.Id).ValueGeneratedNever();
-        builder.Property(s => s.Script).IsRequired(); // nvarchar(max); the service caps it at ScriptLimits.MaxLibraryLength
+        builder.Property(s => s.Script).IsRequired(); // nvarchar(max); ADR 0051 text, kept but no longer read (ADR 0054)
+        builder.Property(s => s.Files).IsRequired().HasDefaultValue("[]"); // nvarchar(max) JSON; the service caps the files at ScriptLimits
         builder.Property(s => s.UpdatedBy).HasMaxLength(200).IsRequired();
         builder.Property(s => s.RowVersion).IsRowVersion();
     }

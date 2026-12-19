@@ -949,8 +949,13 @@ export interface SaveWorkflowDraftRequest {
   definition: null | JsonElement
 }
 
-export interface ScriptLibraryDto {
+export interface ScriptFileDto {
+  name: string
   script: string
+}
+
+export interface ScriptLibraryDto {
+  files: ScriptFileDto[]
   revision: number
   updatedAt: string | null
   updatedBy: string | null
@@ -1207,7 +1212,7 @@ export interface UpdateFormatSettingsRequest {
 }
 
 export interface UpdateScriptLibraryRequest {
-  script: string | null
+  files: ScriptFileDto[] | null
   revision: number | null
 }
 

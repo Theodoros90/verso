@@ -381,20 +381,20 @@ Pictures such as the company logo that templates use by key (an image element's 
 
 ## Shared JavaScript functions
 
-One library of JavaScript that every Transform data "Run JavaScript" rule can call. A workflow version with such a rule copies it when published, so a change applies only to versions published afterwards (or published again). See [ADR 0051](adr/0051-shared-javascript-functions.md).
+JavaScript that every Transform data "Run JavaScript" rule can call, kept as several named files that all run, in order, before each rule. A workflow version with such a rule copies them when published, so a change applies only to versions published afterwards (or published again). See [ADR 0051](adr/0051-shared-javascript-functions.md) and [ADR 0054](adr/0054-javascript-function-files.md).
 
 | Method | Path | Success | Purpose |
 |---|---|---|---|
 | GET | `/api/v1/script-library` | 200 `ScriptLibrary` | The current functions and how many workflows use another revision |
-| PUT | `/api/v1/script-library` | 200 `ScriptLibrary` | Replace the text: `{ script, revision }`, `revision` being the one it replaces (0 when nothing was saved) |
+| PUT | `/api/v1/script-library` | 200 `ScriptLibrary` | Replace every file: `{ files: [{ name, script }], revision }`, `revision` being the one it replaces (0 when nothing was saved); a file left out is removed |
 | POST | `/api/v1/script-library/republish` | 200 `{ revision, workflows: [{ workflowId, key, name, versionNumber }] }` | Publish again every workflow whose latest published version has a Run JavaScript rule and froze another revision |
 
-- `ScriptLibrary`: `{ script, revision, updatedAt, updatedBy, workflows, outdated }`; `revision` 0 and `script` empty until an administrator saves. `workflows`: workflows whose latest published version has a Run JavaScript rule; `outdated`: of those, the ones on another revision.
-- `script`: at most 50,000 characters; empty is allowed (no functions). Its syntax is not checked by the API (the parser is in the Worker only); a Test run tries it.
+- `ScriptLibrary`: `{ files: [{ name, script }], revision, updatedAt, updatedBy, workflows, outdated }`; `revision` 0 and `files` empty until an administrator saves. `workflows`: workflows whose latest published version has a Run JavaScript rule; `outdated`: of those, the ones on another revision.
+- `files`: at most 20, at most 50,000 characters together; a `name` of 1..60 characters without `'` or control characters, unique ignoring case (trimmed); a `script` may be empty. The files run in the order given, and a later one sees the earlier ones' declarations. Their syntax is not checked by the API (the parser is in the Worker only); a Test run tries them.
 - Reads need any role; `PUT` and republish need the Admin role (403 otherwise).
-- Errors: 400 `validation` (`script` too long, `revision` missing); 409 `script_library.changed` when `revision` is not the current one or someone saved at the same moment; 409 `script_library.republish_conflict` when a workflow was published at the same moment as a republish (nothing saved).
-- Saving the same text again writes no revision and no audit entry. Republish leaves drafts alone and keeps each version's definition, content hash and formats.
-- Audited (`entityType=ScriptLibrary`, `entityId=1`): `ScriptLibraryChanged` with `fromRevision`, `revision`, `sha256` and the old and new text (`from`, `to`); `ScriptLibraryWorkflowsRepublished`; each republished version also gets a `WorkflowPublished` entry with `scriptLibrary { revision, sha256 }`. A normal publish with a Run JavaScript rule records `scriptLibrary { revision, sha256 }` too.
+- Errors: 400 `validation` (`files` too many or too long together, `files[i].name` missing, invalid or repeated, `revision` missing); 409 `script_library.changed` when `revision` is not the current one or someone saved at the same moment; 409 `script_library.republish_conflict` when a workflow was published at the same moment as a republish (nothing saved).
+- Saving the same files again writes no revision and no audit entry. Republish leaves drafts alone and keeps each version's definition, content hash and formats.
+- Audited (`entityType=ScriptLibrary`, `entityId=1`): `ScriptLibraryChanged` with `fromRevision`, `revision`, `sha256` (of the list) and the old and new files (`from`, `to`, each `[{ name, script }]`); `ScriptLibraryWorkflowsRepublished`; each republished version also gets a `WorkflowPublished` entry with `scriptLibrary { revision, sha256 }`. A normal publish with a Run JavaScript rule records `scriptLibrary { revision, files, sha256 }` (`files`: the file names).
 
 ## Database commands
 

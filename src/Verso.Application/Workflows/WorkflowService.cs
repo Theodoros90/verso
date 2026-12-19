@@ -679,7 +679,7 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (ScriptLibraryFreezer.Read(frozenScripts) is { } library)
         {
             // Which shared functions its scripts can call (ADR 0051): the revision and a fingerprint; the text is in that revision's ScriptLibraryChanged entry.
-            details["scriptLibrary"] = new { revision = library.Revision, sha256 = ScriptLibraryFreezer.Sha256(library.Script) };
+            details["scriptLibrary"] = new { revision = library.Revision, files = library.Files.Select(f => f.Name), sha256 = ScriptLibraryFreezer.Sha256(library.Files) };
         }
 
         if (frozenCommands.Count > 0)

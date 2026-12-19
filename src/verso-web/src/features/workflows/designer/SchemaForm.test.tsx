@@ -141,7 +141,7 @@ describe('SchemaForm x-showWhen inside list rows', () => {
     forgetSharedFunctionNames()
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => json({ script: 'function riskBand(amount) { return 1; }\nconst label = (code, lang) => code', revision: 4, workflows: 0, outdated: 0 })),
+      vi.fn(async () => json({ files: [{ name: 'Bands', script: 'function riskBand(amount) { return 1; }' }, { name: 'Labels', script: 'const label = (code, lang) => code' }], revision: 4, workflows: 0, outdated: 0 })),
     )
     render(<SchemaForm schema={rulesSchema} value={{ rules: [{ target: 'band', operation: 'script', script: 'return riskBand(data.amount);' }] }} onChange={() => {}} ctx={ctx} />)
     expect(await screen.findByText('riskBand(amount), label(code, lang)')).toBeInTheDocument()
