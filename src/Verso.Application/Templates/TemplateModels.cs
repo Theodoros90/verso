@@ -9,6 +9,7 @@ public sealed record CreateTemplateRequest(string? Key, string? Name, string? De
 /// <summary>Assigns the template to a category, or clears it when <c>CategoryId</c> is null.</summary>
 public sealed record SetTemplateCategoryRequest(Guid? CategoryId);
 
+
 public sealed record MarginsDto(decimal Top, decimal Right, decimal Bottom, decimal Left);
 
 public sealed record PageSettingsDto(string? Size, string? Orientation, MarginsDto? MarginsMm);
@@ -23,7 +24,7 @@ public sealed record TemplateSummaryDto(
 public sealed record TemplateDto(
     Guid Id, string Key, string Name, string? Description, string DocumentType,
     DateTimeOffset CreatedAt, string CreatedBy, int? LatestPublishedVersion, Guid? DraftVersionId,
-    Guid? CategoryId, string? CategoryName);
+    Guid? CategoryId, string? CategoryName, string? FormatKey = null);
 
 public sealed record TemplateVersionSummaryDto(
     Guid VersionId, int? VersionNumber, string Status, string? ContentHash,

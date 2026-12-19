@@ -24,6 +24,9 @@ export const workflowsApi = {
   /** Stops new runs and the folder trigger's scanning, and moves the workflow to the deactivated list. Nothing is deleted. */
   deactivate: (id: string) => request<WorkflowDto>(`${base}/${id}/deactivate`, { method: 'POST' }).then((r) => r.body),
 
+  /** Chooses the format set (ADR 0053) the next published version freezes; null means the default. */
+  setFormat: (id: string, formatKey: string | null) => request<WorkflowDto>(`${base}/${id}/format`, { method: 'PUT', body: { formatKey } }).then((r) => r.body),
+
   activate: (id: string) => request<WorkflowDto>(`${base}/${id}/activate`, { method: 'POST' }).then((r) => r.body),
 
   /** Copies a workflow into a new one (draft with the same graph) under the given key and name. */

@@ -139,7 +139,8 @@ public sealed partial class ExecutionEngine(
         if (execution.TestDefinition is { } testDefinition)
         {
             definition = testDefinition;
-            formats = await Configuration.FormatSettingsService.CurrentAsync(db, ct);
+            var workflowFormatKey = await db.Workflows.AsNoTracking().Where(w => w.Id == execution.WorkflowId).Select(w => w.FormatKey).SingleOrDefaultAsync(ct);
+            formats = await Configuration.FormatSettingsService.ResolveAsync(db, workflowFormatKey, ct); // the format its workflow chose, as it is now (ADR 0053)
             library = (await Workflows.ScriptLibraryFreezer.CurrentAsync(db, ct))?.Script;
             commands = WorkflowDefinitionParser.Parse(definition).Definition is { } tested
                 ? await Workflows.DatabaseCommandFreezer.CurrentAsync(db, tested, ct)

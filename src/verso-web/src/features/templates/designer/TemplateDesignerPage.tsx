@@ -17,6 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent a
 import { Link, useBlocker, useParams } from 'react-router'
 
 import { usePermissions } from '@/app/AuthGate'
+import { FormatPicker } from '@/features/configuration/FormatPicker'
 import { StatusPill } from '@/components/StatusPill'
 import { Button } from '@/components/ui/button'
 import { Select, Switch } from '@/components/ui/form'
@@ -478,6 +479,7 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
           <span className="mr-1.5 text-sm font-semibold">{template.name}</span>
           {statusPill}
           <CategoryPicker template={template} canEdit={canEdit} />
+          <FormatPicker current={template.formatKey ?? null} canEdit={canEdit} save={async (key) => (await templatesApi.setFormat(template.id, key)).formatKey ?? null} />
           {dirty && <span className="text-xs text-ink-3">Unsaved changes</span>}
           <Sep />
           <Button variant="ghost" size="icon" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={readOnly || state.history.past.length === 0} onClick={actions.undo}>

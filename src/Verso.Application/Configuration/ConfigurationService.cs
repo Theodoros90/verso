@@ -158,8 +158,7 @@ public sealed class ConfigurationService(IVersoDbContext db, ICurrentUser user, 
         var now = clock.GetUtcNow();
         var results = new List<ImportItemResult>();
         var warnings = new List<string>();
-        // Imported versions are published here, so they freeze this environment's format settings (ADR 0049).
-        var formats = (await FormatSettingsService.CurrentAsync(db, ct)).ToJson();
+        // Imported template versions are published here, so they freeze the format their template chose, or this environment's default (ADR 0049, 0053).
 
         var keys = templates.Select(t => t.Key!).ToList();
         var existingTemplates = await db.Templates.Include(t => t.Versions).Where(t => keys.Contains(t.Key)).ToDictionaryAsync(t => t.Key, ct);
@@ -178,7 +177,7 @@ public sealed class ConfigurationService(IVersoDbContext db, ICurrentUser user, 
                 var message = "Created as a draft.";
                 if (item.Published)
                 {
-                    var (_, unknown) = await PublishAsync(template, content, now, formats, ct);
+                    var (_, unknown) = await PublishAsync(template, content, now, ct);
                     message = unknown is null ? "Published as version 1." : NotPublished(unknown);
                 }
 
@@ -206,7 +205,7 @@ public sealed class ConfigurationService(IVersoDbContext db, ICurrentUser user, 
             Audit(TemplateService.EntityType, TemplateService.Actions.DraftSaved, template.Id, now, new { versionId = draft.Id, viaImport = true });
             if (item.Published)
             {
-                var (published, unknown) = await PublishAsync(template, content, now, formats, ct);
+                var (published, unknown) = await PublishAsync(template, content, now, ct);
                 results.Add(new("template", key, template.Name, "updated", published is null ? NotPublished(unknown!) : $"Published as version {published.VersionNumber}."));
             }
             else
@@ -272,7 +271,7 @@ public sealed class ConfigurationService(IVersoDbContext db, ICurrentUser user, 
     }
 
     /// <summary>Publishes the imported draft, freezing this environment's shared images (ADR 0050); a shared image missing here leaves it a draft.</summary>
-    private async Task<(TemplateVersion? Published, string? UnknownImage)> PublishAsync(Template template, TemplateContent content, DateTimeOffset now, string formats, CancellationToken ct)
+    private async Task<(TemplateVersion? Published, string? UnknownImage)> PublishAsync(Template template, TemplateContent content, DateTimeOffset now, CancellationToken ct)
     {
         var (images, unknown) = await SharedImageFreezer.FreezeAsync(db, content.Layout, ct);
         if (unknown is not null)
@@ -280,7 +279,7 @@ public sealed class ConfigurationService(IVersoDbContext db, ICurrentUser user, 
             return (null, unknown);
         }
 
-        var published = template.Publish(TemplateService.ComputeContentHash(content), user.Id, now, formats, images);
+        var published = template.Publish(TemplateService.ComputeContentHash(content), user.Id, now, (await FormatSettingsService.ResolveAsync(db, template.FormatKey, ct)).ToJson(), images);
         Audit(TemplateService.EntityType, TemplateService.Actions.Published, template.Id, now,
             new { versionId = published.Id, versionNumber = published.VersionNumber, contentHash = published.ContentHash, viaImport = true, sharedImages = SharedImageFreezer.Read(images) });
         return (published, null);

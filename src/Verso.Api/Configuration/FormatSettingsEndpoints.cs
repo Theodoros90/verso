@@ -22,6 +22,55 @@ public static class FormatSettingsEndpoints
             .Produces<FormatSettingsDto>()
             .ProducesValidationProblem();
 
+        // Several named sets, one of them the default (ADR 0053). GET / PUT /api/v1/format-settings above read and change the default one.
+        var sets = app.MapGroup("/api/v1/format-sets").WithTags("Format settings").RequireAuthorization(Policies.Read);
+
+        sets.MapGet("/", async (FormatSettingsService service, CancellationToken ct) => Results.Ok(await service.ListAsync(ct)))
+            .WithName("ListFormatSets")
+            .Produces<IReadOnlyList<FormatSetDto>>();
+
+        sets.MapPost("/", async (SaveFormatSetRequest request, FormatSettingsService service, CancellationToken ct) =>
+            {
+                var result = await service.CreateAsync(request, ct);
+                return result.IsSuccess ? Results.Created($"/api/v1/format-sets/{result.Value!.Key}", result.Value) : result.Error!.ToProblem();
+            })
+            .WithName("CreateFormatSet")
+            .RequireAuthorization(Policies.Administration)
+            .Produces<FormatSetDto>(StatusCodes.Status201Created)
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        sets.MapPut("/{key}", async (string key, SaveFormatSetRequest request, FormatSettingsService service, CancellationToken ct) =>
+                (await service.UpdateSetAsync(key, request, ct)).ToResult())
+            .WithName("UpdateFormatSet")
+            .RequireAuthorization(Policies.Administration)
+            .Produces<FormatSetDto>()
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
+        sets.MapPost("/{key}/default", async (string key, FormatSettingsService service, CancellationToken ct) =>
+                (await service.SetDefaultAsync(key, ct)).ToResult())
+            .WithName("SetDefaultFormatSet")
+            .RequireAuthorization(Policies.Administration)
+            .Produces<FormatSetDto>()
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        sets.MapPost("/{key}/deactivate", async (string key, FormatSettingsService service, CancellationToken ct) =>
+                (await service.SetActiveAsync(key, active: false, ct)).ToResult())
+            .WithName("DeactivateFormatSet")
+            .RequireAuthorization(Policies.Administration)
+            .Produces<FormatSetDto>()
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        sets.MapPost("/{key}/activate", async (string key, FormatSettingsService service, CancellationToken ct) =>
+                (await service.SetActiveAsync(key, active: true, ct)).ToResult())
+            .WithName("ActivateFormatSet")
+            .RequireAuthorization(Policies.Administration)
+            .Produces<FormatSetDto>()
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
         return app;
     }
 }

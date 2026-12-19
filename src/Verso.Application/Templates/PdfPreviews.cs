@@ -182,7 +182,8 @@ public sealed class PdfPreviewRunner(IVersoDbContext db, IPdfPrinter printer, Ti
         }
 
         RenderResult rendered;
-        var formats = await Configuration.FormatSettingsService.CurrentAsync(db, ct); // a draft: the settings in force now (ADR 0049)
+        var formatKey = await db.Templates.AsNoTracking().Where(t => t.Id == preview.TemplateId).Select(t => t.FormatKey).SingleOrDefaultAsync(ct);
+        var formats = await Configuration.FormatSettingsService.ResolveAsync(db, formatKey, ct); // a draft: the template's format as it is now (ADR 0049, 0053)
         layout = await SharedImageFreezer.BindCurrentAsync(db, layout, ct); // and the shared images' current pictures (ADR 0050)
         using (var data = JsonDocument.Parse(preview.Data))
         {

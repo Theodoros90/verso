@@ -1,3 +1,4 @@
+using Verso.Application.Configuration;
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -36,7 +37,7 @@ public sealed record WorkflowSummaryDto(
 
 public sealed record WorkflowDto(
     Guid Id, string Key, string Name, string? Description, DateTimeOffset CreatedAt, string CreatedBy, int? LatestPublishedVersion, Guid? DraftVersionId,
-    bool IsActive);
+    bool IsActive, string? FormatKey = null);
 
 public sealed record WorkflowVersionSummaryDto(
     Guid VersionId, int? VersionNumber, string Status, string? ContentHash, DateTimeOffset UpdatedAt, string UpdatedBy, DateTimeOffset? PublishedAt, string? PublishedBy);
@@ -59,6 +60,7 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         public const string Published = "WorkflowPublished";
         public const string Activated = "WorkflowActivated";
         public const string Deactivated = "WorkflowDeactivated";
+        public const string FormatChanged = "WorkflowFormatChanged";
     }
 
     /// <summary>A new workflow starts with just its trigger (plan §5.2), configured with the catalog defaults.</summary>
@@ -199,6 +201,30 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (active ? workflow.Activate() : workflow.Deactivate())
         {
             Audit(active ? Actions.Activated : Actions.Deactivated, workflow.Id, clock.GetUtcNow(), new { key = workflow.Key });
+            await db.SaveChangesAsync(ct);
+        }
+
+        return ToDto(workflow);
+    }
+
+    /// <summary>Chooses the format set the workflow's next published version freezes (ADR 0053); null means the default set. Published versions keep theirs.</summary>
+    public async Task<Result<WorkflowDto>> SetFormatAsync(Guid id, SetFormatRequest request, CancellationToken ct)
+    {
+        if (await LoadAsync(id, ct) is not { } workflow)
+        {
+            return NotFound(id);
+        }
+
+        if (workflow.FormatKey != request.FormatKey) // setting the same value again is a no-op: no audit row
+        {
+            if (await Configuration.FormatSettingsService.ValidateChoiceAsync(db, request.FormatKey, workflow.FormatKey, ct) is { } errors)
+            {
+                return AppError.Validation(errors);
+            }
+
+            var from = workflow.FormatKey;
+            workflow.SetFormat(request.FormatKey);
+            Audit(Actions.FormatChanged, workflow.Id, clock.GetUtcNow(), new { from, to = request.FormatKey });
             await db.SaveChangesAsync(ct);
         }
 
@@ -402,8 +428,8 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
             parsed.Nodes.Where(n => n.Type == NodeCatalog.FolderInput).SelectMany(n => Ingestion.FolderInputSettings.TypedPaths(n.Config)), ct);
 
         var now = clock.GetUtcNow();
-        // The format settings in force now are frozen on the version (ADR 0049): file names, email text and other text its runs write.
-        var formats = await Configuration.FormatSettingsService.CurrentAsync(db, ct);
+        // The format its workflow chose (the default set when none), as it is now, is frozen on the version (ADR 0049, 0053): file names, email text and other text its runs write.
+        var formats = await Configuration.FormatSettingsService.ResolveAsync(db, workflow.FormatKey, ct);
         // With a Run JavaScript rule, the shared JavaScript functions in force now are frozen on it too (ADR 0051).
         var frozenScripts = await ScriptLibraryFreezer.FreezeAsync(db, parsed, ct);
         // With Run command steps, the shared database commands they name are frozen on it as they are now (ADR 0052).
@@ -788,7 +814,7 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         "This workflow has no draft. Published versions cannot be changed; start a new draft with POST …/draft.");
 
     private static WorkflowDto ToDto(Workflow w) =>
-        new(w.Id, w.Key, w.Name, w.Description, w.CreatedAt, w.CreatedBy, w.LatestPublished?.VersionNumber, w.Draft?.Id, w.IsActive);
+        new(w.Id, w.Key, w.Name, w.Description, w.CreatedAt, w.CreatedBy, w.LatestPublished?.VersionNumber, w.Draft?.Id, w.IsActive, w.FormatKey);
 
     private static Versioned<WorkflowVersionDto> ToVersioned(WorkflowVersion v)
     {

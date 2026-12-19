@@ -33,6 +33,11 @@ public sealed class Workflow
     /// </summary>
     public bool IsActive { get; private set; } = true;
 
+    /// <summary>Key of the format settings its versions freeze when published (ADR 0053); null means the default set.</summary>
+    public string? FormatKey { get; private set; }
+
+    public void SetFormat(string? formatKey) => FormatKey = formatKey;
+
     public IReadOnlyList<WorkflowVersion> Versions => _versions;
 
     public WorkflowVersion? Draft => _versions.SingleOrDefault(v => v.Status == WorkflowVersionStatus.Draft);

@@ -1,3 +1,4 @@
+using Verso.Application.Configuration;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
@@ -19,6 +20,7 @@ public sealed class TemplateService(IVersoDbContext db, ICurrentUser user, TimeP
         public const string DraftSaved = "TemplateDraftSaved";
         public const string Published = "TemplatePublished";
         public const string CategoryChanged = "TemplateCategoryChanged";
+        public const string FormatChanged = "TemplateFormatChanged";
     }
 
     public async Task<Result<TemplateDto>> CreateAsync(CreateTemplateRequest request, CancellationToken ct)
@@ -66,6 +68,30 @@ public sealed class TemplateService(IVersoDbContext db, ICurrentUser user, TimeP
             var from = template.CategoryId;
             template.SetCategory(request.CategoryId);
             Audit(Actions.CategoryChanged, id, clock.GetUtcNow(), new { from, to = request.CategoryId });
+            await db.SaveChangesAsync(ct);
+        }
+
+        return ToDto(template, await CategoryNameAsync(template.CategoryId, ct));
+    }
+
+    /// <summary>Chooses the format set the template's next published version freezes (ADR 0053); null means the default set. Published versions keep theirs.</summary>
+    public async Task<Result<TemplateDto>> SetFormatAsync(Guid id, SetFormatRequest request, CancellationToken ct)
+    {
+        if (await LoadAsync(id, ct) is not { } template)
+        {
+            return NotFound(id);
+        }
+
+        if (template.FormatKey != request.FormatKey) // setting the same value again is a no-op: no audit row
+        {
+            if (await Configuration.FormatSettingsService.ValidateChoiceAsync(db, request.FormatKey, template.FormatKey, ct) is { } errors)
+            {
+                return AppError.Validation(errors);
+            }
+
+            var from = template.FormatKey;
+            template.SetFormat(request.FormatKey);
+            Audit(Actions.FormatChanged, id, clock.GetUtcNow(), new { from, to = request.FormatKey });
             await db.SaveChangesAsync(ct);
         }
 
@@ -235,7 +261,7 @@ public sealed class TemplateService(IVersoDbContext db, ICurrentUser user, TimeP
 
         var now = clock.GetUtcNow();
         // The format settings in force now are frozen on the version (ADR 0049), so its documents never change when they do.
-        var formats = await Configuration.FormatSettingsService.CurrentAsync(db, ct);
+        var formats = await Configuration.FormatSettingsService.ResolveAsync(db, template.FormatKey, ct);
         // So are the pictures of the shared images its layout names (ADR 0050); a key with no shared image can't be published.
         var (images, unknown) = await SharedImageFreezer.FreezeAsync(db, draft.Content.Layout, ct);
         if (unknown is not null)
@@ -313,7 +339,7 @@ public sealed class TemplateService(IVersoDbContext db, ICurrentUser user, TimeP
 
     private static TemplateDto ToDto(Template t, string? categoryName) => new(
         t.Id, t.Key, t.Name, t.Description, t.DocumentType.ToString(), t.CreatedAt, t.CreatedBy,
-        t.LatestPublished?.VersionNumber, t.Draft?.Id, t.CategoryId, categoryName);
+        t.LatestPublished?.VersionNumber, t.Draft?.Id, t.CategoryId, categoryName, t.FormatKey);
 
     private static Versioned<TemplateVersionDto> ToVersioned(TemplateVersion v)
     {

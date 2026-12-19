@@ -32,6 +32,10 @@ export const templatesApi = {
   setCategory: (id: string, categoryId: string | null) =>
     request<TemplateDto>(`${base}/${id}/category`, { method: 'PUT', body: { categoryId } }).then((r) => r.body),
 
+  /** Chooses the format set (ADR 0053) the next published version freezes; null means the default. */
+  setFormat: (id: string, formatKey: string | null) =>
+    request<TemplateDto>(`${base}/${id}/format`, { method: 'PUT', body: { formatKey } }).then((r) => r.body),
+
   create: (body: CreateTemplateRequest) => request<TemplateDto>(base, { method: 'POST', body }).then((r) => r.body),
 
   get: (id: string, signal?: AbortSignal) => request<TemplateDto>(`${base}/${id}`, { signal }).then((r) => r.body),

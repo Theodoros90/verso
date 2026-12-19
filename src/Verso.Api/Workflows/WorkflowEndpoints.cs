@@ -1,3 +1,4 @@
+using Verso.Application.Configuration;
 using Microsoft.AspNetCore.Mvc;
 using Verso.Api.Auth;
 using Verso.Api.Common;
@@ -155,7 +156,15 @@ public static class WorkflowEndpoints
             .Produces<WorkflowDto>()
             .ProducesProblem(StatusCodes.Status404NotFound);
 
-        group.MapPost("/{id:guid}/deactivate", async (Guid id, WorkflowService service, CancellationToken ct) =>
+        group.MapPut("/{id:guid}/format", async (Guid id, SetFormatRequest request, WorkflowService service, CancellationToken ct) =>
+                (await service.SetFormatAsync(id, request, ct)).ToResult())
+            .WithName("SetWorkflowFormat")
+            .RequireAuthorization(Policies.WorkflowAuthoring)
+            .Produces<WorkflowDto>()
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
+        group.MapPost("/{id:guid}/deactivate",async (Guid id, WorkflowService service, CancellationToken ct) =>
                 (await service.SetActiveAsync(id, false, ct)).ToResult())
             .WithName("DeactivateWorkflow")
             .RequireAuthorization(Policies.WorkflowAuthoring)

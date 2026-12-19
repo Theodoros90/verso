@@ -93,6 +93,7 @@ Every endpoint names a policy; one with no policy would still require a Verso ro
 | Import a configuration package (`/configuration/import`) |  |  |  |  |  | ✓ |
 | Read the format settings (`GET /format-settings`, ADR 0049) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Change the format settings (`PUT /format-settings`) |  |  |  |  |  | ✓ |
+| Change format sets (`/format-sets`, ADR 0053) |  |  |  |  |  | ✓ |
 
 ## Health
 
@@ -341,6 +342,23 @@ How the `date`, `time`, `datetime`, `money` and `number` filters write values by
 - Errors: 400 `validation` naming each bad field.
 - Audited: `FormatSettingsChanged` (`entityType=FormatSettings`, `entityId=1`) with `from` and `to`. Saving the same values again writes no entry.
 
+
+### Format sets (ADR 0053)
+
+Several named format sets, one of them the default. A template or workflow chooses one (or follows the default); publishing freezes the chosen set on the version.
+
+| Method | Path | Success | Purpose |
+|---|---|---|---|
+| GET | `/api/v1/format-sets` | 200 `FormatSet[]` | All sets, the default first (any role) |
+| POST | `/api/v1/format-sets` | 201 `FormatSet` | Create one from `{ key, name, …the eight fields }` (Admin); the first set ever made is the default |
+| PUT | `/api/v1/format-sets/{key}` | 200 `FormatSet` | Change its name and fields (Admin); the key never changes |
+| POST | `/api/v1/format-sets/{key}/default` | 200 `FormatSet` | Make it the default (Admin) |
+| POST | `/api/v1/format-sets/{key}/deactivate` · `/activate` | 200 `FormatSet` | Admin; the default can't be deactivated (409 `format_set.is_default`) |
+| PUT | `/api/v1/templates/{id}/format` · `/api/v1/workflows/{id}/format` | 200 | Body `{ formatKey }`, null = the default (authoring roles); `TemplateDto` / `WorkflowDto` carry `formatKey` |
+
+- `FormatSet`: `key`, `name`, `isDefault`, `isActive`, the eight fields, `updatedAt`, `updatedBy`. `GET` / `PUT /api/v1/format-settings` above read and change the default set.
+- Errors: 400 `validation` (`key`, `name`, the fields; `formatKey` for an unknown or deactivated set), 404 `format_set.not_found`, 409 `format_set.key_taken` / `format_set.inactive` / `format_set.is_default`.
+- Audited: `FormatSetCreated`, `FormatSettingsChanged`, `FormatSetDefaultChanged`, `FormatSetDeactivated`, `FormatSetActivated` (`entityType=FormatSettings`), `TemplateFormatChanged`, `WorkflowFormatChanged`.
 ## Shared images
 
 Pictures such as the company logo that templates use by key (an image element's `shared`). Publishing a template freezes the picture of each key its layout names; republishing brings a new picture to the templates still on an older one. See [ADR 0050](adr/0050-shared-images.md).

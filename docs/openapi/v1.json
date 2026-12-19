@@ -1002,6 +1002,67 @@
         }
       }
     },
+    "/api/v1/templates/{id}/format": {
+      "put": {
+        "tags": [
+          "Templates"
+        ],
+        "operationId": "SetTemplateFormat",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetFormatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplateDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/templates/{id}/versions": {
       "get": {
         "tags": [
@@ -1732,6 +1793,277 @@
               "application/problem\u002Bjson": {
                 "schema": {
                   "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/format-sets": {
+      "get": {
+        "tags": [
+          "Format settings"
+        ],
+        "operationId": "ListFormatSets",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FormatSetDto"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Format settings"
+        ],
+        "operationId": "CreateFormatSet",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveFormatSetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormatSetDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/format-sets/{key}": {
+      "put": {
+        "tags": [
+          "Format settings"
+        ],
+        "operationId": "UpdateFormatSet",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveFormatSetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormatSetDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/format-sets/{key}/default": {
+      "post": {
+        "tags": [
+          "Format settings"
+        ],
+        "operationId": "SetDefaultFormatSet",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormatSetDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/format-sets/{key}/deactivate": {
+      "post": {
+        "tags": [
+          "Format settings"
+        ],
+        "operationId": "DeactivateFormatSet",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormatSetDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/format-sets/{key}/activate": {
+      "post": {
+        "tags": [
+          "Format settings"
+        ],
+        "operationId": "ActivateFormatSet",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormatSetDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -5488,6 +5820,67 @@
         }
       }
     },
+    "/api/v1/workflows/{id}/format": {
+      "put": {
+        "tags": [
+          "Workflows"
+        ],
+        "operationId": "SetWorkflowFormat",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetFormatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/workflows/{id}/deactivate": {
       "post": {
         "tags": [
@@ -9091,6 +9484,70 @@
           }
         }
       },
+      "FormatSetDto": {
+        "required": [
+          "key",
+          "name",
+          "isDefault",
+          "isActive",
+          "datePattern",
+          "timePattern",
+          "dateTimePattern",
+          "decimalSeparator",
+          "thousandsSeparator",
+          "currencySymbol",
+          "currencyPosition",
+          "currencySpaced",
+          "updatedAt",
+          "updatedBy"
+        ],
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "isDefault": {
+            "type": "boolean"
+          },
+          "isActive": {
+            "type": "boolean"
+          },
+          "datePattern": {
+            "type": "string"
+          },
+          "timePattern": {
+            "type": "string"
+          },
+          "dateTimePattern": {
+            "type": "string"
+          },
+          "decimalSeparator": {
+            "type": "string"
+          },
+          "thousandsSeparator": {
+            "type": "string"
+          },
+          "currencySymbol": {
+            "type": "string"
+          },
+          "currencyPosition": {
+            "type": "string"
+          },
+          "currencySpaced": {
+            "type": "boolean"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedBy": {
+            "type": "string"
+          }
+        }
+      },
       "FormatSettingsDto": {
         "required": [
           "datePattern",
@@ -10906,6 +11363,83 @@
           }
         }
       },
+      "SaveFormatSetRequest": {
+        "required": [
+          "key",
+          "name",
+          "datePattern",
+          "timePattern",
+          "dateTimePattern",
+          "decimalSeparator",
+          "thousandsSeparator",
+          "currencySymbol",
+          "currencyPosition",
+          "currencySpaced"
+        ],
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "name": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "datePattern": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "timePattern": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "dateTimePattern": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "decimalSeparator": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "thousandsSeparator": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "currencySymbol": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "currencyPosition": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "currencySpaced": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          }
+        }
+      },
       "SaveMailboxConnectionRequest": {
         "required": [
           "key",
@@ -11397,6 +11931,20 @@
             "items": {
               "$ref": "#/components/schemas/RepublishedWorkflowDto"
             }
+          }
+        }
+      },
+      "SetFormatRequest": {
+        "required": [
+          "formatKey"
+        ],
+        "type": "object",
+        "properties": {
+          "formatKey": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -12247,6 +12795,12 @@
               "null",
               "string"
             ]
+          },
+          "formatKey": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -12666,6 +13220,12 @@
           },
           "isActive": {
             "type": "boolean"
+          },
+          "formatKey": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },

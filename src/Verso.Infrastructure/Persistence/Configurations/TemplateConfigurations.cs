@@ -17,6 +17,7 @@ internal sealed class TemplateConfiguration : IEntityTypeConfiguration<Template>
         builder.Property(t => t.Description).HasMaxLength(1000);
         builder.Property(t => t.DocumentType).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.Property(t => t.CreatedBy).HasMaxLength(200).IsRequired();
+        builder.Property(t => t.FormatKey).HasMaxLength(48).IsUnicode(false);
 
         builder.HasMany(t => t.Versions)
             .WithOne()
@@ -80,9 +81,16 @@ internal sealed class FormatSettingsConfiguration : IEntityTypeConfiguration<For
 {
     public void Configure(EntityTypeBuilder<FormatSettings> builder)
     {
-        builder.ToTable("FormatSettings", Schemas.Templates, t => t.HasCheckConstraint("CK_FormatSettings_Singleton", $"[Id] = {FormatSettings.SingletonId}"));
+        builder.ToTable("FormatSettings", Schemas.Templates);
         builder.HasKey(s => s.Id);
         builder.Property(s => s.Id).ValueGeneratedNever();
+        // The one row that existed before there could be several becomes the default set, key "default" (ADR 0053).
+        builder.Property(s => s.Key).HasMaxLength(48).IsUnicode(false).IsRequired().HasDefaultValue(FormatSettings.DefaultKey);
+        builder.HasIndex(s => s.Key).IsUnique().HasDatabaseName("UX_FormatSettings_Key");
+        builder.Property(s => s.Name).HasMaxLength(100).IsRequired().HasDefaultValue("Default");
+        builder.Property(s => s.IsDefault).HasDefaultValue(true);
+        builder.HasIndex(s => s.IsDefault).IsUnique().HasFilter("[IsDefault] = 1").HasDatabaseName("UX_FormatSettings_Default");
+        builder.Property(s => s.IsActive).HasDefaultValue(true);
         builder.Property(s => s.Value).HasMaxLength(1000).IsRequired();
         builder.Property(s => s.UpdatedBy).HasMaxLength(200).IsRequired();
     }

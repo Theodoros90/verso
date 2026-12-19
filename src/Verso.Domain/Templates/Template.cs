@@ -26,6 +26,9 @@ public sealed class Template
 
     /// <summary>Optional <see cref="DocumentCategory"/>; null means uncategorised.</summary>
     public Guid? CategoryId { get; private set; }
+
+    /// <summary>Key of the <see cref="FormatSettings"/> its versions freeze when published (ADR 0053); null means the default one.</summary>
+    public string? FormatKey { get; private set; }
     public DateTimeOffset CreatedAt { get; private set; }
     public string CreatedBy { get; private set; } = "";
 
@@ -57,6 +60,8 @@ public sealed class Template
     }
 
     public void SetCategory(Guid? categoryId) => CategoryId = categoryId;
+
+    public void SetFormat(string? formatKey) => FormatKey = formatKey;
 
     /// <summary>Starts a new draft from the latest published version.</summary>
     public TemplateVersion StartDraft(string actor, DateTimeOffset now)

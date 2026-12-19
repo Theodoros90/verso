@@ -16,6 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useBlocker, useNavigate, useParams } from 'react-router'
 
 import { usePermissions } from '@/app/AuthGate'
+import { FormatPicker } from '@/features/configuration/FormatPicker'
 import { StatusPill } from '@/components/StatusPill'
 import { Button } from '@/components/ui/button'
 import { Field, Input } from '@/components/ui/form'
@@ -723,6 +724,7 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
           <span className="mr-1.5 text-sm font-semibold">{workflow.name}</span>
           {readOnly ? <StatusPill tone="ok">Published v{version.versionNumber}</StatusPill> : <StatusPill tone="warn">Draft</StatusPill>}
           {!workflow.isActive && <StatusPill tone="neutral">Inactive</StatusPill>}
+          <FormatPicker current={workflow.formatKey ?? null} canEdit={canEdit} save={async (key) => (await workflowsApi.setFormat(workflow.id, key)).formatKey ?? null} />
           {dirty && <span className="text-xs text-ink-3">Unsaved changes</span>}
           <span aria-hidden="true" className="mx-1 h-5 w-px bg-line" />
           <Button variant="ghost" size="icon" aria-label="Undo" disabled={readOnly || state.history.past.length === 0} onClick={actions.undo}>

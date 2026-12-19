@@ -1,11 +1,15 @@
-import { waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
 import { setSession } from '@/lib/auth'
 import { json, openConfiguration } from '@/test/configuration'
 
-const defaults = {
+const english = {
+  key: 'default',
+  name: 'English / EUR',
+  isDefault: true,
+  isActive: true,
   datePattern: 'dd MMM yyyy',
   timePattern: 'HH:mm',
   dateTimePattern: 'dd MMM yyyy HH:mm',
@@ -14,66 +18,118 @@ const defaults = {
   currencySymbol: '€',
   currencyPosition: 'before',
   currencySpaced: false,
-  updatedAt: null,
+  updatedAt: '2026-12-15T10:00:00Z',
+  updatedBy: 'dev.admin',
 }
 
-/** A tiny in-memory format settings API; `onPut` may answer instead (e.g. a 400). */
-function formatsApi(onPut?: (body: Record<string, unknown>) => Response | undefined) {
-  let current: Record<string, unknown> = { ...defaults }
-  const puts: Record<string, unknown>[] = []
+const greek = { ...english, key: 'greek', name: 'Greek / EUR', isDefault: false, datePattern: 'dd/MM/yyyy', decimalSeparator: ',', thousandsSeparator: '.', currencyPosition: 'after', currencySpaced: true }
+
+/** A tiny in-memory format sets API; `onWrite` may answer a POST / PUT instead (e.g. a 400). */
+function formatSetsApi(onWrite?: (method: string, url: string, body: Record<string, unknown>) => Response | undefined) {
+  let items = [english, greek]
+  const writes: { method: string; url: string; body: Record<string, unknown> | null }[] = []
   const handler = (url: string, init?: RequestInit) => {
-    if (!url.startsWith('/api/v1/format-settings')) return undefined
-    if ((init?.method ?? 'GET') === 'GET') return json(current)
-    const body = JSON.parse(String(init!.body)) as Record<string, unknown>
-    puts.push(body)
-    const custom = onPut?.(body)
+    if (!url.startsWith('/api/v1/format-sets')) return undefined
+    const method = init?.method ?? 'GET'
+    if (method === 'GET') return json(items)
+    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null
+    writes.push({ method, url, body })
+    const custom = onWrite?.(method, url, body ?? {})
     if (custom) return custom
-    current = { ...body, updatedAt: '2026-12-15T10:00:00Z' }
-    return json(current)
+    if (method === 'POST' && url === '/api/v1/format-sets') {
+      const created = { ...english, ...body, isDefault: false, isActive: true }
+      items = [...items, created as typeof english]
+      return json(created, 201)
+    }
+    const key = url.split('/')[4]
+    if (url.endsWith('/default')) items = items.map((s) => ({ ...s, isDefault: s.key === key }))
+    else if (url.endsWith('/deactivate')) items = items.map((s) => (s.key === key ? { ...s, isActive: false } : s))
+    else if (url.endsWith('/activate')) items = items.map((s) => (s.key === key ? { ...s, isActive: true } : s))
+    else if (method === 'PUT') items = items.map((s) => (s.key === key ? { ...s, ...body } : s))
+    return json(items.find((s) => s.key === key))
   }
-  return { handler, puts }
+  return { handler, writes }
 }
-
 
 describe('Formats tab', () => {
-  it('shows the settings with examples, and the examples follow edits', async () => {
-    const drawer = await openConfiguration('Formats', formatsApi().handler)
+  it('lists the formats, marks the default and shows an example of each', async () => {
+    const drawer = await openConfiguration('Formats', formatSetsApi().handler)
 
-    expect(await within(drawer).findByLabelText('Date')).toHaveValue('dd MMM yyyy')
-    const examples = within(drawer).getByRole('list', { name: 'Examples' })
-    expect(within(examples).getByText('02 Nov 2026')).toBeInTheDocument()
-    expect(within(examples).getByText('€1,234.50')).toBeInTheDocument()
-
-    const date = within(drawer).getByLabelText('Date')
-    await userEvent.clear(date)
-    await userEvent.type(date, 'dd/MM/yyyy')
-    expect(within(examples).getByText('02/11/2026')).toBeInTheDocument()
+    const list = await within(drawer).findByRole('list', { name: 'Formats' })
+    const items = within(list).getAllByRole('listitem')
+    expect(items).toHaveLength(2)
+    expect(items[0]).toHaveTextContent('English / EUR')
+    expect(items[0]).toHaveTextContent('Default')
+    expect(items[0]).toHaveTextContent('02 Nov 2026 · €1,234.50')
+    expect(items[1]).toHaveTextContent('Greek / EUR')
+    expect(items[1]).toHaveTextContent('02/11/2026 · 1.234,50 €')
   })
 
-  it('saves the settings', async () => {
-    const api = formatsApi()
+  it('adds a format, suggesting the key from the name, and the examples follow the edits', async () => {
+    const api = formatSetsApi()
     const drawer = await openConfiguration('Formats', api.handler)
-    await within(drawer).findByLabelText('Date')
+    await within(drawer).findByRole('list', { name: 'Formats' })
 
-    await userEvent.selectOptions(within(drawer).getByLabelText('Decimal separator'), ',')
-    await userEvent.selectOptions(within(drawer).getByLabelText('Thousands separator'), '.')
-    await userEvent.selectOptions(within(drawer).getByLabelText('Currency symbol position'), 'after')
-    await userEvent.click(within(drawer).getByRole('button', { name: 'Save formats' }))
+    await userEvent.click(within(drawer).getByRole('button', { name: /New format/ }))
+    const dialog = await screen.findByRole('dialog', { name: 'New format' })
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'US / USD')
+    expect(within(dialog).getByLabelText('Key')).toHaveValue('us-usd')
 
-    await waitFor(() => expect(api.puts).toHaveLength(1))
-    expect(api.puts[0]).toMatchObject({ decimalSeparator: ',', thousandsSeparator: '.', currencyPosition: 'after', datePattern: 'dd MMM yyyy' })
-    expect(await within(drawer).findByRole('status')).toHaveTextContent('Saved')
+    const date = within(dialog).getByLabelText('Date')
+    await userEvent.clear(date)
+    await userEvent.type(date, 'MM/dd/yyyy')
+    expect(within(within(dialog).getByRole('list', { name: 'Examples' })).getByText('11/02/2026')).toBeInTheDocument()
+    const symbol = within(dialog).getByLabelText('Currency symbol')
+    await userEvent.clear(symbol)
+    await userEvent.type(symbol, '$')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save format' }))
+
+    await waitFor(() => expect(api.writes).toHaveLength(1))
+    expect(api.writes[0]).toMatchObject({ method: 'POST', body: { key: 'us-usd', name: 'US / USD', datePattern: 'MM/dd/yyyy', currencySymbol: '$' } })
+    expect(await within(drawer).findByText('US / USD')).toBeInTheDocument()
+    expect(within(drawer).getByRole('status')).toHaveTextContent('US / USD is saved')
+  })
+
+  it('edits a format without letting the key change', async () => {
+    const api = formatSetsApi()
+    const drawer = await openConfiguration('Formats', api.handler)
+    await userEvent.click(await within(drawer).findByRole('button', { name: 'Edit Greek / EUR' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Edit Greek / EUR' })
+    expect(within(dialog).getByLabelText('Key')).toBeDisabled()
+
+    await userEvent.selectOptions(within(dialog).getByLabelText('Currency symbol position'), 'before')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save format' }))
+
+    await waitFor(() => expect(api.writes).toHaveLength(1))
+    expect(api.writes[0]).toMatchObject({ method: 'PUT', url: '/api/v1/format-sets/greek', body: { currencyPosition: 'before', name: 'Greek / EUR' } })
+  })
+
+  it('makes another format the default and deactivates one', async () => {
+    const api = formatSetsApi()
+    const drawer = await openConfiguration('Formats', api.handler)
+
+    await userEvent.click(await within(drawer).findByRole('button', { name: 'Make Greek / EUR the default' }))
+    expect(await within(drawer).findByRole('status')).toHaveTextContent('Greek / EUR is the default')
+    // The default can't be deactivated or made default again, the old default now can be.
+    await waitFor(() => expect(within(drawer).queryByRole('button', { name: 'Deactivate Greek / EUR' })).not.toBeInTheDocument())
+
+    await userEvent.click(await within(drawer).findByRole('button', { name: 'Deactivate English / EUR' }))
+    await waitFor(() => expect(api.writes.map((w) => w.url)).toEqual(['/api/v1/format-sets/greek/default', '/api/v1/format-sets/default/deactivate']))
+    expect(await within(drawer).findByText('Inactive')).toBeInTheDocument()
   })
 
   it('shows the server field errors', async () => {
-    const api = formatsApi(() => json({ title: 'Validation', status: 400, errors: { datePattern: ["'QQ' can't be used here."] } }, 400))
+    const api = formatSetsApi((method) =>
+      method === 'PUT' ? json({ title: 'Validation', status: 400, errors: { datePattern: ["'QQ' can't be used here."] } }, 400) : undefined,
+    )
     const drawer = await openConfiguration('Formats', api.handler)
-    await within(drawer).findByLabelText('Date')
+    await userEvent.click(await within(drawer).findByRole('button', { name: 'Edit Greek / EUR' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Edit Greek / EUR' })
 
-    await userEvent.click(within(drawer).getByRole('button', { name: 'Save formats' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save format' }))
 
-    expect(await within(drawer).findByText("'QQ' can't be used here.")).toBeInTheDocument()
-    expect(within(drawer).getByLabelText('Date')).toHaveAttribute('aria-invalid', 'true')
+    expect(await within(dialog).findByText("'QQ' can't be used here.")).toBeInTheDocument()
+    expect(within(dialog).getByLabelText('Date')).toHaveAttribute('aria-invalid', 'true')
   })
 
   it('is read-only for people who are not administrators', async () => {
@@ -83,9 +139,11 @@ describe('Formats tab', () => {
       getToken: async () => 'dev:dev.viewer',
       signOut: () => undefined,
     })
-    const drawer = await openConfiguration('Formats', formatsApi().handler)
+    const drawer = await openConfiguration('Formats', formatSetsApi().handler)
 
-    expect(await within(drawer).findByLabelText('Date')).toBeDisabled()
-    expect(within(drawer).queryByRole('button', { name: 'Save formats' })).not.toBeInTheDocument()
+    await within(drawer).findByRole('list', { name: 'Formats' })
+    expect(within(drawer).queryByRole('button', { name: /New format/ })).not.toBeInTheDocument()
+    expect(within(drawer).queryByRole('button', { name: /^Edit / })).not.toBeInTheDocument()
+    expect(within(drawer).getByText('Only administrators can change the formats.')).toBeInTheDocument()
   })
 })

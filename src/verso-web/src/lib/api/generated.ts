@@ -505,6 +505,23 @@ export interface FormRunFieldDto {
   options: string[]
 }
 
+export interface FormatSetDto {
+  key: string
+  name: string
+  isDefault: boolean
+  isActive: boolean
+  datePattern: string
+  timePattern: string
+  dateTimePattern: string
+  decimalSeparator: string
+  thousandsSeparator: string
+  currencySymbol: string
+  currencyPosition: string
+  currencySpaced: boolean
+  updatedAt: string
+  updatedBy: string
+}
+
 export interface FormatSettingsDto {
   datePattern: string
   timePattern: string
@@ -852,6 +869,19 @@ export interface SaveEmailRelayRequest {
   clearPassword: boolean | null
 }
 
+export interface SaveFormatSetRequest {
+  key: string | null
+  name: string | null
+  datePattern: string | null
+  timePattern: string | null
+  dateTimePattern: string | null
+  decimalSeparator: string | null
+  thousandsSeparator: string | null
+  currencySymbol: string | null
+  currencyPosition: string | null
+  currencySpaced: boolean | null
+}
+
 export interface SaveMailboxConnectionRequest {
   key: string | null
   provider: string | null
@@ -931,6 +961,10 @@ export interface ScriptLibraryDto {
 export interface ScriptLibraryRepublishDto {
   revision: number
   workflows: RepublishedWorkflowDto[]
+}
+
+export interface SetFormatRequest {
+  formatKey: string | null
 }
 
 export interface SetTemplateCategoryRequest {
@@ -1116,6 +1150,7 @@ export interface TemplateDto {
   draftVersionId: string | null
   categoryId: string | null
   categoryName: string | null
+  formatKey?: string | null
 }
 
 export interface TemplateSummaryDto {
@@ -1200,6 +1235,7 @@ export interface WorkflowDto {
   latestPublishedVersion: number | null
   draftVersionId: string | null
   isActive: boolean
+  formatKey?: string | null
 }
 
 export interface WorkflowIssueDto {

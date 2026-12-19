@@ -1,3 +1,4 @@
+using Verso.Application.Configuration;
 using Microsoft.AspNetCore.Mvc;
 using Verso.Api.Auth;
 using Verso.Api.Common;
@@ -40,6 +41,14 @@ public static class TemplateEndpoints
         group.MapPut("/{id:guid}/category", async (Guid id, SetTemplateCategoryRequest request, TemplateService service, CancellationToken ct) =>
                 (await service.SetCategoryAsync(id, request, ct)).ToResult())
             .WithName("SetTemplateCategory")
+            .RequireAuthorization(Policies.TemplateAuthoring)
+            .Produces<TemplateDto>()
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
+        group.MapPut("/{id:guid}/format", async (Guid id, SetFormatRequest request, TemplateService service, CancellationToken ct) =>
+                (await service.SetFormatAsync(id, request, ct)).ToResult())
+            .WithName("SetTemplateFormat")
             .RequireAuthorization(Policies.TemplateAuthoring)
             .Produces<TemplateDto>()
             .ProducesValidationProblem()
