@@ -37,6 +37,9 @@ builder.Services.AddSingleton<IDocxWriter, DocxWriter>();
 // Combine PDFs: joins PDFs Verso generated itself (PDFsharp; no browser, no scripting).
 builder.Services.AddSingleton<IPdfCombiner, PdfSharpCombiner>();
 
+// Protect PDF: AES-256 encryption of a PDF the run made (PDFsharp; ADR 0056). Its passwords come from IPdfPasswords (Infrastructure).
+builder.Services.AddSingleton<IPdfProtector, PdfSharpProtector>();
+
 // Extract fields: reads the text layer of uploaded or emailed PDFs (PdfPig; nothing in the PDF runs; ADR 0027).
 builder.Services.AddSingleton<IPdfTextReader, PdfPigTextReader>();
 

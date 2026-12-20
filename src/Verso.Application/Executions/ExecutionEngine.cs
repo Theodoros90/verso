@@ -34,7 +34,7 @@ public sealed class StepException(string code, string message, bool retryable) :
 /// Hangfire's own retry is off for this job); data problems end the run as Rejected.
 /// </summary>
 public sealed partial class ExecutionEngine(
-    IVersoDbContext db, IPdfPrinter printer, IDocxWriter docx, IPdfCombiner combiner, IEmailSender email, IPrintSpooler spooler, IDatabaseQuery query, IDatabaseWrite write, IApiFetch apiFetch, IApiDelivery apiDelivery, IAiExtract aiExtract, ISmsSend sms, Sftp.ISftpUpload sftp, IMetadataFolderWriter metadataFolder, Signatures.ISignatureSend signatures, IScriptRunner scripts, IDedupKeys dedup, IDocumentStore store, IExecutionJobs jobs, TimeProvider clock, ILogger<ExecutionEngine> logger)
+    IVersoDbContext db, IPdfPrinter printer, IDocxWriter docx, IPdfCombiner combiner, IPdfProtector protector, IPdfPasswords passwords, IEmailSender email, IPrintSpooler spooler, IDatabaseQuery query, IDatabaseWrite write, IApiFetch apiFetch, IApiDelivery apiDelivery, IAiExtract aiExtract, ISmsSend sms, Sftp.ISftpUpload sftp, IMetadataFolderWriter metadataFolder, Signatures.ISignatureSend signatures, IScriptRunner scripts, IDedupKeys dedup, IDocumentStore store, IExecutionJobs jobs, TimeProvider clock, ILogger<ExecutionEngine> logger)
 {
     /// <summary>Attempts per step (plan §6.3), within one execution attempt.</summary>
     public const int MaxStepAttempts = 3;
@@ -380,7 +380,7 @@ public sealed partial class ExecutionEngine(
             {
                 await RestoreAsync(run, node, step, shutdown);
             }
-            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.RunCommand or NodeCatalog.CallProcedure or NodeCatalog.FetchApi or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.WaitBranches or NodeCatalog.DeliverApi or NodeCatalog.RequestSignature)
+            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.RunCommand or NodeCatalog.CallProcedure or NodeCatalog.FetchApi or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.WaitBranches or NodeCatalog.DeliverApi or NodeCatalog.RequestSignature or NodeCatalog.ProtectPdf)
             {
                 // A query read again (or an API fetched again) on resume can fail for reasons outside the run (the database is down, the row is gone). The step stays Succeeded
                 // (it did succeed); the run fails technically, so an operator retry resumes here and reads again.
@@ -612,6 +612,7 @@ public sealed partial class ExecutionEngine(
         or (NodeCatalog.LookupEnrich, "failed" or "missing")
         or (NodeCatalog.Deduplicate, "failed")
         or (NodeCatalog.AssemblePack, "failed")
+        or (NodeCatalog.ProtectPdf, ProtectPdfStep.Failed)
         or (NodeCatalog.ApprovalStep, Approval.Rejected)
         or (NodeCatalog.HumanReviewStep, HumanReview.Rejected);
 
@@ -836,6 +837,7 @@ public sealed partial class ExecutionEngine(
         NodeCatalog.GeneratePdf or NodeCatalog.GenerateDocx => GenerateDocumentAsync(run, node, ct),
         NodeCatalog.GenerateEmail => GenerateEmailAsync(run, node, ct),
         NodeCatalog.CombinePdfs => CombinePdfsAsync(run, node, ct),
+        NodeCatalog.ProtectPdf => ProtectPdfAsync(run, node, ct),
         NodeCatalog.SendEmail => SendEmailAsync(run, node, ct),
         NodeCatalog.QueryDatabase => QueryDatabaseAsync(run, node, ct),
         NodeCatalog.WriteDatabase => WriteDatabaseAsync(run, node, ct),
@@ -1330,6 +1332,152 @@ public sealed partial class ExecutionEngine(
             documents = sources.Count, pages = combined.PageCount,
             warnings = pattern.Missing.Select(p => $"fileName: no value for '{p}'"),
         });
+    }
+
+    /// <summary>
+    /// Protect PDF (ADR 0056): writes an AES-256 encrypted copy of the run's current PDF as a new document, which becomes the run's document; the source is
+    /// left as it is. The password is generated (derived from the master key, the execution, the step and the loop item, so a resumed run rebuilds it; merged
+    /// into the data as <c>{ password }</c> under the result name) or built from the run data (nothing merged; a value the data can't give takes 'failed').
+    /// No password ever goes into the step result, a message, a log line or an event. An existing document of this step and item is reused.
+    /// </summary>
+    private async Task<Outcome> ProtectPdfAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        var execution = run.Execution;
+        var config = node.Config;
+        var mode = ProtectPdfStep.Mode(config);
+        var allowPrint = ProtectPdfStep.AllowPrint(config);
+        var allowCopy = ProtectPdfStep.AllowCopy(config);
+        var source = run.Document;
+
+        object Result(Document document, Guid? sourceId, IEnumerable<string> warnings) => new
+        {
+            documentId = document.Id, fileName = document.FileName, sizeBytes = document.SizeBytes, sha256 = document.Sha256,
+            sourceDocumentId = sourceId, password = mode, encryption = "AES-256", allowPrint, allowCopy,
+            keyId = mode == ProtectPdfStep.Generated ? passwords.KeyId : null,
+            warnings,
+        };
+
+        if (await FindDocumentAsync(execution.Id, node.Id, run.Iteration, ct) is { } existing)
+        {
+            // Already protected (a re-delivered or retried job): the same document, and the same password derived again.
+            if (mode == ProtectPdfStep.Generated)
+            {
+                MergeGeneratedPassword(run, node);
+            }
+
+            run.Document = existing;
+            return new Outcome(ProtectPdfStep.Success, Result(existing, source?.Id, []));
+        }
+
+        if (source is null)
+        {
+            throw new StepException("protect.no_document", "There is no generated document to protect: put a Generate PDF step before Protect PDF on this path.", retryable: false);
+        }
+
+        if (source.ContentType != Document.PdfContentType)
+        {
+            throw new StepException("protect.not_pdf", $"'{source.FileName}' is not a PDF; Protect PDF can only lock a PDF.", retryable: false);
+        }
+
+        if (source.SizeBytes > ProtectPdfStep.MaxBytes)
+        {
+            throw new StepException("protect.too_large", $"'{source.FileName}' is larger than {ProtectPdfStep.MaxBytes / (1024 * 1024)} MB.", retryable: false);
+        }
+
+        string password;
+        if (mode == ProtectPdfStep.FromData)
+        {
+            var (built, code, message) = ProtectPdfStep.ResolveDataPassword(config, run.Data, run.Formats);
+            if (built is null)
+            {
+                return new Outcome(ProtectPdfStep.Failed, new { issues = new[] { new { code, message } } });
+            }
+
+            password = built;
+        }
+        else
+        {
+            password = DerivePassword(run, node);
+        }
+
+        var bytes = await store.ReadAsync(source.StorageKey, ct)
+            ?? throw new StepException("storage.missing", "The generated document is missing from storage.", retryable: true);
+        if (DocumentKeys.Sha256Hex(bytes) != source.Sha256)
+        {
+            throw new StepException("storage.integrity", "The stored document doesn't match its recorded SHA-256.", retryable: true);
+        }
+
+        byte[] protectedBytes;
+        try
+        {
+            protectedBytes = protector.Protect(bytes, new PdfProtection(password, allowPrint, allowCopy));
+        }
+        catch (PdfProtectException)
+        {
+            // The protector's message never holds the password; a fixed one is used here all the same.
+            throw new StepException("protect.invalid_pdf", $"'{source.FileName}' can't be read as a PDF, or it is already protected.", retryable: false);
+        }
+
+        var key = DocumentKeys.Staging(execution.Id, node.Id, run.Iteration, DocumentNames.Pdf);
+        await store.WriteAsync(key, protectedBytes, ct);
+
+        var template = ProtectPdfStep.Text(config, "fileName");
+        var pattern = PatternText.Resolve(template, run.Data, run.Formats);
+        var fileName = template.Length == 0 || pattern.Text.Trim().Length == 0 ? source.FileName : DocumentNames.FileName(pattern.Text, DocumentNames.Pdf);
+        var document = Document.Generate(
+            execution.Id, node.Id, templateVersionId: null, fileName, protectedBytes.LongLength,
+            DocumentKeys.Sha256Hex(protectedBytes), store.Provider, key, clock.GetUtcNow(), iteration: run.Iteration, contentType: Document.PdfContentType);
+        db.Documents.Add(document);
+        run.Document = document;
+
+        if (mode == ProtectPdfStep.Generated)
+        {
+            run.Data = WithResult(run.Data, ProtectPdfStep.ResultName(config), new JsonObject { ["password"] = password }, "protect.data_not_object");
+        }
+
+        return new Outcome(ProtectPdfStep.Success, Result(document, source.Id, pattern.Missing.Select(p => $"fileName: no value for '{p}'").ToList()));
+    }
+
+    /// <summary>The generated password of this run, step and loop item (ADR 0056); never written anywhere.</summary>
+    private string DerivePassword(Run run, Workflows.WorkflowNode node)
+    {
+        if (!passwords.IsConfigured)
+        {
+            throw new StepException("protect.no_master_key", "Verso has no master key (Secrets:MasterKey), so it can't make a password: ask an administrator to set one.", retryable: false);
+        }
+
+        return passwords.Derive(run.Execution.Id, node.Id, run.Iteration, ProtectPdfStep.Length(node.Config));
+    }
+
+    /// <summary>Puts the generated password back into the data under the step's result name, as the step did when it ran.</summary>
+    private void MergeGeneratedPassword(Run run, Workflows.WorkflowNode node) =>
+        run.Data = WithResult(run.Data, ProtectPdfStep.ResultName(node.Config), new JsonObject { ["password"] = DerivePassword(run, node) }, "protect.data_not_object");
+
+    /// <summary>
+    /// A resumed run after a Protect PDF step that locked the document: the locked copy is the run's document again and a generated password is derived
+    /// again, but only with the master key it was made with (the step result's <c>keyId</c>): with another key the password would not open the file.
+    /// </summary>
+    private async Task RestoreProtectPdfAsync(Run run, Workflows.WorkflowNode node, ExecutionStep step, CancellationToken ct)
+    {
+        run.Document = await FindDocumentAsync(run.Execution.Id, node.Id, run.Iteration, ct)
+            ?? throw new StepException("protect.restore", $"Step '{node.Title}' locked the document before, but the locked document can't be found.", retryable: false);
+        if (ProtectPdfStep.Mode(node.Config) != ProtectPdfStep.Generated)
+        {
+            return;
+        }
+
+        string? keyId;
+        using (var saved = JsonDocument.Parse(step.Result ?? "{}"))
+        {
+            keyId = saved.RootElement.TryGetProperty("keyId", out var k) && k.ValueKind == JsonValueKind.String ? k.GetString() : null;
+        }
+
+        if (!passwords.IsConfigured || keyId != passwords.KeyId)
+        {
+            throw new StepException("protect.restore", $"Step '{node.Title}' locked the document before, but the master key has changed since, so its password can't be given again.", retryable: false);
+        }
+
+        MergeGeneratedPassword(run, node);
     }
 
     /// <summary>
@@ -3172,7 +3320,16 @@ public sealed partial class ExecutionEngine(
             return;
         }
 
-        if (NodeCatalog.ProducesDocument(node.Type))
+        if (node.Type == NodeCatalog.ProtectPdf)
+        {
+            // ADR 0056: a step that took 'failed' made nothing and leaves the source document in place. A locked document is the run's document from here
+            // on, and its generated password is derived again (it is never stored), but only with the master key it was made with.
+            if (step.OutputPort == ProtectPdfStep.Success)
+            {
+                await RestoreProtectPdfAsync(run, node, step, ct);
+            }
+        }
+        else if (NodeCatalog.ProducesDocument(node.Type))
         {
             run.Document = await FindDocumentAsync(run.Execution.Id, node.Id, run.Iteration, ct);
         }
@@ -3575,6 +3732,10 @@ public sealed partial class ExecutionEngine(
                 break;
             case (NodeCatalog.AssemblePack, "failed"):
                 execution.Reject(AssemblePackStep.RejectedCode, $"Step '{last.Title}' can't make its document pack (see its issues).", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
+            case (NodeCatalog.ProtectPdf, ProtectPdfStep.Failed):
+                execution.Reject("data.protect_invalid", $"The data can't make the password of step '{last.Title}' (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
             case (NodeCatalog.CombinePdfs, "failed"):

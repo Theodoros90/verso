@@ -46,6 +46,7 @@ public sealed class QueryDatabaseWiringTests
         services.AddSingleton<IPdfPrinter, FakePdfPrinter>();
         services.AddSingleton<IDocxWriter, FakeDocxWriter>();
         services.AddSingleton<IPdfCombiner, FakePdfCombiner>();
+        services.AddSingleton<Verso.Rendering.IPdfProtector, FakePdfProtector>(); // Protect PDF (ADR 0056): PDFsharp in the Worker; IPdfPasswords comes from AddVersoPersistence
         services.AddSingleton<IPdfTextReader, FakePdfTextReader>(); // Extract fields (ADR 0027): PdfPig in the Worker
         services.AddSingleton<IEmailSender, FakeEmailSender>();
         services.AddSingleton<IPrintSpooler, FakePrintSpooler>();
@@ -64,6 +65,25 @@ public sealed class QueryDatabaseWiringTests
         // Write to database step (Phase 2): the write service resolves in a scope; the SQL Server write runner is registered (the other providers arrive with Verso.Databases).
         Assert.IsType<DatabaseWriteService>(scope.ServiceProvider.GetRequiredService<IDatabaseWrite>());
         Assert.Contains(scope.ServiceProvider.GetServices<IProviderWriteRunner>(), r => r.Provider == DatabaseProviders.SqlServer);
+    }
+
+    [Fact]
+    public void Worker_DI_resolves_the_engine_with_the_pdf_protector_and_the_master_key_passwords()
+    {
+        // Protect PDF (ADR 0056): the engine needs IPdfProtector (PDFsharp in the Worker, a fake here) and IPdfPasswords (the real one, from AddVersoPersistence).
+        using (var provider = WorkerServices().BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true }))
+        using (var scope = provider.CreateScope())
+        {
+            Assert.NotNull(scope.ServiceProvider.GetRequiredService<ExecutionEngine>());
+            Assert.IsType<Verso.Infrastructure.Security.MasterKeyPdfPasswords>(scope.ServiceProvider.GetRequiredService<IPdfPasswords>());
+        }
+
+        var withoutProtector = WorkerServices();
+        withoutProtector.RemoveAll<Verso.Rendering.IPdfProtector>();
+        using var broken = withoutProtector.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        using var brokenScope = broken.CreateScope();
+        var ex = Assert.Throws<InvalidOperationException>(() => brokenScope.ServiceProvider.GetRequiredService<ExecutionEngine>());
+        Assert.Contains("IPdfProtector", ex.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -307,6 +327,7 @@ public sealed class QueryDatabaseWiringTests
         services.AddSingleton<IPdfPrinter, FakePdfPrinter>();
         services.AddSingleton<IDocxWriter, FakeDocxWriter>();
         services.AddSingleton<IPdfCombiner, FakePdfCombiner>();
+        services.AddSingleton<Verso.Rendering.IPdfProtector, FakePdfProtector>(); // Protect PDF (ADR 0056): PDFsharp in the Worker; IPdfPasswords comes from AddVersoPersistence
         services.AddSingleton<IPdfTextReader, FakePdfTextReader>(); // Extract fields (ADR 0027): PdfPig in the Worker
         services.AddSingleton<IEmailSender, FakeEmailSender>();
         services.AddSingleton<IPrintSpooler, FakePrintSpooler>();

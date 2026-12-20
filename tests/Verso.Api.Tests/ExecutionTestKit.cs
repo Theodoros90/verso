@@ -611,13 +611,13 @@ internal sealed class ExecutionTestKit(VersoApiFactory factory, HttpClient clien
     }
 
     /// <summary>One job run of the execution, as the Worker's Hangfire job would do it.</summary>
-    public async Task RunEngineAsync(Guid executionId, IPdfPrinter printer, IDocumentStore store, RecordingExecutionJobs jobs, IDocxWriter? docx = null, IPdfCombiner? combiner = null, IEmailSender? email = null, IPrintSpooler? spooler = null, IDatabaseQuery? query = null, IDatabaseWrite? write = null, IApiFetch? apiFetch = null, ISmsSend? sms = null, IAiExtract? aiExtract = null, bool captureLogs = false, Verso.Application.Sftp.ISftpUpload? sftp = null, IMetadataFolderWriter? metadataFolder = null, IApiDelivery? apiDelivery = null, Verso.Application.Signatures.ISignatureSend? signatures = null, CancellationToken ct = default)
+    public async Task RunEngineAsync(Guid executionId, IPdfPrinter printer, IDocumentStore store, RecordingExecutionJobs jobs, IDocxWriter? docx = null, IPdfCombiner? combiner = null, IEmailSender? email = null, IPrintSpooler? spooler = null, IDatabaseQuery? query = null, IDatabaseWrite? write = null, IApiFetch? apiFetch = null, ISmsSend? sms = null, IAiExtract? aiExtract = null, bool captureLogs = false, Verso.Application.Sftp.ISftpUpload? sftp = null, IMetadataFolderWriter? metadataFolder = null, IApiDelivery? apiDelivery = null, Verso.Application.Signatures.ISignatureSend? signatures = null, IPdfProtector? protector = null, IPdfPasswords? passwords = null, CancellationToken ct = default)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<VersoDbContext>();
         // captureLogs: the engine logs through the host's logger, so the test host's capture (factory.Logs) sees every line.
         var logger = captureLogs ? scope.ServiceProvider.GetRequiredService<ILogger<ExecutionEngine>>() : NullLogger<ExecutionEngine>.Instance;
-        await new ExecutionEngine(db, printer, docx ?? new FakeDocxWriter(), combiner ?? new FakePdfCombiner(), email ?? new FakeEmailSender(), spooler ?? new FakePrintSpooler(), query ?? new FakeDatabaseQuery(), write ?? new FakeDatabaseWrite(), apiFetch ?? new FakeApiFetch(), apiDelivery ?? new FakeApiDelivery(), aiExtract ?? new FakeAiExtract(), sms ?? new FakeSmsSend(), sftp ?? new FakeSftpUpload(), metadataFolder ?? new FakeMetadataFolderWriter(), signatures ?? new FakeSignatureSend(), new Verso.Scripting.JintScriptRunner(), scope.ServiceProvider.GetRequiredService<IDedupKeys>(), store, jobs, TimeProvider.System, logger).RunAsync(executionId, ct);
+        await new ExecutionEngine(db, printer, docx ?? new FakeDocxWriter(), combiner ?? new FakePdfCombiner(), protector ?? new FakePdfProtector(), passwords ?? new FakePdfPasswords(), email ?? new FakeEmailSender(), spooler ?? new FakePrintSpooler(), query ?? new FakeDatabaseQuery(), write ?? new FakeDatabaseWrite(), apiFetch ?? new FakeApiFetch(), apiDelivery ?? new FakeApiDelivery(), aiExtract ?? new FakeAiExtract(), sms ?? new FakeSmsSend(), sftp ?? new FakeSftpUpload(), metadataFolder ?? new FakeMetadataFolderWriter(), signatures ?? new FakeSignatureSend(), new Verso.Scripting.JintScriptRunner(), scope.ServiceProvider.GetRequiredService<IDedupKeys>(), store, jobs, TimeProvider.System, logger).RunAsync(executionId, ct);
     }
 
     public async Task<T> WithDbAsync<T>(Func<VersoDbContext, Task<T>> action)
@@ -772,6 +772,51 @@ internal sealed class FakePdfCombiner : IPdfCombiner
         LastBookmarks = bookmarks;
         return new CombinedPdf(Encoding.ASCII.GetBytes($"%PDF-1.7\n% fake combined {call} parts={parts.Count} {Guid.NewGuid():N}\n%%EOF\n"), parts.Count);
     }
+}
+
+/// <summary>Stands in for PDFsharp's protector (ADR 0056): appends a marker to the bytes and records every option set it got.</summary>
+internal sealed class FakePdfProtector : IPdfProtector
+{
+    private readonly List<PdfProtection> _calls = [];
+
+    /// <summary>While true, every call throws <see cref="PdfProtectException"/> (a damaged or already protected PDF).</summary>
+    public bool Refuse { get; set; }
+
+    public IReadOnlyList<PdfProtection> Calls
+    {
+        get
+        {
+            lock (_calls)
+            {
+                return [.. _calls];
+            }
+        }
+    }
+
+    public byte[] Protect(byte[] pdf, PdfProtection options)
+    {
+        lock (_calls)
+        {
+            _calls.Add(options);
+        }
+
+        if (Refuse)
+        {
+            throw new PdfProtectException("The document can't be read as a PDF, or it is already protected.");
+        }
+
+        return [.. pdf, .. "%PROTECTED"u8.ToArray()];
+    }
+}
+
+/// <summary>Stands in for the master-key passwords (ADR 0056): a predictable password per item and step, and a settable key id.</summary>
+internal sealed class FakePdfPasswords : IPdfPasswords
+{
+    public bool IsConfigured { get; set; } = true;
+
+    public string KeyId { get; set; } = "0123456789abcdef";
+
+    public string Derive(Guid executionId, string nodeId, int iteration, int length) => "Pw-" + iteration + "-" + nodeId;
 }
 
 /// <summary>Stands in for the Word writer: returns small unique bytes per call, and remembers what it was asked to write.</summary>
