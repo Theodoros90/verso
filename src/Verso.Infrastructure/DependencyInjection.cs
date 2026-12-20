@@ -37,6 +37,7 @@ public static class DependencyInjection
 
         // Encrypts the passwords Verso stores (ADR 0015). The master key comes from the environment or a secret store, never from the database.
         services.AddSingleton<Application.Mail.ISecretProtector>(new Security.AesGcmSecretProtector(configuration["Secrets:MasterKey"]));
+        services.AddSingleton<Application.Executions.IPdfPasswords>(new Security.MasterKeyPdfPasswords(configuration["Secrets:MasterKey"]));
 
         services.AddSingleton(Options.Create(UploadOptionsFrom(configuration)));
 
