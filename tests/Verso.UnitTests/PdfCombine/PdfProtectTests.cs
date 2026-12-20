@@ -79,4 +79,22 @@ public sealed class PdfProtectTests
         var ex = Assert.Throws<PdfProtectException>(() => new PdfSharpProtector().Protect("hello"u8.ToArray(), new PdfProtection(Password, true, true)));
         Assert.DoesNotContain(Password, ex.Message);
     }
+
+    [Fact]
+    public void Options_to_string_never_holds_the_password()
+    {
+        var text = new PdfProtection(Password, true, false).ToString();
+        Assert.DoesNotContain(Password, text);
+        Assert.Contains("AllowPrint = True", text);
+        Assert.Contains("AllowCopy = False", text);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(null)]
+    public void An_empty_password_is_refused(string? password)
+    {
+        var ex = Assert.Throws<ArgumentException>(() => new PdfSharpProtector().Protect(Pdf(), new PdfProtection(password!, true, true)));
+        Assert.Equal("options", ex.ParamName);
+    }
 }

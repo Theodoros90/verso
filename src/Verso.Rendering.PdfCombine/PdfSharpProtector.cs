@@ -13,6 +13,10 @@ public sealed class PdfSharpProtector : IPdfProtector
     {
         ArgumentNullException.ThrowIfNull(pdf);
         ArgumentNullException.ThrowIfNull(options);
+        if (string.IsNullOrEmpty(options.UserPassword))
+        {
+            throw new ArgumentException("A password to open the document is required.", nameof(options));
+        }
 
         PdfDocument document;
         try
