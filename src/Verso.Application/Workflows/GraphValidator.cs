@@ -329,9 +329,51 @@ public static class GraphValidator
             {
                 issues.Add(new(Error, "draft.review_required", reviewProblem, NodeId: node.Id, Port: Executions.DraftTextStep.Drafted));
             }
+
+            if (type.Type == NodeCatalog.ProtectPdf)
+            {
+                issues.AddRange(ProtectPdfRules(definition, node));
+            }
         }
 
         return new WorkflowValidationDto(issues.All(i => i.Severity != Error), issues);
+    }
+
+    /// <summary>
+    /// Protect PDF (ADR 0056), graph level. Only a generated password has a name to look for in other steps: a Send email that attaches the document and
+    /// carries the password is an error, any other step but Send SMS and Send email that mentions it is a warning, and an Archive after the step keeps the
+    /// protected copy (warning).
+    /// </summary>
+    private static IEnumerable<WorkflowIssueDto> ProtectPdfRules(ParsedDefinition definition, WorkflowNode node)
+    {
+        if (Executions.ProtectPdfStep.Mode(node.Config) == Executions.ProtectPdfStep.Generated)
+        {
+            var needle = Executions.ProtectPdfStep.ResultName(node.Config) + ".password";
+            foreach (var other in definition.Nodes.Where(n => n.Id != node.Id))
+            {
+                if (other.Type == NodeCatalog.SendEmail)
+                {
+                    if (Setting(other.Config, "attach") == "document" && (Setting(other.Config, "subject").Contains(needle, StringComparison.Ordinal) || Setting(other.Config, "body").Contains(needle, StringComparison.Ordinal)))
+                    {
+                        yield return new(Error, "protect.password_with_document",
+                            "This email attaches the protected document and also carries its password, so the lock protects nothing. Send the password in a Send SMS or a second email without the attachment.", NodeId: other.Id);
+                    }
+                }
+                else if (other.Type != NodeCatalog.SendSms && other.Config.GetRawText().Contains(needle, StringComparison.Ordinal))
+                {
+                    yield return new(Warning, "protect.password_used_elsewhere",
+                        "This step uses the generated PDF password. It would leave Verso through a channel you may not mean: only a Send SMS or a second Send email should carry it.", NodeId: other.Id);
+                }
+            }
+        }
+
+        var known = definition.Edges.Where(e => definition.Nodes.Any(n => n.Id == e.Source) && definition.Nodes.Any(n => n.Id == e.Target)).ToList();
+        var after = LoopAnalysis.Reach(node.Id, known, _ => false);
+        foreach (var archive in definition.Nodes.Where(n => n.Type == NodeCatalog.Archive && after.Contains(n.Id)))
+        {
+            yield return new(Warning, "protect.archive_after",
+                "This Archive comes after Protect PDF, so it keeps the protected copy and Verso does not keep its password. Put Archive before Protect PDF to keep the open original.", NodeId: archive.Id);
+        }
     }
 
     /// <summary>The template a Map fields step prepares data for: the first one a Generate PDF step uses (the designer shows the same one).</summary>
@@ -445,6 +487,7 @@ public static class GraphValidator
         (NodeCatalog.CallProcedure, "failed") => "Data that can't make the call (for example a missing value for a parameter) will end the run as Rejected.",
         (NodeCatalog.CallProcedure, "not-found") => "A procedure that returns no row ends the run here.",
         (NodeCatalog.CombinePdfs, "failed") => "A run with fewer than two PDFs to combine ends here as Rejected.",
+        (NodeCatalog.ProtectPdf, "failed") => "A password the data can't make (a missing value, too short or too long) will end the run as Rejected; so will a run with no PDF, or a PDF Verso can't read.",
         (NodeCatalog.UploadSftp, "failed") => "A file name the data can't make, or a file already in the folder (when not overwriting), will end the run as Rejected.",
         (NodeCatalog.WriteMetadata, "failed") => "A value the data can't give, or a file already in the folder (when not overwriting), will end the run as Rejected.",
         (NodeCatalog.DeliverApi, "failed") => "Data that can't make the request (a missing path value or data path), or a delivery the API refuses as invalid, will end the run as Rejected.",
@@ -838,6 +881,16 @@ public static class GraphValidator
                 if (Executions.UploadSftpStep.ValidateFileNameTemplate(Executions.UploadSftpStep.Text(c, "fileName")) is { } fileNameProblem)
                 {
                     yield return new(Error, "config.invalid", fileNameProblem, NodeId: node.Id, Field: "fileName");
+                }
+
+                break;
+
+            case NodeCatalog.ProtectPdf:
+                // ADR 0056. The shapes are checked by the schema; a data password must be built from at least one field.
+                if (Executions.ProtectPdfStep.Mode(c) == Executions.ProtectPdfStep.FromData
+                    && Executions.ProtectPdfStep.ValidateTemplate(Executions.ProtectPdfStep.Text(c, "passwordTemplate")) is { } passwordProblem)
+                {
+                    yield return new(Error, "protect.fixed_password", passwordProblem, NodeId: node.Id, Field: "passwordTemplate");
                 }
 
                 break;

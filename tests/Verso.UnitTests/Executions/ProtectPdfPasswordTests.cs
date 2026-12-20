@@ -50,6 +50,19 @@ public sealed class ProtectPdfPasswordTests
     }
 
     [Fact]
+    public void Known_answer_is_stable()
+    {
+        var subkey = Enumerable.Range(0, 32).Select(i => (byte)i).ToArray();
+        Assert.Equal("5duXaDYmce4j", ProtectPdfStep.DerivePassword(subkey, Run, "protect", 0, 12));
+    }
+
+    [Theory]
+    [InlineData(7)]
+    [InlineData(33)]
+    public void Length_outside_8_to_32_is_refused(int length) =>
+        Assert.Throws<ArgumentOutOfRangeException>(() => ProtectPdfStep.DerivePassword(Subkey, Run, "n1", 0, length));
+
+    [Fact]
     public void Distribution_uses_the_whole_alphabet()
     {
         var seen = new HashSet<char>();

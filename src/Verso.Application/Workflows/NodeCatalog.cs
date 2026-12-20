@@ -21,7 +21,7 @@ public sealed record NodeTypeDto(
 
 /// <summary>
 /// The node catalog is code, not data (plan §4). Types: api-trigger, erp-connector, file-upload, sftp-folder, email-inbox, database-query and scheduled-trigger (simulated), form-submission (real with fields: a form signed-in Operators and Admins fill in, checked by the step, ADR 0043), manual-trigger (real: a Run… button submits the typed value, ADR 0034),
-/// folder-input (real: the Worker reads approved folders, see Ingestion), parse (real: JSON/XML/CSV text in a field of the data), map-fields (real: copies and transforms fields), transform (real: calculates and reshapes values with fixed rules), lookup-enrich (simulated: configures a keyed lookup, nothing is looked up), deduplicate (simulated: the outcome is the one chosen in the step, nothing is stored), merge-data (real: joins the data with a lookup table typed into the step), query-database (real: one SELECT typed into the step, run by the Worker on a Database connection, ADR 0019), run-command (real: runs one shared database command kept in Configuration, reads only, ADR 0052), call-procedure (real: calls one stored procedure by name on a Database connection that allows procedures, reads or changes data, ADR 0039), if-else (real: sends the run down a yes or no path by comparing one field), switch (real: routes the run by a field's value into one of several branches), for-each (real: repeats the steps after it once per item of a list), parallel-branches (real: runs two paths one after the other, ADR 0009), wait-branches (real: the join of the two paths, ADR 0009), wait-event (simulated, or real: pauses the run until an event with the same key is posted to the API, ADR 0036), approval (real: pauses the run until a person approves or declines, ADR 0002), validate, generate-pdf, generate-docx (real, ADR 0003), generate-email (real: an HTML email body built from the step's own text, ADR 0004; never sent), combine-pdfs (real: joins the PDFs the run generated into one, ADR 0005), send-email (real: SMTP through the relay in the Worker's configuration, ADR 0006), print-queue (real: PDF and job file into a configured spool folder, ADR 0007), ai-extract (real: a model on the bank's model server reads named values from the run's document, Verso checks them, ADR 0027), ai-classify (real: the same model sorts the run's document into one of the author's categories, one output per category, ADR 0028), human-review (real: pauses the run until a person corrects and approves the values under one field, next to the run's document, ADR 0029), ai-draft (real: the model drafts a short text from facts picked from the run data; its output must lead straight to a Human review, ADR 0030), request-signature (simulated, or real: sends one DocuSign envelope through a signature connection and waits for the signers, ADR 0042), assemble-pack (real with mode real: the run's documents in one ZIP or combined PDF, ADR 0035; simulated otherwise), archive.
+/// folder-input (real: the Worker reads approved folders, see Ingestion), parse (real: JSON/XML/CSV text in a field of the data), map-fields (real: copies and transforms fields), transform (real: calculates and reshapes values with fixed rules), lookup-enrich (simulated: configures a keyed lookup, nothing is looked up), deduplicate (simulated: the outcome is the one chosen in the step, nothing is stored), merge-data (real: joins the data with a lookup table typed into the step), query-database (real: one SELECT typed into the step, run by the Worker on a Database connection, ADR 0019), run-command (real: runs one shared database command kept in Configuration, reads only, ADR 0052), call-procedure (real: calls one stored procedure by name on a Database connection that allows procedures, reads or changes data, ADR 0039), if-else (real: sends the run down a yes or no path by comparing one field), switch (real: routes the run by a field's value into one of several branches), for-each (real: repeats the steps after it once per item of a list), parallel-branches (real: runs two paths one after the other, ADR 0009), wait-branches (real: the join of the two paths, ADR 0009), wait-event (simulated, or real: pauses the run until an event with the same key is posted to the API, ADR 0036), approval (real: pauses the run until a person approves or declines, ADR 0002), validate, generate-pdf, generate-docx (real, ADR 0003), generate-email (real: an HTML email body built from the step's own text, ADR 0004; never sent), combine-pdfs (real: joins the PDFs the run generated into one, ADR 0005), protect-pdf (real: locks the run's PDF with a password, AES-256, ADR 0056),send-email (real: SMTP through the relay in the Worker's configuration, ADR 0006), print-queue (real: PDF and job file into a configured spool folder, ADR 0007), ai-extract (real: a model on the bank's model server reads named values from the run's document, Verso checks them, ADR 0027), ai-classify (real: the same model sorts the run's document into one of the author's categories, one output per category, ADR 0028), human-review (real: pauses the run until a person corrects and approves the values under one field, next to the run's document, ADR 0029), ai-draft (real: the model drafts a short text from facts picked from the run data; its output must lead straight to a Human review, ADR 0030), request-signature (simulated, or real: sends one DocuSign envelope through a signature connection and waits for the signers, ADR 0042), assemble-pack (real with mode real: the run's documents in one ZIP or combined PDF, ADR 0035; simulated otherwise), archive.
 /// Adding a type here (with a handler in M7) needs no schema change.
 /// </summary>
 public static class NodeCatalog
@@ -64,6 +64,7 @@ public static class NodeCatalog
     public const string GenerateDocx = "generate-docx";
     public const string GenerateEmail = "generate-email";
     public const string CombinePdfs = "combine-pdfs";
+    public const string ProtectPdf = "protect-pdf";
     public const string AssemblePack = "assemble-pack";
     public const string SendEmail = "send-email";
     public const string PrintQueue = "print-queue";
@@ -99,7 +100,7 @@ public static class NodeCatalog
         || (type == RequestSignature && Executions.RequestSignatureStep.IsReal(config));
 
     /// <summary>Every step that leaves a document for a later Archive step: the template steps and the HTML email (which needs no template).</summary>
-    public static bool ProducesDocument(string type) => IsDocumentStep(type) || type is GenerateEmail or CombinePdfs;
+    public static bool ProducesDocument(string type) => IsDocumentStep(type) || type is GenerateEmail or CombinePdfs or ProtectPdf;
 
     /// <summary>What a Send email step attaches: nothing, or the run's current document.</summary>
     public static readonly IReadOnlyDictionary<string, string> EmailAttach = new Dictionary<string, string>
@@ -113,6 +114,13 @@ public static class NodeCatalog
     {
         ["generated"] = "In the order generated",
         ["reverse"] = "Last generated first",
+    };
+
+    /// <summary>Where a Protect PDF step gets its password (ADR 0056): stored keys and labels.</summary>
+    public static readonly IReadOnlyDictionary<string, string> PdfPasswordModes = new Dictionary<string, string>
+    {
+        [Executions.ProtectPdfStep.Generated] = "Generated by Verso",
+        [Executions.ProtectPdfStep.FromData] = "Built from the run's data",
     };
 
     /// <summary>Presets of the Generate HTML email step: stored keys and their labels.</summary>
@@ -1082,6 +1090,26 @@ public static class NodeCatalog
               "required": ["order", "bookmarks", "fileName"] }
             """,
             """{ "order": "generated", "bookmarks": true, "fileName": "{{invoice.number}}-pack.pdf" }"""),
+
+        Node(ProtectPdf, "Protect PDF", "doc",
+            "Locks the run's PDF with a password (AES-256); the locked copy is what later steps send or archive. Generated: Verso makes a password for each document and puts it in the data as {{protection.password}} for a Send SMS or a second Send email (SMS is safer: anyone who can read the mailbox gets both emails). From the data: a value the customer already knows, such as a date of birth. Print and copy restrictions are honoured by most PDF readers but can't be enforced.",
+            [In], [new PortDto(Executions.ProtectPdfStep.Success, "Success", true), new PortDto(Executions.ProtectPdfStep.Failed, "Failed", false)],
+            $$$"""
+            { "type": "object",
+              "properties": {
+                "password": { "type": "string", "title": "Password", "enum": {{{JsonSerializer.Serialize(PdfPasswordModes.Keys)}}}, "x-enumLabels": {{{JsonSerializer.Serialize(PdfPasswordModes.Values)}}} },
+                "length": { "type": "integer", "title": "Password length", "minimum": 8, "maximum": 32, "x-showWhen": { "field": "password", "equals": "generated" } },
+                "passwordTemplate": { "type": "string", "title": "Password from the data", "maxLength": 200, "x-widget": "pattern", "x-showWhen": { "field": "password", "equals": "data" },
+                  "description": "Build it from fields, such as {{customer.birthDate}}. It must hold at least one field; the result is 4 to 128 characters." },
+                "resultName": { "type": "string", "title": "Result name", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$", "x-showWhen": { "field": "password", "equals": "generated" },
+                  "description": "The generated password is put in the data as {{protection.password}} (with this name instead of 'protection'). Use it in a Send SMS or a second Send email, never in the email that carries the document." },
+                "allowPrint": { "type": "boolean", "title": "Allow printing" },
+                "allowCopy": { "type": "boolean", "title": "Allow copying text" },
+                "fileName": { "type": "string", "title": "Output filename pattern (optional)", "maxLength": 200, "x-widget": "pattern",
+                  "description": "Leave empty to keep the document's own file name." } },
+              "required": ["password"] }
+            """,
+            """{ "password": "generated", "length": 12, "resultName": "protection", "allowPrint": true, "allowCopy": false, "fileName": "" }"""),
 
         Node(AssemblePack, "Assemble document pack", "doc",
             "Puts the documents this run made into one ZIP package or combined PDF. For real (ADR 0035): the documents generated earlier in this run (also on another branch, and earlier packs or combined PDFs), in the order they were made, plus the file the run started with when asked; the pack becomes the document the next steps archive or send. Simulated: the file names are examples, nothing is assembled and no file is made, so the step takes the 'Success' path and its result says so.",
