@@ -1,6 +1,6 @@
 # ADR 0056: Protect PDF step (a password to open the run's PDF, sent in a second message)
 
-- Status: proposed (2026-12-20). Owner request the same day: "the app can security the pdf and open it with a password? for example generate pdf send to email attached and send another email which contain the password and users can unlock?", then "need this feature so plan it". Built with the defaults below unless the owner changes them.
+- Status: accepted and implemented (2026-12-20); awaiting acceptance. Owner request the same day: "the app can security the pdf and open it with a password? for example generate pdf send to email attached and send another email which contain the password and users can unlock?", then "need this feature so plan it". Built with the defaults below unless the owner changes them.
 - New package: none (PDFsharp 6.2.4, already approved for the Worker in ADR 0005, encrypts with AES-256). New endpoint: none. Migration: none. OpenAPI snapshot: unchanged (the node catalog is data).
 
 ## Context
