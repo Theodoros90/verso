@@ -495,6 +495,7 @@ export interface FolderWatchDto {
 export interface FormRunDto {
   name: string
   fields: FormRunFieldDto[]
+  start: string
 }
 
 export interface FormRunFieldDto {
@@ -613,6 +614,7 @@ export interface MailboxConnectionTestDto {
 export interface ManualRunDto {
   ask: string | null
   field: string
+  start: string
 }
 
 export interface MappingSuggestionDto {
@@ -1129,6 +1131,7 @@ export interface SmsConnectionTestDto {
 export interface StartTestRunRequest {
   definition: null | JsonElement
   data: null | JsonElement
+  start?: string | null
 }
 
 export interface SubmissionDto {
@@ -1141,6 +1144,7 @@ export interface SubmissionDto {
 
 export interface SubmitExecutionRequest {
   data: null | JsonElement
+  start?: string | null
 }
 
 export interface TemplateDto {

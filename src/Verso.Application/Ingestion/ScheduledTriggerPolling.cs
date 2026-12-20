@@ -213,7 +213,7 @@ public sealed partial class ScheduledTriggerPolling(
         Result<Submission> submitted;
         try
         {
-            submitted = await executions.SubmitAsync(workflowKey, runKey, runKey[ScheduledTriggerKeys.RunKeyPrefix.Length..], new SubmitExecutionRequest(document.RootElement), ct);
+            submitted = await executions.SubmitAsync(workflowKey, runKey, runKey[ScheduledTriggerKeys.RunKeyPrefix.Length..], new SubmitExecutionRequest(document.RootElement), ct, startType: NodeCatalog.ScheduledTrigger);
         }
         catch (DbUpdateException)
         {

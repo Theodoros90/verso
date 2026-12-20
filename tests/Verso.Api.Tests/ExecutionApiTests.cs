@@ -58,6 +58,81 @@ public sealed class ExecutionApiTests(MigratedDatabaseFixture fixture) : IDispos
     }
 
     /// <summary>
+    /// ADR 0055: a workflow that starts with an API submission or a Manual trigger. A run starts at the input named by <c>start</c> (the API submission
+    /// without one), gets a row for that input only, and an unknown input is refused. Without an API submission step, <c>start</c> is required.
+    /// </summary>
+    [Fact]
+    public async Task SeveralInputs_ARunStartsAtTheNamedInput_AndHasOnlyItsRow()
+    {
+        var templateId = await Kit.PublishInvoiceTemplateAsync();
+        JsonNode Definition(string firstType) => JsonNode.Parse($$"""
+            { "nodes": [
+                { "id": "first", "type": "{{firstType}}", "title": "First input", "position": { "x": 0, "y": 0 },
+                  "config": {{(firstType == "api-trigger" ? """{ "path": "/hooks/invoices", "auth": "none" }""" : """{ "system": "oracle-netsuite", "entity": "Invoices", "mode": "on-post" }""")}} },
+                { "id": "manual", "type": "manual-trigger", "title": "By hand", "position": { "x": 0, "y": 200 }, "config": { "ask": "Invoice number", "field": "invoice.number" } },
+                { "id": "validate", "type": "validate", "title": "Validate", "position": { "x": 260, "y": 80 }, "config": {{ExecutionTestKit.StandardRules.ToJsonString()}} },
+                { "id": "pdf", "type": "generate-pdf", "title": "PDF", "position": { "x": 520, "y": 80 },
+                  "config": { "templateId": "{{templateId}}", "templateVersion": "latest-published", "fileName": "invoice.pdf" } },
+                { "id": "archive", "type": "archive", "title": "Archive", "position": { "x": 780, "y": 80 }, "config": { "folderPattern": "invoices", "retention": "7y", "metadata": [] } } ],
+              "edges": [
+                { "id": "e1", "source": "first", "sourcePort": "out", "target": "validate", "targetPort": "in" },
+                { "id": "e2", "source": "manual", "sourcePort": "out", "target": "validate", "targetPort": "in" },
+                { "id": "e3", "source": "validate", "sourcePort": "valid", "target": "pdf", "targetPort": "in" },
+                { "id": "e4", "source": "pdf", "sourcePort": "success", "target": "archive", "targetPort": "in" } ] }
+            """)!;
+
+        async Task<HttpResponseMessage> Submit(string key, string? start)
+        {
+            var body = new JsonObject { ["data"] = ExecutionTestKit.Sample };
+            if (start is not null)
+            {
+                body["start"] = start;
+            }
+
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri($"/api/v1/workflows/{key}/executions", UriKind.Relative)) { Content = System.Net.Http.Json.JsonContent.Create(body) };
+            request.Headers.TryAddWithoutValidation("Idempotency-Key", Guid.NewGuid().ToString());
+            return await _client.SendAsync(request);
+        }
+
+        async Task<JsonElement> RunAsync(string key, string? start)
+        {
+            using var response = await Submit(key, start);
+            Assert.True(response.StatusCode == HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+            var id = (await ExecutionTestKit.ReadAsync(response)).GetProperty("executionId").GetGuid();
+            await Kit.RunEngineAsync(id, _printer, _store, _jobs);
+            return await Kit.GetExecutionAsync(id);
+        }
+
+        static List<string?> Nodes(JsonElement execution) => [.. execution.GetProperty("steps").EnumerateArray().Select(s => s.GetProperty("nodeId").GetString())];
+
+        var withApi = await Kit.PublishDefinitionAsync(Definition("api-trigger"));
+        var manual = await RunAsync(withApi, "manual");
+        Assert.Equal("Succeeded", manual.GetProperty("status").GetString());
+        Assert.Equal(["manual", "validate", "pdf", "archive"], Nodes(manual));
+
+        var byDefault = await RunAsync(withApi, null); // the API submission step
+        Assert.Equal("Succeeded", byDefault.GetProperty("status").GetString());
+        Assert.Equal(["first", "validate", "pdf", "archive"], Nodes(byDefault));
+
+        using (var unknown = await Submit(withApi, "validate"))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
+            var problem = await ExecutionTestKit.ReadAsync(unknown);
+            Assert.Equal("execution.start_unknown", problem.GetProperty("code").GetString());
+            Assert.Contains("'manual' (By hand)", problem.GetProperty("errors").GetProperty("start")[0].GetString(), StringComparison.Ordinal);
+        }
+
+        var withoutApi = await Kit.PublishDefinitionAsync(Definition("erp-connector"));
+        using (var required = await Submit(withoutApi, null))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, required.StatusCode);
+            Assert.Equal("execution.start_required", (await ExecutionTestKit.ReadAsync(required)).GetProperty("code").GetString());
+        }
+
+        Assert.Equal(["first", "validate", "pdf", "archive"], Nodes(await RunAsync(withoutApi, "first")));
+    }
+
+    /// <summary>
     /// Regression: the run's audit entry stores the correlation id as its trace id. The API accepts correlation ids of
     /// up to 64 characters, and the column held only 32, so such a run failed at its last save and never finished.
     /// </summary>

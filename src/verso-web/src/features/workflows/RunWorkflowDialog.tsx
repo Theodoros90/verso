@@ -79,7 +79,7 @@ export function RunWorkflowDialog({
     setProblem(null)
     try {
       const data = asks ? dataAt(manualRun.field, typed) : {}
-      setResult(await executionsApi.submit(workflowKey, data, keyFor(data)))
+      setResult(await executionsApi.submit(workflowKey, data, keyFor(data), manualRun.start))
     } catch (e) {
       setProblem(e instanceof ApiError ? (e.problem.detail ?? e.problem.title ?? e.message) : 'The run could not be started. Try again.')
     } finally {

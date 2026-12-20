@@ -679,21 +679,16 @@ describe('Workflow designer', { timeout: 20_000 }, () => {
     expect(screen.queryByLabelText('Which attachment')).not.toBeInTheDocument() // shown only for an email attachment
   })
 
-  it('adds steps from the palette, and allows only one trigger', async () => {
+  it('adds steps from the palette, and each kind of input once', async () => {
     const calls = mockApi()
     await open()
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Expand all' }))
 
+    // ADR 0055: the workflow already starts with an API submission; the other kinds of input can still be added.
     expect(screen.getByRole('button', { name: 'Add API submission' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Add ERP connector' })).toBeDisabled() // inputs share the one-trigger rule
-    expect(screen.getByRole('button', { name: 'Add File upload' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Add SFTP folder' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Add Email inbox' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Add Database query' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Add Form submission' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Add Scheduled trigger' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Add Manual trigger' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Add Scheduled trigger' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Add Manual trigger' })).toBeEnabled()
     await user.click(screen.getByRole('button', { name: 'Add Validate data' }))
     expect(await screen.findByText('Validate data', { selector: '.truncate.text-\\[13px\\]' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Validate data', level: 3 })).toBeInTheDocument() // the new step is selected
@@ -1127,6 +1122,32 @@ describe('Workflow designer', { timeout: 20_000 }, () => {
     expect(screen.getByRole('link', { name: /Open the run/ })).toHaveAttribute('href', `/executions/${RUN}`)
     expect(screen.getByTestId('test-summary')).toHaveTextContent('Last test passed in 700 ms')
     expect(screen.getByLabelText(/^Generate invoice PDF, Generate PDF: .*test run: Succeeded$/)).toBeInTheDocument()
+  })
+
+  it('with a second input, greys that kind out and lets a test run choose where it starts (ADR 0055)', async () => {
+    const calls = mockApi()
+    await open()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Expand all' }))
+
+    await user.click(screen.getByRole('button', { name: 'Add Manual trigger' }))
+    expect(screen.getByRole('button', { name: 'Add Manual trigger' })).toBeDisabled()
+
+    await user.click(screen.getByRole('tab', { name: 'Test run' })) // opens the panel without starting a test
+    const startFrom = await screen.findByRole('combobox', { name: 'Start from' })
+    const manual = within(startFrom).getByRole('option', { name: 'Start from: Manual trigger' }) as HTMLOptionElement
+    expect((startFrom as HTMLSelectElement).value).toBe('trigger') // the API submission by default
+    await user.selectOptions(startFrom, manual)
+    const testRun = screen.getByRole('button', { name: /^Test run$/ })
+    await waitFor(() => expect(testRun).toBeEnabled())
+    await user.click(testRun)
+
+    const posts = await waitFor(() => {
+      const found = calls.filter((x) => x.method === 'POST' && x.url === `/api/v1/workflows/${WF}/test-runs`)
+      expect(found.length).toBeGreaterThan(0)
+      return found
+    })
+    expect((posts.at(-1)!.body as { start?: string }).start).toBe(manual.value)
   })
 
   it('a test the server refuses as invalid shows its issues in the Validation tab', async () => {

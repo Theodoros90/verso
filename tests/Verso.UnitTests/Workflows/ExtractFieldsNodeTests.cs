@@ -88,6 +88,41 @@ public sealed class ExtractFieldsNodeTests
         Assert.Contains("Email inbox", attachment.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>ADR 0055: with a File upload and an API submission both leading to the step, the uploaded file is missing from API runs.</summary>
+    [Fact]
+    public void With_several_inputs_every_input_reaching_the_step_must_give_the_file()
+    {
+        static JsonObject Definition(bool sharedPath)
+        {
+            var api = Trigger("api-trigger");
+            api["id"] = "api";
+            var definition = new JsonObject
+            {
+                ["nodes"] = new JsonArray(
+                    Trigger("file-upload"), api,
+                    new JsonObject { ["id"] = "x", ["type"] = "ai-extract", ["title"] = "Extract", ["position"] = new JsonObject { ["x"] = 200, ["y"] = 0 }, ["config"] = Config() },
+                    new JsonObject { ["id"] = "archive", ["type"] = "archive", ["title"] = "Archive", ["position"] = new JsonObject { ["x"] = 400, ["y"] = 0 }, ["config"] = new JsonObject { ["folderPattern"] = "x", ["retention"] = "7y", ["metadata"] = new JsonArray() } }),
+                ["edges"] = new JsonArray(
+                    new JsonObject { ["id"] = "e1", ["source"] = "trigger", ["sourcePort"] = "out", ["target"] = "x", ["targetPort"] = "in" },
+                    new JsonObject { ["id"] = "e2", ["source"] = "x", ["sourcePort"] = "extracted", ["target"] = "archive", ["targetPort"] = "in" },
+                    new JsonObject { ["id"] = "e3", ["source"] = "api", ["sourcePort"] = "out", ["target"] = sharedPath ? "x" : "archive", ["targetPort"] = "in" }),
+            };
+            return definition;
+        }
+
+        List<WorkflowIssueDto> ErrorsOf(JsonObject definition)
+        {
+            using var doc = JsonDocument.Parse(definition.ToJsonString());
+            var parsed = WorkflowDefinitionParser.Parse(doc.RootElement).Definition!;
+            return [.. GraphValidator.Validate(parsed, new Dictionary<Guid, TemplateRef>()).Issues.Where(i => i.Severity == GraphValidator.Error)];
+        }
+
+        var shared = Assert.Single(ErrorsOf(Definition(sharedPath: true)));
+        Assert.Equal(("x", "source"), (shared.NodeId, shared.Field));
+        Assert.Contains("'Trigger'", shared.Message, StringComparison.Ordinal);
+        Assert.Empty(ErrorsOf(Definition(sharedPath: false))); // the API path goes around the step
+    }
+
     [Fact]
     public void Unconnected_review_and_failed_ports_warn_that_the_run_is_rejected()
     {

@@ -333,7 +333,7 @@ public sealed partial class MailboxPolling(
         Result<Submission> submitted;
         try
         {
-            submitted = await executions.SubmitAsync(workflowKey, runKey, runKey[RunKeyPrefix.Length..], new SubmitExecutionRequest(payload.RootElement), ct);
+            submitted = await executions.SubmitAsync(workflowKey, runKey, runKey[RunKeyPrefix.Length..], new SubmitExecutionRequest(payload.RootElement), ct, startType: NodeCatalog.EmailInbox);
         }
         catch (DbUpdateException)
         {

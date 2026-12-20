@@ -4,6 +4,7 @@ import { Link } from 'react-router'
 
 import { StatusPill } from '@/components/StatusPill'
 import { Button } from '@/components/ui/button'
+import { Select } from '@/components/ui/form'
 import { cn } from '@/lib/utils'
 import { executionsApi } from '@/lib/api/executions'
 import type { ExecutionDto, ExecutionStepDto, ExecutionSummaryDto, WorkflowIssueDto } from '@/lib/api/generated'
@@ -103,6 +104,10 @@ interface Props {
   onResetData: () => void
   /** Where the default test input comes from, for the hint under it. */
   dataSource: string
+  /** The inputs a test run can start at, when the workflow has several (ADR 0055); empty otherwise. */
+  starts: { id: string; title: string }[]
+  start: string
+  onStartChange: (nodeId: string) => void
   canTest: boolean
   testDisabledReason: string | null
   starting: boolean
@@ -210,6 +215,22 @@ function TestTab(props: Props & { execution: ExecutionDto | null }) {
           <label htmlFor="test-input" className="text-[12.5px] font-medium text-ink-2">
             Test input
           </label>
+          {props.starts.length > 1 && (
+            <Select
+              aria-label="Start from"
+              title="The input step the test run starts at"
+              value={props.start}
+              disabled={!props.canTest}
+              onChange={(e) => props.onStartChange(e.target.value)}
+              className="w-auto max-w-[180px] text-xs"
+            >
+              {props.starts.map((s) => (
+                <option key={s.id} value={s.id}>
+                  Start from: {s.title}
+                </option>
+              ))}
+            </Select>
+          )}
           <button type="button" className="ml-auto text-xs text-ink-3 hover:text-cyan-strong disabled:opacity-50" disabled={!props.canTest} onClick={props.onResetData}>
             Use {props.dataSource}
           </button>

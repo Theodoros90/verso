@@ -71,8 +71,12 @@ public sealed partial class ExecutionService(IVersoDbContext db, IExecutionJobs 
     [GeneratedRegex(@"^[A-Za-z0-9._:\-]{1,64}$")]
     private static partial Regex CorrelationIdPattern();
 
+    /// <summary>
+    /// Submits a run of the workflow's latest published version. <paramref name="startType"/>: set by Verso's own sources (a Worker poll, the upload
+    /// endpoint) to start at the workflow's input of that type (ADR 0055); a caller of the API names the input with <c>start</c> instead, or neither.
+    /// </summary>
     public async Task<Result<Submission>> SubmitAsync(
-        string workflowKey, string? idempotencyKey, string? correlationId, SubmitExecutionRequest? request, CancellationToken ct)
+        string workflowKey, string? idempotencyKey, string? correlationId, SubmitExecutionRequest? request, CancellationToken ct, string? startType = null)
     {
         if (string.IsNullOrEmpty(idempotencyKey))
         {
@@ -129,6 +133,12 @@ public sealed partial class ExecutionService(IVersoDbContext db, IExecutionJobs 
 
         var plan = ExecutionPlan.Create(WorkflowDefinitionParser.Parse(version.Definition).Definition
             ?? throw new InvalidOperationException($"Published workflow version {version.Id} has an invalid definition."));
+        var start = ResolveStart(plan, request.Start, startType, $"Workflow '{workflowKey}'");
+        if (start.Error is not null)
+        {
+            return start.Error;
+        }
+
         var templates = await ResolveTemplatesAsync(plan, ct);
         if (templates.Error is not null)
         {
@@ -138,7 +148,7 @@ public sealed partial class ExecutionService(IVersoDbContext db, IExecutionJobs 
         var now = clock.GetUtcNow();
         var execution = Execution.Submit(
             workflow.Id, workflow.Key, version.Id, version.VersionNumber!.Value, JsonSerializer.Serialize(templates.Value),
-            idempotencyKey, correlationId ?? Guid.NewGuid().ToString("N"), payload, inputHash, plan.Steps, user.Id, now);
+            idempotencyKey, correlationId ?? Guid.NewGuid().ToString("N"), payload, inputHash, plan.StepsFrom(start.Node!), user.Id, now);
         db.Executions.Add(execution);
         db.ExecutionEvents.Add(ExecutionEvent.Record(execution.Id, ExecutionEventTypes.Submitted, now,
             data: JsonSerializer.Serialize(new { workflowVersion = execution.WorkflowVersionNumber })));
@@ -174,7 +184,7 @@ public sealed partial class ExecutionService(IVersoDbContext db, IExecutionJobs 
     /// the templates pinned the same way (published versions only), the definition copied onto the run, a fresh idempotency key (every test is a new run),
     /// whether or not the workflow is active. Audited as a submission with <c>test: true</c>; the Worker runs it with its outside-world steps simulated.
     /// </summary>
-    public async Task<Result<Submission>> SubmitTestAsync(TestRunDefinition definition, JsonElement? data, string? correlationId, CancellationToken ct)
+    public async Task<Result<Submission>> SubmitTestAsync(TestRunDefinition definition, JsonElement? data, string? correlationId, CancellationToken ct, string? start = null)
     {
         ArgumentNullException.ThrowIfNull(definition);
         if (data is not { ValueKind: JsonValueKind.Object } input)
@@ -199,6 +209,12 @@ public sealed partial class ExecutionService(IVersoDbContext db, IExecutionJobs 
         }
 
         var plan = ExecutionPlan.Create(definition.Parsed);
+        var startNode = ResolveStart(plan, start, null, "The workflow");
+        if (startNode.Error is not null)
+        {
+            return startNode.Error;
+        }
+
         var templates = await ResolveTemplatesAsync(plan, ct);
         if (templates.Error is not null)
         {
@@ -209,7 +225,7 @@ public sealed partial class ExecutionService(IVersoDbContext db, IExecutionJobs 
         var inputHash = CanonicalJson.Sha256Hex(input);
         var execution = Execution.SubmitTest(
             definition.WorkflowId, definition.WorkflowKey, definition.VersionId, definition.Definition, JsonSerializer.Serialize(templates.Value),
-            TestIdempotencyPrefix + Guid.CreateVersion7(now).ToString("N"), correlationId ?? Guid.NewGuid().ToString("N"), payload, inputHash, plan.Steps, user.Id, now);
+            TestIdempotencyPrefix + Guid.CreateVersion7(now).ToString("N"), correlationId ?? Guid.NewGuid().ToString("N"), payload, inputHash, plan.StepsFrom(startNode.Node!), user.Id, now);
         db.Executions.Add(execution);
         db.ExecutionEvents.Add(ExecutionEvent.Record(execution.Id, ExecutionEventTypes.Submitted, now,
             data: JsonSerializer.Serialize(new { workflowVersion = 0, test = true })));
@@ -224,6 +240,37 @@ public sealed partial class ExecutionService(IVersoDbContext db, IExecutionJobs 
         await db.SaveChangesAsync(ct);
         Dispatch(execution.Id);
         return new Submission(ToSubmission(execution), Created: true);
+    }
+
+    /// <summary>
+    /// The input step a run starts at (ADR 0055): the one named by <paramref name="start"/> (a node id from the caller), else the input of
+    /// <paramref name="startType"/> (Verso's own sources), else the only input, else the API submission step. Errors name the input steps, never data.
+    /// </summary>
+    private static (WorkflowNode? Node, AppError? Error) ResolveStart(ExecutionPlan plan, string? start, string? startType, string subject)
+    {
+        string Choices() => string.Join(", ", plan.Triggers.Select(t => $"'{t.Id}' ({t.Title})"));
+        if (!string.IsNullOrEmpty(start))
+        {
+            return plan.Triggers.FirstOrDefault(t => t.Id == start) is { } named
+                ? (named, null)
+                : (null, Invalid("execution.start_unknown", "start", $"{subject} has no input step '{(start.Length > 64 ? start[..64] : start)}'. Its input steps: {Choices()}."));
+        }
+
+        if (startType is not null)
+        {
+            return plan.TriggerOfType(startType) is { } typed
+                ? (typed, null)
+                : (null, AppError.Conflict("execution.start_unknown", $"{subject} no longer starts with a {NodeCatalog.Find(startType)?.Label ?? startType} step."));
+        }
+
+        if (plan.Triggers is [var only])
+        {
+            return (only, null);
+        }
+
+        return plan.TriggerOfType(NodeCatalog.ApiTrigger) is { } api
+            ? (api, null)
+            : (null, Invalid("execution.start_required", "start", $"{subject} has several input steps: say which one the run starts at with 'start', one of {Choices()}."));
     }
 
     /// <summary>The idempotency key of every test run starts with this (ADR 0047); a caller's own keys can't collide with it in practice, and none is ever replayed.</summary>

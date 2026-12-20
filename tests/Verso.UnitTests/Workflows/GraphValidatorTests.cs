@@ -103,7 +103,7 @@ public sealed class GraphValidatorTests
     }
 
     [Fact]
-    public void Triggers_ExactlyOne()
+    public void Triggers_AtLeastOne_AndEachTypeOnce()
     {
         var none = InvoiceStandard(TemplateId);
         none["nodes"]!.AsArray().RemoveAt(0);
@@ -112,7 +112,39 @@ public sealed class GraphValidatorTests
 
         var two = InvoiceStandard(TemplateId);
         two["nodes"]!.AsArray().Add(JsonNode.Parse("""{ "id": "t2", "type": "api-trigger", "title": "Second", "position": { "x": 0, "y": 300 }, "config": { "path": "/hooks/invoices", "auth": "hmac-sha256" } }"""));
-        Assert.Contains("t2:graph.multiple_triggers", Codes(Validate(two)));
+        two["edges"]!.AsArray().Add(JsonNode.Parse("""{ "id": "e9", "source": "t2", "sourcePort": "out", "target": "validate", "targetPort": "in" }"""));
+        var duplicate = Assert.Single(Validate(two).Issues, i => i.Severity == GraphValidator.Error);
+        Assert.Equal(("t2", "graph.duplicate_trigger"), (duplicate.NodeId, duplicate.Code));
+        Assert.Contains("'API trigger'", duplicate.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>ADR 0055: inputs of different types may share the workflow's steps; a step reached from only one of them still counts as reachable.</summary>
+    [Fact]
+    public void SeveralInputs_OfDifferentTypes_AreValid_AndEachReachesItsSteps()
+    {
+        var definition = InvoiceStandard(TemplateId);
+        definition["nodes"]!.AsArray().Add(JsonNode.Parse("""{ "id": "manual", "type": "manual-trigger", "title": "Run by hand", "position": { "x": 0, "y": 300 }, "config": { "ask": "Invoice number", "field": "invoice.number" } }"""));
+        definition["nodes"]!.AsArray().Add(JsonNode.Parse("""{ "id": "check", "type": "validate", "title": "Check by hand", "position": { "x": 120, "y": 300 }, "config": { "required": ["invoice.number"], "types": [] } }"""));
+        definition["edges"]!.AsArray().Add(JsonNode.Parse("""{ "id": "m1", "source": "manual", "sourcePort": "out", "target": "check", "targetPort": "in" }"""));
+        definition["edges"]!.AsArray().Add(JsonNode.Parse("""{ "id": "m2", "source": "check", "sourcePort": "valid", "target": "pdf", "targetPort": "in" }""")); // meets the API path at the PDF
+
+        var result = Validate(definition);
+
+        Assert.True(result.Valid, string.Join("; ", Codes(result)));
+        Assert.DoesNotContain(result.Issues, i => i.Code is "graph.duplicate_trigger" or "node.unreachable");
+    }
+
+    [Fact]
+    public void SeveralInputs_AStepNoInputReaches_IsUnreachable()
+    {
+        var definition = InvoiceStandard(TemplateId);
+        definition["nodes"]!.AsArray().Add(ErpTrigger("erp"));
+        definition["edges"]!.AsArray().Add(JsonNode.Parse("""{ "id": "e9", "source": "erp", "sourcePort": "out", "target": "validate", "targetPort": "in" }"""));
+        definition["nodes"]!.AsArray().Add(JsonNode.Parse("""{ "id": "lonely", "type": "archive", "title": "Lonely", "position": { "x": 0, "y": 600 }, "config": { "folderPattern": "x", "retention": "7y", "metadata": [] } }"""));
+
+        var issue = Assert.Single(Validate(definition).Issues, i => i.Code == "node.unreachable");
+        Assert.Equal("lonely", issue.NodeId);
+        Assert.Contains("any of the inputs", issue.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -231,12 +263,14 @@ public sealed class GraphValidatorTests
     }
 
     [Fact]
-    public void ErpConnector_NextToAnApiTrigger_IsASecondTrigger()
+    public void ErpConnector_NextToAnApiTrigger_IsASecondInput_ThatMustBeConnected()
     {
         var definition = InvoiceStandard(TemplateId);
         definition["nodes"]!.AsArray().Add(ErpTrigger("erp"));
+        Assert.Equal(["erp:port.unconnected"], Codes(Validate(definition)));
 
-        Assert.Contains("erp:graph.multiple_triggers", Codes(Validate(definition)));
+        definition["edges"]!.AsArray().Add(JsonNode.Parse("""{ "id": "e9", "source": "erp", "sourcePort": "out", "target": "validate", "targetPort": "in" }"""));
+        Assert.Empty(Codes(Validate(definition)));
     }
 
     [Fact]

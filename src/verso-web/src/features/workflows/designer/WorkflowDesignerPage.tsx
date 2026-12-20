@@ -165,6 +165,7 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
   const [panelOpen, setPanelOpen] = useState(!readOnly)
   const [panelTab, setPanelTab] = useState<PanelTab>('test')
   const [testData, setTestData] = useState<string | null>(null) // null: the default input (the trigger's sample or the template's sample data)
+  const [testStart, setTestStart] = useState<string | null>(null) // the input a test run starts at (ADR 0055); null: the default one
   const [testRunId, setTestRunId] = useState<string | null>(null)
   const [startingTest, setStartingTest] = useState(false)
   const live = useExecutionLive(testRunId)
@@ -441,9 +442,14 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
     return { text: '{}', source: 'an empty object' }
   }, [triggerSample, templateSampleData])
 
+  // ADR 0055: a workflow may start in several ways; a test run starts at the chosen input (the API submission step, else the first, by default).
+  const inputs = def.nodes.filter((n) => typeOf.get(n.type)?.category === 'input')
+  const effectiveTestStart =
+    (testStart && inputs.some((n) => n.id === testStart) ? testStart : undefined) ?? inputs.find((n) => n.type === 'api-trigger')?.id ?? inputs[0]?.id
+
   const testDisabledReason = readOnly
     ? 'Test runs are for drafts: start a new draft to test changes.'
-    : !def.nodes.some((n) => typeOf.get(n.type)?.category === 'input')
+    : inputs.length === 0
       ? 'Add a trigger step before running a test.'
       : errorCount > 0
         ? `Fix ${errorCount} error${errorCount === 1 ? '' : 's'} before running a test.`
@@ -467,7 +473,7 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
     }
     setStartingTest(true)
     try {
-      const submission = await workflowsApi.testRun(workflow.id, def, data as Record<string, unknown>)
+      const submission = await workflowsApi.testRun(workflow.id, def, data as Record<string, unknown>, inputs.length > 1 ? effectiveTestStart : undefined)
       setTestRunId(submission.executionId)
       setBanner(null)
     } catch (e) {
@@ -535,7 +541,7 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
     for (const t of nodeTypes) groups.set(t.category, [...(groups.get(t.category) ?? []), t])
     return [...groups.entries()]
   }, [nodeTypes])
-  const hasTrigger = def.nodes.some((n) => typeOf.get(n.type)?.category === 'input')
+  const inputTypes = new Set(inputs.map((n) => n.type)) // a workflow starts with each kind of input once (ADR 0055)
   const [stepSearch, setStepSearch] = useState('')
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set()) // every category starts collapsed
   const searching = stepSearch.trim() !== ''
@@ -565,7 +571,8 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
   const paletteButton = (t: NodeTypeDto) => {
     const Icon = NODE_ICONS[t.type] ?? CircleAlert
     const notAvailable = NOT_AVAILABLE_TYPES.has(t.type)
-    const disabled = readOnly || notAvailable || (t.category === 'input' && hasTrigger)
+    const alreadyThere = t.category === 'input' && inputTypes.has(t.type)
+    const disabled = readOnly || notAvailable || alreadyThere
     return (
       <Tooltip
         key={t.type}
@@ -576,8 +583,10 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
             {notAvailable && (
               <span className="mt-1.5 block border-t border-line pt-1.5 text-ink-3">Not available yet: this integration is not connected.</span>
             )}
-            {!notAvailable && t.category === 'input' && hasTrigger && (
-              <span className="mt-1.5 block border-t border-line pt-1.5 text-ink-3">A workflow has exactly one trigger.</span>
+            {!notAvailable && alreadyThere && (
+              <span className="mt-1.5 block border-t border-line pt-1.5 text-ink-3">
+                This workflow already starts with a{/^[AEIOU]/.test(t.label) ? 'n' : ''} {t.label} step; each kind of input once.
+              </span>
             )}
           </>
         }
@@ -848,6 +857,9 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
           onDataChange={setTestData}
           onResetData={() => setTestData(null)}
           dataSource={defaultTest.source}
+          starts={inputs.length > 1 ? inputs.map((n) => ({ id: n.id, title: n.title })) : []}
+          start={effectiveTestStart ?? ''}
+          onStartChange={setTestStart}
           canTest={!readOnly}
           testDisabledReason={testDisabledReason ?? (validating ? 'Checking the workflowâ€¦' : null)}
           starting={startingTest}

@@ -466,7 +466,7 @@ Decisions made while implementing M5 (2026-11-09):
 
 ### M6 — Workflow definitions and designer (L) — ✅ accepted 2026-11-09
 - Node catalog endpoint; MVP nodes `api-trigger`, `validate`, `generate-pdf`, `archive`.
-- Server-side graph validation (single trigger, reachable nodes, no cycles, required ports connected, config valid against node schema, referenced template version exists and is published).
+- Server-side graph validation (single trigger (since ADR 0055: one or more inputs, at most one of each type), reachable nodes, no cycles, required ports connected, config valid against node schema, referenced template version exists and is published).
 - React Flow designer: palette by category, node cards with ports and status, config side panel generated from node schema, validation issues on nodes, save/publish.
 
 **Acceptance:** build the "Invoice standard" workflow (trigger → validate → generate PDF → archive) in the UI; disconnected/invalid graphs show per-node issues and cannot be published; reload round-trips node positions and config; draft referencing a template draft (not published) is rejected on publish.
@@ -482,7 +482,7 @@ Decisions made while implementing M6 (2026-11-09):
 - Saving checks structure only, so unfinished graphs can be saved. Graph and settings problems are issues from `POST …/draft/validate`. That endpoint also accepts an unsaved definition (an extension of §5.2), which the designer uses to show issues live. Publishing re-validates; it returns 409 `workflow.invalid` with the issue list.
 - One edge per output port (an output leads to one next step); any number of edges may enter an input.
 - Designer: @xyflow/react 12.12.0 (12.12.1 was under two weeks old).
-  - Palette by category; only one trigger allowed.
+  - Palette by category; only one trigger allowed (since ADR 0055: each kind of input once).
   - Node cards with category colour, status and labelled ports.
   - Settings panel generated from the node schema: template picker with published versions, field-path suggestions from the referenced template's data model.
   - Undo/redo, save/publish, read-only published view with "Start new draft".

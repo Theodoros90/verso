@@ -12,6 +12,7 @@ const submission = { executionId: 'e-123', status: 'Queued', workflowKey: 'invoi
 
 const form: FormRunDto = {
   name: 'Invoice request',
+  start: 'form',
   fields: [
     { label: 'Invoice number', path: 'invoice.number', type: 'text', required: true, options: [] },
     { label: 'Invoice date', path: 'invoice.date', type: 'date', required: true, options: [] },
@@ -85,7 +86,7 @@ describe('FillFormDialog', () => {
     await screen.findByRole('link', { name: 'Open the run' })
     const request = sent()
     expect(request.url).toBe('/api/v1/workflows/invoice-request/executions')
-    expect(request.body).toEqual({ data: { invoice: { number: 'INV-1', date: '2026-12-31', currency: 'USD' }, totals: { gross: 99.5 }, urgent: true } })
+    expect(request.body).toEqual({ data: { invoice: { number: 'INV-1', date: '2026-12-31', currency: 'USD' }, totals: { gross: 99.5 }, urgent: true }, start: 'form' })
     expect(request.headers.get('Idempotency-Key')).toMatch(/^[0-9a-f-]{36}$/)
   })
 

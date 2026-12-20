@@ -306,7 +306,7 @@ public sealed partial class DatabasePolling(
         Result<Submission> submitted;
         try
         {
-            submitted = await executions.SubmitAsync(workflowKey, runKey, runKey[DatabaseInputKeys.RunKeyPrefix.Length..], new SubmitExecutionRequest(payload.RootElement), ct);
+            submitted = await executions.SubmitAsync(workflowKey, runKey, runKey[DatabaseInputKeys.RunKeyPrefix.Length..], new SubmitExecutionRequest(payload.RootElement), ct, startType: NodeCatalog.DatabaseQuery);
         }
         catch (DbUpdateException)
         {

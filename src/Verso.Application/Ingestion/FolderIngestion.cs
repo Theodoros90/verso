@@ -374,7 +374,7 @@ public sealed partial class FolderIngestion(
         // Content-derived key: identical data for this workflow always maps to the same run.
         var key = "folder:" + CanonicalJson.Sha256Hex(data);
         var correlationId = file.Id.ToString("N"); // the ingestion id, so a run and its file are easy to link
-        var result = await executions.SubmitAsync(file.WorkflowKey, key, correlationId, new SubmitExecutionRequest(data), ct);
+        var result = await executions.SubmitAsync(file.WorkflowKey, key, correlationId, new SubmitExecutionRequest(data), ct, startType: NodeCatalog.FolderInput);
         if (!result.IsSuccess)
         {
             var error = result.Error!;

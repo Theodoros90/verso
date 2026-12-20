@@ -11,7 +11,8 @@ const submission = { executionId: 'e-123', status: 'Queued', workflowKey: 'invoi
 let fetchMock: ReturnType<typeof vi.fn>
 const closed = vi.fn()
 
-function openDialog(manualRun: { ask: string | null; field: string }) {
+function openDialog(settings: { ask: string | null; field: string }) {
+  const manualRun = { ...settings, start: 'by-hand' }
   render(
     <MemoryRouter>
       <RunWorkflowDialog workflowKey="invoice-standard" workflowName="Invoice standard" manualRun={manualRun} open onOpenChange={closed} />
@@ -64,7 +65,7 @@ describe('RunWorkflowDialog', () => {
     await screen.findByRole('link', { name: 'Open the run' })
     const request = sent()
     expect(request.url).toBe('/api/v1/workflows/invoice-standard/executions')
-    expect(request.body).toEqual({ data: { invoice: { reference: 'INV-1' } } })
+    expect(request.body).toEqual({ data: { invoice: { reference: 'INV-1' } }, start: 'by-hand' })
     expect(request.headers.get('Idempotency-Key')).toMatch(/^[0-9a-f-]{36}$/)
     expect(screen.getByRole('link', { name: 'Open the run' })).toHaveAttribute('href', '/executions/e-123')
   })
@@ -83,7 +84,7 @@ describe('RunWorkflowDialog', () => {
     await user.click(screen.getByRole('button', { name: 'Start run' }))
 
     await screen.findByRole('link', { name: 'Open the run' })
-    expect(sent().body).toEqual({ data: {} })
+    expect(sent().body).toEqual({ data: {}, start: 'by-hand' })
   })
 
   it('shows the problem the API returns and lets the person try again with the same key', async () => {
@@ -128,7 +129,7 @@ describe('RunWorkflowDialog', () => {
     await user.type(box, '2')
     await user.click(screen.getByRole('button', { name: 'Start run' }))
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
-    expect(sent(1).body).toEqual({ data: { input: 'INV-12' } })
+    expect(sent(1).body).toEqual({ data: { input: 'INV-12' }, start: 'by-hand' })
     expect(sent(1).headers.get('Idempotency-Key')).not.toBe(sent(0).headers.get('Idempotency-Key'))
   })
 })

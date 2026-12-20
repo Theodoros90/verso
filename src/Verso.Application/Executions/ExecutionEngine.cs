@@ -161,13 +161,13 @@ public sealed partial class ExecutionEngine(
         // A test run claims no key (its Deduplicate steps are simulated), so it has none to give back.
         _usesDedup = !execution.IsTest && plan.Ordered.Any(n => n.Type == NodeCatalog.Deduplicate && DeduplicateStep.Mode(n.Config) == DeduplicateStep.ModeReal);
         using var input = JsonDocument.Parse(execution.InputPayload);
-        var run = new Run(execution, plan, input.RootElement,
+        var run = new Run(execution, plan, plan.StartOf(execution.Steps.Select(s => s.NodeId)), input.RootElement,
             JsonSerializer.Deserialize<Dictionary<string, Guid>>(execution.ResolvedTemplateVersions) ?? [], formats, library, commands);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(RunTimeout);
 
-        var node = plan.Trigger;
+        var node = run.Start;
         while (true)
         {
             var step = await StepAsync(run, node, timeout.Token, ct);
@@ -505,7 +505,7 @@ public sealed partial class ExecutionEngine(
         var escalation = Text("escalateAfter", Approval.DefaultEscalation);
         var instructions = Text("instructions", "").Trim();
         var dueAt = Approval.Escalations.TryGetValue(escalation, out var e) ? now + e.After : (DateTimeOffset?)null;
-        var document = run.Plan.Trigger.Type is NodeCatalog.FileUpload or NodeCatalog.EmailInbox;
+        var document = run.Start.Type is NodeCatalog.FileUpload or NodeCatalog.EmailInbox;
         var request = new JsonObject
         {
             ["reviewer"] = reviewer, ["escalateAfter"] = escalation, ["requestedAt"] = now, ["dueAt"] = dueAt, ["field"] = field,
@@ -626,10 +626,12 @@ public sealed partial class ExecutionEngine(
     private sealed record Outcome(string? Port, object? Result, Func<Task>? AfterSave = null, SignatureRequest? Wait = null);
 
     /// <summary>State of one run: the execution, its plan and data, and the document produced so far.</summary>
-    private sealed class Run(Execution execution, ExecutionPlan plan, JsonElement data, IReadOnlyDictionary<string, Guid> templates, FormatOptions formats, IReadOnlyList<ScriptFile>? library, IReadOnlyDictionary<string, Workflows.FrozenCommand> commands)
+    private sealed class Run(Execution execution, ExecutionPlan plan, Workflows.WorkflowNode start, JsonElement data, IReadOnlyDictionary<string, Guid> templates, FormatOptions formats, IReadOnlyList<ScriptFile>? library, IReadOnlyDictionary<string, Workflows.FrozenCommand> commands)
     {
         public Execution Execution { get; } = execution;
         public ExecutionPlan Plan { get; } = plan;
+        /// <summary>The input step the run started at (ADR 0055): the one its submission chose, of possibly several.</summary>
+        public Workflows.WorkflowNode Start { get; } = start;
         /// <summary>How the run writes dates, times, numbers and money in text it builds (file names, email text, archive folders and metadata; ADR 0049).</summary>
         public FormatOptions Formats { get; } = formats;
         /// <summary>The shared JavaScript functions its Run JavaScript rules can call (ADR 0051); null for none.</summary>
@@ -1438,7 +1440,7 @@ public sealed partial class ExecutionEngine(
     private async Task<List<ReceivedFile>> ReceivedFilesAsync(Run run, CancellationToken ct)
     {
         var execution = run.Execution;
-        var trigger = run.Plan.Trigger;
+        var trigger = run.Start;
         var staged = new List<(string Key, string Sha256, string Extension, string FileName)>();
         if (trigger.Type == NodeCatalog.FileUpload && run.Data.TryGetProperty("upload", out var reference) && reference.ValueKind == JsonValueKind.Object
             && reference.TryGetProperty("id", out var uploadId) && uploadId.ValueKind == JsonValueKind.String && Guid.TryParse(uploadId.GetString(), out var id))
@@ -2059,7 +2061,7 @@ public sealed partial class ExecutionEngine(
     private async Task<ExtractSource> ExtractSourceAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
     {
         var execution = run.Execution;
-        var trigger = run.Plan.Trigger;
+        var trigger = run.Start;
         string key, sha256, extension;
         if (QuerySetting(node, "source") == ExtractFieldsStep.SourceAttachment)
         {

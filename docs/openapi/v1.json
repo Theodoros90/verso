@@ -9598,7 +9598,8 @@
       "FormRunDto": {
         "required": [
           "name",
-          "fields"
+          "fields",
+          "start"
         ],
         "type": "object",
         "properties": {
@@ -9610,6 +9611,9 @@
             "items": {
               "$ref": "#/components/schemas/FormRunFieldDto"
             }
+          },
+          "start": {
+            "type": "string"
           }
         }
       },
@@ -9974,7 +9978,8 @@
       "ManualRunDto": {
         "required": [
           "ask",
-          "field"
+          "field",
+          "start"
         ],
         "type": "object",
         "properties": {
@@ -9985,6 +9990,9 @@
             ]
           },
           "field": {
+            "type": "string"
+          },
+          "start": {
             "type": "string"
           }
         }
@@ -12689,6 +12697,12 @@
                 "$ref": "#/components/schemas/JsonElement"
               }
             ]
+          },
+          "start": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -12739,6 +12753,12 @@
               {
                 "$ref": "#/components/schemas/JsonElement"
               }
+            ]
+          },
+          "start": {
+            "type": [
+              "null",
+              "string"
             ]
           }
         }

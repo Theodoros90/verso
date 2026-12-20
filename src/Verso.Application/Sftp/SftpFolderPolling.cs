@@ -338,7 +338,7 @@ public sealed partial class SftpFolderPolling(
         Result<Submission> submitted;
         try
         {
-            submitted = await executions.SubmitAsync(workflowKey, runKey, runKey[RunKeyPrefix.Length..], new SubmitExecutionRequest(data), ct);
+            submitted = await executions.SubmitAsync(workflowKey, runKey, runKey[RunKeyPrefix.Length..], new SubmitExecutionRequest(data), ct, startType: Workflows.NodeCatalog.SftpFolder);
         }
         catch (DbUpdateException)
         {

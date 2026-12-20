@@ -149,7 +149,7 @@ public sealed class LoopGraphTests
         using var doc = JsonDocument.Parse(Workflow(backEdge: true).ToJsonString());
         var plan = ExecutionPlan.Create(WorkflowDefinitionParser.Parse(doc.RootElement).Definition!);
 
-        Assert.Equal([("trigger", 0), ("loop", 0), ("validate", 1), ("pdf", 1)], plan.Steps.Select(s => (s.NodeId, s.Iteration)));
+        Assert.Equal([("trigger", 0), ("loop", 0), ("validate", 1), ("pdf", 1)], plan.StepsFrom(plan.Triggers[0]).Select(s => (s.NodeId, s.Iteration)));
         Assert.Equal("loop", plan.Next("pdf", "success")!.Id);
     }
 }

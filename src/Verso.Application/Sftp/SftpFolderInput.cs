@@ -138,9 +138,7 @@ public interface ISftpFolderSession : IAsyncDisposable
 
 internal static class SftpInputNodes
 {
-    /// <summary>The SFTP folder start step of a published definition, or null.</summary>
+    /// <summary>The SFTP folder input of a published definition (one of its inputs, ADR 0055), or null.</summary>
     public static WorkflowNode? StartStep(string definition) =>
-        WorkflowDefinitionParser.Parse(definition).Definition?.Nodes.FirstOrDefault(n => NodeCatalog.Find(n.Type)?.Category == "input") is { Type: NodeCatalog.SftpFolder } node
-            ? node
-            : null;
+        WorkflowDefinitionParser.Parse(definition).Definition?.Nodes.FirstOrDefault(n => n.Type == NodeCatalog.SftpFolder);
 }

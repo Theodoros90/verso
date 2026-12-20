@@ -4,11 +4,17 @@ namespace Verso.Application.Executions;
 
 // Request and response shapes of the executions API (docs/api.md#executions).
 
-/// <summary>Body of a submission: <c>{ "data": { … } }</c>, synthetic data only.</summary>
-public sealed record SubmitExecutionRequest(JsonElement? Data);
+/// <summary>
+/// Body of a submission: <c>{ "data": { … }, "start": "…" }</c>, synthetic data only. <c>start</c> (ADR 0055): the node id of the input step the run starts
+/// at; optional when the workflow has one input, or an API submission step (the default among several).
+/// </summary>
+public sealed record SubmitExecutionRequest(JsonElement? Data, string? Start = null);
 
-/// <summary>Body of a test run (ADR 0047): the definition to test (unsaved edits; without one, the saved draft or the latest published version) and the data.</summary>
-public sealed record StartTestRunRequest(JsonElement? Definition, JsonElement? Data);
+/// <summary>
+/// Body of a test run (ADR 0047): the definition to test (unsaved edits; without one, the saved draft or the latest published version), the data, and the
+/// input step to start at (ADR 0055; optional as for a submission).
+/// </summary>
+public sealed record StartTestRunRequest(JsonElement? Definition, JsonElement? Data, string? Start = null);
 
 /// <summary>Body of an approval decision: <c>approved</c> or <c>declined</c>, an optional comment, and the loop item (0 outside a For each).</summary>
 public sealed record DecideApprovalRequest(string? Decision, string? Comment, int? Iteration);

@@ -125,7 +125,7 @@ public sealed partial class UploadService(
         {
             using var payload = Payload(upload, content, type);
             submitted = await executions.SubmitAsync(workflowKey, KeyPrefix + upload.Id.ToString("N"), correlationId ?? upload.Id.ToString("N"),
-                new SubmitExecutionRequest(payload.RootElement), ct);
+                new SubmitExecutionRequest(payload.RootElement), ct, startType: NodeCatalog.FileUpload);
         }
         catch (DbUpdateException)
         {
@@ -214,9 +214,9 @@ public sealed partial class UploadService(
 
     private static StartStep ReadStep(string definition)
     {
-        var trigger = WorkflowDefinitionParser.Parse(definition).Definition?.Nodes
-            .SingleOrDefault(n => NodeCatalog.Find(n.Type)?.Category == "input");
-        if (trigger is null || trigger.Type != NodeCatalog.FileUpload)
+        // One of the workflow's inputs (ADR 0055: at most one of each type).
+        var trigger = WorkflowDefinitionParser.Parse(definition).Definition?.Nodes.FirstOrDefault(n => n.Type == NodeCatalog.FileUpload);
+        if (trigger is null)
         {
             return new([], default, "does not start with a File upload step");
         }

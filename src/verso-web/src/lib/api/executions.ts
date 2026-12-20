@@ -29,9 +29,12 @@ function query(params: Record<string, string | number | undefined>): string {
 }
 
 export const executionsApi = {
-  /** Starts a run of the workflow's latest published version (docs/api.md#submit). The same key with the same data returns the first run. */
-  submit: (workflowKey: string, data: Record<string, unknown>, idempotencyKey: string) =>
-    request<SubmissionDto>(`/api/v1/workflows/${encodeURIComponent(workflowKey)}/executions`, { method: 'POST', body: { data }, idempotencyKey }).then((r) => r.body),
+  /**
+   * Starts a run of the workflow's latest published version (docs/api.md#submit). The same key with the same data returns the first run.
+   * `start`: the input step the run starts at, for a workflow with several (ADR 0055).
+   */
+  submit: (workflowKey: string, data: Record<string, unknown>, idempotencyKey: string, start?: string) =>
+    request<SubmissionDto>(`/api/v1/workflows/${encodeURIComponent(workflowKey)}/executions`, { method: 'POST', body: { data, start }, idempotencyKey }).then((r) => r.body),
 
   list: (filter: ExecutionFilter, page = 1, pageSize = 25, signal?: AbortSignal) =>
     request<PageResultOfExecutionSummaryDto>(`/api/v1/executions${query({ ...filter, includeTests: filter.includeTests ? 'true' : undefined, page, pageSize })}`, { signal }).then((r) => r.body),

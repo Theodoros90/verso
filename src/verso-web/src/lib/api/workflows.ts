@@ -60,6 +60,6 @@ export const workflowsApi = {
    * Starts a test run (ADR 0047) of the given (possibly unsaved) definition with the given data: the Worker runs it with every step that sends, writes,
    * archives or waits for a person simulated. 409 `workflow.invalid` with `issues` when the definition has errors.
    */
-  testRun: (id: string, definition: unknown, data: Record<string, unknown>) =>
-    request<SubmissionDto>(`${base}/${id}/test-runs`, { method: 'POST', body: { definition, data } }).then((r) => r.body),
+  testRun: (id: string, definition: unknown, data: Record<string, unknown>, start?: string) =>
+    request<SubmissionDto>(`${base}/${id}/test-runs`, { method: 'POST', body: { definition, data, start } }).then((r) => r.body),
 }

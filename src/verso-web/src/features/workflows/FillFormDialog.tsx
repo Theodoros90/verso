@@ -86,7 +86,7 @@ export function FillFormDialog({
     setProblem(null)
     try {
       const data = formData(form.fields, answers)
-      setResult(await executionsApi.submit(workflowKey, data, keyFor(data)))
+      setResult(await executionsApi.submit(workflowKey, data, keyFor(data), form.start))
     } catch (e) {
       setProblem(e instanceof ApiError ? (e.problem.detail ?? e.problem.title ?? e.message) : 'The form could not be sent. Try again.')
     } finally {

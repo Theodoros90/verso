@@ -116,6 +116,30 @@ public sealed class ExecutionTests
         Assert.Equal(0, step.Attempt);
     }
 
+    /// <summary>ADR 0055: a run gets rows for every node but the inputs it didn't start from, and its start is found again from them.</summary>
+    [Fact]
+    public void Plan_WithSeveralInputs_LeavesOutTheOtherInputs_AndFindsTheStartAgain()
+    {
+        var (definition, _) = WorkflowDefinitionParser.Parse("""
+            { "nodes": [
+                { "id": "api", "type": "api-trigger", "title": "API", "position": { "x": 0, "y": 0 }, "config": { "path": "/hooks/invoices", "auth": "none" } },
+                { "id": "manual", "type": "manual-trigger", "title": "By hand", "position": { "x": 0, "y": 0 }, "config": {} },
+                { "id": "validate", "type": "validate", "title": "Validate", "position": { "x": 0, "y": 0 }, "config": {} } ],
+              "edges": [
+                { "id": "e1", "source": "api", "sourcePort": "out", "target": "validate", "targetPort": "in" },
+                { "id": "e2", "source": "manual", "sourcePort": "out", "target": "validate", "targetPort": "in" } ] }
+            """);
+
+        var plan = ExecutionPlan.Create(definition!);
+
+        Assert.Equal(["api", "manual"], plan.Triggers.Select(t => t.Id));
+        Assert.Equal("manual", plan.TriggerOfType("manual-trigger")!.Id);
+        var steps = plan.StepsFrom(plan.TriggerOfType("manual-trigger")!);
+        Assert.Equal(["manual", "validate"], steps.Select(s => s.NodeId));
+        Assert.Equal("manual", plan.StartOf(steps.Select(s => s.NodeId)).Id);
+        Assert.Throws<InvalidOperationException>(() => plan.StartOf(["api", "manual", "validate"]));
+    }
+
     [Fact]
     public void Plan_OrdersTopologically_AndFollowsPorts()
     {
@@ -135,7 +159,7 @@ public sealed class ExecutionTests
         var plan = ExecutionPlan.Create(definition!);
 
         Assert.Equal(["trigger", "validate", "pdf", "archive"], plan.Ordered.Select(n => n.Id));
-        Assert.Equal("trigger", plan.Trigger.Id);
+        Assert.Equal(["trigger"], plan.Triggers.Select(t => t.Id));
         Assert.Equal("pdf", plan.Next("validate", "valid")!.Id);
         Assert.Null(plan.Next("validate", "invalid"));
         Assert.Null(plan.Next("archive", "out"));

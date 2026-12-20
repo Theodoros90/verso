@@ -123,7 +123,7 @@ public static class WorkflowEndpoints
                     return definition.Error!.ToProblem();
                 }
 
-                var result = await executions.SubmitTestAsync(definition.Value!, request?.Data, correlationId ?? CorrelationId.Get(http), ct);
+                var result = await executions.SubmitTestAsync(definition.Value!, request?.Data, correlationId ?? CorrelationId.Get(http), ct, request?.Start);
                 return result.IsSuccess
                     ? Results.Accepted($"/api/v1/executions/{result.Value!.Execution.ExecutionId}", result.Value.Execution)
                     : result.Error!.ToProblem();

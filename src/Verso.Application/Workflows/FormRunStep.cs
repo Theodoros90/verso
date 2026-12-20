@@ -6,8 +6,8 @@ namespace Verso.Application.Workflows;
 /// <summary>One question of the form the Fill in form… dialog shows.</summary>
 public sealed record FormRunFieldDto(string Label, string Path, string Type, bool Required, IReadOnlyList<string> Options);
 
-/// <summary>The form the Fill in form… dialog shows: the step's form name and its fields.</summary>
-public sealed record FormRunDto(string Name, IReadOnlyList<FormRunFieldDto> Fields);
+/// <summary>The form the Fill in form… dialog shows: the step's form name and its fields, and the step's node id, sent as the submission's <c>start</c> (ADR 0055).</summary>
+public sealed record FormRunDto(string Name, IReadOnlyList<FormRunFieldDto> Fields, string Start);
 
 /// <summary>
 /// The Form submission step (ADR 0043): Operators and Admins fill in the step's form from the workflow list. The run is submitted through the
@@ -16,7 +16,7 @@ public sealed record FormRunDto(string Name, IReadOnlyList<FormRunFieldDto> Fiel
 public static class FormRunStep
 {
     /// <summary>
-    /// The form when the definition starts with a Form submission step for signed-in staff that has at least one field whose settings can be
+    /// The form when one of the definition's inputs is a Form submission step for signed-in staff that has at least one field whose settings can be
     /// filled in; null otherwise (or when the definition can't be read).
     /// </summary>
     public static FormRunDto? Read(string definition)
@@ -24,14 +24,14 @@ public static class FormRunStep
         WorkflowNode? trigger;
         try
         {
-            trigger = WorkflowDefinitionParser.Parse(definition).Definition?.Nodes.FirstOrDefault(n => NodeCatalog.Find(n.Type)?.Category == "input");
+            trigger = WorkflowDefinitionParser.Parse(definition).Definition?.Nodes.FirstOrDefault(n => n.Type == NodeCatalog.FormSubmission); // one of its inputs (ADR 0055)
         }
         catch (JsonException)
         {
             return null;
         }
 
-        if (trigger is null || trigger.Type != NodeCatalog.FormSubmission || FormSubmissionStep.Access(trigger.Config) != FormSubmissionStep.AccessStaff)
+        if (trigger is null || FormSubmissionStep.Access(trigger.Config) != FormSubmissionStep.AccessStaff)
         {
             return null;
         }
@@ -45,6 +45,6 @@ public static class FormRunStep
         var name = trigger.Config.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String && n.GetString()!.Trim() is { Length: > 0 } text
             ? text
             : trigger.Title;
-        return new FormRunDto(name, [.. fields.Select(f => new FormRunFieldDto(f.Label, f.Path, f.Type, f.Required, f.Options))]);
+        return new FormRunDto(name, [.. fields.Select(f => new FormRunFieldDto(f.Label, f.Path, f.Type, f.Required, f.Options))], trigger.Id);
     }
 }

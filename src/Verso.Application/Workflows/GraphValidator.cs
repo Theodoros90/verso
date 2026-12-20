@@ -50,17 +50,19 @@ public static class GraphValidator
         commands ??= new Dictionary<string, DatabaseCommandRef>();
         issues.AddRange(definition.Nodes.Where(n => n.Type == NodeCatalog.RunCommand).SelectMany(n => CommandRules(n, commands)));
 
-        // Trigger
+        // Inputs (ADR 0055): one or more, at most one of each type.
         var triggers = definition.Nodes.Where(n => types.TryGetValue(n.Id, out var t) && t.Category == "input").ToList();
         if (triggers.Count == 0)
         {
             issues.Add(new(Error, "graph.no_trigger", "Add a trigger: every workflow starts with one."));
         }
-        else if (triggers.Count > 1)
+
+        foreach (var group in triggers.GroupBy(t => t.Type, StringComparer.Ordinal).Where(g => g.Count() > 1))
         {
-            foreach (var extra in triggers.Skip(1))
+            foreach (var extra in group.Skip(1))
             {
-                issues.Add(new(Error, "graph.multiple_triggers", "A workflow has exactly one trigger.", NodeId: extra.Id));
+                issues.Add(new(Error, "graph.duplicate_trigger",
+                    $"This workflow already starts with a {types[extra.Id].Label} step ('{group.First().Title}'); it can start with each kind of input once.", NodeId: extra.Id));
             }
         }
 
@@ -139,13 +141,13 @@ public static class GraphValidator
         }
 
         // A step must be inside one loop or outside all of them: reaching it from both would run it with and without an item.
-        if (loops.Count > 0 && triggers.Count == 1)
+        if (loops.Count > 0 && triggers.Count > 0)
         {
             var allEdges = definition.Edges.ToList();
             foreach (var loop in loops)
             {
-                var outside = LoopAnalysis.Reach(
-                    triggers[0].Id, [.. allEdges.Where(e => !loopEdges.Contains(e.Id) && !(e.Source == loop.ForEach.Id && e.SourcePort == Executions.ForEach.Each))], _ => false, includeStart: true);
+                var outsideEdges = allEdges.Where(e => !loopEdges.Contains(e.Id) && !(e.Source == loop.ForEach.Id && e.SourcePort == Executions.ForEach.Each)).ToList();
+                var outside = triggers.SelectMany(t => LoopAnalysis.Reach(t.Id, outsideEdges, _ => false, includeStart: true)).ToHashSet(StringComparer.Ordinal); // from any input
                 foreach (var shared in loop.Body.Where(outside.Contains))
                 {
                     issues.Add(new(Error, "loop.shared_step", $"'{nodes[shared].Title}' can be reached both inside and outside the loop of '{loop.ForEach.Title}'; keep the loop's steps separate from the rest of the workflow.", NodeId: shared));
@@ -252,11 +254,11 @@ public static class GraphValidator
             return false;
         }
 
-        // Reachability from the trigger
-        if (triggers.Count == 1)
+        // Reachability from the inputs (any of them, ADR 0055)
+        if (triggers.Count > 0)
         {
-            var reached = new HashSet<string>(StringComparer.Ordinal) { triggers[0].Id };
-            var queue = new Queue<string>([triggers[0].Id]);
+            var reached = triggers.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
+            var queue = new Queue<string>(reached);
             while (queue.Count > 0)
             {
                 foreach (var edge in outgoing.GetValueOrDefault(queue.Dequeue()) ?? [])
@@ -270,7 +272,9 @@ public static class GraphValidator
 
             foreach (var node in definition.Nodes.Where(n => !reached.Contains(n.Id)))
             {
-                issues.Add(new(Error, "node.unreachable", "Not connected to the trigger: this step would never run.", NodeId: node.Id));
+                issues.Add(new(Error, "node.unreachable", triggers.Count == 1
+                    ? "Not connected to the trigger: this step would never run."
+                    : "Not connected to any of the inputs: this step would never run.", NodeId: node.Id));
             }
         }
 
@@ -338,25 +342,42 @@ public static class GraphValidator
             .FirstOrDefault(t => t is not null);
 
     /// <summary>
-    /// Extract fields (ADR 0027) reads the file its workflow's trigger staged: the uploaded file needs a File upload trigger, an email attachment an Email inbox
-    /// trigger. Null when the trigger fits, or when there is no single trigger yet (reported elsewhere) or the source is invalid (the schema reports it).
+    /// Extract fields (ADR 0027) reads the file the run's input staged: the uploaded file needs a File upload input, an email attachment an Email inbox
+    /// input. With several inputs (ADR 0055) every input that leads to the step must give it. Null when they do, or when there is no input yet (reported
+    /// elsewhere) or the source is invalid (the schema reports it).
     /// </summary>
     private static string? ExtractSourceProblem(ParsedDefinition definition, WorkflowNode node)
     {
-        var triggers = definition.Nodes.Where(n => NodeCatalog.Find(n.Type)?.Category == "input").ToList();
-        if (triggers.Count != 1)
+        var known = definition.Edges.Where(e => definition.Nodes.Any(n => n.Id == e.Source) && definition.Nodes.Any(n => n.Id == e.Target)).ToList();
+        var inputs = definition.Nodes.Where(n => NodeCatalog.Find(n.Type)?.Category == "input").ToList();
+        var leading = inputs.Where(t => LoopAnalysis.Reach(t.Id, known, _ => false, includeStart: true).Contains(node.Id)).ToList();
+        if (leading.Count == 0)
+        {
+            leading = inputs; // not connected yet (reported as unreachable): judge by the workflow's inputs
+        }
+
+        if (leading.Count == 0)
         {
             return null;
         }
 
-        return Setting(node.Config, "source") switch
+        var (needed, name) = Setting(node.Config, "source") switch
         {
-            Executions.ExtractFieldsStep.SourceUpload when triggers[0].Type != NodeCatalog.FileUpload =>
-                "The uploaded file needs a workflow that starts with a File upload step. Choose an email attachment, or change the trigger.",
-            Executions.ExtractFieldsStep.SourceAttachment when triggers[0].Type != NodeCatalog.EmailInbox =>
-                "An email attachment needs a workflow that starts with an Email inbox step. Choose the uploaded file, or change the trigger.",
-            _ => null,
+            Executions.ExtractFieldsStep.SourceUpload => (NodeCatalog.FileUpload, "File upload"),
+            Executions.ExtractFieldsStep.SourceAttachment => (NodeCatalog.EmailInbox, "Email inbox"),
+            _ => ("", ""),
         };
+        if (needed.Length == 0 || leading.All(t => t.Type == needed))
+        {
+            return null;
+        }
+
+        var other = leading.Where(t => t.Type != needed).Select(t => $"'{t.Title}'");
+        var what = needed == NodeCatalog.FileUpload ? "The uploaded file" : "An email attachment";
+        var instead = needed == NodeCatalog.FileUpload ? "Choose an email attachment" : "Choose the uploaded file";
+        return inputs.Count == 1
+            ? $"{what} needs a workflow that starts with a{(needed == NodeCatalog.EmailInbox ? "n" : "")} {name} step. {instead}, or change the trigger."
+            : $"{what} comes only from a{(needed == NodeCatalog.EmailInbox ? "n" : "")} {name} input, but runs from {string.Join(", ", other)} also reach this step. Give each input its own path, or {instead.ToLowerInvariant()}.";
     }
 
     /// <summary>
