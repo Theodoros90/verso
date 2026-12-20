@@ -429,6 +429,43 @@ public sealed class WorkflowApiTests(MigratedDatabaseFixture fixture)
     }
 
     [Fact]
+    public async Task Publish_audit_records_pdf_protections_without_values()
+    {
+        var id = await CreateWorkflowAsync();
+        var definition = JsonNode.Parse("""
+            { "nodes": [
+                { "id": "trigger", "type": "api-trigger", "title": "API trigger", "position": { "x": 0, "y": 80 }, "config": { "path": "/hooks/x", "auth": "none" } },
+                { "id": "protect", "type": "protect-pdf", "title": "Protect", "position": { "x": 260, "y": 80 },
+                  "config": { "password": "data", "passwordTemplate": "{{customer.dob}}", "allowPrint": true, "allowCopy": false } },
+                { "id": "archive", "type": "archive", "title": "Archive", "position": { "x": 520, "y": 80 }, "config": { "folderPattern": "x", "retention": "7y", "metadata": [] } } ],
+              "edges": [
+                { "id": "e1", "source": "trigger", "sourcePort": "out", "target": "protect", "targetPort": "in" },
+                { "id": "e2", "source": "protect", "sourcePort": "success", "target": "archive", "targetPort": "in" } ] }
+            """)!;
+        var draft = await GetDraftAsync(id);
+        using (var save = await PutDraftAsync(id, draft.ETag, definition))
+        {
+            Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+        }
+
+        using var published = await PublishAsync(id, (await GetDraftAsync(id)).ETag);
+        Assert.Equal(HttpStatusCode.OK, published.StatusCode);
+
+        using var scope = fixture.Factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<Verso.Application.IVersoDbContext>();
+        var entry = Assert.Single(await db.AuditEntries.AsNoTracking().Where(a => a.EntityId == id.ToString() && a.Action == "WorkflowPublished").ToListAsync());
+        using var details = JsonDocument.Parse(entry.Details!);
+        var protection = Assert.Single(details.RootElement.GetProperty("pdfProtections").EnumerateArray());
+        Assert.Equal(["allowCopy", "allowPrint", "length", "nodeId", "password", "passwordTemplate"], protection.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+        Assert.Equal("protect", protection.GetProperty("nodeId").GetString());
+        Assert.Equal("data", protection.GetProperty("password").GetString());
+        Assert.Equal("{{customer.dob}}", protection.GetProperty("passwordTemplate").GetString());
+        Assert.Equal(JsonValueKind.Null, protection.GetProperty("length").ValueKind);
+        Assert.True(protection.GetProperty("allowPrint").GetBoolean());
+        Assert.False(protection.GetProperty("allowCopy").GetBoolean());
+    }
+
+    [Fact]
     public async Task Publish_AuditsTheConnectionAndSignerTemplatesOfEachRealSignatureRequest()
     {
         var id = await CreateWorkflowAsync();

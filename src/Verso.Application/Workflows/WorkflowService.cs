@@ -582,6 +582,22 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 xml = Executions.MetadataFileStep.Text(n.Config, "xml"),
             })
             .ToList();
+        // Protect PDF steps (ADR 0056): how each password is made. Only the TEMPLATE of a data password, never a value or a generated password.
+        var pdfProtections = parsed.Nodes.Where(n => n.Type == NodeCatalog.ProtectPdf)
+            .Select(n =>
+            {
+                var generated = Executions.ProtectPdfStep.Mode(n.Config) == Executions.ProtectPdfStep.Generated;
+                return new
+                {
+                    nodeId = n.Id,
+                    password = Executions.ProtectPdfStep.Mode(n.Config),
+                    length = generated ? (int?)Executions.ProtectPdfStep.Length(n.Config) : null,
+                    passwordTemplate = generated ? null : Executions.ProtectPdfStep.Text(n.Config, "passwordTemplate"),
+                    allowPrint = Executions.ProtectPdfStep.AllowPrint(n.Config),
+                    allowCopy = Executions.ProtectPdfStep.AllowCopy(n.Config),
+                };
+            })
+            .ToList();
         // SFTP folder inputs with a connection (ADR 0044): which server and folder the Worker will read on its own, and where files move.
         var sftpReads = parsed.Nodes.Where(n => n.Type == NodeCatalog.SftpFolder)
             .Select(n => Sftp.SftpInputSettings.Parse(n.Config) is { } s
@@ -725,6 +741,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (metadataFiles.Count > 0)
         {
             details["metadataFiles"] = metadataFiles;
+        }
+
+        if (pdfProtections.Count > 0)
+        {
+            details["pdfProtections"] = pdfProtections;
         }
 
         if (sftpUploads.Count > 0)
