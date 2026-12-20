@@ -132,7 +132,7 @@ export function SharedImagesPanel() {
         published with; after you upload a new one, publish the templates that use it again to bring it to their documents.
       </p>
 
-      {canWrite && <AddForm onAdded={() => void load()} />}
+      {canWrite && <AddForm existingKeys={state.kind === 'ready' ? state.items.map((i) => i.key) : []} onAdded={() => void load()} />}
 
       {message && (
         <p
@@ -228,17 +228,106 @@ function Thumbnail({ image }: { image: SharedImageSummaryDto }) {
   )
 }
 
-function AddForm({ onAdded }: { onAdded: () => void }) {
+const MAX_KEY = 48
+const MAX_NAME = 100
+
+/** A key from a file name, such as `Company Logo.png` → `company-logo`: lower case, digits and `-`, starting with a letter (the API's pattern). */
+export function keyFromFileName(fileName: string): string {
+  const base = fileName
+    .replace(/\.[^.]*$/, '')
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '') // accents dropped: é → e
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  const key = /^[a-z]/.test(base) ? base : `image-${base}`.replace(/-+$/, '')
+  return key.slice(0, MAX_KEY).replace(/-+$/, '')
+}
+
+/** A name from a file name, such as `company_logo-2026.png` → `company logo 2026`. */
+export function nameFromFileName(fileName: string): string {
+  return fileName.replace(/\.[^.]*$/, '').replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_NAME) || 'Image'
+}
+
+/** `key`, or `key-2`, `key-3`… when it is taken. */
+function freeKey(key: string, taken: Set<string>): string {
+  if (!taken.has(key)) return key
+  for (let n = 2; ; n++) {
+    const suffix = `-${n}`
+    const candidate = key.slice(0, MAX_KEY - suffix.length) + suffix
+    if (!taken.has(candidate)) return candidate
+  }
+}
+
+/**
+ * Adds shared images: one file (or pasted base64) with the key and name typed, or several files at once, each keyed and named after its file
+ * name (a key already used gets `-2`, `-3`…). With one file, an empty key or name is filled in from the file name when it is chosen.
+ */
+function AddForm({ existingKeys, onAdded }: { existingKeys: string[]; onAdded: () => void }) {
   const [key, setKey] = useState('')
   const [name, setName] = useState('')
-  const [file, setFile] = useState<File | null>(null)
+  const [files, setFiles] = useState<File[]>([])
   const [pasted, setPasted] = useState('')
   const [errors, setErrors] = useState<Record<string, string>>({})
+  const [added, setAdded] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [inputKey, setInputKey] = useState(0)
+  const several = files.length > 1
+
+  const choose = (chosen: File[]) => {
+    setFiles(chosen)
+    setAdded(null)
+    setErrors({})
+    if (chosen.length === 1) {
+      if (!key.trim()) setKey(freeKey(keyFromFileName(chosen[0]!.name), new Set(existingKeys)))
+      if (!name.trim()) setName(nameFromFileName(chosen[0]!.name))
+    }
+  }
+
+  const reset = () => {
+    setKey('')
+    setName('')
+    setFiles([])
+    setPasted('')
+    setInputKey((n) => n + 1)
+  }
+
+  const submitSeveral = async () => {
+    const taken = new Set(existingKeys)
+    const done: string[] = []
+    const failed: string[] = []
+    for (const file of files) {
+      const fileKey = freeKey(keyFromFileName(file.name), taken)
+      try {
+        const dataUri = await readPicture(file)
+        await sharedImagesApi.create({ key: fileKey, name: nameFromFileName(file.name), dataUri })
+        taken.add(fileKey)
+        done.push(file.name)
+      } catch (error) {
+        failed.push(`${file.name}: ${Object.values(errorsOf(error, 'could not be added.'))[0]!}`)
+      }
+    }
+    reset()
+    setAdded(done.length ? `Added ${done.length} ${done.length === 1 ? 'image' : 'images'}.` : null)
+    setErrors(failed.length ? { form: `Not added: ${failed.join('; ')}` } : {})
+    if (done.length) onAdded()
+  }
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
+    setAdded(null)
+    if (several) {
+      if (pasted.trim()) return setErrors({ dataUri: 'Choose files or paste base64, not both.' })
+      setBusy(true)
+      try {
+        await submitSeveral()
+      } finally {
+        setBusy(false)
+      }
+      return
+    }
+
+    const file = files[0] ?? null
     const missing: Record<string, string> = {}
     if (!key.trim()) missing.key = 'Enter a key, such as logo.'
     if (!name.trim()) missing.name = 'Enter a name.'
@@ -249,11 +338,7 @@ function AddForm({ onAdded }: { onAdded: () => void }) {
     try {
       const dataUri = file ? await readPicture(file) : pastedPicture(pasted)
       await sharedImagesApi.create({ key: key.trim(), name: name.trim(), dataUri })
-      setKey('')
-      setName('')
-      setFile(null)
-      setPasted('')
-      setInputKey((n) => n + 1)
+      reset()
       setErrors({})
       onAdded()
     } catch (error) {
@@ -266,17 +351,47 @@ function AddForm({ onAdded }: { onAdded: () => void }) {
 
   return (
     <form onSubmit={submit} noValidate aria-label="Add a shared image" className="mb-4 grid grid-cols-1 items-start gap-3 rounded-lg border border-line bg-surface p-3.5 sm:grid-cols-[1fr_1.4fr_1.6fr_auto]">
-      <Field label="Key" htmlFor="img-key" error={errors.key} hint="Lower case, digits and -">
-        <Input id="img-key" value={key} onChange={(e) => setKey(e.target.value)} aria-invalid={!!errors.key} maxLength={48} placeholder="logo" spellCheck={false} />
+      <Field label="Key" htmlFor="img-key" error={errors.key} hint={several ? 'From each file name' : 'Lower case, digits and -'}>
+        <Input
+          id="img-key"
+          value={several ? '' : key}
+          onChange={(e) => setKey(e.target.value)}
+          aria-invalid={!!errors.key}
+          maxLength={MAX_KEY}
+          placeholder={several ? 'From the file names' : 'logo'}
+          spellCheck={false}
+          disabled={several}
+        />
       </Field>
       <Field label="Name" htmlFor="img-name" error={errors.name}>
-        <Input id="img-name" value={name} onChange={(e) => setName(e.target.value)} aria-invalid={!!errors.name} maxLength={100} placeholder="Company logo" />
+        <Input
+          id="img-name"
+          value={several ? '' : name}
+          onChange={(e) => setName(e.target.value)}
+          aria-invalid={!!errors.name}
+          maxLength={MAX_NAME}
+          placeholder={several ? 'From the file names' : 'Company logo'}
+          disabled={several}
+        />
       </Field>
-      <Field label="Picture (PNG or JPEG, up to 500 KB)" htmlFor="img-file" error={errors.dataUri}>
-        <Input key={inputKey} id="img-file" type="file" accept="image/png,image/jpeg" onChange={(e) => setFile(e.target.files?.[0] ?? null)} aria-invalid={!!errors.dataUri} />
+      <Field
+        label="Pictures (PNG or JPEG, up to 500 KB each)"
+        htmlFor="img-file"
+        error={errors.dataUri}
+        hint={several ? `${files.length} files chosen` : 'Choose one, or several at once.'}
+      >
+        <Input
+          key={inputKey}
+          id="img-file"
+          type="file"
+          multiple
+          accept="image/png,image/jpeg"
+          onChange={(e) => choose(Array.from(e.target.files ?? []))}
+          aria-invalid={!!errors.dataUri}
+        />
       </Field>
       <Button variant="primary" type="submit" disabled={busy} className="sm:mt-[22px]">
-        <Plus /> Add image
+        <Plus /> {several ? `Add ${files.length} images` : 'Add image'}
       </Button>
       <Field label="Or paste base64" htmlFor="img-base64" hint="The bare base64 of a PNG or JPEG, or a whole data:image/png;base64,… value." className="sm:col-span-4">
         <Textarea
@@ -289,6 +404,11 @@ function AddForm({ onAdded }: { onAdded: () => void }) {
           className="font-mono text-[12px]"
         />
       </Field>
+      {added && (
+        <p role="status" className="text-[13px] text-ok sm:col-span-4">
+          {added}
+        </p>
+      )}
       {errors.form && (
         <p role="alert" className="text-[13px] text-err sm:col-span-4">
           {errors.form}

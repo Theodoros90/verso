@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
 import { setSession } from '@/lib/auth'
+
+import { keyFromFileName, nameFromFileName } from './SharedImagesPanel'
 import { json, openConfiguration } from '@/test/configuration'
 
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
@@ -65,13 +67,42 @@ describe('Shared images tab', () => {
 
     await userEvent.type(within(drawer).getByLabelText('Key'), 'stamp')
     await userEvent.type(within(drawer).getByLabelText('Name'), 'Paid stamp')
-    await userEvent.upload(within(drawer).getByLabelText('Picture (PNG or JPEG, up to 500 KB)'), pngFile('stamp.png'))
+    await userEvent.upload(within(drawer).getByLabelText('Pictures (PNG or JPEG, up to 500 KB each)'), pngFile('stamp.png'))
     await userEvent.click(within(drawer).getByRole('button', { name: 'Add image' }))
 
     await waitFor(() => expect(api.calls.some((c) => c.method === 'POST' && c.url === '/api/v1/shared-images')).toBe(true))
     const post = api.calls.find((c) => c.method === 'POST')!
     expect(post.body).toEqual({ key: 'stamp', name: 'Paid stamp', dataUri: PNG })
     expect(await within(drawer).findByText('Paid stamp')).toBeInTheDocument()
+  })
+
+  it('adds several images at once, each keyed and named after its file', async () => {
+    const api = imagesApi()
+    const drawer = await openConfiguration('Shared images', api.handler)
+    await within(drawer).findByRole('list', { name: 'Shared images' })
+
+    await userEvent.upload(within(drawer).getByLabelText('Pictures (PNG or JPEG, up to 500 KB each)'), [pngFile('Paid Stamp.png'), pngFile('logo.png'), pngFile('signature_cfo.png')])
+    expect(within(drawer).getByLabelText('Key')).toBeDisabled()
+    await userEvent.click(within(drawer).getByRole('button', { name: 'Add 3 images' }))
+
+    expect(await within(drawer).findByText('Added 3 images.')).toBeInTheDocument()
+    const posts = api.calls.filter((c) => c.method === 'POST' && c.url === '/api/v1/shared-images').map((c) => [c.body!.key, c.body!.name])
+    // logo is taken by an existing image, so its file gets logo-2.
+    expect(posts).toEqual([
+      ['paid-stamp', 'Paid Stamp'],
+      ['logo-2', 'logo'],
+      ['signature-cfo', 'signature cfo'],
+    ])
+    expect(await within(drawer).findByText('signature cfo')).toBeInTheDocument()
+  })
+
+  it('fills in an empty key and name from the one file chosen', async () => {
+    const drawer = await openConfiguration('Shared images', imagesApi().handler)
+    await within(drawer).findByRole('list', { name: 'Shared images' })
+
+    await userEvent.upload(within(drawer).getByLabelText('Pictures (PNG or JPEG, up to 500 KB each)'), pngFile('Bank Seal.png'))
+    expect(within(drawer).getByLabelText('Key')).toHaveValue('bank-seal')
+    expect(within(drawer).getByLabelText('Name')).toHaveValue('Bank Seal')
   })
 
   it('replaces the picture, keeping the name', async () => {
@@ -146,5 +177,16 @@ describe('Shared images tab', () => {
     await within(drawer).findByRole('list', { name: 'Shared images' })
     expect(within(drawer).queryByRole('form', { name: 'Add a shared image' })).not.toBeInTheDocument()
     expect(within(drawer).queryByRole('button', { name: /Publish/ })).not.toBeInTheDocument()
+  })
+})
+
+describe('keys and names from file names', () => {
+  it('makes a key the API accepts', () => {
+    expect(keyFromFileName('Company Logo.PNG')).toBe('company-logo')
+    expect(keyFromFileName('2026 header.jpg')).toBe('image-2026-header')
+    expect(keyFromFileName('Café_stämp.png')).toBe('cafe-stamp')
+    expect(keyFromFileName('---.png')).toBe('image')
+    expect(keyFromFileName(`${'a'.repeat(60)}.png`)).toHaveLength(48)
+    expect(nameFromFileName('company_logo-2026.png')).toBe('company logo 2026')
   })
 })
