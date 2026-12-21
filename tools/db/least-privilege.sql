@@ -16,8 +16,9 @@
     - audit.AuditEntries      INSERT/SELECT only, for both roles
     - documents.ArchiveRecords INSERT/SELECT only (Worker); SELECT only (API)
   Nothing is ever deleted from templates, workflows, executions or documents by the applications, except a deactivated
-  workflow that never ran, and only through the procedure workflows.DeleteNeverRunWorkflow (ADR 0057): the DENY below stays,
-  ownership chaining lets the procedure delete, so every schema and the procedure must keep one owner (dbo).
+  workflow that never ran and a template nothing used, and only through the procedures workflows.DeleteNeverRunWorkflow and
+  templates.DeleteUnusedTemplate (ADR 0057, 0058): the DENY below stays, ownership chaining lets the procedures delete, so
+  every schema and the procedures must keep one owner (dbo).
   Verified by tests/Verso.Api.Tests/LeastPrivilegeTests.cs, which runs the whole flow under these roles.
 */
 SET NOCOUNT ON;
@@ -44,6 +45,7 @@ GRANT INSERT, UPDATE         ON OBJECT::ingestion.TypedFolderPaths       TO vers
 GRANT INSERT, UPDATE, DELETE ON OBJECT::ingestion.Uploads                TO verso_api;  -- File upload: stage the file, link its run, drop it when the run can't start or it expired (ADR 0023)
 GRANT UPDATE                 ON OBJECT::ingestion.EventWaits             TO verso_api;  -- Wait for event: an arriving event resolves the waits it matches (ADR 0036)
 GRANT EXECUTE                ON OBJECT::workflows.DeleteNeverRunWorkflow TO verso_api;  -- the one way to delete a workflow: deactivated and never run (ADR 0057)
+GRANT EXECUTE                ON OBJECT::templates.DeleteUnusedTemplate   TO verso_api;  -- the one way to delete a template: no workflow names it, no run or document used it (ADR 0058)
 
 -- ----- Worker: runs executions and previews; never authors templates or workflows -----
 GRANT SELECT                 ON SCHEMA::templates  TO verso_worker;

@@ -632,6 +632,84 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
         Assert.True(await kit.WithDbAsync(db => db.Uploads.AnyAsync(u => u.Id == upload.Id)));
     }
 
+    // ----- Deleting unused templates (ADR 0058): only through templates.DeleteUnusedTemplate, which the API may execute -----
+
+    private async Task<int> DeleteTemplateAsApiAsync(Guid id)
+    {
+        await using var db = grants.DbAs(LeastPrivilegeFixture.ApiUser);
+        var result = new SqlParameter("@r", System.Data.SqlDbType.Int) { Direction = System.Data.ParameterDirection.Output };
+        await db.Database.ExecuteSqlRawAsync("EXEC [templates].[DeleteUnusedTemplate] @TemplateId = @id, @Result = @r OUTPUT", new SqlParameter("@id", id), result);
+        return (int)result.Value;
+    }
+
+    private static Task<bool> TemplateExistsAsync(ExecutionTestKit kit, Guid id) =>
+        kit.WithDbAsync(async db => await db.Templates.AnyAsync(t => t.Id == id) || await db.TemplateVersions.AnyAsync(v => v.TemplateId == id));
+
+    /// <summary>The template the invoice workflow <paramref name="workflowKey"/> refers to (its id is in the definition text).</summary>
+    private static async Task<Guid> TemplateOfAsync(ExecutionTestKit kit, string workflowKey)
+    {
+        var definition = await kit.WithDbAsync(db => db.WorkflowVersions.Where(v => db.Workflows.Any(w => w.Id == v.WorkflowId && w.Key == workflowKey)).Select(v => v.Definition).SingleAsync());
+        var ids = await kit.WithDbAsync(db => db.Templates.Select(t => t.Id).ToListAsync());
+        return ids.Single(id => definition.Contains(id.ToString(), StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task DeleteUnusedTemplate_RemovesAnUnusedTemplate_WithItsVersionsAndPreviews()
+    {
+        using var client = grants.Api.CreateClient();
+        var kit = new ExecutionTestKit(grants.BaseFactory, client);
+        var id = await kit.PublishInvoiceTemplateAsync();
+        var versionId = await kit.WithDbAsync(db => db.TemplateVersions.Where(v => v.TemplateId == id).Select(v => v.Id).FirstAsync());
+        await kit.WithDbAsync(db =>
+        {
+            db.PdfPreviews.Add(new Verso.Domain.Templates.PdfPreview(id, versionId, "Preview", Verso.Domain.Templates.PageSettings.DefaultA4, "{}", "{}", "synthetic", DateTimeOffset.UtcNow));
+            return db.SaveChangesAsync();
+        });
+
+        Assert.Equal(0, await DeleteTemplateAsApiAsync(id));
+
+        Assert.False(await TemplateExistsAsync(kit, id));
+        Assert.False(await kit.WithDbAsync(db => db.PdfPreviews.AnyAsync(p => p.TemplateId == id)));
+    }
+
+    [Fact]
+    public async Task DeleteUnusedTemplate_RefusesAnUnknownTemplate_AndOneAWorkflowRefersTo()
+    {
+        using var client = grants.Api.CreateClient();
+        var kit = new ExecutionTestKit(grants.BaseFactory, client);
+        var key = await kit.PublishInvoiceWorkflowAsync();
+        var used = await TemplateOfAsync(kit, key);
+
+        Assert.Equal(1, await DeleteTemplateAsApiAsync(Guid.NewGuid()));
+        Assert.Equal(2, await DeleteTemplateAsApiAsync(used));
+        Assert.True(await TemplateExistsAsync(kit, used));
+    }
+
+    [Fact]
+    public async Task DeleteUnusedTemplate_RefusesATemplateARunOrADocumentUsed()
+    {
+        using var client = grants.Api.CreateClient();
+        var kit = new ExecutionTestKit(grants.BaseFactory, client);
+        var key = await kit.PublishInvoiceWorkflowAsync();
+        var run = await kit.SubmitNewAsync(key, ExecutionTestKit.Sample);
+        await RunAsWorkerAsync(run); // a document of the run exists
+        var ranWith = await kit.WithDbAsync(db => db.Documents.Where(d => d.ExecutionId == run).Select(d => d.TemplateVersionId).FirstAsync());
+
+        // Two unused templates stand in for ones a workflow no longer names: one a run pinned, one a document came from.
+        var viaRun = await kit.PublishInvoiceTemplateAsync();
+        var viaDocument = await kit.PublishInvoiceTemplateAsync();
+        var runVersion = await kit.WithDbAsync(db => db.TemplateVersions.Where(v => v.TemplateId == viaRun).Select(v => v.Id).FirstAsync());
+        var documentVersion = await kit.WithDbAsync(db => db.TemplateVersions.Where(v => v.TemplateId == viaDocument).Select(v => v.Id).FirstAsync());
+        await kit.WithDbAsync(db => db.Database.ExecuteSqlInterpolatedAsync($"UPDATE [executions].[Executions] SET [ResolvedTemplateVersions] = {$"{{\"generate\":\"{runVersion}\"}}"} WHERE [Id] = {run}"));
+        await kit.WithDbAsync(db => db.Database.ExecuteSqlInterpolatedAsync($"UPDATE [documents].[Documents] SET [TemplateVersionId] = {documentVersion} WHERE [ExecutionId] = {run}"));
+
+        Assert.NotNull(ranWith);
+        Assert.Equal(3, await DeleteTemplateAsApiAsync(viaRun));
+        Assert.Equal(3, await DeleteTemplateAsApiAsync(viaDocument));
+        Assert.True(await TemplateExistsAsync(kit, viaRun));
+        Assert.True(await TemplateExistsAsync(kit, viaDocument));
+    }
+
     private sealed class ShiftedClock(TimeSpan offset) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + offset;
@@ -687,6 +765,8 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
     [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [workflows].[Workflows]")]        // only through the procedure (ADR 0057)
     [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [workflows].[WorkflowVersions]")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "DECLARE @r int; EXEC [workflows].[DeleteNeverRunWorkflow] @WorkflowId = '00000000-0000-0000-0000-000000000000', @Result = @r OUTPUT")] // the Worker never deletes workflows
+    [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [templates].[Templates]")]        // only through the procedure (ADR 0058)
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "DECLARE @r int; EXEC [templates].[DeleteUnusedTemplate] @TemplateId = '00000000-0000-0000-0000-000000000000', @Result = @r OUTPUT")] // the Worker never deletes templates
     [InlineData(LeastPrivilegeFixture.ApiUser, "CREATE TABLE [dbo].[Sneaky] ([Id] int)")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "ALTER TABLE [audit].[AuditEntries] ADD [Sneaky] int NULL")]
     [InlineData(LeastPrivilegeFixture.ApiUser, "UPDATE [ingestion].[FolderFiles] SET [Status] = N'Completed'")]      // only the Worker changes ingestion records
