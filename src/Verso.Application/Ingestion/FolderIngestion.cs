@@ -134,6 +134,9 @@ public sealed partial class FolderIngestion(
             .OrderBy(f => f.ClaimedAt)
             .Take(BatchSize)
             .ToListAsync(ct);
+        var runAgain = stale.Count == 0
+            ? []
+            : (await FolderWorkflowsAsync(ct)).Where(w => w.Settings.RunAgain).Select(w => w.WorkflowId).ToHashSet();
         foreach (var file in stale)
         {
             if (!await TryLockAsync(file, ct))
@@ -142,7 +145,7 @@ public sealed partial class FolderIngestion(
             }
 
             LogResuming(logger, file.Id, file.Status);
-            await ProcessClaimedAsync(file, counters, ct);
+            await ProcessClaimedAsync(file, runAgain.Contains(file.WorkflowId), counters, ct);
         }
     }
 
@@ -304,12 +307,12 @@ public sealed partial class FolderIngestion(
 
             counters.Claimed++;
             LogClaimed(logger, file.Id, workflowKey);
-            await ProcessClaimedAsync(file, counters, ct);
+            await ProcessClaimedAsync(file, settings.RunAgain, counters, ct);
         }
     }
 
     /// <summary>Read the in-flight file, then submit it as a run or route it to the failed location.</summary>
-    private async Task ProcessClaimedAsync(FolderFile file, Counters counters, CancellationToken ct)
+    private async Task ProcessClaimedAsync(FolderFile file, bool runAgain, Counters counters, CancellationToken ct)
     {
         var source = Source(file);
         var working = Working(file);
@@ -359,7 +362,7 @@ public sealed partial class FolderIngestion(
         {
             using (data)
             {
-                await SubmitAsync(file, data.RootElement, counters, ct);
+                await SubmitAsync(file, data.RootElement, runAgain, counters, ct);
             }
         }
 
@@ -369,10 +372,11 @@ public sealed partial class FolderIngestion(
         }
     }
 
-    private async Task SubmitAsync(FolderFile file, JsonElement data, Counters counters, CancellationToken ct)
+    private async Task SubmitAsync(FolderFile file, JsonElement data, bool runAgain, Counters counters, CancellationToken ct)
     {
-        // Content-derived key: identical data for this workflow always maps to the same run.
-        var key = "folder:" + CanonicalJson.Sha256Hex(data);
+        // Content-derived key: identical data for this workflow always maps to the same run. With "run again" the pickup's own id is
+        // part of the key (its last 28 hex digits: a run key holds at most 100 characters): a file dropped again starts a new run, while this same pickup found again after a restart is still one run.
+        var key = "folder:" + CanonicalJson.Sha256Hex(data) + (runAgain ? ":" + file.Id.ToString("N")[^28..] : "");
         var correlationId = file.Id.ToString("N"); // the ingestion id, so a run and its file are easy to link
         var result = await executions.SubmitAsync(file.WorkflowKey, key, correlationId, new SubmitExecutionRequest(data), ct, startType: NodeCatalog.FolderInput);
         if (!result.IsSuccess)

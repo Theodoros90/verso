@@ -297,6 +297,62 @@ public sealed class FolderInputTests : IDisposable
     }
 
     [Fact]
+    public async Task SameData_WithRunAgain_StartsANewRunEachTime()
+    {
+        var trigger = Trigger();
+        trigger["config"]!["duplicates"] = "run-again";
+        var key = await PublishAsync(trigger);
+        var data = ExecutionTestKit.Fixture("invoice/sample.json");
+        Drop("a.json", data);
+        Drop("b.json", data.Replace("\n", "\r\n", StringComparison.Ordinal)); // same data, different bytes
+
+        await PassAsync();
+
+        var rows = await RowsAsync(key);
+        Assert.Equal(2, _jobs.Enqueued.Count); // two runs for two files with the same content
+        Assert.All(rows, r => Assert.Equal(FolderFileStatus.Submitted, r.Status));
+        Assert.DoesNotContain(rows, r => r.ErrorCode == "file.duplicate");
+        Assert.Equal(2, rows.Select(r => r.ExecutionId).Distinct().Count());
+
+        // Dropped again later, after the first runs finished: a third run, not a duplicate.
+        await RunQueuedExecutionsAsync();
+        Drop("a-again.json", data);
+        await PassAsync(TimeSpan.FromMinutes(2));
+        Assert.Single(_jobs.Enqueued);
+        var again = (await RowsAsync(key)).Single(r => r.FileName == "a-again.json");
+        Assert.Null(again.ErrorCode);
+        Assert.NotNull(again.ExecutionId);
+    }
+
+    [Fact]
+    public async Task RunAgain_AWorkerThatStopsAfterSubmitting_IsResumedWithTheSameRun()
+    {
+        var trigger = Trigger();
+        trigger["config"]!["duplicates"] = "run-again";
+        var key = await PublishAsync(trigger);
+        var data = ExecutionTestKit.Fixture("invoice/sample.json");
+        Drop("crash3.json", data);
+        var workflowId = await WithDb(db => db.Workflows.Where(w => w.Key == key).Select(w => w.Id).SingleAsync());
+        var file = FolderFile.Claim(workflowId, key, "trigger", _in, "", "crash3.json", "crash3.json", 10, DateTimeOffset.UtcNow,
+            _out, "processed", _out, "failed", "dead-worker", DateTimeOffset.UtcNow, TimeSpan.FromMinutes(2));
+        await WithDb(async db => { db.FolderFiles.Add(file); await db.SaveChangesAsync(); });
+        _folders.TryMoveToInFlight(new FolderRef(_in, ""), "crash3.json", new FolderRef(_out, "processed"), file.Id);
+
+        // The dead Worker had submitted the run under this pickup's own key, but died before recording it on the file.
+        using var doc = JsonDocument.Parse(data);
+        var first = await WithDb(db => new ExecutionService(db, _jobs, new WorkerUser(), TimeProvider.System, NullLogger<ExecutionService>.Instance)
+            .SubmitAsync(key, "folder:" + CanonicalJson.Sha256Hex(doc.RootElement) + ":" + file.Id.ToString("N")[^28..], null, new SubmitExecutionRequest(doc.RootElement), CancellationToken.None));
+        Assert.True(first.IsSuccess, first.Error?.Code + ": " + first.Error?.Message);
+
+        await PassAsync(TimeSpan.FromMinutes(3));
+
+        var row = Assert.Single(await RowsAsync(key));
+        Assert.Equal(FolderFileStatus.Submitted, row.Status);
+        Assert.Equal(first.Value!.Execution.ExecutionId, row.ExecutionId); // found again, not a second run
+        Assert.Single(_jobs.Enqueued);
+    }
+
+    [Fact]
     public async Task TwoWorkers_ClaimEachFileOnce()
     {
         var key = await PublishAsync();

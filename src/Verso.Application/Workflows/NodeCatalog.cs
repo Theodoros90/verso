@@ -619,6 +619,8 @@ public static class NodeCatalog
                   "description": "Must not be inside the source folder when subfolders are included, or the files would be picked up again." },
                 "failedPath": { "type": "string", "title": "Failed files go to", "maxLength": {{Ingestion.FolderPaths.MaxPathLength}}, "x-widget": "folder-path",
                   "description": "An error file (name.error.json) explains each failure." },
+                "duplicates": { "type": "string", "title": "If the same file arrives again", "enum": ["skip", "run-again"], "x-enumLabels": ["Skip it (never run the same content twice)", "Run it again (a new run each time)"], "default": "skip",
+                  "description": "Skip (the default): a file with exactly the same content as one already picked up is sent to the failed folder as file.duplicate. Run again: every file starts a new run, so dropping the same file again makes the document again; pair it with Overwrite in the output step to replace the old file." },
                 "sourceLocation": { "type": "string", "maxLength": 64, "pattern": "{{Escape(Ingestion.FolderPaths.LocationKeyPattern)}}", "x-widget": "legacy" },
                 "sourceSubfolder": { "type": "string", "maxLength": {{Ingestion.FolderPaths.MaxSubfolderLength}}, "pattern": "{{Escape(Ingestion.FolderPaths.SubfolderPattern)}}", "x-widget": "legacy" },
                 "processedLocation": { "type": "string", "maxLength": 64, "pattern": "{{Escape(Ingestion.FolderPaths.LocationKeyPattern)}}", "x-widget": "legacy" },

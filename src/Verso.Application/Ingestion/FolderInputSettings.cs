@@ -15,8 +15,14 @@ public sealed record FolderRef(string Location, string Subfolder)
 /// typed, an approved location key plus subfolder (<c>sourceLocation</c> + <c>sourceSubfolder</c>, and so on).
 /// </summary>
 public sealed record FolderInputSettings(
-    FolderRef Source, string Pattern, bool IncludeSubfolders, string Interval, FolderRef Processed, FolderRef Failed, int? IntervalMs = null)
+    FolderRef Source, string Pattern, bool IncludeSubfolders, string Interval, FolderRef Processed, FolderRef Failed, int? IntervalMs = null, bool RunAgain = false)
 {
+    /// <summary>The <c>duplicates</c> setting: the same file content is skipped (the default, and every step saved before).</summary>
+    public const string DuplicatesSkip = "skip";
+
+    /// <summary>The <c>duplicates</c> setting: a file whose content was already run starts a new run (ADR 0001 addendum 5).</summary>
+    public const string DuplicatesRunAgain = "run-again";
+
     public const string SourceRole = "source";
     public const string ProcessedRole = "processed";
     public const string FailedRole = "failed";
@@ -40,7 +46,8 @@ public sealed record FolderInputSettings(
         var include = config.TryGetProperty("includeSubfolders", out var b) && b.ValueKind == JsonValueKind.True;
         int? intervalMs = config.TryGetProperty("intervalMs", out var ms) && ms.ValueKind == JsonValueKind.Number && ms.TryGetInt32(out var n) ? n : null;
         var settings = new FolderInputSettings(
-            Ref(config, SourceRole), Text(config, "pattern"), include, Text(config, "interval"), Ref(config, ProcessedRole), Ref(config, FailedRole), intervalMs);
+            Ref(config, SourceRole), Text(config, "pattern"), include, Text(config, "interval"), Ref(config, ProcessedRole), Ref(config, FailedRole), intervalMs,
+            Text(config, "duplicates") == DuplicatesRunAgain);
         return settings.Source.Location.Length == 0 || settings.Pattern.Length == 0
                || settings.Processed.Location.Length == 0 || settings.Failed.Location.Length == 0
             ? null

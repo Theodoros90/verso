@@ -74,3 +74,16 @@ Decision 6 put a hidden `.verso-inflight` folder inside every **source** folder,
 - Files already claimed under the old layout are found in the old place and delivered normally (no migration needed).
 - The access test for a source folder now creates, moves and deletes a probe inside that folder; the output test covers the processed folder.
 - The processed folder's hidden `.verso-inflight` folder is never scanned, because processed and failed folders may not lie inside a scanned folder.
+
+## Addendum 5 (2026-12-21): run the same file again
+
+Owner request ("need to have option to generate the same and replace the PDF"). Until now the run key was `folder:` + the SHA-256 of the file's data, so identical content never started a second run: a file whose content had already run (even a run that failed) went to the failed folder as `file.duplicate`. That protection stays the default, because it stops one file arriving twice from making two documents.
+
+A new Folder input setting **"If the same file arrives again"** (`duplicates`) chooses:
+
+- `skip` (the default, and every step saved before): as before.
+- `run-again`: every picked-up file starts its own run. The run key adds the last 28 hex digits of the pickup's own id (`folder:<64 hex>:<28 hex>`, 100 characters, the most a run key may hold), so a file dropped again is a new run, while the same pickup found again after a Worker restart still maps to the one run it already started (the recovery path reads the setting of the workflow's latest published version).
+
+Pair it with **Overwrite** in the Folder output step (or Upload to SFTP / Write metadata file) so the new document replaces the old one; with **Fail** the second run ends Rejected `data.folder_invalid`. File names in the processed folder that already exist get the usual 8-hex suffix; nothing is overwritten there.
+
+No migration, no endpoint change, no package. Tests: `SameData_WithRunAgain_StartsANewRunEachTime` and `RunAgain_AWorkerThatStopsAfterSubmitting_IsResumedWithTheSameRun` in `FolderInputTests`.
