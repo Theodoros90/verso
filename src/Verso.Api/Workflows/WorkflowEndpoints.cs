@@ -171,6 +171,15 @@ public static class WorkflowEndpoints
             .Produces<WorkflowDto>()
             .ProducesProblem(StatusCodes.Status404NotFound);
 
+        // ADR 0057: only a deactivated workflow that never ran, and only an administrator.
+        group.MapDelete("/{id:guid}", async (Guid id, WorkflowService service, CancellationToken ct) =>
+                await service.DeleteAsync(id, ct) is { IsSuccess: false } failed ? failed.Error!.ToProblem() : Results.NoContent())
+            .WithName("DeleteWorkflow")
+            .RequireAuthorization(Policies.Administration)
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
         return app;
     }
 }

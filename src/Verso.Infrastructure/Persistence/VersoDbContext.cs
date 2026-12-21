@@ -69,6 +69,24 @@ public sealed class VersoDbContext(DbContextOptions<VersoDbContext> options) : D
     public void SetOriginalRowVersion(WorkflowVersion version, byte[] rowVersion) =>
         Entry(version).Property(v => v.RowVersion).OriginalValue = rowVersion;
 
+    public async Task<int> DeleteNeverRunWorkflowAsync(Guid workflowId, AuditEntry audit, CancellationToken ct)
+    {
+        await using var transaction = await Database.BeginTransactionAsync(ct);
+        var result = new Microsoft.Data.SqlClient.SqlParameter("@result", System.Data.SqlDbType.Int) { Direction = System.Data.ParameterDirection.Output };
+        await Database.ExecuteSqlRawAsync(
+            "EXEC [workflows].[DeleteNeverRunWorkflow] @WorkflowId = @workflowId, @Result = @result OUTPUT",
+            [new Microsoft.Data.SqlClient.SqlParameter("@workflowId", workflowId), result], ct);
+        var code = (int)result.Value;
+        if (code == 0)
+        {
+            AuditEntries.Add(audit);
+            await SaveChangesAsync(ct);
+        }
+
+        await transaction.CommitAsync(ct);
+        return code;
+    }
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(VersoDbContext).Assembly);

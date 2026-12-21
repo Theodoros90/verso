@@ -720,6 +720,106 @@ public sealed class WorkflowApiTests(MigratedDatabaseFixture fixture)
 
     // ----- Helpers -----
 
+    // ----- Deleting a workflow that never ran (ADR 0057) -----
+
+    private Task<HttpResponseMessage> DeleteAsync(Guid id, HttpClient? client = null) =>
+        (client ?? _client).DeleteAsync(new Uri($"/api/v1/workflows/{id}", UriKind.Relative));
+
+    private async Task DeactivateAsync(Guid id)
+    {
+        using var response = await _client.PostAsync(new Uri($"/api/v1/workflows/{id}/deactivate", UriKind.Relative), null);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    private static async Task<string> CodeOfAsync(HttpResponseMessage response) => (await ReadAsync(response)).GetProperty("code").GetString()!;
+
+    [Fact]
+    public async Task Delete_RemovesADeactivatedUnrunWorkflow_AuditsIt_AndFreesItsKey()
+    {
+        using var created = await _client.PostAsJsonAsync(new Uri("/api/v1/workflows", UriKind.Relative), new { key = NewKey(), name = "Mistake" });
+        var body = await ReadAsync(created);
+        var (id, key) = (body.GetProperty("id").GetGuid(), body.GetProperty("key").GetString()!);
+        await DeactivateAsync(id);
+
+        using var deleted = await DeleteAsync(id);
+
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        using var gone = await _client.GetAsync(new Uri($"/api/v1/workflows/{id}", UriKind.Relative));
+        Assert.Equal(HttpStatusCode.NotFound, gone.StatusCode);
+        var kit = new ExecutionTestKit(fixture.Factory, _client);
+        var audit = await kit.WithDbAsync(db => db.AuditEntries.Where(a => a.EntityId == id.ToString() && a.Action == "WorkflowDeleted").ToListAsync());
+        Assert.Contains($"\"key\":\"{key}\"", Assert.Single(audit).Details, StringComparison.Ordinal);
+        using var again = await DeleteAsync(id);
+        Assert.Equal(HttpStatusCode.NotFound, again.StatusCode);
+        using var reused = await _client.PostAsJsonAsync(new Uri("/api/v1/workflows", UriKind.Relative), new { key, name = "Second try" });
+        Assert.Equal(HttpStatusCode.Created, reused.StatusCode);
+    }
+
+    [Fact]
+    public async Task Delete_RefusesAnActiveWorkflow()
+    {
+        var id = await CreateWorkflowAsync();
+
+        using var response = await DeleteAsync(id);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("workflow.delete_active", await CodeOfAsync(response));
+    }
+
+    [Fact]
+    public async Task Delete_RefusesAWorkflowThatHasRun_EvenOnlyAsATestRun()
+    {
+        var kit = new ExecutionTestKit(fixture.Factory, _client);
+        var runKey = await kit.PublishInvoiceWorkflowAsync();
+        await kit.SubmitNewAsync(runKey, ExecutionTestKit.Sample);
+        var testKey = await kit.PublishInvoiceWorkflowAsync();
+        var testId = await kit.WithDbAsync(db => db.Workflows.Where(w => w.Key == testKey).Select(w => w.Id).SingleAsync());
+        using (var start = await _client.PostAsJsonAsync(new Uri($"/api/v1/workflows/{testId}/test-runs", UriKind.Relative), new JsonObject { ["data"] = ExecutionTestKit.Sample.DeepClone() }))
+        {
+            Assert.Equal(HttpStatusCode.Accepted, start.StatusCode);
+        }
+
+        foreach (var key in new[] { runKey, testKey })
+        {
+            var id = await kit.WithDbAsync(db => db.Workflows.Where(w => w.Key == key).Select(w => w.Id).SingleAsync());
+            await DeactivateAsync(id);
+            using var response = await DeleteAsync(id);
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Equal("workflow.delete_has_runs", await CodeOfAsync(response));
+            Assert.True(await kit.WithDbAsync(db => db.WorkflowVersions.AnyAsync(v => v.WorkflowId == id)));
+        }
+    }
+
+    [Fact]
+    public async Task Delete_RefusesAWorkflowWithAnInputRecord()
+    {
+        var id = await CreateWorkflowAsync();
+        var kit = new ExecutionTestKit(fixture.Factory, _client);
+        var upload = Verso.Domain.Ingestion.Upload.Stage(id, "kept.pdf", ".pdf", "application/pdf", System.Text.Encoding.ASCII.GetBytes("%PDF-1.7\n%%EOF\n"), new string('e', 64), "synthetic", DateTimeOffset.UtcNow);
+        await kit.WithDbAsync(db => { db.Uploads.Add(upload); return db.SaveChangesAsync(); });
+        await DeactivateAsync(id);
+
+        using var response = await DeleteAsync(id);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("workflow.delete_has_records", await CodeOfAsync(response));
+    }
+
+    [Fact]
+    public async Task Delete_IsForAdministratorsOnly_AndUnknownIdsAre404()
+    {
+        var id = await CreateWorkflowAsync();
+        await DeactivateAsync(id);
+        using var author = fixture.Factory.CreateClientAs("dev.workflow-author");
+
+        using var forbidden = await DeleteAsync(id, author);
+        using var unknown = await DeleteAsync(Guid.NewGuid());
+
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        Assert.Equal("workflow.not_found", await CodeOfAsync(unknown));
+    }
+
     private static string NewKey() => "wf-" + Guid.NewGuid().ToString("N")[..10];
 
     private static JsonObject InvoiceStandard(Guid templateId) => (JsonObject)JsonNode.Parse($$"""
