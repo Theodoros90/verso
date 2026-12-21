@@ -1,6 +1,6 @@
 # ADR 0046: Write metadata file step (an XML file of the author's design, to SFTP or a local folder)
 
-- Status: accepted and implemented (2026-12-14); awaiting acceptance. Addendum 1 (2026-12-21): JSON, CSV and plain-text files, implemented; awaiting acceptance. The owner accepted the proposal on 2026-12-14 ("accept it and build it") without answering the open questions, so the ADR's own defaults stand: UTF-8 only, authors type the location key (no list in the designer), no repeating elements, the publish audit as the only review, no sample XML yet.
+- Status: accepted and implemented (2026-12-14); awaiting acceptance. Addendum 1 (2026-12-21): JSON, CSV and plain-text files, implemented; accepted 2026-12-21. The owner accepted the proposal on 2026-12-14 ("accept it and build it") without answering the open questions, so the ADR's own defaults stand: UTF-8 only, authors type the location key (no list in the designer), no repeating elements, the publish audit as the only review, no sample XML yet.
 - Requested by the product owner on 2026-12-14: "can the app save into a folder metadata, in a specific XML file?", then "SFTP and local folder, write the ADR first".
 - New package: none. New endpoint: none. One new Worker setting section. No migration is needed unless the owner asks for a list of local locations in the designer (open question 3).
 - Needs the owner's approval because it is a new outward write path: Verso would put **run data** (the values the author chooses) into a file that another system reads.
