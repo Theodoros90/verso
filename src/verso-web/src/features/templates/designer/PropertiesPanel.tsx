@@ -27,6 +27,7 @@ import { cn } from '@/lib/utils'
 
 import {
   asPageVisibility,
+  BARCODE_FORMATS,
   DEFAULT_GRID_BORDER_COLOR,
   FILTERS,
   isPositioned,
@@ -34,10 +35,13 @@ import {
   MAX_GRID_ROWS,
   MAX_REGION_HEIGHT_MM,
   PAGE_VISIBILITIES,
+  QR_LEVELS,
   REGION_LABELS,
   TYPE_LABELS,
   type Align,
+  type BarcodeFormat,
   type Filter,
+  type QrLevel,
   type GridBorders,
   type GridCell,
   type GridProps,
@@ -549,6 +553,8 @@ function ElementProperties(props: PropertiesProps & { element: LayoutElement; re
 
       {e.type === 'image' && <ImageProperties element={e} readOnly={readOnly} invalid={has('src')} sharedInvalid={has('shared')} setProps={setProps} k={k} />}
 
+      {e.type === 'barcode' && <BarcodeProperties element={e} fields={fields} readOnly={readOnly} has={has} setProps={setProps} k={k} />}
+
       {e.type === 'signature' && (
         <Section title="Signature">
           <Field label="Caption" htmlFor={k('sig')}>
@@ -680,6 +686,101 @@ function TextContent({
               </option>
             ))}
           </Select>
+        )}
+      </div>
+    </Section>
+  )
+}
+
+function BarcodeProperties({
+  element,
+  fields,
+  readOnly,
+  has,
+  setProps,
+  k,
+}: {
+  element: Extract<LayoutElement, { type: 'barcode' }>
+  fields: SchemaField[]
+  readOnly: boolean
+  has: (f: string) => boolean
+  setProps: (patch: Record<string, unknown>, key?: string) => void
+  k: (n: string) => string
+}) {
+  const { format, value, showText, color, level, widthMm, heightMm } = element.props
+  const linear = format !== 'qr'
+  const inBody = !isPositioned(element)
+  const hint = BARCODE_FORMATS.find((f) => f.value === format)?.hint
+  return (
+    <Section title="Barcode">
+      <div className="flex flex-col gap-2">
+        <Field label="Type" htmlFor={k('format')} hint={hint}>
+          <Select id={k('format')} value={format} disabled={readOnly} onChange={(ev) => setProps({ format: ev.target.value as BarcodeFormat })}>
+            {BARCODE_FORMATS.map((f) => (
+              <option key={f.value} value={f.value}>
+                {f.label}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field
+          label="Value"
+          htmlFor={k('value')}
+          error={has('value') ? 'Enter a value of up to 500 characters; fields are written {{path}}.' : undefined}
+          hint="Type text and insert fields as {{path}}, e.g. {{invoice.number}}. A value this type can't carry stops the document, it is never changed."
+        >
+          <Input
+            id={k('value')}
+            value={value ?? ''}
+            disabled={readOnly}
+            aria-invalid={has('value')}
+            className="font-mono text-[12.5px]"
+            onChange={(ev) => setProps({ value: ev.target.value }, k('value'))}
+          />
+        </Field>
+        {!readOnly && (
+          <Select aria-label="Insert data field" value="" onChange={(ev) => ev.target.value && setProps({ value: `${value ?? ''}{{${ev.target.value}}}` })} disabled={scalarPaths(fields).length === 0}>
+            <option value="">Insert data field…</option>
+            {scalarPaths(fields).map((f) => (
+              <option key={f.path} value={f.path}>
+                {f.path}
+              </option>
+            ))}
+          </Select>
+        )}
+        {format === 'qr' && (
+          <Field label="Error correction" htmlFor={k('level')} hint="Higher levels survive more damage but make a bigger code.">
+            <Select id={k('level')} value={level ?? 'm'} disabled={readOnly} onChange={(ev) => setProps({ level: ev.target.value === 'm' ? undefined : (ev.target.value as QrLevel) })}>
+              {QR_LEVELS.map((l) => (
+                <option key={l.value} value={l.value}>
+                  {l.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
+        <label className="flex items-center gap-2 text-[13px]">
+          <input
+            type="checkbox"
+            checked={showText ?? linear}
+            disabled={readOnly}
+            onChange={(ev) => setProps({ showText: ev.target.checked === linear ? undefined : ev.target.checked })}
+          />
+          Print the value under the code
+        </label>
+        <Field label="Color" error={has('color') ? 'Use a hex color like #000000.' : undefined}>
+          <ColorInput label="Barcode color" value={color} placeholder="#000000" disabled={readOnly} onChange={(c) => setProps({ color: c })} />
+        </Field>
+        {inBody && (
+          <div className="grid grid-cols-2 gap-2">
+            <Field label="Width (mm)" htmlFor={k('bw')} error={has('widthMm') ? '5–200 mm.' : undefined}>
+              <NumberInput id={k('bw')} label="Barcode width" value={widthMm} min={5} max={200} optional disabled={readOnly} onCommit={(v) => setProps({ widthMm: v })} />
+            </Field>
+            <Field label="Height (mm)" htmlFor={k('bh')} error={has('heightMm') ? '5–200 mm.' : undefined}>
+              <NumberInput id={k('bh')} label="Barcode height" value={heightMm} min={5} max={200} optional disabled={readOnly} onCommit={(v) => setProps({ heightMm: v })} />
+            </Field>
+            <p className="col-span-2 text-[11.5px] text-ink-3">Empty = {linear ? '60 × 15 mm' : '28 × 28 mm'}. In a header or footer the code fills the element's box.</p>
+          </div>
         )}
       </div>
     </Section>

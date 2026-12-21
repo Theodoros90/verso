@@ -25,8 +25,8 @@ public static partial class LayoutParser
     public const int MaxGridCells = 1_200;
     public const int MaxGridCellChars = 2_000;
 
-    private static readonly string[] FixedRegionTypes = ["text", "field", "divider", "box", "image", "signature"];
-    private static readonly string[] FlowRegionTypes = ["text", "field", "table", "grid", "divider", "image", "signature"];
+    private static readonly string[] FixedRegionTypes = ["text", "field", "divider", "box", "image", "barcode", "signature"];
+    private static readonly string[] FlowRegionTypes = ["text", "field", "table", "grid", "divider", "image", "barcode", "signature"];
 
     [GeneratedRegex("^[A-Za-z0-9_-]{1,64}$")]
     private static partial Regex IdPattern();
@@ -201,6 +201,7 @@ public static partial class LayoutParser
             "divider" => ParseDivider(id, props, propsPath, ctx),
             "box" => ParseBox(id, props, propsPath, ctx),
             "image" => ParseImage(id, props, propsPath, ctx),
+            "barcode" => ParseBarcode(id, props, propsPath, ctx),
             "signature" => ParseSignature(id, props, propsPath, ctx),
             _ => null,
         };
@@ -419,6 +420,26 @@ public static partial class LayoutParser
             var buffer = new byte[s.Length];
             return s.Length % 4 == 0 && Convert.TryFromBase64String(s, buffer, out _);
         }
+    }
+
+    private static BarcodeElement? ParseBarcode(string id, JsonElement props, string path, Context ctx)
+    {
+        ctx.AllowOnly(props, path, "format", "value", "showText", "color", "level", "widthMm", "heightMm");
+        var formatName = ctx.String(props, path, "format", required: true, maxLength: 16);
+        var format = Barcodes.BarcodeFormat.Code128;
+        if (formatName is not null && !Barcodes.BarcodeEncoder.TryParseFormat(formatName, out format))
+        {
+            ctx.Error($"{path}.format", $"Use one of: {string.Join(", ", Barcodes.BarcodeEncoder.FormatNames)}.");
+            formatName = null;
+        }
+
+        var value = ctx.String(props, path, "value", required: true, maxLength: Barcodes.BarcodeEncoder.MaxValueChars);
+        var showText = ctx.Bool(props, path, "showText") ?? format != Barcodes.BarcodeFormat.Qr;
+        var color = ctx.Color(props, path, "color") ?? "#000000";
+        var level = ctx.Enum(props, path, "level", Barcodes.QrLevel.M);
+        var width = ctx.Number(props, path, "widthMm", 5, 200, required: false);
+        var height = ctx.Number(props, path, "heightMm", 5, 200, required: false);
+        return formatName is null || value is null ? null : new BarcodeElement(id, format, value, showText, color, level, width, height);
     }
 
     private static SignatureElement ParseSignature(string id, JsonElement props, string path, Context ctx)

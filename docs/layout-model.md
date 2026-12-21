@@ -31,6 +31,7 @@ The layout is the `layout` JSON of a template version. It's parsed and validated
 | `box` | header, footer | `borderColor`?, `fill`?, `radiusMm`? (0–20) |
 | `image` | header, body, footer | Either `src`: `data:image/png;base64,…` or `data:image/jpeg;base64,…` only (≤ ~500 KB; external URLs and SVG are rejected), or `shared`: the key of a shared image (`^[a-z][a-z0-9-]{0,47}$`, ADR 0050; at most 20 different keys per layout), never both. `alt`?, `fit`? (`contain` \| `cover`). A shared image's picture is filled in before rendering (frozen on a published version, current for a draft); without one it renders as an empty frame with the error `image.shared_missing` |
 | `grid` (Fixed table, ADR 0037) | body | `columns`: `[{ widthPct? }]` (1..12; widths ≤ 100% total), `rows`: `[{ cells: [{ text, style?, fill?, span? }] }]` (1..200 rows; each row's spans add up to the column count; cell text ≤ 2,000 characters with `{{path}}` / `{{path\|filter}}` tokens; at most 1,200 cells), `borders`? (`all` (default) / `rows` / `none`), `borderColor`? (default `#C4CDD6`), `style`? (the default for every cell; a cell's `style` overrides it property by property) |
+| `barcode` (ADR 0060) | header, body, footer | `format`: `code128` \| `qr` \| `ean13` \| `code39` \| `itf`; `value`: text with `{{path}}` / `{{path\|filter}}` tokens (≤ 500 characters); `showText`? (default: yes, but no for `qr`); `color`? (default `#000000`); `level`? (`l` \| `m` \| `q` \| `h`, QR only, default `m`); `widthMm`? / `heightMm`? (5–200, used in the body: default 60 × 15 mm, QR 28 × 28 mm; in a header or footer the code fills the element's box). Drawn as an inline SVG (a PNG in Word) with a white quiet zone around it. A value the format can't carry (letters in an EAN-13, an odd number of digits in `itf`, lower-case in `code39`, non-ASCII text in `code128`) is the error `barcode.invalid_value`, never a different code |
 | `signature` | header, body, footer | `label`? (default "Authorised signatory") |
 
 `style` (all optional): `fontSizePt` (5–48, default 10), `bold`, `italic`, `align` (`left` \| `center` \| `right`), `color`, `font` (`sans` \| `serif` \| `mono`).
@@ -77,6 +78,7 @@ Safety: every text and data value is HTML-encoded (data that looks like `{{…}}
 |---|---|---|
 | `binding.missing` | error | No value at the path (missing, or JSON `null`) |
 | `binding.not_scalar` | error | The path points at an object or array where a single value is needed |
+| `barcode.invalid_value` | error | A barcode's value can't be encoded in its format (the message names the rule, never the value) |
 | `table.not_array` | error | A table's binding isn't a list |
 | `token.malformed` | error | Text contains `{{…}}` that isn't a valid binding (bad path or unknown filter) |
 | `filter.invalid_input` | warning | The filter can't format the value (e.g. `money` of `"abc"`); the raw value is shown |

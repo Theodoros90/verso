@@ -80,6 +80,11 @@ export function bindingsOf(element: LayoutElement): UsedBinding[] {
       })
       return used
     }
+    case 'barcode':
+      // Header and footer page tokens aren't supported in a barcode, so every token is a data path.
+      return parseText(element.props.value ?? '')
+        .filter((p): p is Extract<TextPart, { kind: 'token' }> => p.kind === 'token')
+        .map((p) => ({ path: p.path, where: 'text', expects: 'scalar' as const }))
     case 'grid': {
       // A fixed table lives in the body only, so {{page}} / {{pages}} are ordinary data paths there.
       const used: UsedBinding[] = []

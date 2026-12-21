@@ -1,4 +1,5 @@
 import {
+  Barcode,
   Braces,
   Calendar,
   ChevronRight,
@@ -40,10 +41,11 @@ export const TYPE_ICONS: Record<ElementType, LucideIcon> = {
   image: ImageIcon,
   divider: Minus,
   box: Square,
+  barcode: Barcode,
   signature: Signature,
 }
 
-const PALETTE: ElementType[] = ['text', 'field', 'table', 'grid', 'image', 'divider', 'box', 'signature']
+const PALETTE: ElementType[] = ['text', 'field', 'table', 'grid', 'image', 'barcode', 'divider', 'box', 'signature']
 
 export function Section({ title, icon: Icon, note, children, actions }: { title: string; icon?: LucideIcon; note?: ReactNode; children: ReactNode; actions?: ReactNode }) {
   return (

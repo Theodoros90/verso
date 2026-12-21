@@ -168,6 +168,7 @@ public sealed class DocxWriter : IDocxWriter
         GridBlock g => [.. GridSpacer(g.SpaceBeforeMm), Grid(g, contentTwips), new W.Paragraph(new W.ParagraphProperties(new W.SpacingBetweenLines { Before = "0", After = "0" }))],
         DividerBlock d => [Divider(d)],
         ImageBlock i => [ImageParagraph(i, contentTwips, addImage, ids)],
+        BarcodeBlock b => BarcodeParagraphs(b, contentTwips, addImage, ids),
         SignatureBlock s => [Signature(s, contentTwips)],
         _ => throw new ArgumentOutOfRangeException(nameof(block), block.GetType().Name, "Unknown block type."),
     };
@@ -369,6 +370,21 @@ public sealed class DocxWriter : IDocxWriter
                 new W.Indentation { Right = (contentTwips / 2).ToString(CultureInfo.InvariantCulture) }),
             TextRun(s.Label, style, false));
     }
+
+    private static IEnumerable<OpenXmlElement> BarcodeParagraphs(BarcodeBlock b, int contentTwips, Func<byte[], bool, string> addImage, ImageIds ids)
+    {
+        var picture = new ImageBlock(BarcodePng.Render(b.Symbol, b.Color), true, b.Alt, b.WidthMm, b.HeightMm, TextAlign.Left, b.SpaceBeforeMm);
+        yield return ImageParagraph(picture, contentTwips, addImage, ids);
+        if (b.Caption is not null)
+        {
+            yield return CaptionParagraph(b.Caption);
+        }
+    }
+
+    /// <summary>The text under a barcode picture: small, monospaced, centred.</summary>
+    private static W.Paragraph CaptionParagraph(string text) =>
+        new(new W.ParagraphProperties(new W.SpacingBetweenLines { Before = "0", After = "0" }, new W.Justification { Val = W.JustificationValues.Left }),
+            TextRun(text, new TextStyle(7, false, false, TextAlign.Left, "#1A232C", FontFamily.Mono), false));
 
     private static W.Paragraph ImageParagraph(ImageBlock image, int contentTwips, Func<byte[], bool, string> addImage, ImageIds ids)
     {

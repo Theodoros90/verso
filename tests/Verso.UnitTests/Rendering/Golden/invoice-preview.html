@@ -27,6 +27,10 @@ body{font-family:var(--v-sans);font-size:10pt;line-height:1.35;color:#1A232C;-we
 .v-grid tr{break-inside:avoid}
 .v-grid-all td{border:0.5pt solid var(--v-grid-line)}
 .v-grid-rows td{border-bottom:0.5pt solid var(--v-grid-line)}
+.v-barcode{display:flex;flex-direction:column;break-inside:avoid;overflow:hidden}
+.v-bc-svg{flex:1 1 auto;min-height:0;width:100%;display:block}
+.v-bc-text{flex:none;font-family:var(--v-mono);font-size:7pt;line-height:1.2;text-align:center;color:#1A232C;padding-top:0.6mm;overflow-wrap:anywhere}
+.v-bc-bad{border:0.75pt dashed #A82E6B;background:#F6E5EE;color:#A82E6B;font-size:7pt;padding:1mm}
 .v-signature{display:flex;flex-direction:column;justify-content:flex-end}
 .v-sigline{border-top:0.75pt solid #1A232C}
 .v-siglabel{font-size:8pt;color:#66727E;padding-top:1mm}

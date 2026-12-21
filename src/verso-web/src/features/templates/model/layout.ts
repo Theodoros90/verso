@@ -70,7 +70,38 @@ export type ElementContent =
   | { type: 'box'; props: { borderColor?: string; fill?: string; radiusMm?: number } }
   /** An image holds its own picture (`src`) or names a shared image by key (`shared`, ADR 0050), never both. */
   | { type: 'image'; props: { src?: string; shared?: string; alt?: string; fit?: 'contain' | 'cover' } }
+  /** A barcode or QR code (ADR 0060). `value` may hold {{path}} tokens; `widthMm` / `heightMm` size it in the body (header and footer use the element box). */
+  | { type: 'barcode'; props: BarcodeProps }
   | { type: 'signature'; props: { label?: string } }
+
+export const BARCODE_FORMATS = [
+  { value: 'code128', label: 'Code 128', hint: 'Letters, digits and symbols (printable ASCII, up to 80 characters).' },
+  { value: 'qr', label: 'QR code', hint: 'Any text, such as a payment link (up to 500 characters).' },
+  { value: 'ean13', label: 'EAN-13', hint: '12 digits (the check digit is added) or 13 digits (it is verified).' },
+  { value: 'code39', label: 'Code 39', hint: 'Capital letters, digits and - . space $ / + % (up to 40 characters).' },
+  { value: 'itf', label: 'Interleaved 2 of 5', hint: 'An even number of digits (up to 40).' },
+] as const
+export type BarcodeFormat = (typeof BARCODE_FORMATS)[number]['value']
+export const QR_LEVELS = [
+  { value: 'l', label: 'Low (about 7% can be damaged)' },
+  { value: 'm', label: 'Medium (about 15%)' },
+  { value: 'q', label: 'Quartile (about 25%)' },
+  { value: 'h', label: 'High (about 30%)' },
+] as const
+export type QrLevel = (typeof QR_LEVELS)[number]['value']
+export const MAX_BARCODE_VALUE_CHARS = 500
+
+export interface BarcodeProps {
+  format: BarcodeFormat
+  value: string
+  /** Print the value under the bars. Default: yes, except for a QR code. */
+  showText?: boolean
+  color?: string
+  /** QR error-correction level; default medium. */
+  level?: QrLevel
+  widthMm?: number
+  heightMm?: number
+}
 
 export type ElementType = ElementContent['type']
 
@@ -115,9 +146,9 @@ export const REGION_LABELS: Record<Region, string> = { header: 'Header', body: '
 
 /** Which element types each region accepts (layout-model.md, "Element types"). */
 export const ALLOWED_TYPES: Record<Region, ElementType[]> = {
-  header: ['text', 'field', 'divider', 'box', 'image', 'signature'],
-  body: ['text', 'field', 'table', 'grid', 'divider', 'image', 'signature'],
-  footer: ['text', 'field', 'divider', 'box', 'image', 'signature'],
+  header: ['text', 'field', 'divider', 'box', 'image', 'barcode', 'signature'],
+  body: ['text', 'field', 'table', 'grid', 'divider', 'image', 'barcode', 'signature'],
+  footer: ['text', 'field', 'divider', 'box', 'image', 'barcode', 'signature'],
 }
 
 export const TYPE_LABELS: Record<ElementType, string> = {
@@ -128,6 +159,7 @@ export const TYPE_LABELS: Record<ElementType, string> = {
   image: 'Image',
   divider: 'Divider',
   box: 'Box',
+  barcode: 'Barcode / QR code',
   signature: 'Signature',
 }
 

@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Unicode;
+using Verso.Rendering.Barcodes;
 using Verso.Rendering.Binding;
 using Verso.Rendering.Layout;
 
@@ -73,10 +74,14 @@ public static class HtmlRenderer
     internal static string RenderPositioned(PositionedElement p, JsonElement data, RenderContext ctx, PageNumberMode pages = PageNumberMode.None) =>
         $"<div class=\"v-abs\" style=\"left:{Mm(p.XMm)};top:{Mm(p.YMm)};width:{Mm(p.WidthMm)};height:{Mm(p.HeightMm)}\">{RenderElement(p.Element, data, ctx, pages)}</div>";
 
-    internal static string RenderBlock(FlowBlock block, JsonElement data, RenderContext ctx) =>
-        block.SpaceBeforeMm > 0
-            ? $"<div class=\"v-block\" style=\"margin-top:{Mm(block.SpaceBeforeMm)}\">{RenderElement(block.Element, data, ctx)}</div>"
-            : $"<div class=\"v-block\">{RenderElement(block.Element, data, ctx)}</div>";
+    internal static string RenderBlock(FlowBlock block, JsonElement data, RenderContext ctx)
+    {
+        // A barcode in the body has no box of its own: its size comes from its props.
+        var inner = block.Element is BarcodeElement barcode ? RenderBarcode(barcode, data, ctx, inBody: true) : RenderElement(block.Element, data, ctx);
+        return block.SpaceBeforeMm > 0
+            ? $"<div class=\"v-block\" style=\"margin-top:{Mm(block.SpaceBeforeMm)}\">{inner}</div>"
+            : $"<div class=\"v-block\">{inner}</div>";
+    }
 
     internal static string RenderElement(LayoutElement element, JsonElement data, RenderContext ctx, PageNumberMode pages = PageNumberMode.None) => element switch
     {
@@ -87,9 +92,32 @@ public static class HtmlRenderer
         DividerElement d => $"<div class=\"v-divider\" data-id=\"{Encode(d.Id)}\" style=\"border-top:{Pt(d.ThicknessPt)} solid {d.Color}\"></div>",
         BoxElement b => $"<div class=\"v-box\" data-id=\"{Encode(b.Id)}\" style=\"border:0.75pt solid {b.BorderColor};background:{b.Fill ?? "transparent"};border-radius:{Mm(b.RadiusMm)}\"></div>",
         ImageElement i => RenderImage(i, ctx),
+        BarcodeElement b => RenderBarcode(b, data, ctx, inBody: false),
         SignatureElement s => $"<div class=\"v-signature\" data-id=\"{Encode(s.Id)}\"><div class=\"v-sigline\"></div><div class=\"v-siglabel\">{Encode(s.Label)}</div></div>",
         _ => throw new ArgumentOutOfRangeException(nameof(element), element.GetType().Name, "Unknown element type."),
     };
+
+    /// <summary>A barcode (ADR 0060) as an inline SVG, with its text underneath when asked. A value that can't be encoded shows an empty dashed frame and is reported.</summary>
+    private static string RenderBarcode(BarcodeElement b, JsonElement data, RenderContext ctx, bool inBody)
+    {
+        var size = "";
+        if (inBody)
+        {
+            var linear = b.Format != BarcodeFormat.Qr;
+            size = $" style=\"width:{Mm(b.BodyWidthMm ?? (linear ? 60 : 28))};height:{Mm(b.BodyHeightMm ?? (linear ? 15 : 28))}\"";
+        }
+
+        var result = BarcodeResolver.Resolve(b, data, ctx);
+        if (result.Symbol is not { } symbol)
+        {
+            var note = ctx.Mode == RenderMode.Preview ? Encode(result.Failure ?? "") : "";
+            return $"<div class=\"v-barcode v-bc-bad\" data-id=\"{Encode(b.Id)}\"{size}>{note}</div>";
+        }
+
+        var label = Encode($"{BarcodeEncoder.Name(b.Format)} barcode: {symbol.HumanText}");
+        var text = b.ShowText ? $"<div class=\"v-bc-text\">{Encode(symbol.HumanText)}</div>" : "";
+        return $"<div class=\"v-barcode\" data-id=\"{Encode(b.Id)}\"{size}>{BarcodeSvg.Render(symbol, b.Color, label)}{text}</div>";
+    }
 
     private static string RenderImage(ImageElement i, RenderContext ctx)
     {

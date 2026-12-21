@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Verso.Rendering.Barcodes;
 using Verso.Rendering.Binding;
 using Verso.Rendering.Layout;
 
@@ -49,6 +50,7 @@ public static class DocumentResolver
         BoxElement => null, // decoration only: a bordered rectangle has no content in Word's flow
         ImageElement { DataUri.Length: 0 } i => MissingImage(i, ctx),
         ImageElement i => Image(i, widthMm, heightMm, space),
+        BarcodeElement b => Barcode(b, data, ctx, widthMm, heightMm, space),
         SignatureElement s => new SignatureBlock(s.Label, space),
         _ => throw new ArgumentOutOfRangeException(nameof(element), element.GetType().Name, "Unknown element type."),
     };
@@ -166,6 +168,21 @@ public static class DocumentResolver
     {
         ctx.Report(IssueSeverity.Error, "image.shared_missing", SharedImages.MissingMessage(i.Shared ?? ""), i.Id, null);
         return null;
+    }
+
+    /// <summary>A barcode (ADR 0060) with its text as a caption underneath. Left out, and reported, when its value can't be encoded.</summary>
+    private static BarcodeBlock? Barcode(BarcodeElement b, JsonElement data, Html.RenderContext ctx, decimal? widthMm, decimal? heightMm, decimal space)
+    {
+        if (BarcodeResolver.Resolve(b, data, ctx).Symbol is not { } symbol)
+        {
+            return null;
+        }
+
+        var linear = b.Format != BarcodeFormat.Qr;
+        var width = widthMm ?? b.BodyWidthMm ?? (linear ? 60 : 28);
+        var height = heightMm ?? b.BodyHeightMm ?? (linear ? 15 : 28);
+        var alt = $"{BarcodeEncoder.Name(b.Format)} barcode: {symbol.HumanText}";
+        return new BarcodeBlock(symbol, b.Color, alt, width, height, b.ShowText ? symbol.HumanText : null, space);
     }
 
     private static ImageBlock Image(ImageElement i, decimal? widthMm, decimal? heightMm, decimal space)

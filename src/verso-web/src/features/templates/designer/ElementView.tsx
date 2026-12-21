@@ -1,4 +1,4 @@
-import { ImageIcon } from 'lucide-react'
+import { ImageIcon, QrCode } from 'lucide-react'
 import type { CSSProperties, ReactNode } from 'react'
 
 import { useSharedImage } from '@/lib/api/sharedImages'
@@ -131,6 +131,26 @@ export function ElementView({ element, ctx }: { element: LayoutElement; ctx: Vie
           <ImageIcon className="size-5" aria-hidden="true" />
         </div>
       )
+    case 'barcode': {
+      const linear = element.props.format !== 'qr'
+      const showText = element.props.showText ?? linear
+      const color = element.props.color ?? '#000000'
+      return (
+        <div className="flex h-full min-h-[8mm] flex-col" title="The real barcode is drawn in the preview and the document">
+          <div className="grid min-h-0 flex-1 place-items-center bg-white">
+            {linear ? (
+              <svg viewBox="0 0 60 10" preserveAspectRatio="none" className="h-full w-full" aria-hidden="true">
+                <path fill={color} d={BAR_SKETCH} />
+              </svg>
+            ) : (
+              <QrCode className="size-full max-h-full max-w-full p-[1mm]" style={{ color }} aria-hidden="true" />
+            )}
+          </div>
+          {showText && <div className="flex-none pt-[0.6mm] text-center font-mono text-[7pt] leading-tight">{boundText(element.props.value ?? '', ctx)}</div>}
+          {!showText && !element.props.value && <div className="text-center text-[7pt] text-[#9AA5B0]">No value yet</div>}
+        </div>
+      )
+    }
     case 'signature':
       return (
         <div className="flex h-full min-h-[14mm] flex-col justify-end">
@@ -140,6 +160,11 @@ export function ElementView({ element, ctx }: { element: LayoutElement; ctx: Vie
       )
   }
 }
+
+/** A made-up bar pattern for the designer canvas: the real encoder runs on the server, so this only shows where a barcode sits and how big it is. */
+const BAR_SKETCH = [0, 2, 3, 6, 8, 9, 12, 14, 17, 18, 21, 23, 24, 27, 29, 32, 33, 36, 38, 41, 42, 45, 47, 48, 51, 53, 56, 57]
+  .map((x, i) => `M${x} 0h${i % 3 === 0 ? 2 : 1}v10h-${i % 3 === 0 ? 2 : 1}z`)
+  .join('')
 
 /** Text with `{{path}}` chips (or sample values), as in a text element. Page tokens are data paths here (body only). */
 function boundText(text: string, ctx: ViewContext): ReactNode {

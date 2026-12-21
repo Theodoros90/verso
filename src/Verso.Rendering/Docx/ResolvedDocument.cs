@@ -42,6 +42,9 @@ public sealed record DividerBlock(decimal ThicknessPt, string Color, decimal Spa
 /// <param name="WidthMm">The element's width (header/footer), or null in the body, where the image keeps its own size up to the content width.</param>
 public sealed record ImageBlock(byte[] Bytes, bool IsPng, string Alt, decimal? WidthMm, decimal? HeightMm, TextAlign Align, decimal SpaceBeforeMm) : ResolvedBlock(SpaceBeforeMm);
 
+/// <summary>A barcode (ADR 0060): the writer draws it as a picture and puts <paramref name="Caption"/> (the value) under it.</summary>
+public sealed record BarcodeBlock(Barcodes.BarcodeSymbol Symbol, string Color, string Alt, decimal WidthMm, decimal HeightMm, string? Caption, decimal SpaceBeforeMm) : ResolvedBlock(SpaceBeforeMm);
+
 public sealed record SignatureBlock(string Label, decimal SpaceBeforeMm) : ResolvedBlock(SpaceBeforeMm);
 
 /// <summary>

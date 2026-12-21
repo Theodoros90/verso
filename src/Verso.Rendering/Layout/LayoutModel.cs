@@ -73,3 +73,9 @@ public sealed record BoxElement(string Id, string BorderColor, string? Fill, dec
 public sealed record ImageElement(string Id, string DataUri, string Alt, ImageFit Fit, string? Shared = null) : LayoutElement(Id);
 
 public sealed record SignatureElement(string Id, string Label) : LayoutElement(Id);
+
+/// <summary>
+/// A barcode or QR code (ADR 0060) whose <paramref name="Value"/> may contain <c>{{path}}</c> tokens. In the body it is
+/// <paramref name="BodyWidthMm"/> by <paramref name="BodyHeightMm"/> (defaults by format); in a header or footer it fills the element's own box.
+/// </summary>
+public sealed record BarcodeElement(string Id, Barcodes.BarcodeFormat Format, string Value, bool ShowText, string Color, Barcodes.QrLevel Level, decimal? BodyWidthMm, decimal? BodyHeightMm) : LayoutElement(Id);

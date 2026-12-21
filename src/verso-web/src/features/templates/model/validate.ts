@@ -5,8 +5,10 @@
  */
 import { bindingsOf, isMapped, isValidPath, parseText } from './bindings'
 import {
+  BARCODE_FORMATS,
   contentWidthMm,
   MAX_COORDINATE_MM,
+  MAX_BARCODE_VALUE_CHARS,
   MAX_ELEMENTS,
   MAX_GRID_CELL_CHARS,
   MAX_GRID_CELLS,
@@ -15,6 +17,7 @@ import {
   MAX_IMAGE_DATA_URI_CHARS,
   MAX_REGION_HEIGHT_MM,
   MAX_TEXT_CHARS,
+  QR_LEVELS,
   REGION_LABELS,
   type Layout,
   type PageSettings,
@@ -169,6 +172,19 @@ export function validateDesign(layout: Layout, page: PageSettings, dataSchema: u
         else if (e.props.src.length > MAX_IMAGE_DATA_URI_CHARS) err(id, 'image.size', 'The image is too large (about 500 KB at most).', 'src')
         else if (!IMAGE.test(e.props.src)) err(id, 'image.format', 'Only embedded PNG or JPEG images are allowed.', 'src')
         break
+      case 'barcode': {
+        const { format, value = '', color, level, widthMm, heightMm } = e.props
+        if (!BARCODE_FORMATS.some((f) => f.value === format)) err(id, 'barcode.format', 'Choose a barcode type.', 'format')
+        if (!value) err(id, 'barcode.value', 'Enter the value to encode (it may contain {{fields}}).', 'value')
+        else if (value.length > MAX_BARCODE_VALUE_CHARS) err(id, 'barcode.length', `At most ${MAX_BARCODE_VALUE_CHARS} characters.`, 'value')
+        for (const part of parseText(value))
+          if (part.kind === 'malformed') err(id, 'token.malformed', `${part.raw} isn't a valid field reference.`, 'value')
+        if (color !== undefined && !COLOR.test(color)) err(id, 'color', 'Use a hex color like #000000.', 'color')
+        if (level !== undefined && !QR_LEVELS.some((l) => l.value === level)) err(id, 'barcode.level', 'Choose an error-correction level.', 'level')
+        for (const [field, v] of [['widthMm', widthMm], ['heightMm', heightMm]] as const)
+          if (v !== undefined && (v < 5 || v > 200)) err(id, 'barcode.size', 'Size must be 5–200 mm.', field)
+        break
+      }
       case 'signature':
         break
     }

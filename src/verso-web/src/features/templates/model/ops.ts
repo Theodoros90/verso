@@ -97,6 +97,8 @@ export function defaultContent(type: ElementType, binding?: string): ElementCont
       return { type, props: {} }
     case 'image':
       return { type, props: { src: '' } }
+    case 'barcode':
+      return { type, props: { format: 'code128', value: binding ? `{{${binding}}}` : '' } }
     case 'signature':
       return { type, props: {} }
   }
@@ -115,6 +117,8 @@ function defaultSize(type: ElementType, page: PageSettings): { widthMm: number; 
       return { widthMm: 60, heightMm: 24 }
     case 'image':
       return { widthMm: 24, heightMm: 16 }
+    case 'barcode':
+      return { widthMm: 50, heightMm: 15 }
     case 'signature':
       return { widthMm: 60, heightMm: 16 }
     case 'table':
