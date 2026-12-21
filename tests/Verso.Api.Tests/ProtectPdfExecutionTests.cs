@@ -34,8 +34,8 @@ public sealed class ProtectPdfExecutionTests(MigratedDatabaseFixture fixture) : 
         _client.Dispose();
     }
 
-    private Task RunEngineAsync(Guid id) =>
-        Kit.RunEngineAsync(id, _printer, _store, _jobs, sms: _sms, email: _email, protector: _protector, passwords: _passwords);
+    private Task RunEngineAsync(Guid id, bool captureLogs = false) =>
+        Kit.RunEngineAsync(id, _printer, _store, _jobs, sms: _sms, email: _email, protector: _protector, passwords: _passwords, captureLogs: captureLogs);
 
     private static JsonNode Data(string? dob = null)
     {
@@ -104,11 +104,11 @@ public sealed class ProtectPdfExecutionTests(MigratedDatabaseFixture fixture) : 
         return new JsonObject { ["nodes"] = nodes, ["edges"] = edges };
     }
 
-    private async Task<(Guid Id, JsonElement Done)> RunAsync(JsonObject definition, JsonNode? data = null)
+    private async Task<(Guid Id, JsonElement Done)> RunAsync(JsonObject definition, JsonNode? data = null, bool captureLogs = false)
     {
         var key = await Kit.PublishDefinitionAsync(definition);
         var id = await Kit.SubmitNewAsync(key, data ?? Data());
-        await RunEngineAsync(id);
+        await RunEngineAsync(id, captureLogs);
         return (id, await Kit.GetExecutionAsync(id));
     }
 
@@ -167,9 +167,12 @@ public sealed class ProtectPdfExecutionTests(MigratedDatabaseFixture fixture) : 
     public async Task Password_never_persisted()
     {
         var templateId = await Kit.PublishInvoiceTemplateAsync();
-        var (id, done) = await RunAsync(Chain((Trigger(), "out"), (Pdf(templateId), "success"), (Protect(), "success"), (Email(), "sent"), (Sms(), "sent")));
+        var (id, done) = await RunAsync(Chain((Trigger(), "out"), (Pdf(templateId), "success"), (Protect(), "success"), (Email(), "sent"), (Sms(), "sent")), captureLogs: true);
         Assert.Equal("Succeeded", done.GetProperty("status").GetString());
         Assert.Equal("Pw " + Password, Assert.Single(_sms.Requests).Text); // the password really was made and used
+
+        Assert.Contains(fixture.Factory.Logs.Entries, e => e.Category.Contains("ExecutionEngine", StringComparison.Ordinal)); // the engine's lines were captured
+        Assert.DoesNotContain(fixture.Factory.Logs.Entries, e => e.AllText.Contains(Password, StringComparison.Ordinal));
 
         Assert.DoesNotContain(Password, done.GetRawText(), StringComparison.Ordinal);
         var events = await _client.GetStringAsync(new Uri($"/api/v1/executions/{id}/events", UriKind.Relative));

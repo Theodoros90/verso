@@ -165,14 +165,180 @@ public sealed class ProtectPdfNodeTests
     }
 
     [Fact]
-    public void Unconnected_failed_port_message_mentions_the_password()
+    public void Unconnected_failed_port_message_is_the_adr_wording()
     {
         var result = Validate(Protect());
 
         var issue = Assert.Single(result.Issues, i => i.Code == "port.unconnected" && i.NodeId == "protect" && i.Port == "failed");
         Assert.Equal(GraphValidator.Warning, issue.Severity);
-        Assert.Contains("password", issue.Message);
+        Assert.Equal("A password the data can't make will end the run as Rejected.", issue.Message);
     }
+
+    private static JsonObject Deliver(string body, string dataPath) =>
+        new() { ["connection"] = "partner", ["path"] = "/documents", ["body"] = body, ["dataPath"] = dataPath, ["resultName"] = "" };
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("protection")]
+    [InlineData("protection.password")]
+    public void Deliver_via_api_sending_the_document_and_data_with_the_password_is_an_error(string dataPath)
+    {
+        var result = Validate(Protect(), ("d", "deliver-api", Deliver("document-and-data", dataPath)));
+
+        var issue = Assert.Single(result.Issues, i => i.Code == "protect.password_with_document");
+        Assert.Equal(GraphValidator.Error, issue.Severity);
+        Assert.Equal("d", issue.NodeId);
+        Assert.DoesNotContain(result.Issues, i => i.Code == "protect.password_used_elsewhere");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("protection")]
+    public void Deliver_via_api_sending_data_with_the_password_is_a_warning(string dataPath)
+    {
+        var result = Validate(Protect(), ("d", "deliver-api", Deliver("data", dataPath)));
+
+        var issue = Assert.Single(result.Issues, i => i.Code == "protect.password_used_elsewhere");
+        Assert.Equal(GraphValidator.Warning, issue.Severity);
+        Assert.Equal("d", issue.NodeId);
+        Assert.DoesNotContain(result.Issues, i => i.Code == "protect.password_with_document");
+    }
+
+    [Theory]
+    [InlineData("document-and-data", "invoice")]
+    [InlineData("data", "protectionist")]
+    [InlineData("document", "")]
+    public void Deliver_via_api_whose_data_does_not_hold_the_password_is_clean(string body, string dataPath)
+    {
+        var result = Validate(Protect(), ("d", "deliver-api", Deliver(body, dataPath)));
+
+        Assert.DoesNotContain(result.Issues, i => i.Code.StartsWith("protect.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Simulated_deliver_via_api_is_clean()
+    {
+        var simulated = new JsonObject { ["url"] = "https://partner.example.test/x", ["body"] = "document-and-data", ["dataPath"] = "" };
+
+        Assert.DoesNotContain(Validate(Protect(), ("d", "deliver-api", simulated)).Issues, i => i.Code.StartsWith("protect.", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("protection", true)]
+    [InlineData("protection.password", true)]
+    [InlineData("extracted", false)]
+    public void Human_review_of_the_password_is_a_warning(string field, bool warned)
+    {
+        var review = new JsonObject { ["field"] = field, ["reviewers"] = "Approver", ["escalateAfter"] = "1d" };
+        var result = Validate(Protect(), ("r", "human-review", review));
+
+        var issues = result.Issues.Where(i => i.Code == "protect.password_used_elsewhere").ToList();
+        if (warned)
+        {
+            var issue = Assert.Single(issues);
+            Assert.Equal(GraphValidator.Warning, issue.Severity);
+            Assert.Equal("r", issue.NodeId);
+        }
+        else
+        {
+            Assert.Empty(issues);
+        }
+    }
+
+    private static JsonObject Pack(string format) =>
+        new() { ["mode"] = "real", ["name"] = "Pack", ["received"] = false, ["format"] = format, ["filename"] = format == "zip" ? "pack.zip" : "pack.pdf" };
+
+    [Fact]
+    public void Zip_pack_after_protect_is_an_error_pack_after()
+    {
+        var result = Validate(Protect(), ("p", "assemble-pack", Pack("zip")));
+
+        var issue = Assert.Single(result.Issues, i => i.Code == "protect.pack_after");
+        Assert.Equal(GraphValidator.Error, issue.Severity);
+        Assert.Equal("p", issue.NodeId);
+        Assert.Contains("after", issue.Message);
+    }
+
+    [Fact]
+    public void Pdf_pack_after_protect_is_a_warning_pack_after()
+    {
+        var issue = Assert.Single(Validate(Protect(), ("p", "assemble-pack", Pack("pdf"))).Issues, i => i.Code == "protect.pack_after");
+        Assert.Equal(GraphValidator.Warning, issue.Severity);
+    }
+
+    [Fact]
+    public void Combine_pdfs_after_protect_is_a_warning_pack_after()
+    {
+        var combine = new JsonObject { ["filename"] = "all.pdf" };
+        var issue = Assert.Single(Validate(Protect(), ("c", "combine-pdfs", combine)).Issues, i => i.Code == "protect.pack_after");
+        Assert.Equal(GraphValidator.Warning, issue.Severity);
+        Assert.Equal("c", issue.NodeId);
+    }
+
+    [Fact]
+    public void Simulated_pack_after_protect_is_clean()
+    {
+        var simulated = new JsonObject { ["mode"] = "simulated", ["name"] = "Pack", ["files"] = "a.pdf", ["format"] = "zip", ["filename"] = "pack.zip" };
+
+        Assert.DoesNotContain(Validate(Protect(), ("p", "assemble-pack", simulated)).Issues, i => i.Code == "protect.pack_after");
+    }
+
+    /// <summary>trigger → first → protect (the given step before Protect PDF).</summary>
+    private static WorkflowValidationDto ValidateBefore(string id, string type, JsonObject config)
+    {
+        var nodes = new JsonArray(
+            Node("trigger", "api-trigger", new JsonObject { ["path"] = "/hooks/x", ["auth"] = "none" }),
+            Node(id, type, config),
+            Node("protect", "protect-pdf", Protect()));
+        var edges = new JsonArray(Edge("trigger", "out", id), Edge(id, NodeCatalog.Find(type)!.Outputs[0].Id, "protect"));
+        using var doc = JsonDocument.Parse(new JsonObject { ["nodes"] = nodes, ["edges"] = edges }.ToJsonString());
+        var (parsed, _) = WorkflowDefinitionParser.Parse(doc.RootElement);
+        return GraphValidator.Validate(parsed!, new Dictionary<Guid, TemplateRef>());
+    }
+
+    [Fact]
+    public void Pack_before_protect_is_clean()
+    {
+        Assert.DoesNotContain(ValidateBefore("p", "assemble-pack", Pack("zip")).Issues, i => i.Code == "protect.pack_after");
+        Assert.DoesNotContain(ValidateBefore("c", "combine-pdfs", new JsonObject { ["filename"] = "all.pdf" }).Issues, i => i.Code == "protect.pack_after");
+    }
+
+    [Fact]
+    public void Archive_and_pack_only_on_the_failed_branch_are_not_after_the_lock()
+    {
+        var nodes = new JsonArray(
+            Node("trigger", "api-trigger", new JsonObject { ["path"] = "/hooks/x", ["auth"] = "none" }),
+            Node("protect", "protect-pdf", Protect()),
+            Node("mail", "send-email", Email("Your document", "document")),
+            Node("a", "archive", ArchiveConfig()),
+            Node("p", "assemble-pack", Pack("zip")));
+        var edges = new JsonArray(Edge("trigger", "out", "protect"), Edge("protect", "success", "mail"), Edge("protect", "failed", "a"), Edge("a", "out", "p"));
+        using var doc = JsonDocument.Parse(new JsonObject { ["nodes"] = nodes, ["edges"] = edges }.ToJsonString());
+        var (parsed, _) = WorkflowDefinitionParser.Parse(doc.RootElement);
+
+        var result = GraphValidator.Validate(parsed!, new Dictionary<Guid, TemplateRef>());
+
+        Assert.DoesNotContain(result.Issues, i => i.Code is "protect.archive_after" or "protect.pack_after");
+    }
+
+    [Fact]
+    public void Data_password_sharing_a_field_with_the_file_name_is_a_warning()
+    {
+        var result = Validate(Protect(new() { ["password"] = "data", ["passwordTemplate"] = "{{customer.birthDate}}-{{customer.pin}}", ["fileName"] = "statement-{{ customer.pin }}.pdf" }));
+
+        var issue = Assert.Single(result.Issues, i => i.Code == "protect.password_in_file_name");
+        Assert.Equal(GraphValidator.Warning, issue.Severity);
+        Assert.Equal("protect", issue.NodeId);
+        Assert.Equal("fileName", issue.Field);
+        Assert.Contains("customer.pin", issue.Message);
+        Assert.DoesNotContain("customer.birthDate", issue.Message);
+    }
+
+    [Fact]
+    public void Data_password_and_file_name_with_different_fields_is_clean() =>
+        Assert.DoesNotContain(
+            Validate(Protect(new() { ["password"] = "data", ["passwordTemplate"] = "{{customer.birthDate}}", ["fileName"] = "statement-{{invoice.number}}.pdf" })).Issues,
+            i => i.Code == "protect.password_in_file_name");
 
     [Fact]
     public void ResolveDataPassword_missing_value_names_the_path_not_a_value()

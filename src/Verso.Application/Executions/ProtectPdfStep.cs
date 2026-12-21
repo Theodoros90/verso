@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace Verso.Application.Executions;
 
 /// <summary>The Protect PDF step (ADR 0056). This part derives the passwords Verso generates; they are never logged or put in a message.</summary>
-public static class ProtectPdfStep
+public static partial class ProtectPdfStep
 {
     public const string Generated = "generated";
     public const string FromData = "data";
@@ -54,6 +54,13 @@ public static class ProtectPdfStep
         var open = template.IndexOf("{{", StringComparison.Ordinal);
         return open >= 0 && template.IndexOf("}}", open + 2, StringComparison.Ordinal) > open + 2;
     }
+
+    /// <summary>The data paths of the template's <c>{{field}}</c> and <c>{{field | filter}}</c> pieces, without the filters.</summary>
+    public static IReadOnlySet<string> FieldPaths(string template) =>
+        FieldToken().Matches(template).Select(m => m.Groups[1].Value).ToHashSet(StringComparer.Ordinal);
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\{\{\s*([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\s*(?:\|[^}]*)?\}\}", System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex FieldToken();
 
     /// <summary>
     /// The password built from the template and the run data. A failure gives a code and a message that name paths, never values.

@@ -39,6 +39,17 @@ public sealed class PdfProtectTests
     }
 
     [Fact]
+    public void Non_ascii_password_round_trips()
+    {
+        const string unicode = "Ünïcødé-Pass1";
+        var bytes = new PdfSharpProtector().Protect(Pdf(2), new PdfProtection(unicode, true, true));
+
+        using var doc = Open(bytes, unicode);
+        Assert.Equal(2, doc.PageCount);
+        Assert.ThrowsAny<Exception>(() => Open(bytes, "Unicode-Pass1"));
+    }
+
+    [Fact]
     public void Protected_pdf_does_not_open_without_the_password()
     {
         Assert.ThrowsAny<Exception>(() => Open(Protect(), null));

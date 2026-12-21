@@ -341,14 +341,25 @@ public static class GraphValidator
 
     /// <summary>
     /// Protect PDF (ADR 0056), graph level. Only a generated password has a name to look for in other steps: a Send email that attaches the document and
-    /// carries the password is an error, any other step but Send SMS and Send email that mentions it is a warning, and an Archive after the step keeps the
-    /// protected copy (warning).
+    /// carries the password is an error, any other step but Send SMS and Send email that mentions it is a warning. After the step's 'Success' (its 'failed'
+    /// branch still has the open original): a real Deliver via API whose data holds the password (an error when it also sends the document, a warning
+    /// otherwise), a Human review of the password (warning), an Archive that keeps the protected copy (warning), and a pack or combined PDF made from the
+    /// locked copy (protect.pack_after: an error for a ZIP, which would also carry the open original, a warning for a PDF, which can't read it).
+    /// A data password that shares a field with the file name is a warning.
     /// </summary>
     private static IEnumerable<WorkflowIssueDto> ProtectPdfRules(ParsedDefinition definition, WorkflowNode node)
     {
+        var known = definition.Edges.Where(e => definition.Nodes.Any(n => n.Id == e.Source) && definition.Nodes.Any(n => n.Id == e.Target)).ToList();
+        var fromSuccess = known.Where(e => e.Source != node.Id || e.SourcePort == Executions.ProtectPdfStep.Success).ToList();
+        var after = LoopAnalysis.Reach(node.Id, fromSuccess, _ => false);
+
         if (Executions.ProtectPdfStep.Mode(node.Config) == Executions.ProtectPdfStep.Generated)
         {
-            var needle = Executions.ProtectPdfStep.ResultName(node.Config) + ".password";
+            var resultName = Executions.ProtectPdfStep.ResultName(node.Config);
+            var needle = resultName + ".password";
+            bool HoldsPassword(string path) => path.Length == 0 || path == resultName || path.StartsWith(resultName + ".", StringComparison.Ordinal);
+            const string elsewhere = "This step uses the generated PDF password. It would leave Verso through a channel you may not mean: only a Send SMS or a second Send email should carry it.";
+
             foreach (var other in definition.Nodes.Where(n => n.Id != node.Id))
             {
                 if (other.Type == NodeCatalog.SendEmail)
@@ -358,22 +369,67 @@ public static class GraphValidator
                         yield return new(Error, "protect.password_with_document",
                             "This email attaches the protected document and also carries its password, so the lock protects nothing. Send the password in a Send SMS or a second email without the attachment.", NodeId: other.Id);
                     }
+
+                    continue;
                 }
-                else if (other.Type != NodeCatalog.SendSms && other.Config.GetRawText().Contains(needle, StringComparison.Ordinal))
+
+                if (other.Type == NodeCatalog.DeliverApi && after.Contains(other.Id) && Executions.DeliverApiStep.IsReal(other.Config)
+                    && Executions.DeliverApiStep.SendsData(Executions.DeliverApiStep.Body(other.Config)) && HoldsPassword(Executions.DeliverApiStep.Text(other.Config, "dataPath")))
+                {
+                    yield return Executions.DeliverApiStep.Body(other.Config) == Executions.DeliverApiStep.BodyDocumentAndData
+                        ? new(Error, "protect.password_with_document",
+                            $"This delivery sends the protected document together with data that holds its password ('{needle}'), so the lock protects nothing. Send only the document, or choose a data path without '{resultName}'.", NodeId: other.Id)
+                        : new(Warning, "protect.password_used_elsewhere",
+                            $"This delivery sends data that holds the generated PDF password ('{needle}'). Choose a data path without '{resultName}' unless the API is meant to get it.", NodeId: other.Id);
+                    continue;
+                }
+
+                if (other.Type == NodeCatalog.HumanReviewStep && after.Contains(other.Id) && Setting(other.Config, "field") is { Length: > 0 } field && HoldsPassword(field))
                 {
                     yield return new(Warning, "protect.password_used_elsewhere",
-                        "This step uses the generated PDF password. It would leave Verso through a channel you may not mean: only a Send SMS or a second Send email should carry it.", NodeId: other.Id);
+                        $"This review shows the generated PDF password ('{needle}') to the reviewer and keeps it in its step result. Review another field.", NodeId: other.Id);
+                    continue;
+                }
+
+                if (other.Type != NodeCatalog.SendSms && other.Config.GetRawText().Contains(needle, StringComparison.Ordinal))
+                {
+                    yield return new(Warning, "protect.password_used_elsewhere", elsewhere, NodeId: other.Id);
                 }
             }
         }
+        else if (SharedField(Executions.ProtectPdfStep.Text(node.Config, "passwordTemplate"), Executions.ProtectPdfStep.Text(node.Config, "fileName")) is { } shared)
+        {
+            yield return new(Warning, "protect.password_in_file_name",
+                $"The file name uses '{shared}', which is also part of the password, so anyone who sees the file name learns part of it. Build the file name from other fields.", NodeId: node.Id, Field: "fileName");
+        }
 
-        var known = definition.Edges.Where(e => definition.Nodes.Any(n => n.Id == e.Source) && definition.Nodes.Any(n => n.Id == e.Target)).ToList();
-        var after = LoopAnalysis.Reach(node.Id, known, _ => false);
         foreach (var archive in definition.Nodes.Where(n => n.Type == NodeCatalog.Archive && after.Contains(n.Id)))
         {
             yield return new(Warning, "protect.archive_after",
                 "This Archive comes after Protect PDF, so it keeps the protected copy and Verso does not keep its password. Put Archive before Protect PDF to keep the open original.", NodeId: archive.Id);
         }
+
+        foreach (var pack in definition.Nodes.Where(n => after.Contains(n.Id)))
+        {
+            var realPack = pack.Type == NodeCatalog.AssemblePack && Executions.AssemblePackStep.Mode(pack.Config) == Executions.AssemblePackStep.ModeReal;
+            if (realPack && Setting(pack.Config, "format") != "pdf")
+            {
+                yield return new(Error, "protect.pack_after",
+                    "This ZIP pack comes after Protect PDF, so it would hold the locked copy together with the open original. Put Protect PDF after the pack.", NodeId: pack.Id);
+            }
+            else if (realPack || pack.Type == NodeCatalog.CombinePdfs)
+            {
+                yield return new(Warning, "protect.pack_after",
+                    "This step comes after Protect PDF and can't read the locked copy, so the run would fail here. Put Protect PDF after the pack or combine.", NodeId: pack.Id);
+            }
+        }
+    }
+
+    /// <summary>The first <c>{{field}}</c> path both templates use, or null.</summary>
+    private static string? SharedField(string passwordTemplate, string fileName)
+    {
+        var inPassword = Executions.ProtectPdfStep.FieldPaths(passwordTemplate);
+        return Executions.ProtectPdfStep.FieldPaths(fileName).FirstOrDefault(inPassword.Contains);
     }
 
     /// <summary>The template a Map fields step prepares data for: the first one a Generate PDF step uses (the designer shows the same one).</summary>
@@ -487,7 +543,7 @@ public static class GraphValidator
         (NodeCatalog.CallProcedure, "failed") => "Data that can't make the call (for example a missing value for a parameter) will end the run as Rejected.",
         (NodeCatalog.CallProcedure, "not-found") => "A procedure that returns no row ends the run here.",
         (NodeCatalog.CombinePdfs, "failed") => "A run with fewer than two PDFs to combine ends here as Rejected.",
-        (NodeCatalog.ProtectPdf, "failed") => "A password the data can't make (a missing value, too short or too long) will end the run as Rejected; so will a run with no PDF, or a PDF Verso can't read.",
+        (NodeCatalog.ProtectPdf, "failed") => "A password the data can't make will end the run as Rejected.",
         (NodeCatalog.UploadSftp, "failed") => "A file name the data can't make, or a file already in the folder (when not overwriting), will end the run as Rejected.",
         (NodeCatalog.WriteMetadata, "failed") => "A value the data can't give, or a file already in the folder (when not overwriting), will end the run as Rejected.",
         (NodeCatalog.DeliverApi, "failed") => "Data that can't make the request (a missing path value or data path), or a delivery the API refuses as invalid, will end the run as Rejected.",
