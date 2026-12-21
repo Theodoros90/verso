@@ -15,7 +15,9 @@
   Write-once data (enforced here, in addition to the application):
     - audit.AuditEntries      INSERT/SELECT only, for both roles
     - documents.ArchiveRecords INSERT/SELECT only (Worker); SELECT only (API)
-  Nothing is ever deleted from templates, workflows, executions or documents by the applications.
+  Nothing is ever deleted from templates, workflows, executions or documents by the applications, except a deactivated
+  workflow that never ran, and only through the procedure workflows.DeleteNeverRunWorkflow (ADR 0057): the DENY below stays,
+  ownership chaining lets the procedure delete, so every schema and the procedure must keep one owner (dbo).
   Verified by tests/Verso.Api.Tests/LeastPrivilegeTests.cs, which runs the whole flow under these roles.
 */
 SET NOCOUNT ON;
@@ -41,6 +43,7 @@ GRANT INSERT, UPDATE         ON OBJECT::ingestion.FolderAccessTests TO verso_api
 GRANT INSERT, UPDATE         ON OBJECT::ingestion.TypedFolderPaths       TO verso_api;  -- paths typed into Folder input steps (recorded when a workflow is published)
 GRANT INSERT, UPDATE, DELETE ON OBJECT::ingestion.Uploads                TO verso_api;  -- File upload: stage the file, link its run, drop it when the run can't start or it expired (ADR 0023)
 GRANT UPDATE                 ON OBJECT::ingestion.EventWaits             TO verso_api;  -- Wait for event: an arriving event resolves the waits it matches (ADR 0036)
+GRANT EXECUTE                ON OBJECT::workflows.DeleteNeverRunWorkflow TO verso_api;  -- the one way to delete a workflow: deactivated and never run (ADR 0057)
 
 -- ----- Worker: runs executions and previews; never authors templates or workflows -----
 GRANT SELECT                 ON SCHEMA::templates  TO verso_worker;
