@@ -13,6 +13,7 @@ import type { NodeTypeDto, WorkflowSummaryDto } from '@/lib/api/generated'
 import { workflowsApi } from '@/lib/api/workflows'
 
 import { DeactivateWorkflowDialog } from './DeactivateWorkflowDialog'
+import { DeleteWorkflowDialog } from './DeleteWorkflowDialog'
 import { DuplicateWorkflowDialog } from './DuplicateWorkflowDialog'
 import { FillFormDialog } from './FillFormDialog'
 import { RunWorkflowDialog } from './RunWorkflowDialog'
@@ -33,6 +34,7 @@ export function WorkflowListPage() {
   const [reloads, setReloads] = useState(0)
   const [notice, setNotice] = useState<{ tone: 'ok' | 'err'; message: string } | null>(null)
   const [deactivating, setDeactivating] = useState<WorkflowSummaryDto | null>(null)
+  const [deleting, setDeleting] = useState<WorkflowSummaryDto | null>(null)
   const [duplicating, setDuplicating] = useState<WorkflowSummaryDto | null>(null)
   const [uploading, setUploading] = useState<WorkflowSummaryDto | null>(null)
   const [running, setRunning] = useState<WorkflowSummaryDto | null>(null)
@@ -209,7 +211,7 @@ export function WorkflowListPage() {
                   <span className="rounded-lg border border-line px-3 py-1 text-[12px] text-ink">{w.hasDraft ? 'View draft' : 'Open'}</span>
                 </span>
               </Link>
-              {(canCreate || (canUpload && w.isActive && (w.acceptsUpload || w.manualRun || w.form))) && (
+              {(canCreate || (permissions.administer && !w.isActive) || (canUpload && w.isActive && (w.acceptsUpload || w.manualRun || w.form))) && (
                 <WorkflowMenu
                   workflow={w}
                   canEdit={canCreate}
@@ -222,6 +224,8 @@ export function WorkflowListPage() {
                   onDuplicate={() => setDuplicating(w)}
                   onDeactivate={() => setDeactivating(w)}
                   onActivate={() => void change(() => workflowsApi.activate(w.id), `“${w.name}” is active again and is back in the list.`)}
+                  canDelete={permissions.administer && !w.isActive}
+                  onDelete={() => setDeleting(w)}
                 />
               )}
             </li>
@@ -272,11 +276,25 @@ export function WorkflowListPage() {
           }}
         />
       )}
+      {deleting && (
+        <DeleteWorkflowDialog
+          workflow={deleting}
+          open
+          onOpenChange={(open) => !open && setDeleting(null)}
+          onDone={() => {
+            setNotice({ tone: 'ok', message: `“${deleting.name}” was deleted.` })
+            setReloads((n) => n + 1)
+          }}
+        />
+      )}
     </div>
   )
 }
 
-/** The “⋯” menu of a card: Run, Fill in form and Upload file (operators, workflows that start that way), then for authors Duplicate, Deactivate (asks first) or Activate. */
+/**
+ * The “⋯” menu of a card: Run, Fill in form and Upload file (operators, workflows that start that way), then for authors Duplicate, Deactivate (asks
+ * first) or Activate, and for administrators Delete on a deactivated workflow (asks first; the API refuses one that has run, ADR 0057).
+ */
 function WorkflowMenu({
   workflow,
   canEdit,
@@ -289,6 +307,8 @@ function WorkflowMenu({
   onDuplicate,
   onDeactivate,
   onActivate,
+  canDelete,
+  onDelete,
 }: {
   workflow: WorkflowSummaryDto
   canEdit: boolean
@@ -301,6 +321,8 @@ function WorkflowMenu({
   onDuplicate: () => void
   onDeactivate: () => void
   onActivate: () => void
+  canDelete: boolean
+  onDelete: () => void
 }) {
   const item = 'cursor-pointer rounded px-2.5 py-1.5 text-[13px] text-ink outline-none data-[highlighted]:bg-surface-2'
   return (
@@ -339,6 +361,11 @@ function WorkflowMenu({
           ) : (
             <DropdownMenu.Item className={item} onSelect={onActivate}>
               Activate
+            </DropdownMenu.Item>
+          )}
+          {canDelete && (
+            <DropdownMenu.Item className={`${item} text-err`} onSelect={onDelete}>
+              Delete…
             </DropdownMenu.Item>
           )}
         </DropdownMenu.Content>
