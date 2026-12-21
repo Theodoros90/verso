@@ -18,6 +18,7 @@ How it behaves:
 - The locked copy becomes the run's current document: the email attaches it, the open original is already in the Archive because Archive comes **before** Protect PDF. (An Archive after it would keep the locked copy, and the designer warns with `protect.archive_after`.)
 - The password is only in memory and in the SMS. It is not in step results, logs, audit or the run page.
 - Putting `{{protection.password}}` in the email that carries the file is a design error (`protect.password_with_document`): the designer blocks publishing.
+- **Protect after packing.** To lock a pack, put Protect PDF after Assemble document pack (combined PDF) or Combine PDFs. A ZIP pack after Protect PDF is a design error (`protect.pack_after`: the ZIP would hold the locked copy and the open original); a combined PDF after it is a warning, because it can't read the locked copy.
 
 **Why SMS and not a second email:** anyone who can read the mailbox gets both emails. A second email to the same address is allowed, but a different channel protects more.
 
@@ -32,7 +33,8 @@ When the customer already knows a value, no second message is needed:
 Protect PDF: Password *Built from the run's data*, password pattern `{{customer.birthDate}}{{customer.idLast4}}`, for example `19800315` plus `4821` gives `198003154821`.
 
 - The pattern must hold at least one `{{field}}`: a fixed password typed into the step is refused (`protect.fixed_password`).
-- A missing value, or a result shorter than 4 or longer than 128 characters, takes the **Failed** output. Unconnected, the run ends **Rejected** (`data.protect_invalid`); the message names the data paths, never the values.
+- A missing value (`protect.password_missing`), a result shorter than 4 or longer than 128 characters (`protect.password_length`) or one holding a control character (`protect.password_invalid`) takes the **Failed** output. Unconnected, the run ends **Rejected** (`data.protect_invalid`). Only the missing-value message names the data paths; the others name nothing. None of them ever holds a value.
+- Don't build the file name from a field the password uses: the designer warns with `protect.password_in_file_name`.
 - Nothing is added to the run data in this mode, so there is no `{{protection.password}}`.
 
 Tell customers which value opens the file, for example in the email body ("your date of birth followed by the last four digits of your ID").

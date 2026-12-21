@@ -49,6 +49,8 @@ Encryption: PDF standard security handler, revision 6, **AES-256** (PDFsharp `Se
 - the result is shorter than 4 or longer than 128 characters (`protect.password_length`);
 - the result holds a control character (`protect.password_invalid`).
 
+Letters outside ASCII are allowed: AES-256 (revision 6) takes the password as UTF-8, and a password such as `Ünïcødé-Pass1` opens the file in PDFsharp and in PdfPig (tests).
+
 Nothing is merged into the data in this mode.
 
 **Neither password ever appears** in step results, logs, events, audit, DTOs, the run page or the publish audit. Run data is not persisted between steps, and Send email and Send SMS store neither their text nor their body, so `{{protection.password}}` is only ever in memory and in the outgoing message.
@@ -71,9 +73,15 @@ The step is not in `NodeCatalog.ChangesOutsideWorld`: it changes nothing outside
 
 ### 6. Design-time checks (GraphValidator)
 
-- **Error `protect.password_with_document`:** a Send email step that attaches the document and whose subject or body uses `{{<resultName>.password}}`. That puts the password and the file in the same message, which protects nothing.
-- **Warning `protect.password_used_elsewhere`:** any step other than Send email or Send SMS whose settings mention `<resultName>.password`, such as Write to database, Write metadata file or Transform data. The password would leave Verso through a channel the author may not mean.
-- **Warning `protect.archive_after`:** an Archive step reachable from a Protect PDF step. The archive would keep the protected copy, and Verso does not keep its password. Put Archive before Protect PDF to keep the open original.
+"After the step" below means reachable from its `success` port only: the `failed` branch still has the open original and no password.
+
+The first two checks, and the Deliver via API and Human review cases, apply to a generated password only (a data-built one has no name in the data).
+
+- **Error `protect.password_with_document`:** a Send email step that attaches the document and whose subject or body uses `{{<resultName>.password}}`. That puts the password and the file in the same message, which protects nothing. Also a real Deliver via API (with a connection) after the step whose body is `document-and-data` and whose data path is empty (all the data), `<resultName>` or starts with `<resultName>.`.
+- **Warning `protect.password_used_elsewhere`:** any step other than Send email or Send SMS whose settings mention `<resultName>.password`, such as Write to database, Write metadata file or Transform data. The password would leave Verso through a channel the author may not mean. Also a real Deliver via API after the step whose body is `data` with such a data path, and a Human review after the step whose field is `<resultName>` or starts with `<resultName>.` (the reviewer sees the password and the review's step result keeps it).
+- **Warning `protect.archive_after`:** an Archive step after a Protect PDF step. The archive would keep the protected copy, and Verso does not keep its password. Put Archive before Protect PDF to keep the open original.
+- **`protect.pack_after`:** a pack or combined PDF made after a Protect PDF step. An error for a real Assemble document pack with the ZIP format (the ZIP would hold the locked copy together with the open original); a warning for a real Assemble document pack with the combined PDF format, or a Combine PDFs step (it can't read the locked copy, so the run would fail there). Put Protect PDF after the pack or combine.
+- **Warning `protect.password_in_file_name`:** a data-built password whose `passwordTemplate` and the step's `fileName` use the same `{{field}}` (same path, filters ignored). Anyone who sees the file name learns part of the password. The message names the path only.
 - **Port message:** an unconnected `failed` port says "A password the data can't make will end the run as Rejected."
 
 ### 7. A second message is ordinary workflow

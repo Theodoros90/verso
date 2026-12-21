@@ -20,7 +20,7 @@
 - Source PDF limit 50 MB (`ProtectPdfStep.MaxBytes = 50 * 1024 * 1024`).
 - `resultName` default `protection`, pattern `^[A-Za-z][A-Za-z0-9_]{0,63}$`.
 - Owner password: 32 random characters from `RandomNumberGenerator`, never kept.
-- Error codes, exactly: `protect.no_document`, `protect.not_pdf`, `protect.invalid_pdf`, `protect.too_large`, `protect.no_master_key`, `protect.restore`, `protect.password_missing`, `protect.password_length`, `protect.password_invalid`, `protect.fixed_password`, `protect.password_with_document`, `protect.password_used_elsewhere`, `protect.archive_after`, `data.protect_invalid`.
+- Error codes, exactly: `protect.no_document`, `protect.not_pdf`, `protect.invalid_pdf`, `protect.too_large`, `protect.no_master_key`, `protect.restore`, `protect.password_missing`, `protect.password_length`, `protect.password_invalid`, `protect.fixed_password`, `protect.password_with_document`, `protect.password_used_elsewhere`, `protect.archive_after`, `protect.pack_after`, `protect.password_in_file_name`, `data.protect_invalid`.
 - Commands are run from PowerShell (memory: Git Bash breaks Vitest). Per CLAUDE.md, report the commands and their actual results.
 
 ## Review Focus
