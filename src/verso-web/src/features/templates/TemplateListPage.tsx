@@ -1,4 +1,5 @@
-import { Plus } from 'lucide-react'
+import { MoreHorizontal, Plus } from 'lucide-react'
+import { DropdownMenu } from 'radix-ui'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 
@@ -11,6 +12,8 @@ import { ApiError } from '@/lib/api/client'
 import { documentCategoriesApi } from '@/lib/api/documentCategories'
 import type { DocumentCategoryDto, TemplateSummaryDto } from '@/lib/api/generated'
 import { templatesApi } from '@/lib/api/templates'
+
+import { DeleteTemplateDialog } from './DeleteTemplateDialog'
 
 type ListState = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; items: TemplateSummaryDto[] }
 
@@ -38,7 +41,12 @@ export function TemplateListPage() {
   const [categories, setCategories] = useState<DocumentCategoryDto[]>([])
   const [params, setParams] = useSearchParams()
   const categoryFilter = params.get('category') ?? ''
-  const canCreate = usePermissions().templateAuthoring
+  const permissions = usePermissions()
+  const canCreate = permissions.templateAuthoring
+  const canDelete = permissions.administer
+  const [deleting, setDeleting] = useState<TemplateSummaryDto | null>(null)
+  const [reloads, setReloads] = useState(0)
+  const [notice, setNotice] = useState<string | null>(null)
 
   // Only active categories are offered; if the request fails the list and the dialog still work without them.
   useEffect(() => {
@@ -60,7 +68,7 @@ export function TemplateListPage() {
         setState({ kind: 'error', message: e instanceof Error ? e.message : 'Could not load templates.' })
       })
     return () => controller.abort()
-  }, [categoryFilter])
+  }, [categoryFilter, reloads])
 
   const setFilter = (value: string) => {
     setState({ kind: 'loading' })
@@ -87,6 +95,11 @@ export function TemplateListPage() {
         )}
       </div>
 
+      {notice && (
+        <p role="status" className="mb-4 rounded-lg border border-ok/30 bg-ok-soft px-4 py-2.5 text-[13px] text-ok">
+          {notice}
+        </p>
+      )}
       {state.kind === 'loading' && <p className="text-ink-3">Loading templates…</p>}
       {state.kind === 'error' && (
         <p role="alert" className="rounded-lg border border-err/30 bg-err-soft px-4 py-3 text-err">
@@ -102,7 +115,7 @@ export function TemplateListPage() {
       {state.kind === 'ready' && state.items.length > 0 && (
         <ul aria-label="Templates" className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-3.5">
           {state.items.map((t) => (
-            <li key={t.id}>
+            <li key={t.id} className="relative">
               <Link
                 to={`/templates/${t.id}`}
                 className="block overflow-hidden rounded-[10px] border border-line bg-surface text-ink no-underline hover:border-line-strong"
@@ -119,13 +132,45 @@ export function TemplateListPage() {
                   <div className="mt-1 text-[12px] text-ink-3">Edited {dateFormat.format(new Date(t.updatedAt))}</div>
                 </div>
               </Link>
+              {canDelete && <TemplateMenu template={t} onDelete={() => setDeleting(t)} />}
             </li>
           ))}
         </ul>
       )}
 
       <NewTemplateDialog open={creating} onOpenChange={setCreating} categories={categories} />
+      {deleting && (
+        <DeleteTemplateDialog
+          template={deleting}
+          open
+          onOpenChange={(open) => !open && setDeleting(null)}
+          onDone={() => {
+            setNotice(`“${deleting.name}” was deleted.`)
+            setReloads((n) => n + 1)
+          }}
+        />
+      )}
     </div>
+  )
+}
+
+/** The “⋯” menu of a card, for administrators: Delete… (asks first; the API refuses a template a workflow names or a run or document used, ADR 0058). */
+function TemplateMenu({ template, onDelete }: { template: TemplateSummaryDto; onDelete: () => void }) {
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger asChild>
+        <Button variant="ghost" size="icon" aria-label={`Actions for ${template.name}`} className="absolute top-2 right-2 size-7 bg-surface/80">
+          <MoreHorizontal />
+        </Button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content align="end" sideOffset={4} className="z-50 min-w-40 rounded-lg border border-line bg-surface p-1 shadow-lg">
+          <DropdownMenu.Item className="cursor-pointer rounded px-2.5 py-1.5 text-[13px] text-err outline-none data-[highlighted]:bg-surface-2" onSelect={onDelete}>
+            Delete…
+          </DropdownMenu.Item>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
   )
 }
 

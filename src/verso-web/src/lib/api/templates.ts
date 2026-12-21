@@ -36,6 +36,9 @@ export const templatesApi = {
   setFormat: (id: string, formatKey: string | null) =>
     request<TemplateDto>(`${base}/${id}/format`, { method: 'PUT', body: { formatKey } }).then((r) => r.body),
 
+  /** Deletes for good a template no workflow names and no run or document used (administrators only, ADR 0058). 409 otherwise. */
+  delete: (id: string) => request<void>(`${base}/${id}`, { method: 'DELETE' }).then(() => undefined),
+
   create: (body: CreateTemplateRequest) => request<TemplateDto>(base, { method: 'POST', body }).then((r) => r.body),
 
   get: (id: string, signal?: AbortSignal) => request<TemplateDto>(`${base}/${id}`, { signal }).then((r) => r.body),

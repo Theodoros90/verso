@@ -4,6 +4,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 
 import { routes } from '@/app/routes'
+import { setSession } from '@/lib/auth'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
@@ -132,5 +133,86 @@ describe('Template list', () => {
     expect(await screen.findByRole('link', { name: /Commercial invoice/ })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /New template/ }))
     expect(screen.getByLabelText('Category (optional)')).toBeInTheDocument()
+  })
+})
+
+describe('Template list: delete (ADR 0058)', () => {
+  /** A list that answers DELETE: `refuse` makes the API say no. */
+  function stubDelete(refuse?: string) {
+    let items = [item(), item({ id: 'a2', key: 'INV-OLD', name: 'Old invoice' })]
+    const deleted: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        if (url === '/api/health') return json({ status: 'Healthy', totalDurationMs: 1, checks: [] })
+        if (url.startsWith('/api/v1/document-categories')) return json([])
+        if (url.startsWith('/api/v1/templates?')) return json({ items, page: 1, pageSize: 100, total: items.length })
+        const one = /^\/api\/v1\/templates\/([^/]+)$/.exec(url)
+        if (one && init.method === 'DELETE') {
+          if (refuse) return json({ title: 'Conflict', detail: refuse, code: 'template.delete_in_workflow' }, 409)
+          deleted.push(one[1]!)
+          items = items.filter((t) => t.id !== one[1])
+          return new Response(null, { status: 204 })
+        }
+        return json({ title: 'Not found' }, 404)
+      }),
+    )
+    return deleted
+  }
+
+  const open = () => render(<RouterProvider router={createMemoryRouter(routes, { initialEntries: ['/templates'] })} />)
+
+  it('asks for the key before deleting, then removes the template from the list', async () => {
+    const deleted = stubDelete()
+    open()
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Actions for Old invoice' }))
+    await user.click(await screen.findByRole('menuitem', { name: /Delete/ }))
+    const dialog = await screen.findByRole('dialog', { name: /Delete "Old invoice"/ })
+    expect(dialog).toHaveTextContent('can’t be undone')
+    const confirm = within(dialog).getByRole('button', { name: 'Delete template' })
+    expect(confirm).toBeDisabled()
+    await user.type(within(dialog).getByLabelText(/Type the key/), 'INV-OL')
+    expect(confirm).toBeDisabled()
+    await user.type(within(dialog).getByLabelText(/Type the key/), 'D')
+    await user.click(confirm)
+
+    await waitFor(() => expect(deleted).toEqual(['a2']))
+    await waitFor(() => expect(screen.queryByRole('link', { name: /Old invoice/ })).not.toBeInTheDocument())
+    expect(screen.getByRole('status')).toHaveTextContent('“Old invoice” was deleted.')
+    expect(screen.getByRole('link', { name: /Commercial invoice/ })).toBeInTheDocument()
+  })
+
+  it('shows why the API refused and keeps the template', async () => {
+    const deleted = stubDelete('A workflow names this template, in a draft or a published version.')
+    open()
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Actions for Old invoice' }))
+    await user.click(await screen.findByRole('menuitem', { name: /Delete/ }))
+    const dialog = await screen.findByRole('dialog')
+    await user.type(within(dialog).getByLabelText(/Type the key/), 'INV-OLD')
+    await user.click(within(dialog).getByRole('button', { name: 'Delete template' }))
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('A workflow names this template')
+    expect(deleted).toEqual([])
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.getByRole('link', { name: /Old invoice/ })).toBeInTheDocument()
+  })
+
+  it('offers no Delete to a template author who is not an administrator', async () => {
+    stubDelete()
+    setSession({
+      mode: 'Development',
+      me: { id: 'dev.template-author', name: 'dev.template-author', roles: [], permissions: { read: true, templateAuthoring: true, workflowAuthoring: false, operate: false, readPayload: false, readAudit: false, administer: false } },
+      getToken: async () => 'dev:dev.template-author',
+      signOut: () => undefined,
+    })
+    open()
+
+    await screen.findByRole('link', { name: /Old invoice/ })
+    expect(screen.queryByRole('button', { name: /Actions for/ })).not.toBeInTheDocument()
   })
 })
