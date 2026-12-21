@@ -69,6 +69,7 @@ public static class NodeCatalog
     public const string SendEmail = "send-email";
     public const string PrintQueue = "print-queue";
     public const string UploadSftp = "upload-sftp";
+    public const string FolderOutput = "folder-output";
     public const string WriteMetadata = "write-metadata";
     public const string DeliverApi = "deliver-api";
     public const string RequestSignature = "request-signature";
@@ -85,7 +86,7 @@ public static class NodeCatalog
     /// a final failure, a succeeded one is only replayed on resume, and a For each containing one checks that its list is unchanged before resuming (ADR 0020).
     /// (A step may still ask for a retry with a retryable <c>StepException</c> when it knows nothing has changed yet, as Upload to SFTP does before its rename.)
     /// </summary>
-    public static bool ChangesOutsideWorld(string type) => type is WriteDatabase or SendSms or WriteMetadata;
+    public static bool ChangesOutsideWorld(string type) => type is WriteDatabase or SendSms or WriteMetadata or FolderOutput;
 
     /// <summary>
     /// <see cref="ChangesOutsideWorld(string)"/> for one node: also a Call stored procedure step whose effect is "Changes data" (ADR 0039) and an Upload to SFTP
@@ -1173,6 +1174,24 @@ public static class NodeCatalog
               "required": ["queue", "envelope"] }
             """,
             $$"""{ "queue": "", "envelope": "{{Executions.PrintQueues.DefaultEnvelope}}", "duplex": true }"""),
+
+        Node(FolderOutput, "Folder output", "output",
+            "Saves the generated document (PDF, Word or HTML email) as a file in a folder on the Verso server or a share it can reach, one an administrator set up (ADR 0059). The file is written under a temporary name and renamed when complete; once renamed it is never saved again automatically. Put it after the step that makes the PDF.",
+            [In], [new PortDto(Executions.FolderOutputStep.Saved, "Saved", true), new PortDto(Executions.FolderOutputStep.Failed, "Failed", false)],
+            $$"""
+            { "type": "object",
+              "properties": {
+                "location": { "type": "string", "title": "Folder location", "minLength": 2, "maxLength": 64, "pattern": "{{Escape(Executions.FolderOutputStep.LocationKeyPattern)}}", "x-widget": "mono",
+                  "description": "The location's key as the administrator configured it (FileOutput:Locations), such as customer-letters. Lower-case letters, digits and hyphens. You never type a path." },
+                "folder": { "type": "string", "title": "Sub-folder (optional)", "maxLength": 300, "x-widget": "mono",
+                  "description": "A folder inside the location, such as invoices/2026. It must already exist: Verso never creates folders. Leave empty to save in the location itself." },
+                "fileName": { "type": "string", "title": "File name (optional)", "maxLength": {{Executions.UploadSftpStep.MaxFileNameTemplateLength}}, "x-widget": "pattern",
+                  "description": "Use fields such as INV-{{FileNameExample}}.pdf. Letters, digits, spaces, '.', '-' and '_' only. Leave empty to use the document's own file name." },
+                "ifExists": { "type": "string", "title": "If the file is already there", "enum": {{JsonSerializer.Serialize(Executions.UploadSftpStep.IfExists.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.UploadSftpStep.IfExists.Values)}}, "default": "{{Executions.UploadSftpStep.IfExistsFail}}",
+                  "description": "Fail takes the Failed output (the run ends Rejected when it isn't connected) and leaves the old file as it is." } },
+              "required": ["location"] }
+            """,
+            """{ "location": "", "folder": "", "fileName": "", "ifExists": "fail" }"""),
 
         Node(UploadSftp, "Upload to SFTP", "output",
             "Puts the generated document in a folder on an SFTP server, through an SFTP connection an administrator created and allowed uploads for (ADR 0040). The file is written under a temporary name and renamed when complete; once renamed it is never uploaded again automatically. With 'None (simulated)' nothing connects to a server and the step uploads nothing.",

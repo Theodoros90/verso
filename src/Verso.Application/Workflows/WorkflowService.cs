@@ -621,6 +621,17 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 template = Executions.MetadataFileStep.Template(n.Config), // the chosen format's template (addendum 1; older entries hold it as "xml")
             })
             .ToList();
+        // Folder output steps (ADR 0059): which location and sub-folder a workflow saves documents to, the file-name TEMPLATE and whether it overwrites.
+        var folderOutputs = parsed.Nodes.Where(n => n.Type == NodeCatalog.FolderOutput)
+            .Select(n => new
+            {
+                nodeId = n.Id,
+                location = Executions.FolderOutputStep.Location(n.Config),
+                folder = Executions.FolderOutputStep.SubFolder(n.Config),
+                fileName = Executions.FolderOutputStep.Text(n.Config, "fileName"),
+                ifExists = Executions.FolderOutputStep.Overwrite(n.Config) ? Executions.UploadSftpStep.IfExistsOverwrite : Executions.UploadSftpStep.IfExistsFail,
+            })
+            .ToList();
         // Protect PDF steps (ADR 0056): how each password is made. Only the TEMPLATE of a data password, never a value or a generated password.
         var pdfProtections = parsed.Nodes.Where(n => n.Type == NodeCatalog.ProtectPdf)
             .Select(n =>
@@ -780,6 +791,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (metadataFiles.Count > 0)
         {
             details["metadataFiles"] = metadataFiles;
+        }
+
+        if (folderOutputs.Count > 0)
+        {
+            details["folderOutputs"] = folderOutputs;
         }
 
         if (pdfProtections.Count > 0)

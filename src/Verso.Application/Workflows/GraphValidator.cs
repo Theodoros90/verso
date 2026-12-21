@@ -545,6 +545,7 @@ public static class GraphValidator
         (NodeCatalog.CombinePdfs, "failed") => "A run with fewer than two PDFs to combine ends here as Rejected.",
         (NodeCatalog.ProtectPdf, "failed") => "A password the data can't make will end the run as Rejected.",
         (NodeCatalog.UploadSftp, "failed") => "A file name the data can't make, or a file already in the folder (when not overwriting), will end the run as Rejected.",
+        (NodeCatalog.FolderOutput, "failed") => "A file name the data can't make, or a file already in the folder (when not overwriting), will end the run as Rejected.",
         (NodeCatalog.WriteMetadata, "failed") => "A value the data can't give, or a file already in the folder (when not overwriting), will end the run as Rejected.",
         (NodeCatalog.DeliverApi, "failed") => "Data that can't make the request (a missing path value or data path), or a delivery the API refuses as invalid, will end the run as Rejected.",
         (NodeCatalog.RequestSignature, "failed") => "Data that can't make the envelope (a missing signer, an address that isn't one), or an envelope DocuSign refuses as invalid, will end the run as Rejected.",
@@ -937,6 +938,25 @@ public static class GraphValidator
                 if (Executions.UploadSftpStep.ValidateFileNameTemplate(Executions.UploadSftpStep.Text(c, "fileName")) is { } fileNameProblem)
                 {
                     yield return new(Error, "config.invalid", fileNameProblem, NodeId: node.Id, Field: "fileName");
+                }
+
+                break;
+
+            case NodeCatalog.FolderOutput:
+                // ADR 0059. The lengths and the key shape are checked by the schema; whether the location exists on the server is not checked here.
+                if (!Executions.PrintQueues.IsValidKey(Executions.FolderOutputStep.Location(c)))
+                {
+                    yield return new(Error, "config.invalid", "Type the key of a folder location (lower-case letters, digits and hyphens), as the administrator configured it.", NodeId: node.Id, Field: "location");
+                }
+
+                if (!Executions.MetadataFileStep.IsValidSubFolder(Executions.FolderOutputStep.SubFolder(c)))
+                {
+                    yield return new(Error, "config.invalid", "The sub-folder is made of plain folder names such as invoices/2026: no '..', no name starting with '.' or '~'.", NodeId: node.Id, Field: "folder");
+                }
+
+                if (Executions.FolderOutputStep.ValidateFileNameTemplate(Executions.FolderOutputStep.Text(c, "fileName")) is { } folderNameProblem)
+                {
+                    yield return new(Error, "config.invalid", folderNameProblem, NodeId: node.Id, Field: "fileName");
                 }
 
                 break;

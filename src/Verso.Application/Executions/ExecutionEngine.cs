@@ -604,6 +604,7 @@ public sealed partial class ExecutionEngine(
         or (NodeCatalog.QueryDatabase, "failed") or (NodeCatalog.RunCommand, RunCommandStep.Failed) or (NodeCatalog.WriteDatabase, "failed") or (NodeCatalog.CallProcedure, StoredProcedureStep.Failed) or (NodeCatalog.FetchApi, "failed") or (NodeCatalog.SendSms, "failed") or (NodeCatalog.EmailInbox, "failed")
         or (NodeCatalog.UploadSftp, UploadSftpStep.Failed)
         or (NodeCatalog.WriteMetadata, MetadataFileStep.Failed)
+        or (NodeCatalog.FolderOutput, FolderOutputStep.Failed)
         or (NodeCatalog.DeliverApi, DeliverApiStep.Failed)
         or (NodeCatalog.RequestSignature, RequestSignatureStep.Failed or RequestSignatureStep.NotSigned)
         or (NodeCatalog.AiExtract, "failed" or "needs-review")
@@ -851,6 +852,7 @@ public sealed partial class ExecutionEngine(
         NodeCatalog.PrintQueue => PrintQueueAsync(run, node, ct),
         NodeCatalog.UploadSftp => UploadSftpStep.IsReal(node.Config) ? UploadSftpAsync(run, node, ct) : Task.FromResult(UploadSftp(node)),
         NodeCatalog.WriteMetadata => WriteMetadataAsync(run, node, ct),
+        NodeCatalog.FolderOutput => FolderOutputAsync(run, node, ct),
         NodeCatalog.DeliverApi => DeliverApiStep.IsReal(node.Config) ? DeliverApiAsync(run, node, ct) : Task.FromResult(DeliverApi(node)),
         NodeCatalog.RequestSignature => RequestSignatureStep.IsReal(node.Config) ? RequestSignatureAsync(run, node, ct) : Task.FromResult(RequestSignature(node)),
         NodeCatalog.AssemblePack => AssemblePackStep.Mode(node.Config) == AssemblePackStep.ModeReal ? AssemblePackAsync(run, node, ct) : Task.FromResult(AssemblePack(node)),
@@ -2459,6 +2461,8 @@ public sealed partial class ExecutionEngine(
                 $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the file may or may not be in the SFTP folder. Check the folder before retrying."),
             NodeCatalog.WriteMetadata => ("metadata.outcome_unknown", MetadataMessages.OutcomeUnknown,
                 $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the metadata file may or may not be in the folder. Check the folder before retrying."),
+            NodeCatalog.FolderOutput => ("folder.outcome_unknown", FolderOutputMessages.OutcomeUnknown,
+                $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the file may or may not be in the folder. Check the folder before retrying."),
             NodeCatalog.DeliverApi => ("api.outcome_unknown", ApiDeliveryMessages.OutcomeUnknown,
                 $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the delivery may or may not have reached the API. Check with the receiving system before retrying."),
             NodeCatalog.RequestSignature => ("signature.outcome_unknown", Signatures.SignatureMessages.OutcomeUnknown,
@@ -2660,6 +2664,72 @@ public sealed partial class ExecutionEngine(
             JsonSerializer.Serialize(new { executionId = execution.Id, nodeId = node.Id, iteration = run.Iteration, target = where, key = target, folder, fileName, format, sizeBytes = bytes.Length, sha256, replaced }),
             execution.CorrelationId));
         return new Outcome(MetadataFileStep.Written, new { target = where, key = target, folder, fileName, format, sizeBytes = bytes.Length, sha256, replaced, durationMs });
+    }
+
+    /// <summary>
+    /// Folder output (ADR 0059): saves the run's current document as one file in a local location the administrator configured, under the file name built
+    /// from the run data. The document is read back from storage and its SHA-256 checked first. A file name the data can't make, or a file already there when
+    /// the step says not to overwrite, is the data's fault: port 'failed' (the run ends Rejected unless handled), nothing left behind. Failures before the
+    /// rename are retried when they are folder trouble; from the rename on, any failure is an unknown outcome and never retried. The result and the audit
+    /// entry hold the location key, sub-folder, file name, size and SHA-256; never the content or a path.
+    /// </summary>
+    private async Task<Outcome> FolderOutputAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        var location = FolderOutputStep.Location(node.Config);
+        var folder = FolderOutputStep.SubFolder(node.Config);
+        if (!PrintQueues.IsValidKey(location) || !MetadataFileStep.IsValidSubFolder(folder))
+        {
+            throw new StepException("folder.target_invalid", $"Step '{node.Title}' needs a location key and a sub-folder of plain folder names.", retryable: false);
+        }
+
+        var document = run.Document
+            ?? throw new StepException("folder.no_document", "There is no generated document to save: put a Generate PDF, Generate DOCX, Generate HTML email or Combine PDFs step before Folder output on this path.", retryable: false);
+        var (fileName, issues) = FolderOutputStep.ResolveFileName(FolderOutputStep.Text(node.Config, "fileName"), run.Data, document.FileName);
+        if (fileName is null)
+        {
+            return new Outcome(FolderOutputStep.Failed, new { issues });
+        }
+
+        var bytes = await store.ReadAsync(document.StorageKey, ct)
+            ?? throw new StepException("storage.missing", "The generated document is missing from storage.", retryable: true);
+        if (DocumentKeys.Sha256Hex(bytes) != document.Sha256)
+        {
+            throw new StepException("storage.integrity", "The stored document doesn't match its recorded SHA-256.", retryable: true);
+        }
+
+        var execution = run.Execution;
+        var overwrite = FolderOutputStep.Overwrite(node.Config);
+        bool replaced;
+        long durationMs;
+        try
+        {
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            replaced = await metadataFolder.WriteAsync(new MetadataFileWrite(location, folder, fileName, UploadSftpStep.TempName(execution.Id, node.Id, run.Iteration), bytes, overwrite), ct);
+            durationMs = (long)System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        }
+        catch (MetadataFileException ex)
+        {
+            if (ex.Code == "file.exists")
+            {
+                return new Outcome(FolderOutputStep.Failed, new { issues = new[] { new { code = ex.Code, message = ex.Message, field = "fileName" } } });
+            }
+
+            throw ex.OutcomeUnknown
+                ? new StepException("folder.outcome_unknown", FolderOutputMessages.OutcomeUnknown, retryable: false)
+                : new StepException(ex.Code, ex.Message, ex.Retryable);
+        }
+        catch (Exception ex) when (ex is not (OperationCanceledException or StepException))
+        {
+            // The writer reports failures as MetadataFileExceptions; anything else is unexpected and may have come after the rename was sent.
+            throw new StepException("folder.outcome_unknown", FolderOutputMessages.OutcomeUnknown, retryable: false);
+        }
+
+        // Audited when the file is known to be in place; saved with the step's success (the same SaveChanges in RunStepAsync).
+        db.AuditEntries.Add(AuditEntry.Record(
+            ExecutionService.Actions.FolderFileSaved, ExecutionService.EntityType, execution.Id.ToString(), ActorId, ActorName, clock.GetUtcNow(),
+            JsonSerializer.Serialize(new { executionId = execution.Id, nodeId = node.Id, iteration = run.Iteration, key = location, folder, fileName, sizeBytes = bytes.Length, sha256 = document.Sha256, replaced }),
+            execution.CorrelationId));
+        return new Outcome(FolderOutputStep.Saved, new { key = location, folder, fileName, sizeBytes = bytes.Length, sha256 = document.Sha256, replaced, durationMs });
     }
 
     /// <summary>Upload to SFTP without a connection is simulated: nothing connects to a server. The step succeeds and its result says that nothing was uploaded.</summary>
@@ -3663,6 +3733,10 @@ public sealed partial class ExecutionEngine(
                 execution.Reject("data.metadata_invalid", $"The data can't make the metadata file in step '{last.Title}' (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
+            case (NodeCatalog.FolderOutput, FolderOutputStep.Failed):
+                execution.Reject("data.folder_invalid", $"The file can't be saved in step '{last.Title}' (see its issues).", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
             case (NodeCatalog.UploadSftp, UploadSftpStep.Failed):
                 execution.Reject("data.sftp_invalid", $"The file can't be uploaded in step '{last.Title}' (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
@@ -3781,6 +3855,7 @@ public sealed partial class ExecutionEngine(
                 NodeCatalog.SendSms => (SmsSendMessages.OutcomeUnknown, "sms.unreachable", "the message was being sent"),
                 NodeCatalog.UploadSftp => (Sftp.SftpMessages.OutcomeUnknown, "sftp.outcome_unknown", "the file was being uploaded"),
                 NodeCatalog.WriteMetadata => (MetadataMessages.OutcomeUnknown, "metadata.outcome_unknown", "the metadata file was being written"),
+                NodeCatalog.FolderOutput => (FolderOutputMessages.OutcomeUnknown, "folder.outcome_unknown", "the file was being saved"),
                 NodeCatalog.DeliverApi => (ApiDeliveryMessages.OutcomeUnknown, "api.outcome_unknown", "the delivery was being sent"),
                 NodeCatalog.RequestSignature => (Signatures.SignatureMessages.OutcomeUnknown, "signature.outcome_unknown", "the envelope was being sent"),
                 _ => (DatabaseQueryMessages.OutcomeUnknown, "db.query_failed", "the statement was running"),
