@@ -32,6 +32,15 @@ function stubApi(initial: Record<string, unknown>[]) {
         workflows = workflows.map((w) => (w.id === id ? { ...w, isActive: action === 'activate' } : w))
         return json({ id })
       }
+      const one = /^\/api\/v1\/workflows\/([^/]+)$/.exec(url)
+      if (one && init.method === 'DELETE') {
+        const id = one[1]!
+        const target = workflows.find((w) => w.id === id)
+        if (target?.refuseDelete) return json({ title: 'Conflict', detail: target.refuseDelete, code: 'workflow.delete_has_runs' }, 409)
+        posts.push(`delete ${id}`)
+        workflows = workflows.filter((w) => w.id !== id)
+        return new Response(null, { status: 204 })
+      }
       return json({ title: 'Not found' }, 404)
     }),
   )
@@ -203,6 +212,73 @@ const roleSession = (id: string, permissions: Record<string, boolean>) =>
     getToken: async () => `dev:${id}`,
     signOut: () => undefined,
   })
+
+describe('Workflow list: delete (ADR 0057)', () => {
+  const showDeactivated = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(await screen.findByRole('button', { name: 'Show deactivated' }))
+    await screen.findByRole('link', { name: /Invoice standard/ })
+  }
+
+  it('offers Delete only on a deactivated workflow, and only after the key is typed', async () => {
+    const posts = stubApi([summary({ isActive: false }), summary({ id: 'w2', key: 'other', name: 'Other flow' })])
+    open()
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Actions for Other flow' }))
+    await screen.findByRole('menuitem', { name: /Deactivate/ })
+    expect(screen.queryByRole('menuitem', { name: /Delete/ })).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
+
+    await showDeactivated(user)
+    await user.click(screen.getByRole('button', { name: 'Actions for Invoice standard' }))
+    await user.click(await screen.findByRole('menuitem', { name: /Delete/ }))
+    const dialog = await screen.findByRole('dialog', { name: /Delete "Invoice standard"/ })
+    expect(dialog).toHaveTextContent('can’t be undone')
+    const confirm = within(dialog).getByRole('button', { name: 'Delete workflow' })
+    expect(confirm).toBeDisabled()
+
+    await user.type(within(dialog).getByLabelText(/Type the key/), 'invoice-standar')
+    expect(confirm).toBeDisabled()
+    await user.type(within(dialog).getByLabelText(/Type the key/), 'd')
+    expect(posts).toEqual([])
+    await user.click(confirm)
+
+    await waitFor(() => expect(posts).toEqual(['delete w1']))
+    await waitFor(() => expect(screen.queryByRole('link', { name: /Invoice standard/ })).not.toBeInTheDocument())
+    expect(screen.getByRole('status')).toHaveTextContent('“Invoice standard” was deleted.')
+  })
+
+  it('shows why the API refused and keeps the workflow', async () => {
+    const posts = stubApi([summary({ isActive: false, refuseDelete: 'This workflow has runs (test runs included), so it can’t be deleted.' })])
+    open()
+    const user = userEvent.setup()
+    await showDeactivated(user)
+
+    await user.click(screen.getByRole('button', { name: 'Actions for Invoice standard' }))
+    await user.click(await screen.findByRole('menuitem', { name: /Delete/ }))
+    const dialog = await screen.findByRole('dialog')
+    await user.type(within(dialog).getByLabelText(/Type the key/), 'invoice-standard')
+    await user.click(within(dialog).getByRole('button', { name: 'Delete workflow' }))
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('has runs')
+    expect(posts).toEqual([])
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.getByRole('link', { name: /Invoice standard/ })).toBeInTheDocument()
+  })
+
+  it('hides Delete from a workflow author who is not an administrator', async () => {
+    roleSession('dev.workflow-author', { workflowAuthoring: true })
+    stubApi([summary({ isActive: false })])
+    open()
+    const user = userEvent.setup()
+    await showDeactivated(user)
+
+    await user.click(screen.getByRole('button', { name: 'Actions for Invoice standard' }))
+    await screen.findByRole('menuitem', { name: 'Activate' })
+    expect(screen.queryByRole('menuitem', { name: /Delete/ })).not.toBeInTheDocument()
+  })
+})
 
 describe('Workflow list: upload action', () => {
   it('shows_upload_action_only_for_workflows_that_accept_uploads_and_hides_it_for_viewers', async () => {

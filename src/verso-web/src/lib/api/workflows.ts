@@ -28,6 +28,8 @@ export const workflowsApi = {
   setFormat: (id: string, formatKey: string | null) => request<WorkflowDto>(`${base}/${id}/format`, { method: 'PUT', body: { formatKey } }).then((r) => r.body),
 
   activate: (id: string) => request<WorkflowDto>(`${base}/${id}/activate`, { method: 'POST' }).then((r) => r.body),
+  /** Deletes for good a deactivated workflow that never ran (administrators only, ADR 0057). 409 when it is active or has runs or input records. */
+  delete: (id: string) => request<void>(`${base}/${id}`, { method: 'DELETE' }).then(() => undefined),
 
   /** Copies a workflow into a new one (draft with the same graph) under the given key and name. */
   duplicate: (id: string, body: DuplicateWorkflowRequest) => request<WorkflowDto>(`${base}/${id}/duplicate`, { method: 'POST', body }).then((r) => r.body),

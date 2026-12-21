@@ -549,6 +549,89 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
         Assert.False(await kit.WithDbAsync(db => db.Uploads.AnyAsync(u => u.Id == orphan.Id)));
     }
 
+    // ----- Deleting never-run workflows (ADR 0057): only through workflows.DeleteNeverRunWorkflow, which the API may execute -----
+
+    private static async Task<(Guid Id, string Key)> NewWorkflowAsync(HttpClient client)
+    {
+        var key = $"del-{Guid.NewGuid():N}"[..24];
+        using var created = await client.PostAsJsonAsync(new Uri("/api/v1/workflows", UriKind.Relative), new { key, name = "Delete me" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        return ((await ExecutionTestKit.ReadAsync(created)).GetProperty("id").GetGuid(), key);
+    }
+
+    private static async Task DeactivateAsync(HttpClient client, Guid id)
+    {
+        using var response = await client.PostAsync(new Uri($"/api/v1/workflows/{id}/deactivate", UriKind.Relative), null);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    private async Task<int> DeleteAsApiAsync(Guid id)
+    {
+        await using var db = grants.DbAs(LeastPrivilegeFixture.ApiUser);
+        var result = new SqlParameter("@r", System.Data.SqlDbType.Int) { Direction = System.Data.ParameterDirection.Output };
+        await db.Database.ExecuteSqlRawAsync("EXEC [workflows].[DeleteNeverRunWorkflow] @WorkflowId = @id, @Result = @r OUTPUT", new SqlParameter("@id", id), result);
+        return (int)result.Value;
+    }
+
+    private static Task<bool> WorkflowExistsAsync(ExecutionTestKit kit, Guid id) =>
+        kit.WithDbAsync(async db => await db.Workflows.AnyAsync(w => w.Id == id) || await db.WorkflowVersions.AnyAsync(v => v.WorkflowId == id));
+
+    [Fact]
+    public async Task DeleteNeverRunWorkflow_RemovesADeactivatedUnrunWorkflow_WithItsVersionsAndWatcher()
+    {
+        using var client = grants.Api.CreateClient();
+        var kit = new ExecutionTestKit(grants.BaseFactory, client);
+        var (id, key) = await NewWorkflowAsync(client);
+        await kit.WithDbAsync(db => { db.ScheduleWatches.Add(Verso.Domain.Ingestion.ScheduleWatch.Start(id, key, "0 * * * *", null)); return db.SaveChangesAsync(); });
+        await DeactivateAsync(client, id);
+
+        Assert.Equal(0, await DeleteAsApiAsync(id));
+
+        Assert.False(await WorkflowExistsAsync(kit, id));
+        Assert.False(await kit.WithDbAsync(db => db.ScheduleWatches.AnyAsync(w => w.WorkflowId == id)));
+    }
+
+    [Fact]
+    public async Task DeleteNeverRunWorkflow_RefusesAnUnknownOrActiveWorkflow()
+    {
+        using var client = grants.Api.CreateClient();
+        var kit = new ExecutionTestKit(grants.BaseFactory, client);
+        var (id, _) = await NewWorkflowAsync(client);
+
+        Assert.Equal(1, await DeleteAsApiAsync(Guid.NewGuid()));
+        Assert.Equal(2, await DeleteAsApiAsync(id));
+        Assert.True(await WorkflowExistsAsync(kit, id));
+    }
+
+    [Fact]
+    public async Task DeleteNeverRunWorkflow_RefusesAWorkflowThatHasRun()
+    {
+        using var client = grants.Api.CreateClient();
+        var kit = new ExecutionTestKit(grants.BaseFactory, client);
+        var key = await kit.PublishInvoiceWorkflowAsync();
+        await kit.SubmitNewAsync(key, ExecutionTestKit.Sample);
+        var id = await kit.WithDbAsync(db => db.Workflows.Where(w => w.Key == key).Select(w => w.Id).SingleAsync());
+        await DeactivateAsync(client, id);
+
+        Assert.Equal(3, await DeleteAsApiAsync(id));
+        Assert.True(await WorkflowExistsAsync(kit, id));
+    }
+
+    [Fact]
+    public async Task DeleteNeverRunWorkflow_RefusesAWorkflowWithAnInputRecord()
+    {
+        using var client = grants.Api.CreateClient();
+        var kit = new ExecutionTestKit(grants.BaseFactory, client);
+        var (id, _) = await NewWorkflowAsync(client);
+        var upload = Verso.Domain.Ingestion.Upload.Stage(id, "kept.pdf", ".pdf", "application/pdf", System.Text.Encoding.ASCII.GetBytes("%PDF-1.7\n%%EOF\n"), new string('d', 64), "synthetic", DateTimeOffset.UtcNow);
+        await kit.WithDbAsync(db => { db.Uploads.Add(upload); return db.SaveChangesAsync(); });
+        await DeactivateAsync(client, id);
+
+        Assert.Equal(4, await DeleteAsApiAsync(id));
+        Assert.True(await WorkflowExistsAsync(kit, id));
+        Assert.True(await kit.WithDbAsync(db => db.Uploads.AnyAsync(u => u.Id == upload.Id)));
+    }
+
     private sealed class ShiftedClock(TimeSpan offset) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + offset;
@@ -601,6 +684,9 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
     [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [templates].[TemplateVersions]")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "UPDATE [templates].[TemplateVersions] SET [UpdatedBy] = N'x'")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "UPDATE [workflows].[WorkflowVersions] SET [UpdatedBy] = N'x'")]
+    [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [workflows].[Workflows]")]        // only through the procedure (ADR 0057)
+    [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [workflows].[WorkflowVersions]")]
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "DECLARE @r int; EXEC [workflows].[DeleteNeverRunWorkflow] @WorkflowId = '00000000-0000-0000-0000-000000000000', @Result = @r OUTPUT")] // the Worker never deletes workflows
     [InlineData(LeastPrivilegeFixture.ApiUser, "CREATE TABLE [dbo].[Sneaky] ([Id] int)")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "ALTER TABLE [audit].[AuditEntries] ADD [Sneaky] int NULL")]
     [InlineData(LeastPrivilegeFixture.ApiUser, "UPDATE [ingestion].[FolderFiles] SET [Status] = N'Completed'")]      // only the Worker changes ingestion records

@@ -69,6 +69,13 @@ public interface IVersoDbContext
 
     /// <inheritdoc cref="SetOriginalRowVersion(TemplateVersion, byte[])"/>
     void SetOriginalRowVersion(WorkflowVersion version, byte[] rowVersion);
+
+    /// <summary>
+    /// Deletes a deactivated workflow that never ran through the database procedure <c>workflows.DeleteNeverRunWorkflow</c> (ADR 0057), and records
+    /// <paramref name="audit"/> in the same transaction when it was deleted. Returns the procedure's result: 0 deleted, 1 not found, 2 still active,
+    /// 3 has runs, 4 has input records.
+    /// </summary>
+    Task<int> DeleteNeverRunWorkflowAsync(Guid workflowId, Verso.Domain.Audit.AuditEntry audit, CancellationToken ct);
 }
 
 /// <summary>The person (or service) performing the current request; recorded on changes and audit entries.</summary>

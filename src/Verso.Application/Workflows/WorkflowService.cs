@@ -61,6 +61,7 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         public const string Activated = "WorkflowActivated";
         public const string Deactivated = "WorkflowDeactivated";
         public const string FormatChanged = "WorkflowFormatChanged";
+        public const string Deleted = "WorkflowDeleted";
     }
 
     /// <summary>A new workflow starts with just its trigger (plan §5.2), configured with the catalog defaults.</summary>
@@ -205,6 +206,42 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         }
 
         return ToDto(workflow);
+    }
+
+    /// <summary>
+    /// Deletes a workflow for good (ADR 0057): only a deactivated one that never ran (no execution, test runs included) and has no input record.
+    /// The database procedure decides and deletes in one transaction with the audit entry, which keeps the key, name, version counts and the
+    /// published versions' content hashes (never a definition). The key can then be used again.
+    /// </summary>
+    public async Task<Result<bool>> DeleteAsync(Guid id, CancellationToken ct)
+    {
+        var workflow = await db.Workflows.AsNoTracking()
+            .Where(w => w.Id == id)
+            .Select(w => new
+            {
+                w.Key,
+                w.Name,
+                Published = w.Versions.Where(v => v.Status == WorkflowVersionStatus.Published).OrderBy(v => v.VersionNumber).Select(v => new { v.VersionNumber, v.ContentHash }).ToList(),
+                Drafts = w.Versions.Count(v => v.Status == WorkflowVersionStatus.Draft),
+            })
+            .SingleOrDefaultAsync(ct);
+        if (workflow is null)
+        {
+            return NotFound(id);
+        }
+
+        var audit = AuditEntry.Record(
+            Actions.Deleted, EntityType, id.ToString(), user.Id, user.Name, clock.GetUtcNow(),
+            JsonSerializer.Serialize(new { key = workflow.Key, name = workflow.Name, publishedVersions = workflow.Published, drafts = workflow.Drafts }),
+            Activity.Current?.TraceId.ToHexString());
+        return await db.DeleteNeverRunWorkflowAsync(id, audit, ct) switch
+        {
+            0 => true,
+            2 => AppError.Conflict("workflow.delete_active", "Only a deactivated workflow can be deleted. Deactivate it first."),
+            3 => AppError.Conflict("workflow.delete_has_runs", "This workflow has runs (test runs included), so it can't be deleted. It can stay deactivated."),
+            4 => AppError.Conflict("workflow.delete_has_records", "Files, emails or other inputs were received for this workflow, so it can't be deleted. It can stay deactivated."),
+            _ => NotFound(id),
+        };
     }
 
     /// <summary>Chooses the format set the workflow's next published version freezes (ADR 0053); null means the default set. Published versions keep theirs.</summary>
