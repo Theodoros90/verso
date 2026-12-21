@@ -47,6 +47,7 @@ Endpoints that exist today. Planned contracts are in [plan §5](plan/2026-11-09-
 | 409 | `execution.idempotency_conflict` | `Idempotency-Key` already used for this workflow with **different** data; `executionId` names the original |
 | 409 | `workflow.not_published` | Submission to a workflow with no published version |
 | 409 | `workflow.inactive` | Submission to a workflow that is deactivated |
+| 409 | `workflow.delete_active` / `workflow.delete_has_runs` / `workflow.delete_has_records` | Delete of a workflow that is still active, has runs (test runs included), or received input (ADR 0057) |
 | 409 | `execution.not_retryable` | Retry of an execution that isn't `Failed` (Rejected runs need corrected data, not a retry) |
 | 409 | `upload.not_available` | Upload to a workflow that is inactive, unpublished, or doesn't start with a File upload step for signed-in staff |
 | 413 | `upload.too_large` | Uploaded file larger than the step's largest file, or upload body over `Limits:MaxUploadBytes` + 1 MB |
@@ -628,6 +629,7 @@ A workflow is a graph of steps: a trigger, then steps connected output → input
 | POST | `/api/v1/workflows/{id}/duplicate` | 201 `Workflow`, `Location` | Copy into a new workflow `{ key, name }`: starts as a draft with the source's current graph (its draft, else its latest published version), active; description copied, versions and runs not. 409 `workflow.key_taken`. Audited (`WorkflowDuplicated`) |
 | POST | `/api/v1/workflows/{id}/deactivate` | 200 `Workflow` | Stop accepting new runs and the folder trigger's scanning, and move it to the deactivated list. Nothing is deleted; the key stays reserved; still editable |
 | POST | `/api/v1/workflows/{id}/activate` | 200 `Workflow` | Accept runs again and return to the main list |
+| DELETE | `/api/v1/workflows/{id}` | 204 | Administrators only (ADR 0057): delete for good a **deactivated** workflow that **never ran** (no execution, test runs included) and received no input (no folder file, upload, email attachment, deduplicate key, event wait or signature request). Its versions go, and its key becomes free. Audited (`WorkflowDeleted`, with the key, name and published versions' content hashes). 409 `workflow.delete_active` / `workflow.delete_has_runs` / `workflow.delete_has_records` |
 
 - `key`: 2–48 characters, lower-case letters, digits and single hyphens, starting with a letter (`invoice-standard`). Unique; never changes; used in the submission URL `POST /api/v1/workflows/{key}/executions` ([Executions](#executions)).
 - Errors: 404 `workflow.not_found` / `workflow.version_not_found`, 409 `workflow.key_taken` / `workflow.no_draft` / `workflow.draft_exists` / `workflow.nothing_published` / `workflow.invalid`, 412 / 428 as for templates. Submitting to a deactivated workflow is 409 `workflow.inactive` ([Executions](#executions)).

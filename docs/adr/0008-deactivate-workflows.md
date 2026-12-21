@@ -18,7 +18,7 @@ Workflows could only be created, edited and published. Demo and test workflows p
 
 ## Consequences
 
-- There is no permanent delete. A mistaken or obsolete workflow is hidden, not erased, and its key can't be reused. Permanent deletion of never-run workflows could be added later as a deliberate decision, because the database login can't delete.
+- There is no permanent delete. A mistaken or obsolete workflow is hidden, not erased, and its key can't be reused. Permanent deletion of never-run workflows could be added later as a deliberate decision, because the database login can't delete. **Added by [ADR 0057](0057-delete-never-run-workflows.md) (2026-12-21):** an administrator can delete a deactivated workflow that never ran, through a database procedure; its key then becomes free.
 - Deactivation is not a schedule or maintenance window: nothing re-activates automatically.
 - Each list is limited to the API's page size (100), like before.
 - Other screens (History filters, the archive) still show a deactivated workflow's runs and documents.
