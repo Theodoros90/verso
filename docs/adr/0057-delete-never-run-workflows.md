@@ -26,4 +26,5 @@ The database protects the history: `tools/db/least-privilege.sql` denies DELETE 
 - The audit entries of the deleted workflow (created, drafts saved, published, deactivated, deleted) stay, with its id as their entity id.
 - A workflow with any run, including only a designer test run, can still only be deactivated.
 - Every schema and the procedure must keep one owner (dbo, the default when the deploy identity runs the migrations), or ownership chaining breaks and the procedure is refused. After upgrading, run `tools/db/least-privilege.sql` again so that `verso_api` gets the new grant. Until then, deleting answers 500.
+- Templates have their own delete rule, [ADR 0058](0058-delete-unused-templates.md), built the same way.
 - Typed folder paths (`ingestion.TypedFolderPaths`) are keyed by path, not by workflow, and stay.

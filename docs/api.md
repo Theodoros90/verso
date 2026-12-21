@@ -48,6 +48,7 @@ Endpoints that exist today. Planned contracts are in [plan §5](plan/2026-11-09-
 | 409 | `workflow.not_published` | Submission to a workflow with no published version |
 | 409 | `workflow.inactive` | Submission to a workflow that is deactivated |
 | 409 | `workflow.delete_active` / `workflow.delete_has_runs` / `workflow.delete_has_records` | Delete of a workflow that is still active, has runs (test runs included), or received input (ADR 0057) |
+| 409 | `template.delete_in_workflow` / `template.delete_has_runs` | Delete of a template a workflow names (draft or published), or that a run or document used (ADR 0058) |
 | 409 | `execution.not_retryable` | Retry of an execution that isn't `Failed` (Rejected runs need corrected data, not a retry) |
 | 409 | `upload.not_available` | Upload to a workflow that is inactive, unpublished, or doesn't start with a File upload step for signed-in staff |
 | 413 | `upload.too_large` | Uploaded file larger than the step's largest file, or upload body over `Limits:MaxUploadBytes` + 1 MB |
@@ -120,6 +121,7 @@ A template has at most one draft at a time. Version numbers start at 1 and are a
 | POST | `/api/v1/templates` | 201 `Template`, `Location` | Create with an empty draft; optional `categoryId` |
 | PUT | `/api/v1/templates/{id}/category` | 200 `Template` | Assign `{ "categoryId": "..." }` or clear (`null`) the category; see [Document categories](#document-categories) |
 | GET | `/api/v1/templates/{id}` | 200 `Template` | Metadata |
+| DELETE | `/api/v1/templates/{id}` | 204 | Administrators only (ADR 0058): delete for good a template **no workflow names** (draft or published) and **no run or document used**. Its versions and PDF previews go, and its key becomes free. Audited (`TemplateDeleted`, with the key, name and published versions' content hashes). 409 `template.delete_in_workflow` / `template.delete_has_runs` |
 | GET | `/api/v1/templates/{id}/versions` | 200 `TemplateVersionSummary[]` | History: draft first, then published newest first |
 | GET | `/api/v1/templates/{id}/versions/{versionId}` | 200 `TemplateVersion` + `ETag` | One version with full content |
 | GET | `/api/v1/templates/{id}/draft` | 200 `TemplateVersion` + `ETag` | The current draft |

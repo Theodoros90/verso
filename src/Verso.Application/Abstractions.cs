@@ -76,6 +76,12 @@ public interface IVersoDbContext
     /// 3 has runs, 4 has input records.
     /// </summary>
     Task<int> DeleteNeverRunWorkflowAsync(Guid workflowId, Verso.Domain.Audit.AuditEntry audit, CancellationToken ct);
+
+    /// <summary>
+    /// Deletes a template no workflow names and no run or document used, through the database procedure <c>templates.DeleteUnusedTemplate</c> (ADR 0058),
+    /// and records <paramref name="audit"/> in the same transaction when it was deleted. Returns 0 deleted, 1 not found, 2 a workflow names it, 3 a run or document used it.
+    /// </summary>
+    Task<int> DeleteUnusedTemplateAsync(Guid templateId, Verso.Domain.Audit.AuditEntry audit, CancellationToken ct);
 }
 
 /// <summary>The person (or service) performing the current request; recorded on changes and audit entries.</summary>

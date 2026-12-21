@@ -21,6 +21,42 @@ public sealed class TemplateService(IVersoDbContext db, ICurrentUser user, TimeP
         public const string Published = "TemplatePublished";
         public const string CategoryChanged = "TemplateCategoryChanged";
         public const string FormatChanged = "TemplateFormatChanged";
+        public const string Deleted = "TemplateDeleted";
+    }
+
+    /// <summary>
+    /// Deletes a template for good (ADR 0058): only one no workflow version (draft or published) names and no run or document used. The database
+    /// procedure decides and deletes (with the template's versions and previews) in one transaction with the audit entry, which keeps the key,
+    /// name and published version numbers with their content hashes, never the layout. The key can then be used again.
+    /// </summary>
+    public async Task<Result<bool>> DeleteAsync(Guid id, CancellationToken ct)
+    {
+        var template = await db.Templates.AsNoTracking()
+            .Where(t => t.Id == id)
+            .Select(t => new
+            {
+                t.Key,
+                t.Name,
+                Published = t.Versions.Where(v => v.Status == TemplateVersionStatus.Published).OrderBy(v => v.VersionNumber).Select(v => new { v.VersionNumber, v.ContentHash }).ToList(),
+                Drafts = t.Versions.Count(v => v.Status == TemplateVersionStatus.Draft),
+            })
+            .SingleOrDefaultAsync(ct);
+        if (template is null)
+        {
+            return NotFound(id);
+        }
+
+        var audit = AuditEntry.Record(
+            Actions.Deleted, EntityType, id.ToString(), user.Id, user.Name, clock.GetUtcNow(),
+            JsonSerializer.Serialize(new { key = template.Key, name = template.Name, publishedVersions = template.Published, drafts = template.Drafts }),
+            Activity.Current?.TraceId.ToHexString());
+        return await db.DeleteUnusedTemplateAsync(id, audit, ct) switch
+        {
+            0 => true,
+            2 => AppError.Conflict("template.delete_in_workflow", "A workflow names this template, in a draft or a published version. Remove it from the workflow first."),
+            3 => AppError.Conflict("template.delete_has_runs", "Runs or documents used this template, so it can't be deleted."),
+            _ => NotFound(id),
+        };
     }
 
     public async Task<Result<TemplateDto>> CreateAsync(CreateTemplateRequest request, CancellationToken ct)

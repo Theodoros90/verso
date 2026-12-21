@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.EntityFrameworkCore;
 
 namespace Verso.Api.Tests;
 
@@ -238,6 +239,78 @@ public sealed class TemplateApiTests(MigratedDatabaseFixture fixture)
         Assert.False(item.GetProperty("hasDraft").GetBoolean());
         var keys = page.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("key").GetString()!).ToList();
         Assert.Equal(keys.Order(StringComparer.Ordinal), keys);
+    }
+
+    // ----- Deleting a template nothing used (ADR 0058) -----
+
+    private Task<HttpResponseMessage> DeleteAsync(Guid id, HttpClient? client = null) =>
+        (client ?? _client).DeleteAsync(new Uri($"/api/v1/templates/{id}", UriKind.Relative));
+
+    private static async Task<string> CodeOfAsync(HttpResponseMessage response) => (await ReadAsync(response)).GetProperty("code").GetString()!;
+
+    [Fact]
+    public async Task Delete_RemovesAnUnusedTemplate_AuditsIt_AndFreesItsKey()
+    {
+        var key = NewKey();
+        var id = (await CreateTemplateAsync(key)).GetProperty("id").GetGuid();
+
+        using var deleted = await DeleteAsync(id);
+
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        using var gone = await _client.GetAsync(new Uri($"/api/v1/templates/{id}", UriKind.Relative));
+        Assert.Equal(HttpStatusCode.NotFound, gone.StatusCode);
+        var kit = new ExecutionTestKit(fixture.Factory, _client);
+        var audit = await kit.WithDbAsync(db => db.AuditEntries.Where(a => a.EntityId == id.ToString() && a.Action == "TemplateDeleted").ToListAsync());
+        Assert.Contains($"\"key\":\"{key}\"", Assert.Single(audit).Details, StringComparison.Ordinal);
+        using var again = await DeleteAsync(id);
+        Assert.Equal(HttpStatusCode.NotFound, again.StatusCode);
+        Assert.Equal(key, (await CreateTemplateAsync(key)).GetProperty("key").GetString()); // the key is free again
+    }
+
+    [Fact]
+    public async Task Delete_RefusesATemplateAWorkflowNames()
+    {
+        var kit = new ExecutionTestKit(fixture.Factory, _client);
+        var workflowKey = await kit.PublishInvoiceWorkflowAsync();
+        var definition = await kit.WithDbAsync(db => db.WorkflowVersions.Where(v => db.Workflows.Any(w => w.Id == v.WorkflowId && w.Key == workflowKey)).Select(v => v.Definition).SingleAsync());
+        var templateId = (await kit.WithDbAsync(db => db.Templates.Select(t => t.Id).ToListAsync())).Single(id => definition.Contains(id.ToString(), StringComparison.OrdinalIgnoreCase));
+
+        using var response = await DeleteAsync(templateId);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("template.delete_in_workflow", await CodeOfAsync(response));
+        using var still = await _client.GetAsync(new Uri($"/api/v1/templates/{templateId}", UriKind.Relative));
+        Assert.Equal(HttpStatusCode.OK, still.StatusCode);
+    }
+
+    [Fact]
+    public async Task Delete_RefusesATemplateARunUsed()
+    {
+        var kit = new ExecutionTestKit(fixture.Factory, _client);
+        var unused = await kit.PublishInvoiceTemplateAsync();
+        var workflowKey = await kit.PublishInvoiceWorkflowAsync();
+        var run = await kit.SubmitNewAsync(workflowKey, ExecutionTestKit.Sample);
+        var version = await kit.WithDbAsync(db => db.TemplateVersions.Where(v => v.TemplateId == unused).Select(v => v.Id).FirstAsync());
+        await kit.WithDbAsync(db => db.Database.ExecuteSqlInterpolatedAsync($"UPDATE [executions].[Executions] SET [ResolvedTemplateVersions] = {$"{{\"generate\":\"{version}\"}}"} WHERE [Id] = {run}"));
+
+        using var response = await DeleteAsync(unused);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("template.delete_has_runs", await CodeOfAsync(response));
+    }
+
+    [Fact]
+    public async Task Delete_IsForAdministratorsOnly_AndUnknownIdsAre404()
+    {
+        var id = (await CreateTemplateAsync()).GetProperty("id").GetGuid();
+        using var author = fixture.Factory.CreateClientAs("dev.template-author");
+
+        using var forbidden = await DeleteAsync(id, author);
+        using var unknown = await DeleteAsync(Guid.NewGuid());
+
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        Assert.Equal("template.not_found", await CodeOfAsync(unknown));
     }
 
     // ----- Helpers -----

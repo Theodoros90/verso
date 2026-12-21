@@ -100,7 +100,7 @@ Verso is two processes sharing one SQL Server database: **Verso.Api** (IIS) and 
    CREATE USER [CORP\svc-verso-worker] FOR LOGIN [CORP\svc-verso-worker]; ALTER ROLE verso_worker ADD MEMBER [CORP\svc-verso-worker];
    ```
 
-   The roles grant only what each process needs. Audit entries and archive records are insert/select only, nothing in templates, workflows, executions or documents can be deleted, and neither role can change the schema. A test runs the whole flow under these roles and checks the refusals. There is one exception: the API may run the procedure `workflows.DeleteNeverRunWorkflow`, which deletes a deactivated workflow that never ran ([ADR 0057](adr/0057-delete-never-run-workflows.md)). It works through ownership chaining, so the deploy identity must leave every schema and the procedure owned by `dbo`.
+   The roles grant only what each process needs. Audit entries and archive records are insert/select only, nothing in templates, workflows, executions or documents can be deleted, and neither role can change the schema. A test runs the whole flow under these roles and checks the refusals. There are two exceptions: the API may run the procedures `workflows.DeleteNeverRunWorkflow`, which deletes a deactivated workflow that never ran ([ADR 0057](adr/0057-delete-never-run-workflows.md)), and `templates.DeleteUnusedTemplate`, which deletes a template no workflow names and no run or document used ([ADR 0058](adr/0058-delete-unused-templates.md)). They work through ownership chaining, so the deploy identity must leave every schema and the procedures owned by `dbo`.
 
 ### B3. Entra ID (by the bank's identity team)
 

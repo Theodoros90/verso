@@ -46,6 +46,15 @@ public static class TemplateEndpoints
             .ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status404NotFound);
 
+        // ADR 0058: only a template no workflow names and no run or document used, and only an administrator.
+        group.MapDelete("/{id:guid}", async (Guid id, TemplateService service, CancellationToken ct) =>
+                await service.DeleteAsync(id, ct) is { IsSuccess: false } failed ? failed.Error!.ToProblem() : Results.NoContent())
+            .WithName("DeleteTemplate")
+            .RequireAuthorization(Policies.Administration)
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
         group.MapPut("/{id:guid}/format", async (Guid id, SetFormatRequest request, TemplateService service, CancellationToken ct) =>
                 (await service.SetFormatAsync(id, request, ct)).ToResult())
             .WithName("SetTemplateFormat")

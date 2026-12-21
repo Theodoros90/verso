@@ -69,13 +69,18 @@ public sealed class VersoDbContext(DbContextOptions<VersoDbContext> options) : D
     public void SetOriginalRowVersion(WorkflowVersion version, byte[] rowVersion) =>
         Entry(version).Property(v => v.RowVersion).OriginalValue = rowVersion;
 
-    public async Task<int> DeleteNeverRunWorkflowAsync(Guid workflowId, AuditEntry audit, CancellationToken ct)
+    public Task<int> DeleteNeverRunWorkflowAsync(Guid workflowId, AuditEntry audit, CancellationToken ct) =>
+        DeleteThroughProcedureAsync("EXEC [workflows].[DeleteNeverRunWorkflow] @WorkflowId = @id, @Result = @result OUTPUT", workflowId, audit, ct);
+
+    public Task<int> DeleteUnusedTemplateAsync(Guid templateId, AuditEntry audit, CancellationToken ct) =>
+        DeleteThroughProcedureAsync("EXEC [templates].[DeleteUnusedTemplate] @TemplateId = @id, @Result = @result OUTPUT", templateId, audit, ct);
+
+    /// <summary>Runs a delete procedure (ADR 0057, 0058; <paramref name="call"/> is one of the fixed texts above) and records <paramref name="audit"/> in the same transaction when it deleted (code 0).</summary>
+    private async Task<int> DeleteThroughProcedureAsync(string call, Guid id, AuditEntry audit, CancellationToken ct)
     {
         await using var transaction = await Database.BeginTransactionAsync(ct);
         var result = new Microsoft.Data.SqlClient.SqlParameter("@result", System.Data.SqlDbType.Int) { Direction = System.Data.ParameterDirection.Output };
-        await Database.ExecuteSqlRawAsync(
-            "EXEC [workflows].[DeleteNeverRunWorkflow] @WorkflowId = @workflowId, @Result = @result OUTPUT",
-            [new Microsoft.Data.SqlClient.SqlParameter("@workflowId", workflowId), result], ct);
+        await Database.ExecuteSqlRawAsync(call, [new Microsoft.Data.SqlClient.SqlParameter("@id", id), result], ct);
         var code = (int)result.Value;
         if (code == 0)
         {
