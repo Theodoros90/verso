@@ -50,6 +50,16 @@ public sealed class LocalMetadataFolderWriterTests : IDisposable
     }
 
     [Fact]
+    public async Task Writes_an_empty_trigger_file()
+    {
+        // ADR 0046 addendum 1: a plain-text step with an empty template writes a zero-byte file, such as INV-1.ok.
+        await Writer().WriteAsync(Write(fileName: "INV-1.ok", content: ""), CancellationToken.None);
+
+        Assert.Equal(["INV-1.ok"], Names(_root));
+        Assert.Equal(0, new FileInfo(Path.Combine(_root, "INV-1.ok")).Length);
+    }
+
+    [Fact]
     public async Task Writes_into_an_existing_sub_folder()
     {
         Directory.CreateDirectory(Path.Combine(_root, "invoices", "2026"));

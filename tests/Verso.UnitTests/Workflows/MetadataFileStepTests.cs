@@ -50,7 +50,7 @@ public sealed class MetadataFileStepTests
 
         Assert.Equal("output", type.Category);
         Assert.Equal(["written", "failed"], type.Outputs.Select(p => p.Id));
-        Assert.Equal(["target", "xml"], type.ConfigSchema.GetProperty("required").EnumerateArray().Select(r => r.GetString()));
+        Assert.Equal(["target"], type.ConfigSchema.GetProperty("required").EnumerateArray().Select(r => r.GetString())); // the template is checked per format (addendum 1)
         Assert.Equal("sftp-connection", type.ConfigSchema.GetProperty("properties").GetProperty("connection").GetProperty("x-widget").GetString());
         Assert.True(NodeCatalog.ChangesOutsideWorld(NodeCatalog.WriteMetadata, type.Defaults));
         Assert.Null(MetadataFileStep.ValidateTemplate(type.Defaults.GetProperty("xml").GetString())); // the shipped example is itself valid

@@ -2542,11 +2542,12 @@ public sealed partial class ExecutionEngine(
     }
 
     /// <summary>
-    /// Write metadata file (ADR 0046): fills the author's XML template from the run data (every value XML-encoded) and puts the file in place, through an SFTP
+    /// Write metadata file (ADR 0046): fills the author's XML, JSON, CSV or plain-text template (addendum 1) from the run data (every value encoded for the
+    /// format) and puts the file in place, through an SFTP
     /// connection (the Upload to SFTP machinery of ADR 0040: uploads allowed, host key pinned) or a configured local location. A value or file name the data
     /// can't make, or a file already there when the step says not to overwrite, is the data's fault: port 'failed' (the run ends Rejected unless handled),
     /// nothing left behind. Failures before the rename are retried when they are network or folder trouble; from the rename on, any failure is an unknown
-    /// outcome and never retried. The result and the audit entry hold the target, folder, file name, size and SHA-256; never the XML or a value in it.
+    /// outcome and never retried. The result and the audit entry hold the target, folder, file name, format, size and SHA-256; never the file's content or a value in it.
     /// </summary>
     private async Task<Outcome> WriteMetadataAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
     {
@@ -2556,10 +2557,12 @@ public sealed partial class ExecutionEngine(
             throw new StepException("metadata.target_invalid", $"Step '{node.Title}' doesn't say where to write (an SFTP server or a local folder).", retryable: false);
         }
 
-        var template = MetadataFileStep.Text(node.Config, "xml");
-        if (MetadataFileStep.ValidateTemplate(template) is { } broken)
+        var format = MetadataFileStep.Format(node.Config);
+        var template = MetadataFileStep.Template(node.Config);
+        var separator = MetadataFileStep.Separator(node.Config);
+        if (MetadataFileStep.ValidateTemplate(format, template, separator) is { } broken)
         {
-            throw new StepException(broken.Code, $"The XML of step '{node.Title}' can't be used: {broken.Message}", retryable: false);
+            throw new StepException(broken.Code, $"The file template of step '{node.Title}' can't be used: {broken.Message}", retryable: false);
         }
 
         var folder = MetadataFileStep.Text(node.Config, "folder");
@@ -2586,13 +2589,13 @@ public sealed partial class ExecutionEngine(
         var reserved = MetadataFileStep.ReservedValues(
             execution.Id, execution.WorkflowKey, execution.WorkflowVersionNumber, execution.StartedAt ?? clock.GetUtcNow(),
             run.Document is { } d ? (d.FileName, d.SizeBytes, d.Sha256, d.ContentType) : null);
-        var (bytes, issues) = MetadataFileStep.Render(template, run.Data, reserved);
+        var (bytes, issues) = MetadataFileStep.Render(format, template, separator, run.Data, reserved);
         if (bytes is null)
         {
             return new Outcome(MetadataFileStep.Failed, new { issues });
         }
 
-        var (fileName, nameIssues) = MetadataFileStep.ResolveFileName(MetadataFileStep.Text(node.Config, "fileName"), run.Data, run.Document?.FileName);
+        var (fileName, nameIssues) = MetadataFileStep.ResolveFileName(MetadataFileStep.Text(node.Config, "fileName"), run.Data, run.Document?.FileName, format);
         if (fileName is null)
         {
             return new Outcome(MetadataFileStep.Failed, new { issues = nameIssues });
@@ -2654,9 +2657,9 @@ public sealed partial class ExecutionEngine(
         // Audited when the file is known to be in place; saved with the step's success (the same SaveChanges in RunStepAsync).
         db.AuditEntries.Add(AuditEntry.Record(
             ExecutionService.Actions.MetadataFileWritten, ExecutionService.EntityType, execution.Id.ToString(), ActorId, ActorName, clock.GetUtcNow(),
-            JsonSerializer.Serialize(new { executionId = execution.Id, nodeId = node.Id, iteration = run.Iteration, target = where, key = target, folder, fileName, sizeBytes = bytes.Length, sha256, replaced }),
+            JsonSerializer.Serialize(new { executionId = execution.Id, nodeId = node.Id, iteration = run.Iteration, target = where, key = target, folder, fileName, format, sizeBytes = bytes.Length, sha256, replaced }),
             execution.CorrelationId));
-        return new Outcome(MetadataFileStep.Written, new { target = where, key = target, folder, fileName, sizeBytes = bytes.Length, sha256, replaced, durationMs });
+        return new Outcome(MetadataFileStep.Written, new { target = where, key = target, folder, fileName, format, sizeBytes = bytes.Length, sha256, replaced, durationMs });
     }
 
     /// <summary>Upload to SFTP without a connection is simulated: nothing connects to a server. The step succeeds and its result says that nothing was uploaded.</summary>

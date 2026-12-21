@@ -1,6 +1,6 @@
 # ADR 0046: Write metadata file step (an XML file of the author's design, to SFTP or a local folder)
 
-- Status: accepted and implemented (2026-12-14); awaiting acceptance. The owner accepted the proposal on 2026-12-14 ("accept it and build it") without answering the open questions, so the ADR's own defaults stand: UTF-8 only, authors type the location key (no list in the designer), no repeating elements, the publish audit as the only review, no sample XML yet.
+- Status: accepted and implemented (2026-12-14); awaiting acceptance. Addendum 1 (2026-12-21): JSON, CSV and plain-text files, implemented; awaiting acceptance. The owner accepted the proposal on 2026-12-14 ("accept it and build it") without answering the open questions, so the ADR's own defaults stand: UTF-8 only, authors type the location key (no list in the designer), no repeating elements, the publish audit as the only review, no sample XML yet.
 - Requested by the product owner on 2026-12-14: "can the app save into a folder metadata, in a specific XML file?", then "SFTP and local folder, write the ADR first".
 - New package: none. New endpoint: none. One new Worker setting section. No migration is needed unless the owner asks for a list of local locations in the designer (open question 3).
 - Needs the owner's approval because it is a new outward write path: Verso would put **run data** (the values the author chooses) into a file that another system reads.
@@ -141,3 +141,36 @@ Rules:
 - The engine takes `IMetadataFolderWriter` as a new constructor argument (after `ISftpUpload`); the Worker must register it, which `AddVersoFileOutput` does.
 - A local rename that fails because the file exists is told apart from any other failure by checking, after the failed `File.Move`, that the target exists and the temporary file is still there; every other rename failure is an unknown outcome.
 - Tested with fake SFTP and folder writers for the engine, and on a real temporary folder (including a junction out of the location) for the local writer. **Not verified against a live SFTP server or a network share.**
+
+## Addendum 1 (2026-12-21): JSON, CSV and plain-text files
+
+Requested by the product owner on 2026-12-21 ("in Write metadata file can save any type or only XML?", then "plan and build the new feature"). Built on the owner's standing instruction to make the design calls and record them here; no new package, no migration, no endpoint, no new target. The receivers and the protections of sections 4 to 6 are unchanged: only what is inside the file changes.
+
+### A new setting, `format`
+
+| Value | Label | Template field | File name must end in | Empty file name gives |
+|---|---|---|---|---|
+| `xml` (the default, and every step saved before, which has no `format`) | XML | `xml` (unchanged) | `.xml` | the document's name with `.xml` |
+| `json` | JSON | `json` | `.json` | `.json` |
+| `csv` | CSV | `csv`, plus `separator` `,` (default) / `;` / `tab` | `.csv` | `.csv` |
+| `text` | Plain text | `text` | `.txt`, `.ctl`, `.dat`, `.ok`, `.done` or `.trg` | `.txt` |
+
+Each format has its own template field shown only for that format (`x-showWhen`), so switching format never loses what was typed for another; only the chosen format's field is checked, published and used. `xml` is no longer `required` in the schema (it is checked by the validator when the format is XML). Every file is UTF-8 without a byte-order mark; the template limit (32 KB), the file limit (256 KB), the reserved `verso.` values, "a missing or null value stops the step" and the `failed` port are the same for every format.
+
+### The rules per format (the same idea as XML: a value can never change the file's structure)
+
+- **JSON.** The template must be a JSON object or list (no comments, no trailing commas). A piece **inside a string** (`"ref": "INV-{{invoice.number}}"`) takes a plain value (text, number, true/false), escaped for a JSON string (`"`, `\` and control characters). A piece **standing as a whole value** (`"amount": {{invoice.total}}`) is written as JSON: text as a string, numbers and true/false as they are in the data, and a group of fields or a list as its JSON, so a whole record (`"customer": {{customer}}`) can be copied in; the reserved `verso.document.sizeBytes` and `verso.workflowVersion` are numbers, the other reserved values strings. A piece in a property **name** is refused (`metadata.token_not_allowed`), as is anything else that isn't valid JSON once pieces are filled (`metadata.json_invalid`). The finished file is parsed again before it is written.
+- **CSV** (RFC 4180). The template is the rows as typed: usually a header row and one row of fields (a For each around the step still writes one file per item; no repeated rows from a list, as for XML). A piece is either a **whole field** (`{{invoice.number}},{{customer.name}}`), written quoted when the value holds the separator, a quote or a line break, or sits **inside a quoted field** (`"INV {{invoice.number}}"`), where a quote in the value is doubled. A piece mixed with other text in an unquoted field is refused (`metadata.token_not_allowed`, "put the field in quotes"); a broken quote is `metadata.csv_invalid`. Plain values only (`metadata.value_invalid` for a group or a list). Rows end in CR LF, also the last one. Values are written exactly as they are: a value starting with `=`, `+`, `-` or `@` is **not** altered, so a person who opens such a file in a spreadsheet program could see it taken as a formula (the receiver is meant to be a system; the designer's description says so).
+- **Plain text.** The text exactly as typed, with each piece replaced by its plain value as it is. A value with a line break or a control character other than tab is refused (`metadata.character_invalid`), so a value can never add a line to a line-based control file. The template may be **empty**: a zero-byte trigger file (such as `{{invoice.number}}.ok`), which some receivers poll for.
+
+### What else changes
+
+- Step result and `MetadataFileWritten` audit add `format`. The publish audit `metadataFiles` records `format`, `separator` (CSV) and the chosen format's template as `template` (it held the XML as `xml` before; older entries keep that name).
+- Design-time codes: `metadata.json_invalid`, `metadata.csv_invalid`, `metadata.text_invalid` (a broken `{{ }}` piece in plain text), `metadata.format_invalid` and the existing `metadata.xml_invalid`, `metadata.token_not_allowed`, `metadata.reserved_unknown`; `config.invalid` for a file name with the wrong extension.
+- The designer gets the format dropdown, one monospaced box per format and the separator dropdown; nothing else in the frontend changes (the form is built from the step's schema).
+
+### Not done
+
+- Other encodings, a byte-order mark, LF-only CSV, or a CSV separator other than the three: none was asked for; each is a small setting if a receiver needs it.
+- Repeating rows or elements from a list (open question 4 above still stands for every format).
+- Pretty-printing or reformatting JSON: the file keeps the author's layout.

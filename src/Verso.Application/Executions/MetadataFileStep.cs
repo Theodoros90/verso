@@ -65,8 +65,8 @@ public static partial class MetadataFileStep
         return subFolder.Split('/').All(s => s.Length > 0 && SubFolderNameRegex().IsMatch(s) && s[0] is not ('.' or '~' or ' ') && s[^1] is not (' ' or '.'));
     }
 
-    /// <summary>Why the file-name template can't be used, or null. Empty is fine (the document's own name with <c>.xml</c>); otherwise it must end in <c>.xml</c>.</summary>
-    public static string? ValidateFileNameTemplate(string? template)
+    /// <summary>Why the file-name template can't be used, or null. Empty is fine (the document's own name with the format's ending); otherwise it must end as the format allows.</summary>
+    public static string? ValidateFileNameTemplate(string? template, string format = FormatXml)
     {
         if (string.IsNullOrWhiteSpace(template))
         {
@@ -78,7 +78,7 @@ public static partial class MetadataFileStep
             return problem;
         }
 
-        return template.Trim().EndsWith(".xml", StringComparison.OrdinalIgnoreCase) ? null : "The file name must end in .xml.";
+        return HasAllowedExtension(format, template.Trim()) ? null : ExtensionRule(format);
     }
 
     /// <summary>
@@ -330,8 +330,8 @@ public static partial class MetadataFileStep
         return values;
     }
 
-    /// <summary>The file name for this run: the template filled in (see <see cref="UploadSftpStep.ResolveFileName"/>), or the document's name with <c>.xml</c>; it must end in <c>.xml</c>.</summary>
-    public static (string? Name, IReadOnlyList<object> Issues) ResolveFileName(string template, JsonElement data, string? documentFileName)
+    /// <summary>The file name for this run: the template filled in (see <see cref="UploadSftpStep.ResolveFileName"/>), or the document's name with the format's ending; it must end as the format allows.</summary>
+    public static (string? Name, IReadOnlyList<object> Issues) ResolveFileName(string template, JsonElement data, string? documentFileName, string format = FormatXml)
     {
         if (string.IsNullOrWhiteSpace(template))
         {
@@ -341,13 +341,13 @@ public static partial class MetadataFileStep
             }
 
             template = "";
-            documentFileName = Path.ChangeExtension(documentFileName, ".xml");
+            documentFileName = Path.ChangeExtension(documentFileName, DefaultExtension(format));
         }
 
         var (name, issues) = UploadSftpStep.ResolveFileName(template, data, documentFileName ?? "", "metadata");
-        if (name is not null && !name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
+        if (name is not null && !HasAllowedExtension(format, name))
         {
-            return (null, [Issue("metadata.file_name_invalid", "The file name must end in .xml.", "fileName")]);
+            return (null, [Issue("metadata.file_name_invalid", ExtensionRule(format), "fileName")]);
         }
 
         return (name, issues);

@@ -568,7 +568,7 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 ifExists = Executions.UploadSftpStep.Overwrite(n.Config) ? Executions.UploadSftpStep.IfExistsOverwrite : Executions.UploadSftpStep.IfExistsFail,
             })
             .ToList();
-        // Write metadata file steps (ADR 0046): where a workflow writes run data to, the file-name TEMPLATE and the XML TEMPLATE (structure and field paths, no values).
+        // Write metadata file steps (ADR 0046): where a workflow writes run data to, the file-name TEMPLATE, the format and the file TEMPLATE (structure and field paths, no values).
         var metadataFiles = parsed.Nodes.Where(n => n.Type == NodeCatalog.WriteMetadata)
             .Select(n => new
             {
@@ -579,7 +579,9 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 folder = Executions.MetadataFileStep.Text(n.Config, "folder"),
                 fileName = Executions.MetadataFileStep.Text(n.Config, "fileName"),
                 ifExists = Executions.MetadataFileStep.Overwrite(n.Config) ? Executions.UploadSftpStep.IfExistsOverwrite : Executions.UploadSftpStep.IfExistsFail,
-                xml = Executions.MetadataFileStep.Text(n.Config, "xml"),
+                format = Executions.MetadataFileStep.Format(n.Config),
+                separator = Executions.MetadataFileStep.Format(n.Config) == Executions.MetadataFileStep.FormatCsv ? Executions.MetadataFileStep.Text(n.Config, "separator") is { Length: > 0 } s ? s : "," : null,
+                template = Executions.MetadataFileStep.Template(n.Config), // the chosen format's template (addendum 1; older entries hold it as "xml")
             })
             .ToList();
         // Protect PDF steps (ADR 0056): how each password is made. Only the TEMPLATE of a data password, never a value or a generated password.

@@ -108,14 +108,62 @@ public sealed class MetadataFileExecutionTests(MigratedDatabaseFixture fixture) 
         var step = Step(done);
         Assert.Equal("written", step.GetProperty("outputPort").GetString());
         var result = step.GetProperty("result");
-        Assert.Equal(["target", "key", "folder", "fileName", "sizeBytes", "sha256", "replaced", "durationMs"], result.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(["target", "key", "folder", "fileName", "format", "sizeBytes", "sha256", "replaced", "durationMs"], result.EnumerateObject().Select(p => p.Name));
+        Assert.Equal("xml", result.GetProperty("format").GetString()); // a step saved without a format writes XML
         Assert.Equal(plan.Content.Length, result.GetProperty("sizeBytes").GetInt32());
         Assert.DoesNotContain("Kestrel", step.GetRawText(), StringComparison.Ordinal); // no value of the file in the result
 
         var audit = Assert.Single(await WriteAuditAsync(id));
         using var details = JsonDocument.Parse(audit!);
-        Assert.Equal(["executionId", "nodeId", "iteration", "target", "key", "folder", "fileName", "sizeBytes", "sha256", "replaced"], details.RootElement.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(["executionId", "nodeId", "iteration", "target", "key", "folder", "fileName", "format", "sizeBytes", "sha256", "replaced"], details.RootElement.EnumerateObject().Select(p => p.Name));
         Assert.DoesNotContain("Kestrel", audit, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Writes_a_json_file_with_values_as_json_and_the_format_in_the_result()
+    {
+        var config = Sftp(fileName: "{{invoice.number}}.json");
+        config["format"] = "json";
+        config["json"] = """{ "id": "{{invoice.number}}", "customer": {{customer.name}}, "size": {{verso.document.sizeBytes}} }""";
+        var (_, done) = await RunAsync(config, WithCustomerName("Smith \"& Sons\""));
+
+        Assert.Equal("Succeeded", done.GetProperty("status").GetString());
+        var (_, plan) = Assert.Single(_sftp.Requests);
+        Assert.Equal("INV-2026-003901.json", plan.FileName);
+        var json = JsonDocument.Parse(plan.Content).RootElement;
+        Assert.Equal("INV-2026-003901", json.GetProperty("id").GetString());
+        Assert.Equal("Smith \"& Sons\"", json.GetProperty("customer").GetString());
+        Assert.Equal(JsonValueKind.Number, json.GetProperty("size").ValueKind);
+        Assert.Equal("json", Step(done).GetProperty("result").GetProperty("format").GetString());
+    }
+
+    [Fact]
+    public async Task Writes_a_csv_file_to_the_local_location_with_quoted_values()
+    {
+        var config = Folder(fileName: "{{invoice.number}}.csv");
+        config["format"] = "csv";
+        config["separator"] = ";";
+        config["csv"] = "id;customer\n{{invoice.number}};{{customer.name}}";
+        var (_, done) = await RunAsync(config, WithCustomerName("Smith; Sons"));
+
+        Assert.Equal("Succeeded", done.GetProperty("status").GetString());
+        var write = Assert.Single(_folder.Writes);
+        Assert.Equal("INV-2026-003901.csv", write.FileName);
+        Assert.Equal("id;customer\r\nINV-2026-003901;\"Smith; Sons\"\r\n", Encoding.UTF8.GetString(write.Content));
+    }
+
+    [Fact]
+    public async Task A_text_value_with_a_line_break_rejects_the_run_and_writes_nothing()
+    {
+        var config = Folder(fileName: "{{invoice.number}}.ctl");
+        config["format"] = "text";
+        config["text"] = "CUSTOMER={{customer.name}}";
+        var (_, done) = await RunAsync(config, WithCustomerName("Kestrel\nINJECTED=1"));
+
+        Assert.Equal("Rejected", done.GetProperty("status").GetString());
+        Assert.Equal(0, Calls);
+        Assert.Contains("metadata.character_invalid", Step(done).GetRawText(), StringComparison.Ordinal);
+        Assert.DoesNotContain("INJECTED", done.GetRawText(), StringComparison.Ordinal);
     }
 
     [Fact]

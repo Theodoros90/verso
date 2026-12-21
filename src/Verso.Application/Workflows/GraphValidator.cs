@@ -984,14 +984,16 @@ public static class GraphValidator
                     }
                 }
 
-                if (Executions.MetadataFileStep.ValidateFileNameTemplate(Executions.MetadataFileStep.Text(c, "fileName")) is { } metadataNameProblem)
+                // Addendum 1: the file name's ending and the template follow the format; only the chosen format's template is checked.
+                var metadataFormat = Executions.MetadataFileStep.Format(c);
+                if (Executions.MetadataFileStep.ValidateFileNameTemplate(Executions.MetadataFileStep.Text(c, "fileName"), metadataFormat) is { } metadataNameProblem)
                 {
                     yield return new(Error, "config.invalid", metadataNameProblem, NodeId: node.Id, Field: "fileName");
                 }
 
-                if (Executions.MetadataFileStep.ValidateTemplate(Executions.MetadataFileStep.Text(c, "xml")) is { } xmlProblem)
+                if (Executions.MetadataFileStep.ValidateTemplate(metadataFormat, Executions.MetadataFileStep.Template(c), Executions.MetadataFileStep.Separator(c)) is { } templateProblem)
                 {
-                    yield return new(Error, xmlProblem.Code, xmlProblem.Message, NodeId: node.Id, Field: "xml");
+                    yield return new(Error, templateProblem.Code, templateProblem.Message, NodeId: node.Id, Field: Executions.MetadataFileStep.Formats.ContainsKey(metadataFormat) ? metadataFormat : "format");
                 }
 
                 break;

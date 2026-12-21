@@ -358,6 +358,12 @@ public static class NodeCatalog
     private const string SignerEmailExample = "{{customer.email}}";
     private const string FileNameExample = "{{invoice.number}}"; // likewise
     private static readonly string MetadataXmlExample = Escape("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<document>\n  <id>{{invoice.number}}</id>\n  <file name=\"{{verso.document.fileName}}\" sha256=\"{{verso.document.sha256}}\"/>\n</document>");
+    private static readonly string MetadataJsonExample = Escape("{\n  \"id\": \"{{invoice.number}}\",\n  \"file\": { \"name\": \"{{verso.document.fileName}}\", \"bytes\": {{verso.document.sizeBytes}}, \"sha256\": \"{{verso.document.sha256}}\" }\n}");
+    private static readonly string MetadataCsvExample = Escape("id,file,sha256\n{{invoice.number}},{{verso.document.fileName}},{{verso.document.sha256}}");
+    private static readonly string MetadataTextExample = Escape("{{invoice.number}}|{{verso.document.fileName}}|{{verso.document.sha256}}");
+    private const string JsonValuePieceExample = "\\\"amount\\\": {{invoice.total}}"; // a piece standing as a JSON value, as it reads inside a schema description
+    private const string JsonStringPieceExample = "\\\"ref\\\": \\\"INV-{{invoice.number}}\\\"";
+    private const string CsvQuotedPieceExample = "\\\"INV {{invoice.number}}\\\"";
     private const string PathPieceExample = "{{customer.number}}";// kept out of the raw schema text, where {{ }} means interpolation
     private const string DataPathPattern =@"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$";
 
@@ -1189,7 +1195,7 @@ public static class NodeCatalog
             """{ "connection": "", "host": "", "folder": "/in", "fileName": "", "ifExists": "fail" }"""),
 
         Node(WriteMetadata, "Write metadata file", "output",
-            "Writes one XML file of your own design (a control or metadata file) to an SFTP server or a local folder an administrator set up (ADR 0046). Put it after the step that sends the document, so a receiver that polls the folder sees the document first. The file is written under a temporary name and renamed when complete; once renamed it is never written again automatically. It contains the run data you put in it, exactly as it is.",
+            "Writes one file of your own design (a control or metadata file in XML, JSON, CSV or plain text) to an SFTP server or a local folder an administrator set up (ADR 0046). Put it after the step that sends the document, so a receiver that polls the folder sees the document first. The file is written under a temporary name and renamed when complete; once renamed it is never written again automatically. It contains the run data you put in it, exactly as it is.",
             [In], [new PortDto(Executions.MetadataFileStep.Written, "Written", true), new PortDto(Executions.MetadataFileStep.Failed, "Failed", false)],
             $$"""
             { "type": "object",
@@ -1202,14 +1208,23 @@ public static class NodeCatalog
                 "folder": { "type": "string", "title": "Folder", "maxLength": 300, "x-widget": "mono",
                   "description": "SFTP: the folder on the server, starting with /, such as /in. Local folder: an optional sub-folder of the location, such as invoices/2026. It must already exist: Verso never creates folders." },
                 "fileName": { "type": "string", "title": "File name (optional)", "maxLength": {{Executions.UploadSftpStep.MaxFileNameTemplateLength}}, "x-widget": "pattern",
-                  "description": "Use fields such as {{FileNameExample}}.xml. Letters, digits, spaces, '.', '-' and '_' only, ending in .xml. Leave empty to use the document's own file name with .xml." },
+                  "description": "Use fields such as {{FileNameExample}}.xml. Letters, digits, spaces, '.', '-' and '_' only, ending as the format says: .xml, .json, .csv, or for plain text {{string.Join(", ", Executions.MetadataFileStep.TextExtensions)}}. Leave empty to use the document's own file name with .xml, .json, .csv or .txt." },
                 "ifExists": { "type": "string", "title": "If the file is already there", "enum": {{JsonSerializer.Serialize(Executions.UploadSftpStep.IfExists.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.UploadSftpStep.IfExists.Values)}}, "default": "{{Executions.UploadSftpStep.IfExistsFail}}",
                   "description": "Fail takes the Failed output (the run ends Rejected when it isn't connected) and leaves the old file as it is." },
-                "xml": { "type": "string", "title": "XML of the file", "minLength": 1, "maxLength": {{Executions.MetadataFileStep.MaxXmlTemplateLength}}, "x-widget": "multiline",
-                  "description": "The whole XML document, with fields such as {{FileNameExample}} in text and attribute values only. Values are encoded for XML and written exactly as they are in the data (nothing is masked); a missing value stops the step. Values Verso fills in: {{string.Join(", ", Executions.MetadataFileStep.ReservedNames)}}." } },
-              "required": ["target", "xml"] }
+                "format": { "type": "string", "title": "File format", "enum": {{JsonSerializer.Serialize(Executions.MetadataFileStep.Formats.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.MetadataFileStep.Formats.Values)}}, "default": "{{Executions.MetadataFileStep.FormatXml}}",
+                  "description": "Every format is written as UTF-8. Values are written exactly as they are in the data (nothing is masked); a missing value stops the step. Values Verso fills in: {{string.Join(", ", Executions.MetadataFileStep.ReservedNames)}}." },
+                "xml": { "type": "string", "title": "XML of the file", "maxLength": {{Executions.MetadataFileStep.MaxXmlTemplateLength}}, "x-widget": "multiline", "x-showWhen": { "field": "format", "equals": "{{Executions.MetadataFileStep.FormatXml}}" },
+                  "description": "The whole XML document, with fields such as {{FileNameExample}} in text and attribute values only. Values are encoded for XML." },
+                "json": { "type": "string", "title": "JSON of the file", "maxLength": {{Executions.MetadataFileStep.MaxTemplateLength}}, "x-widget": "multiline", "x-showWhen": { "field": "format", "equals": "{{Executions.MetadataFileStep.FormatJson}}" },
+                  "description": "A JSON object or list. A field standing as a whole value, such as {{JsonValuePieceExample}}, is written as JSON: text in quotes, numbers and true/false as they are, a group of fields or a list as its JSON. A field inside quotes, such as {{JsonStringPieceExample}}, is escaped. Fields can't be property names." },
+                "csv": { "type": "string", "title": "CSV rows of the file", "maxLength": {{Executions.MetadataFileStep.MaxTemplateLength}}, "x-widget": "multiline", "x-showWhen": { "field": "format", "equals": "{{Executions.MetadataFileStep.FormatCsv}}" },
+                  "description": "Usually a header row and one row of fields. A field such as {{FileNameExample}} is a whole column (put in quotes when the value needs it) or sits inside a quoted column such as {{CsvQuotedPieceExample}}. Rows end in CR LF. Values are not changed: one starting with =, +, - or @ could be taken as a formula by a spreadsheet program." },
+                "separator": { "type": "string", "title": "Separator", "enum": {{JsonSerializer.Serialize(Executions.MetadataFileStep.Separators.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.MetadataFileStep.Separators.Values)}}, "default": ",", "x-showWhen": { "field": "format", "equals": "{{Executions.MetadataFileStep.FormatCsv}}" } },
+                "text": { "type": "string", "title": "Text of the file", "maxLength": {{Executions.MetadataFileStep.MaxTemplateLength}}, "x-widget": "multiline", "x-showWhen": { "field": "format", "equals": "{{Executions.MetadataFileStep.FormatText}}" },
+                  "description": "Written exactly as typed, with fields such as {{FileNameExample}} replaced by their values. A value with a line break stops the step. Leave empty for an empty trigger file (such as a .ok file)." } },
+              "required": ["target"] }
             """,
-            $$"""{ "target": "sftp", "connection": "", "location": "", "folder": "/in", "fileName": "", "ifExists": "fail", "xml": "{{MetadataXmlExample}}" }"""),
+            $$"""{ "target": "sftp", "connection": "", "location": "", "folder": "/in", "fileName": "", "ifExists": "fail", "format": "xml", "xml": "{{MetadataXmlExample}}", "json": "{{MetadataJsonExample}}", "csv": "{{MetadataCsvExample}}", "separator": ",", "text": "{{MetadataTextExample}}" }"""),
 
         Node(DeliverApi, "Deliver via API", "output",
             "Posts the generated document, or data as JSON, to another system's API with one POST, through an API connection an administrator created and allowed workflows to send through (ADR 0041). It is never retried automatically and never repeated on resume: when the outcome is unknown, check with the receiving system before running it again. With 'None (simulated)' nothing is sent.",
