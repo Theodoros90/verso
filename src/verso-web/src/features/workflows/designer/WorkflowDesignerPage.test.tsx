@@ -708,6 +708,7 @@ describe('Workflow designer', { timeout: 20_000 }, () => {
     expect(screen.getByRole('button', { name: 'Add API submission' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Add Scheduled trigger' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Add Manual trigger' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Add SFTP folder' })).toBeEnabled() // real since ADR 0044
     await user.click(screen.getByRole('button', { name: 'Add Validate data' }))
     expect(await screen.findByText('Validate data', { selector: '.truncate.text-\\[13px\\]' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Validate data', level: 3 })).toBeInTheDocument() // the new step is selected

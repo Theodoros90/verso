@@ -36,8 +36,8 @@ import { backEdges, canConnect } from '../model/loops'
 import { sampleLists, sampleValue, sourceFields } from '../model/sourceFields'
 import { AI_PREVIEW_CATEGORY, AI_PREVIEW_STEPS } from './aiPreviewSteps'
 
-/** Steps the palette shows but cannot add: placeholders until an ADR approves a real integration (ERP connector, SFTP folder). */
-const NOT_AVAILABLE_TYPES: ReadonlySet<string> = new Set(['erp-connector', 'sftp-folder'])
+/** Steps the palette shows but cannot add: placeholders until an ADR approves a real integration (ERP connector). */
+const NOT_AVAILABLE_TYPES: ReadonlySet<string> = new Set(['erp-connector'])
 import { CATEGORY_COLORS, CATEGORY_LABELS, NODE_ICONS, NodeCard, portLabel, type VersoFlowNode } from './NodeCard'
 import { parseJsonObject } from '../model/payloadSchema'
 import { ApiTriggerSettings, type TemplateSample } from './ApiTriggerSettings'
