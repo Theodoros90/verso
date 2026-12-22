@@ -32,6 +32,7 @@ public static partial class FieldMapper
         ["number"] = "Number",
         ["round2"] = "Round to 2 decimals",
         ["date"] = "Format date (YYYY-MM-DD)",
+        ["list"] = "Make a list (one item becomes a list of one)",
     };
 
     private static readonly string[] DateFormats = ["yyyy-MM-dd", "dd/MM/yyyy", "d/M/yyyy", "dd.MM.yyyy", "d.M.yyyy", "dd-MM-yyyy", "yyyy/MM/dd", "yyyyMMdd"];
@@ -179,6 +180,10 @@ public static partial class FieldMapper
         {
             case AsIs:
                 return new(JsonNode.Parse(value.GetRawText()), null);
+            case "list":
+                // An XML element that repeats becomes a list, but one that appears once is a single object: this makes both a list,
+                // so a repeating table works for one entry as well as for many.
+                return new(value.ValueKind == JsonValueKind.Array ? JsonNode.Parse(value.GetRawText()) : new JsonArray(JsonNode.Parse(value.GetRawText())), null);
             case "trim":
                 return new(text is null ? JsonNode.Parse(value.GetRawText()) : JsonValue.Create(text.Trim()), null);
             case "uppercase":
