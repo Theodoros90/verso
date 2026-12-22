@@ -25,8 +25,25 @@ public static partial class LayoutParser
     public const int MaxGridCells = 1_200;
     public const int MaxGridCellChars = 2_000;
 
+    public const int MaxConditionValueChars = 200;
+    public const int MaxConditionRules = 30;
+    public const int MaxConditionGroupRules = 20;
+    public const int MaxConditionDepth = 3;
+
     private static readonly string[] FixedRegionTypes = ["text", "field", "divider", "box", "image", "barcode", "signature"];
     private static readonly string[] FlowRegionTypes = ["text", "field", "table", "grid", "divider", "image", "barcode", "signature"];
+
+    private static readonly Dictionary<string, ConditionOp> ConditionOps = new(StringComparer.Ordinal)
+    {
+        ["filled"] = ConditionOp.Filled,
+        ["empty"] = ConditionOp.Empty,
+        ["equals"] = ConditionOp.Is,
+        ["not-equals"] = ConditionOp.IsNot,
+        ["greater"] = ConditionOp.Greater,
+        ["greater-or-equal"] = ConditionOp.GreaterOrEqual,
+        ["less"] = ConditionOp.Less,
+        ["less-or-equal"] = ConditionOp.LessOrEqual,
+    };
 
     [GeneratedRegex("^[A-Za-z0-9_-]{1,64}$")]
     private static partial Regex IdPattern();
@@ -101,15 +118,16 @@ public static partial class LayoutParser
                 continue;
             }
 
-            ctx.AllowOnly(item, itemPath, "id", "type", "xMm", "yMm", "widthMm", "heightMm", "props");
+            ctx.AllowOnly(item, itemPath, "id", "type", "xMm", "yMm", "widthMm", "heightMm", "props", "showWhen");
             var x = ctx.Number(item, itemPath, "xMm", 0, MaxCoordinateMm, required: true);
             var y = ctx.Number(item, itemPath, "yMm", 0, MaxCoordinateMm, required: true);
             var w = ctx.Number(item, itemPath, "widthMm", 0.1m, MaxCoordinateMm, required: true);
             var hgt = ctx.Number(item, itemPath, "heightMm", 0.1m, MaxCoordinateMm, required: true);
             var element = ParseElement(item, itemPath, FixedRegionTypes, ctx);
+            var showWhen = ParseShowWhen(item, itemPath, ctx);
             if (element is not null && x is not null && y is not null && w is not null && hgt is not null)
             {
-                elements.Add(new PositionedElement(element, x.Value, y.Value, w.Value, hgt.Value));
+                elements.Add(new PositionedElement(element, x.Value, y.Value, w.Value, hgt.Value, showWhen));
             }
         }
 
@@ -139,12 +157,13 @@ public static partial class LayoutParser
                 continue;
             }
 
-            ctx.AllowOnly(item, itemPath, "id", "type", "spaceBeforeMm", "props");
+            ctx.AllowOnly(item, itemPath, "id", "type", "spaceBeforeMm", "props", "showWhen");
             var space = ctx.Number(item, itemPath, "spaceBeforeMm", 0, 100, required: false) ?? 0;
             var element = ParseElement(item, itemPath, FlowRegionTypes, ctx);
+            var showWhen = ParseShowWhen(item, itemPath, ctx);
             if (element is not null)
             {
-                blocks.Add(new FlowBlock(element, space));
+                blocks.Add(new FlowBlock(element, space, showWhen));
             }
         }
 
@@ -447,6 +466,115 @@ public static partial class LayoutParser
         ctx.AllowOnly(props, path, "label");
         var label = ctx.String(props, path, "label", required: false, maxLength: 200, allowEmpty: true) ?? "Authorised signatory";
         return new SignatureElement(id, label);
+    }
+
+    /// <summary>An element's optional "Show when" (ADR 0062): a rule, or a group of rules that nests up to <see cref="MaxConditionDepth"/> levels.</summary>
+    private static ShowCondition? ParseShowWhen(JsonElement item, string path, Context ctx)
+    {
+        if (!item.TryGetProperty("showWhen", out var when))
+        {
+            return null;
+        }
+
+        var count = 0;
+        var condition = ParseCondition(when, $"{path}.showWhen", ctx, 1, ref count);
+        if (count > MaxConditionRules)
+        {
+            ctx.Error($"{path}.showWhen", $"Too many rules ({count}); at most {MaxConditionRules}.");
+            return null;
+        }
+
+        return condition;
+    }
+
+    private static ShowCondition? ParseCondition(JsonElement when, string path, Context ctx, int depth, ref int count)
+    {
+        if (!ctx.RequireObject(when, path))
+        {
+            return null;
+        }
+
+        if (when.TryGetProperty("rules", out _) || when.TryGetProperty("match", out _))
+        {
+            ctx.AllowOnly(when, path, "match", "rules");
+            var match = ctx.String(when, path, "match", required: true, maxLength: 8);
+            if (match is not null and not ("all" or "any"))
+            {
+                ctx.Error($"{path}.match", "Use one of: all, any.");
+            }
+
+            if (depth > MaxConditionDepth)
+            {
+                ctx.Error($"{path}.rules", $"Groups nest at most {MaxConditionDepth} levels.");
+                return null;
+            }
+
+            var items = ctx.Array(when, path, "rules");
+            if (items.Count is < 1 or > MaxConditionGroupRules && !ctx.HasErrorUnder($"{path}.rules"))
+            {
+                ctx.Error($"{path}.rules", $"Use 1–{MaxConditionGroupRules} rules.");
+            }
+
+            var rules = new List<ShowCondition>();
+            foreach (var (rule, rulePath) in items)
+            {
+                if (ParseCondition(rule, rulePath, ctx, depth + 1, ref count) is { } parsed)
+                {
+                    rules.Add(parsed);
+                }
+            }
+
+            return match is "all" or "any" && rules.Count == items.Count && items.Count is >= 1 and <= MaxConditionGroupRules
+                ? new ConditionGroup(match == "all", rules)
+                : null;
+        }
+
+        count++;
+        ctx.AllowOnly(when, path, "path", "op", "value", "field");
+        var dataPath = ctx.Binding(when, path, "path");
+        var opName = ctx.String(when, path, "op", required: true, maxLength: 32);
+        ConditionOp? op = null;
+        if (opName is not null)
+        {
+            if (ConditionOps.TryGetValue(opName, out var parsedOp))
+            {
+                op = parsedOp;
+            }
+            else
+            {
+                ctx.Error($"{path}.op", $"Use one of: {string.Join(", ", ConditionOps.Keys)}.");
+            }
+        }
+
+        var hasValue = when.TryGetProperty("value", out _);
+        var hasField = when.TryGetProperty("field", out _);
+        string? value = null;
+        string? field = null;
+        if (op is ConditionOp.Filled or ConditionOp.Empty)
+        {
+            if (hasValue || hasField)
+            {
+                ctx.Error($"{path}.{(hasValue ? "value" : "field")}", $"'{opName}' compares with nothing: leave the value and field out.");
+                return null;
+            }
+        }
+        else if (op is not null)
+        {
+            if (hasValue == hasField)
+            {
+                ctx.Error($"{path}.value", "Compare with either a value or another field (field), not both and not neither.");
+                return null;
+            }
+
+            value = hasValue ? ctx.String(when, path, "value", required: true, maxLength: MaxConditionValueChars) : null;
+            field = hasField ? ctx.Binding(when, path, "field") : null;
+            if (value is null && field is null)
+            {
+                return null;
+            }
+        }
+
+        return dataPath is null || op is null ? null : new ConditionRule(dataPath, op.Value, value, field);
     }
 
     /// <param name="baseStyle">What properties left out fall back to: the defaults, or a fixed table's style for its cells.</param>

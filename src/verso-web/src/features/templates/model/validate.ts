@@ -4,6 +4,7 @@
  * data schema doesn't describe, are errors too: publishing is blocked until every binding is mapped.
  */
 import { bindingsOf, isMapped, isValidPath, parseText } from './bindings'
+import { conditionProblems } from './condition'
 import {
   BARCODE_FORMATS,
   contentWidthMm,
@@ -82,6 +83,7 @@ export function validateDesign(layout: Layout, page: PageSettings, dataSchema: u
     }
 
     if ('style' in e.props && e.props.style) checkStyle(e.props.style, id, err)
+    if (e.showWhen) for (const problem of conditionProblems(e.showWhen)) err(id, 'condition.invalid', problem, 'showWhen')
 
     switch (e.type) {
       case 'text': {
@@ -193,7 +195,7 @@ export function validateDesign(layout: Layout, page: PageSettings, dataSchema: u
       if (!isValidPath(b.path)) continue
       if (!isMapped(fields, b)) {
         const shown = b.column ? `${b.column.arrayPath}[].${b.column.relative}` : b.path
-        const field = e.type === 'grid' ? 'rows' : b.where === 'text' ? 'text' : b.column ? 'columns' : 'binding'
+        const field = b.where === 'Show when' ? 'showWhen' : e.type === 'grid' ? 'rows' : b.where === 'text' ? 'text' : b.column ? 'columns' : 'binding'
         err(id, 'binding.unmapped', `${shown} isn't in the data model (${b.where}).`, field)
       }
     }

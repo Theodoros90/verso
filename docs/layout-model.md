@@ -38,6 +38,26 @@ The layout is the `layout` JSON of a template version. It's parsed and validated
 
 Colors are always `#RRGGBB`. Enum values are lower case.
 
+## Show when (any element, ADR 0062)
+
+Every header, footer and body element may have `showWhen` next to its `id` and `type`. The element appears only when the rule holds for the data. When it doesn't, the element is left out: a body block loses its `spaceBeforeMm` too, a header or footer element leaves its box empty, Word gets no paragraph, table or picture, and the element's own values are not read, so they report nothing. Without `showWhen` an element always appears.
+
+```json
+{ "id": "overdue", "type": "text", "props": { "text": "Please pay {{invoice.number}} now." },
+  "showWhen": { "match": "all", "rules": [
+    { "path": "invoice.daysOverdue", "op": "greater", "value": "14" },
+    { "match": "any", "rules": [
+      { "path": "invoice.paidAmount", "op": "less", "field": "invoice.total" },
+      { "path": "customer.type", "op": "equals", "value": "retail" } ] } ] } }
+```
+
+- **A rule** is `{ path, op, value? | field? }`. `op` is `filled` or `empty` (no `value` and no `field`), or one of `equals`, `not-equals`, `greater`, `greater-or-equal`, `less` and `less-or-equal`. A comparison takes exactly one of `value` (a string of 1–200 characters) or `field` (another data path, whose value is compared).
+- **A group** is `{ match: all | any, rules: [...] }`: 1–20 rules or groups. Groups nest up to 3 levels, and a `showWhen` has at most 30 rules in all. Rules are read in order, and reading stops once the group is decided, so a later rule's missing field isn't reported.
+- **Comparison.** Numbers compare as numbers (`"21"` and `21.0` are equal, and 21 < 100). `yyyy-mm-dd` dates, optionally with a time, compare as dates. Other text compares ignoring capitals and surrounding spaces, and `true` / `false` compare as text. `greater` / `less` on anything else don't hold.
+- **`filled`** means present, not `null`, not blank text and not an empty list or group. `0` and `false` count as filled. `empty` is the opposite.
+- **Missing values.** A missing or non-single value in a comparison equals nothing, so only `not-equals` holds, and the render gives a warning (never an error).
+- **Never an expression.** For logic the rules can't express, compute a field in the workflow (Transform data, Run JavaScript, ADR 0048) and check that field here.
+
 ## Page numbers (header and footer)
 
 In the **text** of a header or footer element, `{{page}}` is the number of the page it is printed on and `{{pages}}` is how many pages the document has, so `Page {{page}} of {{pages}}` counts correctly on every page. Both tokens are reserved only there, and only without a filter: in the body, or as `{{page|upper}}`, they are ordinary data paths. The designer shows them as 1 and N; the sheet preview shows page 1 of 1; the PDF fills in the real numbers (also when a [`showOn`](adr/0012-header-footer-page-rules.md) rule prints the band on some pages only, because numbering follows the whole document); a Word file gets live PAGE and NUMPAGES fields. Importing a Word or RTF document turns its page-number fields in the header and footer into these tokens.
@@ -81,6 +101,9 @@ Safety: every text and data value is HTML-encoded (data that looks like `{{…}}
 | `barcode.invalid_value` | error | A barcode's value can't be encoded in its format (the message names the rule, never the value) |
 | `table.not_array` | error | A table's binding isn't a list |
 | `token.malformed` | error | Text contains `{{…}}` that isn't a valid binding (bad path or unknown filter) |
+| `condition.missing` | warning | A `showWhen` rule compares a value (or other field) that isn't in the data; the rule doesn't hold (`not-equals`: it does) |
+| `condition.not_scalar` | warning | A `showWhen` rule compares a list or group; the rule doesn't hold (`not-equals`: it does) |
+| `condition.not_comparable` | warning | A `showWhen` `greater` / `less` rule meets values that aren't both numbers or both dates; the rule doesn't hold |
 | `filter.invalid_input` | warning | The filter can't format the value (e.g. `money` of `"abc"`); the raw value is shown |
 | `band.page_rule_unsupported` | warning | Word output only: a header or footer set to `not-last` can't be left off the last page, so it stays on every page |
 
@@ -88,8 +111,8 @@ An empty list is not an issue: the table shows `emptyText` (if set) or no rows.
 
 ## Not in v1
 
-QR codes, barcodes, conditional blocks, page numbers in the body (they exist in headers and footers only), fonts in the screen preview (they're embedded only in PDFs), side-by-side columns in the body, and per-template locale/currency.
+Page numbers in the body (they exist in headers and footers only), fonts in the screen preview (they're embedded only in PDFs), side-by-side columns in the body, and per-template locale/currency.
 
 ## Word (DOCX) output
 
-The Generate DOCX step (ADR 0003) uses the same layout and bindings. `Verso.Rendering.Docx.DocumentResolver` applies the data (same rules and the same issue codes as `HtmlRenderer` in Final mode) and `Verso.Rendering.Docx` (Worker only) writes the result with the Open XML SDK. Mapping: `text`/`field` → paragraphs (size, bold, italic, colour, alignment; fonts Arial / Times New Roman / Courier New); `table` → a Word table whose heading row repeats on each page; `grid` → a Word table with the same column widths, merged cells (grid span), cell shading and borders, rows kept whole; `divider` → a bordered paragraph; `image` → an inline picture (header/footer: the element's size; body: its own size up to the content width); `signature` → a line with the label under it; `box` → omitted. Header and footer elements become paragraphs in reading order (Word can't position them absolutely). Page size, orientation and margins come from the page settings.
+The Generate DOCX step (ADR 0003) uses the same layout and bindings. `Verso.Rendering.Docx.DocumentResolver` applies the data (same rules and the same issue codes as `HtmlRenderer` in Final mode) and `Verso.Rendering.Docx` (Worker only) writes the result with the Open XML SDK. Mapping: `text`/`field` → paragraphs (size, bold, italic, colour, alignment; fonts Arial / Times New Roman / Courier New); `table` → a Word table whose heading row repeats on each page; `grid` → a Word table with the same column widths, merged cells (grid span), cell shading and borders, rows kept whole; `divider` → a bordered paragraph; `image` → an inline picture (header/footer: the element's size; body: its own size up to the content width); `signature` → a line with the label under it; `box` → omitted; an element whose `showWhen` doesn't hold → nothing. Header and footer elements become paragraphs in reading order (Word can't position them absolutely). Page size, orientation and margins come from the page settings.

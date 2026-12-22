@@ -19,7 +19,8 @@ public static class DocumentResolver
 
         var ctx = new Html.RenderContext(RenderMode.Final, formats);
         var header = Positioned(layout.Header, data, ctx);
-        var body = layout.Body.Blocks.Select(b => Element(b.Element, data, ctx, b.SpaceBeforeMm, null, null)).Where(b => b is not null).Select(b => b!).ToList();
+        // An element whose "Show when" (ADR 0062) doesn't hold is left out, and its values aren't read.
+        var body = layout.Body.Blocks.Where(b => ShowConditions.Shows(b.ShowWhen, b.Element.Id, data, ctx)).Select(b => Element(b.Element, data, ctx, b.SpaceBeforeMm, null, null)).Where(b => b is not null).Select(b => b!).ToList();
         var footer = Positioned(layout.Footer, data, ctx);
         // Word can't show a band on every page except the last (only "different first page" exists), so it stays on every page.
         foreach (var (band, show, content) in new[] { ("header", layout.Header.ShowOn, header), ("footer", layout.Footer.ShowOn, footer) })
@@ -36,6 +37,7 @@ public static class DocumentResolver
     private static List<ResolvedBlock> Positioned(FixedRegion region, JsonElement data, Html.RenderContext ctx) =>
         region.Elements
             .OrderBy(p => p.YMm).ThenBy(p => p.XMm)
+            .Where(p => ShowConditions.Shows(p.ShowWhen, p.Element.Id, data, ctx))
             .Select(p => Element(p.Element, data, ctx, 0, p.WidthMm, p.HeightMm, inBand: true))
             .Where(b => b is not null).Select(b => b!)
             .ToList();

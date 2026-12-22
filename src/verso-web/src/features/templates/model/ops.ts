@@ -20,6 +20,7 @@ import {
   type PageVisibility,
   type PositionedElement,
   type Region,
+  type Condition,
 } from './layout'
 
 export interface Located {
@@ -135,6 +136,8 @@ export interface AddOptions {
   binding?: string
   /** Label for a new data field (e.g. derived from the bound field name). */
   label?: string
+  /** A "Show when" for the new element (the palette's Conditional block, ADR 0062). */
+  showWhen?: Condition
 }
 
 export function canPlace(type: ElementType, region: Region): boolean {
@@ -155,10 +158,12 @@ export function addElement(
   const id = uniqueId(layout, base)
   const content = defaultContent(type, options.binding)
   if (content.type === 'field' && options.label) content.props.label = options.label
+  if (content.type === 'text' && options.showWhen) content.props.text = 'Shown only when the rule holds.'
+  const rule = options.showWhen ? { showWhen: options.showWhen } : {}
 
   const items = regionItems(layout, region)
   if (region === 'body') {
-    const block = { id, ...content } as FlowBlock
+    const block = { id, ...rule, ...content } as FlowBlock
     const index = Math.max(0, Math.min(options.index ?? items.length, items.length))
     const next = [...items.slice(0, index), block, ...items.slice(index)]
     return { layout: withRegionItems(layout, region, next), id }
@@ -173,7 +178,7 @@ export function addElement(
   const defaultY = items.length > 0 && below + 1 + heightMm <= bandHeight ? below + 1 : 0
   const xMm = round(clamp(options.at?.xMm ?? 0, 0, Math.max(0, contentWidthMm(page) - widthMm)))
   const yMm = round(clamp(options.at?.yMm ?? defaultY, 0, Math.max(0, bandHeight - heightMm)))
-  const element = { id, xMm, yMm, widthMm, heightMm, ...content } as PositionedElement
+  const element = { id, xMm, yMm, widthMm, heightMm, ...rule, ...content } as PositionedElement
   return { layout: withRegionItems(layout, region, [...items, element]), id }
 }
 
@@ -183,6 +188,16 @@ function replaceElement(layout: Layout, id: string, map: (element: LayoutElement
   const items = regionItems(layout, found.region)
   const next = items.map((e, i) => (i === found.index ? map(e) : e))
   return withRegionItems(layout, found.region, next)
+}
+
+/** Sets or (with `undefined`) removes an element's "Show when" (ADR 0062). */
+export function setShowWhen(layout: Layout, id: string, condition: Condition | undefined): Layout {
+  return replaceElement(layout, id, (e) => {
+    const next = { ...e } as LayoutElement
+    if (condition) next.showWhen = condition
+    else delete next.showWhen
+    return next
+  })
 }
 
 /** Merges props into an element. `undefined` values remove the property (so optional props stay absent). */

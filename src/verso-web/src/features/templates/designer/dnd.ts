@@ -5,7 +5,8 @@ import type { FieldKind } from '../model/schema'
 export const DND_MIME = 'application/x-verso-designer'
 
 export type DragPayload =
-  | { kind: 'new'; type: ElementType }
+  /** `conditional`: the palette's Conditional block, a text element that starts with a "Show when" rule (ADR 0062). */
+  | { kind: 'new'; type: ElementType; conditional?: boolean }
   | { kind: 'field'; path: string; fieldKind: FieldKind }
   | { kind: 'block'; id: string }
 

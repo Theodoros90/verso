@@ -1,5 +1,5 @@
 /** Finding and checking the data bindings an element uses. Token grammar mirrors Verso.Rendering.Binding.TextTemplate. */
-import { FILTERS, isPositioned, type Filter, type LayoutElement } from './layout'
+import { FILTERS, isPositioned, type Condition, type Filter, type LayoutElement } from './layout'
 import { findField, isScalar, type SchemaField } from './schema'
 
 const DATA_PATH = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/
@@ -48,14 +48,29 @@ export interface UsedBinding {
   path: string
   /** Where it's used, for messages: "binding", "text", "column 2". */
   where: string
-  /** What kind of value the binding needs. */
-  expects: 'scalar' | 'array'
+  /** What kind of value the binding needs (`any`: a conditional block's "has a value" / "is empty" rule, which also reads lists). */
+  expects: 'scalar' | 'array' | 'any'
   /** For table columns: the array path and the row-relative path. */
   column?: { arrayPath: string; relative: string; index: number }
 }
 
-/** Every data path an element refers to. Empty bindings are skipped (validation reports them as required). */
+/** Every data path an element refers to, its "Show when" rules first. Empty bindings are skipped (validation reports them as required). */
 export function bindingsOf(element: LayoutElement): UsedBinding[] {
+  return [...ruleBindings(element.showWhen), ...contentBindings(element)]
+}
+
+/** The fields a "Show when" reads (ADR 0062). "Has a value" / "is empty" may check a list or a group; comparisons need single values. */
+function ruleBindings(condition: Condition | undefined): UsedBinding[] {
+  if (!condition) return []
+  if ('rules' in condition) return (condition.rules ?? []).flatMap(ruleBindings)
+  const used: UsedBinding[] = []
+  const anyKind = condition.op === 'filled' || condition.op === 'empty'
+  if (condition.path) used.push({ path: condition.path, where: 'Show when', expects: anyKind ? 'any' : 'scalar' })
+  if (condition.field && !anyKind) used.push({ path: condition.field, where: 'Show when', expects: 'scalar' })
+  return used
+}
+
+function contentBindings(element: LayoutElement): UsedBinding[] {
   switch (element.type) {
     case 'field':
       return element.props.binding ? [{ path: element.props.binding, where: 'binding', expects: 'scalar' }] : []
@@ -111,6 +126,7 @@ export function isMapped(fields: SchemaField[], binding: UsedBinding): boolean {
   }
   const f = findField(fields, binding.path)
   if (!f) return false
+  if (binding.expects === 'any') return true
   return binding.expects === 'array' ? f.kind === 'array' : isScalar(f)
 }
 

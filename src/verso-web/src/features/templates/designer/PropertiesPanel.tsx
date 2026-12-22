@@ -66,6 +66,7 @@ import {
   gridSplitCell,
   isValidId,
   renameElement,
+  setShowWhen,
   setBandHeight,
   setBandShowOn,
   updatePlacement,
@@ -76,6 +77,7 @@ import { arrayPaths, rowFields, scalarPaths, type SchemaField } from '../model/s
 import type { DesignIssue } from '../model/validate'
 import type { Draft, Selection } from './designerState'
 import { getPayload, hasPayload } from './dnd'
+import { ShowWhenEditor } from './ShowWhenEditor'
 import { Section, TYPE_ICONS } from './SidePanel'
 
 type EditOpts = { key?: string; select?: Selection }
@@ -492,6 +494,15 @@ function ElementProperties(props: PropertiesProps & { element: LayoutElement; re
           )}
         </div>
       </Section>
+
+      <ShowWhenEditor
+        key={e.id}
+        condition={e.showWhen}
+        fields={fields}
+        readOnly={readOnly}
+        invalid={has('showWhen')}
+        onChange={(next, key) => editLayout((l) => setShowWhen(l, e.id, next), { key: key && k(key) })}
+      />
 
       {e.type === 'field' && (
         <Section title="Data binding" icon={Link2}>

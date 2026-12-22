@@ -74,6 +74,43 @@ export type ElementContent =
   | { type: 'barcode'; props: BarcodeProps }
   | { type: 'signature'; props: { label?: string } }
 
+export const CONDITION_OPS = [
+  { value: 'filled', label: 'has a value', needsValue: false },
+  { value: 'empty', label: 'is empty or missing', needsValue: false },
+  { value: 'equals', label: 'equals', needsValue: true },
+  { value: 'not-equals', label: 'does not equal', needsValue: true },
+  { value: 'greater', label: 'is greater than', needsValue: true },
+  { value: 'greater-or-equal', label: 'is at least', needsValue: true },
+  { value: 'less', label: 'is less than', needsValue: true },
+  { value: 'less-or-equal', label: 'is at most', needsValue: true },
+] as const
+export type ConditionOp = (typeof CONDITION_OPS)[number]['value']
+export const MAX_CONDITION_VALUE_CHARS = 200
+
+export const MAX_CONDITION_RULES = 30
+export const MAX_CONDITION_GROUP_RULES = 20
+/** Groups nest at most this many levels (the outermost group is level 1). */
+export const MAX_CONDITION_DEPTH = 3
+
+/**
+ * One rule of a "Show when" (ADR 0062), never an expression: the value at `path` compared with a typed `value` or with the
+ * value at another `field` (exactly one of them; neither for `filled` / `empty`).
+ */
+export interface ConditionRule {
+  path: string
+  op: ConditionOp
+  value?: string
+  field?: string
+}
+
+/** Holds when all or any of its rules hold. Groups nest. */
+export interface ConditionGroup {
+  match: 'all' | 'any'
+  rules: Condition[]
+}
+
+export type Condition = ConditionRule | ConditionGroup
+
 export const BARCODE_FORMATS = [
   { value: 'code128', label: 'Code 128', hint: 'Letters, digits and symbols (printable ASCII, up to 80 characters).' },
   { value: 'qr', label: 'QR code', hint: 'Any text, such as a payment link (up to 500 characters).' },
@@ -105,8 +142,9 @@ export interface BarcodeProps {
 
 export type ElementType = ElementContent['type']
 
-export type PositionedElement = { id: string; xMm: number; yMm: number; widthMm: number; heightMm: number } & ElementContent
-export type FlowBlock = { id: string; spaceBeforeMm?: number } & ElementContent
+/** `showWhen` (ADR 0062): the element appears only when it holds for the data; absent = always. */
+export type PositionedElement = { id: string; xMm: number; yMm: number; widthMm: number; heightMm: number; showWhen?: Condition } & ElementContent
+export type FlowBlock = { id: string; spaceBeforeMm?: number; showWhen?: Condition } & ElementContent
 export type LayoutElement = PositionedElement | FlowBlock
 
 /** On which pages a header or footer is printed (layout JSON `showOn`; absent means every page). */

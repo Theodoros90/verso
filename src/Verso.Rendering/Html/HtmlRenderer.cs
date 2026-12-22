@@ -71,11 +71,20 @@ public static class HtmlRenderer
         $"<div class=\"v-tpl\" style=\"height:{Mm(bandMm)};padding:{padding}\"><style>\n{DocumentCss.Template()}</style>" +
         $"<div class=\"v-area\" style=\"height:{Mm(areaMm)}\">\n{content}</div></div>";
 
+    /// <summary>A header or footer element in its box; nothing when its "Show when" (ADR 0062) doesn't hold.</summary>
     internal static string RenderPositioned(PositionedElement p, JsonElement data, RenderContext ctx, PageNumberMode pages = PageNumberMode.None) =>
-        $"<div class=\"v-abs\" style=\"left:{Mm(p.XMm)};top:{Mm(p.YMm)};width:{Mm(p.WidthMm)};height:{Mm(p.HeightMm)}\">{RenderElement(p.Element, data, ctx, pages)}</div>";
+        !ShowConditions.Shows(p.ShowWhen, p.Element.Id, data, ctx)
+            ? ""
+            : $"<div class=\"v-abs\" style=\"left:{Mm(p.XMm)};top:{Mm(p.YMm)};width:{Mm(p.WidthMm)};height:{Mm(p.HeightMm)}\">{RenderElement(p.Element, data, ctx, pages)}</div>";
 
     internal static string RenderBlock(FlowBlock block, JsonElement data, RenderContext ctx)
     {
+        // A block whose "Show when" doesn't hold (ADR 0062) is left out with its space before; its values aren't read.
+        if (!ShowConditions.Shows(block.ShowWhen, block.Element.Id, data, ctx))
+        {
+            return "";
+        }
+
         // A barcode in the body has no box of its own: its size comes from its props.
         var inner = block.Element is BarcodeElement barcode ? RenderBarcode(barcode, data, ctx, inBody: true) : RenderElement(block.Element, data, ctx);
         return block.SpaceBeforeMm > 0

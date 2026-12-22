@@ -7,6 +7,7 @@ import {
   Database,
   FileJson,
   Folder,
+  GitBranch,
   Hash,
   ImageIcon,
   Layers,
@@ -61,7 +62,7 @@ export function Section({ title, icon: Icon, note, children, actions }: { title:
   )
 }
 
-export function Palette({ disabled, onAdd }: { disabled: boolean; onAdd: (type: ElementType) => void }) {
+export function Palette({ disabled, onAdd }: { disabled: boolean; onAdd: (type: ElementType, conditional?: boolean) => void }) {
   return (
     <Section title="Components" note={disabled ? undefined : 'Click or drag'}>
       <div className="grid grid-cols-2 gap-1.5">
@@ -83,6 +84,19 @@ export function Palette({ disabled, onAdd }: { disabled: boolean; onAdd: (type: 
             </button>
           )
         })}
+        <button
+          type="button"
+          disabled={disabled}
+          draggable={!disabled}
+          onDragStart={(e) => setPayload(e, { kind: 'new', type: 'text', conditional: true })}
+          onClick={() => onAdd('text', true)}
+          aria-label="Add Conditional block"
+          title="Text shown only when a rule holds. Any element can get rules under Show when."
+          className="flex cursor-grab flex-col items-start gap-1.5 rounded-lg border border-line bg-surface-2 px-2.5 py-[9px] text-left text-[12.5px] font-medium text-ink hover:border-cyan hover:text-cyan-strong disabled:cursor-default disabled:opacity-50 disabled:hover:border-line disabled:hover:text-ink"
+        >
+          <GitBranch className="size-4 text-ink-2" strokeWidth={1.75} aria-hidden="true" />
+          Conditional block
+        </button>
       </div>
     </Section>
   )

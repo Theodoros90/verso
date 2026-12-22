@@ -5,6 +5,7 @@ import { useSharedImage } from '@/lib/api/sharedImages'
 import { cn } from '@/lib/utils'
 
 import { isMapped, isPageToken, parseText } from '../model/bindings'
+import { conditionHolds, describeCondition } from '../model/condition'
 import { DEFAULT_GRID_BORDER_COLOR, isPositioned, type Filter, type LayoutElement, type TextStyle } from '../model/layout'
 import { formatValue, resolvePath } from '../model/sampleValues'
 import type { SchemaField } from '../model/schema'
@@ -57,8 +58,30 @@ function lines(text: string): ReactNode[] {
   return text.split('\n').flatMap((line, i) => (i === 0 ? [line] : [<br key={`br${i}`} />, line]))
 }
 
-/** Editing view of one element's content. Approximates the server renderer's output (DocumentCss). */
+/**
+ * Editing view of one element. An element with a "Show when" (ADR 0062) gets a dashed outline and its rule as a tag; with sample
+ * data on, one the sample wouldn't show is faded rather than removed, so it can still be selected.
+ */
 export function ElementView({ element, ctx }: { element: LayoutElement; ctx: ViewContext }) {
+  if (!element.showWhen) return <ElementContent element={element} ctx={ctx} />
+  const rule = describeCondition(element.showWhen)
+  const hidden = ctx.showSample && !conditionHolds(element.showWhen, ctx.sampleData)
+  return (
+    <div
+      data-show-when={hidden ? 'hidden' : 'shown'}
+      title={`Shown only when ${rule}${hidden ? ' (left out for the sample data)' : ''}`}
+      className={cn('relative h-full outline outline-1 outline-offset-[0.4mm] outline-dashed outline-[#A82E6B]', hidden && 'opacity-40')}
+    >
+      <ElementContent element={element} ctx={ctx} />
+      <span aria-hidden="true" className="pointer-events-none absolute top-0 right-0 max-w-[75%] truncate rounded-bl-[1mm] bg-[#A82E6B] px-[1mm] font-mono text-[6pt] leading-[1.7] text-white">
+        if {rule}
+      </span>
+    </div>
+  )
+}
+
+/** One element's content. Approximates the server renderer's output (DocumentCss). */
+function ElementContent({ element, ctx }: { element: LayoutElement; ctx: ViewContext }) {
   switch (element.type) {
     case 'text': {
       const parts = parseText(element.props.text ?? '')

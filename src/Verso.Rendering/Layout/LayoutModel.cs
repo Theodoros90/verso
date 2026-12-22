@@ -20,9 +20,11 @@ public sealed record FlowRegion(IReadOnlyList<FlowBlock> Blocks)
     public static FlowRegion Empty { get; } = new([]);
 }
 
-public sealed record PositionedElement(LayoutElement Element, decimal XMm, decimal YMm, decimal WidthMm, decimal HeightMm);
+/// <param name="ShowWhen">When set, the element appears only if it holds for the data (ADR 0062).</param>
+public sealed record PositionedElement(LayoutElement Element, decimal XMm, decimal YMm, decimal WidthMm, decimal HeightMm, ShowCondition? ShowWhen = null);
 
-public sealed record FlowBlock(LayoutElement Element, decimal SpaceBeforeMm);
+/// <param name="ShowWhen">When set, the block (and its space before) appears only if it holds for the data (ADR 0062).</param>
+public sealed record FlowBlock(LayoutElement Element, decimal SpaceBeforeMm, ShowCondition? ShowWhen = null);
 
 public enum TextAlign { Left, Center, Right }
 
@@ -79,3 +81,21 @@ public sealed record SignatureElement(string Id, string Label) : LayoutElement(I
 /// <paramref name="BodyWidthMm"/> by <paramref name="BodyHeightMm"/> (defaults by format); in a header or footer it fills the element's own box.
 /// </summary>
 public sealed record BarcodeElement(string Id, Barcodes.BarcodeFormat Format, string Value, bool ShowText, string Color, Barcodes.QrLevel Level, decimal? BodyWidthMm, decimal? BodyHeightMm) : LayoutElement(Id);
+
+/// <summary>How a rule compares the value at its path (ADR 0062). JSON: filled, empty, equals, not-equals, greater, greater-or-equal, less, less-or-equal.</summary>
+public enum ConditionOp { Filled, Empty, Is, IsNot, Greater, GreaterOrEqual, Less, LessOrEqual }
+
+/// <summary>
+/// An element's "Show when" (ADR 0062): a structured rule or a group of them, never an expression. The element appears only when it holds;
+/// left out, it takes no space (in the body, its space before goes too).
+/// </summary>
+public abstract record ShowCondition;
+
+/// <summary>
+/// The value at <paramref name="Path"/> compared with the typed <paramref name="Value"/> or with the value at <paramref name="OtherPath"/>
+/// (one of them, neither for filled / empty).
+/// </summary>
+public sealed record ConditionRule(string Path, ConditionOp Op, string? Value = null, string? OtherPath = null) : ShowCondition;
+
+/// <summary>Holds when all (<paramref name="MatchAll"/>) or any of its rules hold. Groups nest.</summary>
+public sealed record ConditionGroup(bool MatchAll, IReadOnlyList<ShowCondition> Rules) : ShowCondition;

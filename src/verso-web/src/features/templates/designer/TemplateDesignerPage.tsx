@@ -44,6 +44,7 @@ import {
   reorderInRegion,
   updateProps,
 } from '../model/ops'
+import { newRule } from '../model/condition'
 import { inferSchema, isEmptySchema, rowFields, schemaFields, type SchemaField } from '../model/schema'
 import { elementIdForServerPath, validateDesign, type DesignIssue } from '../model/validate'
 import { Canvas, type DropTarget } from './Canvas'
@@ -167,7 +168,7 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
   const errorCount = issues.filter((i) => i.severity === 'error').length
   // Unmapped = bound to a path the data model lacks, or no field chosen yet (the prototype's "unmapped field").
   const unmappedCount = issues.filter((i) => i.code === 'binding.unmapped' || i.code === 'binding.required').length
-  const boundCount = located.filter((l) => l.element.type === 'field' || l.element.type === 'table' || (l.element.type === 'text' && /\{\{/.test(l.element.props.text)) || (l.element.type === 'grid' && l.element.props.rows.some((r) => r.cells.some((c) => /\{\{/.test(c.text))))).length
+  const boundCount = located.filter((l) => l.element.type === 'field' || l.element.type === 'table' || (l.element.type === 'text' && /\{\{/.test(l.element.props.text)) || !!l.element.showWhen || (l.element.type === 'grid' && l.element.props.rows.some((r) => r.cells.some((c) => /\{\{/.test(c.text))))).length
   const flagged = useMemo(() => {
     const m = new Map<string, 'error' | 'warning'>()
     for (const i of issues) if (i.elementId && m.get(i.elementId) !== 'error') m.set(i.elementId, i.severity)
@@ -242,9 +243,11 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
     [fields, place],
   )
 
-  const onAddType = (type: ElementType) => {
+  /** `conditional`: the palette's Conditional block, a text element with a "Show when" rule to fill in (ADR 0062). */
+  const onAddType = (type: ElementType, conditional?: boolean) => {
     const t = targetFor(type)
-    place((l, page) => addElement(l, page, t.region, type, { index: t.index }), typeLabel(type))
+    const showWhen = conditional ? newRule() : undefined
+    place((l, page) => addElement(l, page, t.region, type, { index: t.index, showWhen }), conditional ? 'Conditional block' : typeLabel(type))
   }
 
   /** Replaces the page with an imported Word / RTF design: one undo step, nothing saved until Save draft. */
@@ -267,7 +270,8 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
         setBanner({ tone: 'warn', message: `${typeLabel(payload.type)} can't go in the ${target.region}.` })
         return
       }
-      place((l, page) => addElement(l, page, t.region, payload.type, t), typeLabel(payload.type))
+      const showWhen = payload.conditional ? newRule() : undefined
+      place((l, page) => addElement(l, page, t.region, payload.type, { ...t, showWhen }), payload.conditional ? 'Conditional block' : typeLabel(payload.type))
     } else if (payload.kind === 'field') {
       addFieldAt({ path: payload.path, name: payload.path.split('.').pop()!, kind: payload.fieldKind }, t)
     } else if (payload.kind === 'block' && target.region === 'body') {
