@@ -30,7 +30,8 @@ public static class LoopAnalysis
             f => f.Id,
             f =>
             {
-                var reach = Reach(f.Id, edges, _ => false);
+                // Only what the loop itself reaches: a step on the 'empty' or 'done' path that connected back would be a cycle, not a loop-back.
+                var reach = Reach(f.Id, [.. edges.Where(e => e.Source != f.Id || e.SourcePort == "each")], _ => false);
                 return (IReadOnlyList<WorkflowEdge>)[.. edges.Where(e => e.Target == f.Id && e.TargetPort == "in" && e.Source != f.Id && reach.Contains(e.Source))];
             },
             StringComparer.Ordinal);

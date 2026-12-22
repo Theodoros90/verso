@@ -122,6 +122,13 @@ public static class GraphValidator
         foreach (var loop in loops)
         {
             var forEachTitle = loop.ForEach.Title;
+            foreach (var wholeRunPack in definition.Nodes.Where(n => loop.Body.Contains(n.Id) && n.Type == NodeCatalog.AssemblePack
+                && Executions.AssemblePackStep.Mode(n.Config) == Executions.AssemblePackStep.ModeReal && Executions.AssemblePackStep.WholeRun(n.Config)))
+            {
+                issues.Add(new(Warning, "pack.run_scope_in_loop",
+                    $"This pack is inside the loop of '{forEachTitle}' but gathers every document of the run, so each item would pack everything made so far. Connect it to the '{Executions.ForEach.DefaultDoneLabel}' output of the For each instead.", NodeId: wholeRunPack.Id));
+            }
+
             foreach (var edge in loop.BackEdgeCandidates)
             {
                 if (!LoopAnalysis.CanLoopBack(nodes[edge.Source]))
@@ -297,6 +304,11 @@ public static class GraphValidator
                 if (type.Type == NodeCatalog.FormSubmission && port.Id == Executions.FormSubmissionStep.Failed && Executions.FormSubmissionStep.Fields(node.Config).Count == 0)
                 {
                     continue; // a step without a form checks nothing, so it never takes Failed (ADR 0043)
+                }
+
+                if (type.Type == NodeCatalog.ForEach && port.Id == Executions.ForEach.Done)
+                {
+                    continue; // nothing to run after the last item is the normal case (ADR 0061)
                 }
 
                 issues.Add(port.Required

@@ -127,6 +127,16 @@ export function ForEachSettings({
             onChange={(e) => set('emptyLabel', e.target.value)}
           />
         </Field>
+        <Field label="When every item is done" htmlFor="foreach-done-label" hint="Connect steps here to run them once after the last item, for example one ZIP of all the PDFs.">
+          <Input
+            id="foreach-done-label"
+            aria-label="Name for the after-all-items path"
+            maxLength={40}
+            value={text(value.doneLabel)}
+            disabled={ctx.readOnly}
+            onChange={(e) => set('doneLabel', e.target.value)}
+          />
+        </Field>
       </fieldset>
 
       <div className="flex flex-col gap-1.5" aria-label="Preview">

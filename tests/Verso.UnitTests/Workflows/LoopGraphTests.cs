@@ -61,6 +61,61 @@ public sealed class LoopGraphTests
         Assert.DoesNotContain(result.Issues, i => i.Code == "graph.cycle");
     }
 
+    private const string DonePack = """{ "id": "batch", "type": "assemble-pack", "title": "Pack", "position": { "x": 900, "y": 300 }, "config": { "mode": "real", "name": "Pack", "scope": "run", "format": "zip", "filename": "pack.zip" } }""";
+
+    [Fact]
+    public void TheDoneOutput_RunsAStepOnceAfterTheLoop_AndNeedsNoConnection()
+    {
+        var definition = Workflow();
+        Assert.DoesNotContain(Validate(definition).Issues, i => i.Port == "done"); // unconnected: no warning, the run just ends
+
+        var nodes = definition["nodes"]!.AsArray();
+        nodes.Add(JsonNode.Parse(DonePack));
+        var archiveAll = nodes.First(n => (string?)n!["id"] == "archive")!.DeepClone();
+        archiveAll["id"] = "archive2";
+        nodes.Add(archiveAll);
+        definition["edges"]!.AsArray().Add(JsonNode.Parse("""{ "id": "e20", "source": "loop", "sourcePort": "done", "target": "batch", "targetPort": "in" }"""));
+        definition["edges"]!.AsArray().Add(JsonNode.Parse("""{ "id": "e21", "source": "batch", "sourcePort": "success", "target": "archive2", "targetPort": "in" }"""));
+
+        var result = Validate(definition);
+
+        Assert.True(result.Valid, string.Join("; ", Errors(result)));
+        Assert.DoesNotContain(result.Issues, i => i.Code is "loop.shared_step" or "pack.run_scope_in_loop");
+    }
+
+    [Fact]
+    public void AStepAfterTheDoneOutput_CantConnectBackIntoTheLoop()
+    {
+        var definition = Workflow(backEdge: true);
+        definition["nodes"]!.AsArray().Add(JsonNode.Parse(DonePack));
+        var edges = definition["edges"]!.AsArray();
+        edges.Add(JsonNode.Parse("""{ "id": "e20", "source": "loop", "sourcePort": "done", "target": "batch", "targetPort": "in" }"""));
+        edges.Add(JsonNode.Parse("""{ "id": "e21", "source": "batch", "sourcePort": "success", "target": "loop", "targetPort": "in" }"""));
+
+        Assert.Contains(Errors(Validate(definition)), c => c.EndsWith("graph.cycle", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AStepInTheLoop_AndOnTheDonePath_IsRejected_AsShared()
+    {
+        var definition = Workflow(backEdge: true);
+        definition["edges"]!.AsArray().Add(JsonNode.Parse("""{ "id": "e20", "source": "loop", "sourcePort": "done", "target": "pdf", "targetPort": "in" }"""));
+
+        Assert.Contains("pdf:loop.shared_step", Errors(Validate(definition)));
+    }
+
+    [Fact]
+    public void APackOfTheWholeRun_InsideTheLoop_Warns()
+    {
+        var definition = Workflow();
+        definition["nodes"]!.AsArray().Add(JsonNode.Parse(DonePack));
+        var edges = definition["edges"]!.AsArray();
+        edges.Remove(edges.First(e => (string?)e!["id"] == "e3"));
+        edges.Add(JsonNode.Parse("""{ "id": "e20", "source": "pdf", "sourcePort": "success", "target": "batch", "targetPort": "in" }"""));
+
+        Assert.Contains(Validate(definition).Issues, i => i.Severity == GraphValidator.Warning && i.Code == "pack.run_scope_in_loop" && i.NodeId == "batch");
+    }
+
     [Fact]
     public void TheEachOutput_MustBeConnected()
     {

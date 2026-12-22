@@ -179,10 +179,17 @@ public sealed partial class ExecutionEngine(
             var port = step.Port;
             if (node.Type == NodeCatalog.ForEach && port == ForEach.Each)
             {
-                // The loop runs the steps after 'each' once per item; when the last item is done the run is over.
+                // The loop runs the steps after 'each' once per item; when the last item is done the run is over,
+                // unless the 'done' output is connected (ADR 0061): its steps then run once, on the data from before the loop.
                 if (!await RunLoopAsync(run, node, step.Step, timeout.Token, ct))
                 {
                     return;
+                }
+
+                if (run.Plan.Next(node.Id, ForEach.Done) is { } afterAll)
+                {
+                    node = afterAll;
+                    continue;
                 }
 
                 await FinishAsync(run, node, step, ct);
@@ -1500,8 +1507,11 @@ public sealed partial class ExecutionEngine(
             return new Outcome("success", new { mode = AssemblePackStep.ModeReal, documentId = existing.Id, fileName = existing.FileName, sizeBytes = existing.SizeBytes, sha256 = existing.Sha256, format = zip ? "zip" : "pdf" });
         }
 
+        // ADR 0061: 'run' gathers the documents of every item (a pack after a For each's 'done' output); otherwise only this item's.
+        var wholeRun = AssemblePackStep.WholeRun(node.Config);
+        var maxParts = wholeRun ? AssemblePackStep.MaxPartsRun : AssemblePackStep.MaxParts;
         var generated = await db.Documents
-            .Where(d => d.ExecutionId == execution.Id && d.Iteration == run.Iteration && d.NodeId != node.Id)
+            .Where(d => d.ExecutionId == execution.Id && (wholeRun || d.Iteration == run.Iteration) && d.NodeId != node.Id)
             .OrderBy(d => d.CreatedAt).ThenBy(d => d.Id)
             .ToListAsync(ct);
         var received = includeReceived ? await ReceivedFilesAsync(run, ct) : [];
@@ -1518,9 +1528,9 @@ public sealed partial class ExecutionEngine(
                 : "There is no PDF to pack: no PDF was generated earlier on this path and no received PDF was included.");
         }
 
-        if (count > AssemblePackStep.MaxParts)
+        if (count > maxParts)
         {
-            return Failed("pack.too_many_documents", $"Found {count} files to pack; a pack holds at most {AssemblePackStep.MaxParts}.");
+            return Failed("pack.too_many_documents", $"Found {count} files to pack; a pack holds at most {maxParts}.");
         }
 
         if (chosenGenerated.Sum(d => d.SizeBytes) + chosenReceived.Sum(f => (long)f.Content.Length) > AssemblePackStep.MaxBytes)

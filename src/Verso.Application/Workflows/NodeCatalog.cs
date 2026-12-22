@@ -188,6 +188,13 @@ public static class NodeCatalog
         ["pdf"] = "Combined PDF",
     };
 
+    /// <summary>Assemble document pack step (ADR 0061): which documents a real pack gathers.</summary>
+    public static readonly IReadOnlyDictionary<string, string> PackScopes = new Dictionary<string, string>
+    {
+        [Executions.AssemblePackStep.ScopeItem] = "This item's documents (the default)",
+        [Executions.AssemblePackStep.ScopeRun] = "Every document of the run, all items",
+    };
+
     /// <summary>Assemble document pack step (ADR 0035): simulated (the default, every step saved before) or for real.</summary>
     public static readonly IReadOnlyDictionary<string, string> PackModes = new Dictionary<string, string>
     {
@@ -981,8 +988,8 @@ public static class NodeCatalog
             """{ "mode": "real", "event": "signature.completed", "correlation": "document.id", "timeout": "7d", "resultName": "event" }"""),
 
         Node(ForEach, "For each", "logic",
-            "Repeats the steps after it for every item of a list in the data. Mode 'each' keeps the whole record and adds the current item; mode 'split' makes each item its own record. One step of the loop may connect back into this step to finish an item. An empty list leaves by 'No items'.",
-            [In], [new PortDto(Executions.ForEach.Each, Executions.ForEach.DefaultEachLabel, true), new PortDto(Executions.ForEach.Empty, Executions.ForEach.DefaultEmptyLabel, false)],
+            "Repeats the steps after it for every item of a list in the data. Mode 'each' keeps the whole record and adds the current item; mode 'split' makes each item its own record. One step of the loop may connect back into this step to finish an item. An empty list leaves by 'No items'. Steps connected to 'After all items' run once when every item is done.",
+            [In], [new PortDto(Executions.ForEach.Each, Executions.ForEach.DefaultEachLabel, true), new PortDto(Executions.ForEach.Empty, Executions.ForEach.DefaultEmptyLabel, false), new PortDto(Executions.ForEach.Done, Executions.ForEach.DefaultDoneLabel, false)],
             $$"""
             { "type": "object",
               "properties": {
@@ -992,7 +999,8 @@ public static class NodeCatalog
                 "item": { "type": "string", "title": "Item name", "minLength": 1, "maxLength": 40, "pattern": "{{Escape(Executions.ForEach.ItemNamePattern)}}",
                   "description": "Later steps refer to each item by this name, such as item.description. A field of the record with the same name is replaced while the item runs." },
                 "eachLabel": { "type": "string", "title": "Name of the loop path", "maxLength": 40, "description": "Shown on the step. Optional." },
-                "emptyLabel": { "type": "string", "title": "Name of the empty-list path", "maxLength": 40, "description": "Shown on the step. Optional." } },
+                "emptyLabel": { "type": "string", "title": "Name of the empty-list path", "maxLength": 40, "description": "Shown on the step. Optional." },
+                "doneLabel": { "type": "string", "title": "Name of the after-all-items path", "maxLength": 40, "description": "Shown on the step. Optional." } },
               "required": ["field", "mode", "item"] }
             """,
             $$"""{ "field": "", "mode": "each", "item": "{{Executions.ForEach.DefaultItemName}}", "eachLabel": "{{Executions.ForEach.DefaultEachLabel}}", "emptyLabel": "{{Executions.ForEach.DefaultEmptyLabel}}" }"""),
@@ -1135,6 +1143,9 @@ public static class NodeCatalog
                 "received": { "type": "boolean", "title": "Include the run's received file",
                   "x-showWhen": { "field": "mode", "equals": "{{{Executions.AssemblePackStep.ModeReal}}}" },
                   "description": "Adds the file the run started with after the generated documents: the File upload's file, or every accepted Email inbox attachment." },
+                "scope": { "type": "string", "title": "Documents to pack", "enum": {{{JsonSerializer.Serialize(PackScopes.Keys)}}}, "x-enumLabels": {{{JsonSerializer.Serialize(PackScopes.Values)}}}, "default": "{{{Executions.AssemblePackStep.ScopeItem}}}",
+                  "x-showWhen": { "field": "mode", "equals": "{{{Executions.AssemblePackStep.ModeReal}}}" },
+                  "description": "Every document of the run gathers what all items of a For each made: connect this step to the For each's 'After all items' output, up to 200 files." },
                 "format": { "type": "string", "title": "Output format", "enum": {{{JsonSerializer.Serialize(PackFormats.Keys)}}}, "x-enumLabels": {{{JsonSerializer.Serialize(PackFormats.Values)}}},
                   "description": "ZIP holds every file as it is. Combined PDF joins the PDFs only, one bookmark each; other files are left out." },
                 "filename": { "type": "string", "title": "Output file name", "minLength": 1, "maxLength": 200, "x-widget": "pattern",

@@ -43,7 +43,7 @@ internal sealed class ExecutionTestKit(VersoApiFactory factory, HttpClient clien
     public static JsonNode Broken => JsonNode.Parse(Fixture("invoice/broken.json"))!;
 
     /// <summary>Publishes the invoice template (v1) and a workflow trigger → validate → generate-pdf → archive. Returns the workflow key.</summary>
-    public async Task<string> PublishInvoiceWorkflowAsync(JsonNode? rules = null, JsonNode? trigger = null, JsonNode? parseConfig = null, JsonNode? mapConfig = null, JsonNode? transformConfig = null, JsonNode? mergeConfig = null, JsonNode? ifConfig = null, JsonNode? switchConfig = null, string switchPort = "mid", JsonNode? forEachConfig = null, bool forEachBackEdge = false, JsonNode? approvalConfig = null, bool approvalDeclinedToPdf = false, string? docxEditing = null, JsonNode? emailConfig = null, JsonNode? combineConfig = null, JsonNode? sendConfig = null, JsonNode? printConfig = null, bool parallelBranches = false, bool joinBranches = false, Guid? templateCategoryId = null, bool archiveMatchInvoice = false, JsonNode? queryConfig = null, string queryAt = "after-validate", bool queryNotFoundToPdf = false, JsonNode? writeConfig = null, string writeAt = "after-validate", JsonNode? fetchConfig = null, string fetchAt = "after-validate", bool fetchNotFoundToPdf = false, JsonNode? secondFetchConfig = null, JsonNode? smsConfig = null, string smsAt = "after-validate", JsonNode? lookupConfig = null, bool lookupMissingToPdf = false, bool lookupFailedToPdf = false, string lookupAt = "after-validate", JsonNode? dedupConfig = null, string dedupAt = "after-validate", bool dedupDuplicateToPdf = false, bool dedupFailedToPdf = false, JsonNode? waitConfig = null, string waitAt = "after-validate", bool waitTimeoutToPdf = false, JsonNode? procedureConfig = null, string procedureAt = "after-validate", bool procedureNotFoundToPdf = false, JsonNode? sftpConfig = null, JsonNode? metadataConfig = null, JsonNode? deliverConfig = null, JsonNode? signatureConfig = null, bool notSignedToArchive = false, JsonNode? packConfig = null, JsonNode? commandConfig = null, JsonNode? folderConfig = null)
+    public async Task<string> PublishInvoiceWorkflowAsync(JsonNode? rules = null, JsonNode? trigger = null, JsonNode? parseConfig = null, JsonNode? mapConfig = null, JsonNode? transformConfig = null, JsonNode? mergeConfig = null, JsonNode? ifConfig = null, JsonNode? switchConfig = null, string switchPort = "mid", JsonNode? forEachConfig = null, bool forEachBackEdge = false, JsonNode? approvalConfig = null, bool approvalDeclinedToPdf = false, string? docxEditing = null, JsonNode? emailConfig = null, JsonNode? combineConfig = null, JsonNode? sendConfig = null, JsonNode? printConfig = null, bool parallelBranches = false, bool joinBranches = false, Guid? templateCategoryId = null, bool archiveMatchInvoice = false, JsonNode? queryConfig = null, string queryAt = "after-validate", bool queryNotFoundToPdf = false, JsonNode? writeConfig = null, string writeAt = "after-validate", JsonNode? fetchConfig = null, string fetchAt = "after-validate", bool fetchNotFoundToPdf = false, JsonNode? secondFetchConfig = null, JsonNode? smsConfig = null, string smsAt = "after-validate", JsonNode? lookupConfig = null, bool lookupMissingToPdf = false, bool lookupFailedToPdf = false, string lookupAt = "after-validate", JsonNode? dedupConfig = null, string dedupAt = "after-validate", bool dedupDuplicateToPdf = false, bool dedupFailedToPdf = false, JsonNode? waitConfig = null, string waitAt = "after-validate", bool waitTimeoutToPdf = false, JsonNode? procedureConfig = null, string procedureAt = "after-validate", bool procedureNotFoundToPdf = false, JsonNode? sftpConfig = null, JsonNode? metadataConfig = null, JsonNode? deliverConfig = null, JsonNode? signatureConfig = null, bool notSignedToArchive = false, JsonNode? packConfig = null, JsonNode? commandConfig = null, JsonNode? folderConfig = null, JsonNode? donePackConfig = null)
     {
         var templateId = await PublishInvoiceTemplateAsync(templateCategoryId);
         var key = "inv-" + Guid.NewGuid().ToString("N")[..12];
@@ -137,9 +137,17 @@ internal sealed class ExecutionTestKit(VersoApiFactory factory, HttpClient clien
             var edges = definition["edges"]!.AsArray();
             nodes.Add(JsonNode.Parse("""{ "id": "folder", "type": "folder-output", "title": "Folder output", "position": { "x": 780, "y": 200 }, "config": {} }""")!);
             nodes.Single(n => (string?)n!["id"] == "folder")!["config"] = folderConfig.DeepClone();
-            edges.Remove(edges.Single(e => (string?)e!["id"] == "e3"));
-            edges.Add(JsonNode.Parse("""{ "id": "e3", "source": "pdf", "sourcePort": "success", "target": "folder", "targetPort": "in" }"""));
-            edges.Add(JsonNode.Parse("""{ "id": "e4", "source": "folder", "sourcePort": "saved", "target": "archive", "targetPort": "in" }"""));
+            if (packConfig is null)
+            {
+                edges.Remove(edges.Single(e => (string?)e!["id"] == "e3"));
+                edges.Add(JsonNode.Parse("""{ "id": "e3", "source": "pdf", "sourcePort": "success", "target": "folder", "targetPort": "in" }"""));
+                edges.Add(JsonNode.Parse("""{ "id": "e4", "source": "folder", "sourcePort": "saved", "target": "archive", "targetPort": "in" }"""));
+            }
+            else
+            {
+                // with a pack too: … → pack → folder → archive (the ZIP is what the folder gets)
+                edges.Add(JsonNode.Parse("""{ "id": "e6", "source": "folder", "sourcePort": "saved", "target": "archive", "targetPort": "in" }"""));
+            }
         }
 
         if (deliverConfig is not null)
@@ -209,7 +217,8 @@ internal sealed class ExecutionTestKit(VersoApiFactory factory, HttpClient clien
             edges.Remove(edges.Single(e => (string?)e!["id"] == "e3"));
             edges.Add(JsonNode.Parse("""{ "id": "e3", "source": "pdf", "sourcePort": "success", "target": "pdf2", "targetPort": "in" }"""));
             edges.Add(JsonNode.Parse("""{ "id": "e4", "source": "pdf2", "sourcePort": "success", "target": "pack", "targetPort": "in" }"""));
-            edges.Add(JsonNode.Parse("""{ "id": "e5", "source": "pack", "sourcePort": "success", "target": "archive", "targetPort": "in" }"""));
+            var afterPack = folderConfig is not null ? "folder" : "archive";
+            edges.Add(JsonNode.Parse($$"""{ "id": "e5", "source": "pack", "sourcePort": "success", "target": "{{afterPack}}", "targetPort": "in" }"""));
         }
 
         if (archiveMatchInvoice)
@@ -295,6 +304,20 @@ internal sealed class ExecutionTestKit(VersoApiFactory factory, HttpClient clien
                 edges.Remove(edges.First(e => (string?)e!["id"] == "e3"));
                 edges.Add(JsonNode.Parse("""{ "id": "e12", "source": "pdf", "sourcePort": "success", "target": "loop", "targetPort": "in" }"""));
             }
+        }
+
+        if (donePackConfig is not null)
+        {
+            // for-each 'done' → batchpack (ADR 0061): one step that runs once, after the last item.
+            var nodes = definition["nodes"]!.AsArray();
+            var edges = definition["edges"]!.AsArray();
+            nodes.Add(JsonNode.Parse("""{ "id": "batchpack", "type": "assemble-pack", "title": "Pack of all items", "position": { "x": 900, "y": 320 }, "config": {} }""")!);
+            nodes.Single(n => (string?)n!["id"] == "batchpack")!["config"] = donePackConfig.DeepClone();
+            edges.Add(JsonNode.Parse("""{ "id": "e20", "source": "loop", "sourcePort": "done", "target": "batchpack", "targetPort": "in" }"""));
+            var archiveAll = nodes.Single(n => (string?)n!["id"] == "archive")!.DeepClone();
+            archiveAll["id"] = "archive2";
+            nodes.Add(archiveAll);
+            edges.Add(JsonNode.Parse("""{ "id": "e21", "source": "batchpack", "sourcePort": "success", "target": "archive2", "targetPort": "in" }"""));
         }
 
         if (approvalConfig is not null)

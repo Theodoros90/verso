@@ -100,7 +100,7 @@ public sealed class ForEachTests
         var named = ForEach.Ports(J("""{ "eachLabel": "Per line", "emptyLabel": "Nothing" }"""));
         var defaults = ForEach.Ports(J("""{ "eachLabel": " ", "emptyLabel": "" }"""));
 
-        Assert.Equal([("each", "Per line", true), ("empty", "Nothing", false)], named.Select(p => (p.Id, p.Label, p.Required)));
-        Assert.Equal([("each", "For each item", true), ("empty", "No items", false)], defaults.Select(p => (p.Id, p.Label, p.Required)));
+        Assert.Equal([("each", "Per line", true), ("empty", "Nothing", false), ("done", "After all items", false)], named.Select(p => (p.Id, p.Label, p.Required)));
+        Assert.Equal([("each", "For each item", true), ("empty", "No items", false), ("done", "After all items", false)], defaults.Select(p => (p.Id, p.Label, p.Required)));
     }
 }

@@ -14,6 +14,16 @@ public static class AssemblePackStep
     /// <summary>Most bytes of all the files of one pack together.</summary>
     public const long MaxBytes = 50L * 1024 * 1024;
 
+    /// <summary>Which documents a real pack gathers (ADR 0061): this loop item's (the default, and every step saved before) or every document of the run.</summary>
+    public const string ScopeItem = "item";
+    public const string ScopeRun = "run";
+
+    /// <summary>Most files a pack of the whole run holds: as many as a For each has items.</summary>
+    public const int MaxPartsRun = ForEach.MaxItems;
+
+    public static bool WholeRun(JsonElement config) =>
+        config.ValueKind == JsonValueKind.Object && config.TryGetProperty("scope", out var v) && v.ValueKind == JsonValueKind.String && v.GetString() == ScopeRun;
+
     /// <summary>The Rejected code when the step's 'failed' output is not connected.</summary>
     public const string RejectedCode = "pack.invalid";
 

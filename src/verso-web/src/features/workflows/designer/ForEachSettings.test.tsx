@@ -43,6 +43,16 @@ describe('ForEachSettings', () => {
     expect(screen.getByText(/each item into its own record/i)).toBeInTheDocument()
   })
 
+  it('names the after-all-items path', async () => {
+    const user = userEvent.setup()
+    let latest: Record<string, unknown> = {}
+    render(<Harness onValue={(v) => (latest = v)} />)
+
+    await user.type(screen.getByLabelText('Name for the after-all-items path'), 'Pack everything')
+
+    expect(latest).toMatchObject({ doneLabel: 'Pack everything' })
+  })
+
   it('previews how often the loop runs from the sample', () => {
     const { rerender } = render(<ForEachSettings schema={schema} value={{ field: 'invoice.lines' }} sampleList={[{}, {}, {}]} onChange={() => {}} ctx={ctx()} />)
     expect(screen.getByText(/run 3 times — once per item/)).toBeInTheDocument()

@@ -51,6 +51,41 @@ public sealed class ExecutionForEachTests(MigratedDatabaseFixture fixture) : IDi
     }
 
     [Fact]
+    public async Task DoneOutput_RunsOnce_AfterTheLastItem_AndPacksEveryItemsDocument()
+    {
+        var pack = new JsonObject { ["mode"] = "real", ["name"] = "Batch", ["scope"] = "run", ["received"] = false, ["format"] = "zip", ["filename"] = "batch.zip" };
+        var key = await Kit.PublishInvoiceWorkflowAsync(forEachConfig: Config(), donePackConfig: pack);
+        var id = await Kit.SubmitNewAsync(key, ExecutionTestKit.Sample); // three lines
+
+        await Kit.RunEngineAsync(id, _printer, _store, _jobs);
+
+        var e = await Kit.GetExecutionAsync(id);
+        Assert.Equal("Succeeded", e.GetProperty("status").GetString());
+        Assert.Equal(3, _printer.Calls);
+        var packStep = Assert.Single(Steps(e, "assemble-pack"));
+        Assert.Equal(0, packStep.GetProperty("iteration").GetInt32());
+        Assert.Equal("Succeeded", packStep.GetProperty("status").GetString());
+        Assert.Equal(3, packStep.GetProperty("result").GetProperty("documents").GetInt32());
+        var batch = Assert.Single(e.GetProperty("documents").EnumerateArray(), d => d.GetProperty("nodeId").GetString() == "batchpack");
+        Assert.Equal("batch.zip", batch.GetProperty("fileName").GetString());
+        Assert.Equal(0, batch.GetProperty("iteration").GetInt32());
+    }
+
+    [Fact]
+    public async Task DoneOutput_NotTakenForAnEmptyList()
+    {
+        var pack = new JsonObject { ["mode"] = "real", ["name"] = "Batch", ["scope"] = "run", ["received"] = false, ["format"] = "zip", ["filename"] = "batch.zip" };
+        var key = await Kit.PublishInvoiceWorkflowAsync(forEachConfig: Config(field: "nothing"), donePackConfig: pack);
+        var id = await Kit.SubmitNewAsync(key, ExecutionTestKit.Sample);
+
+        await Kit.RunEngineAsync(id, _printer, _store, _jobs);
+
+        var e = await Kit.GetExecutionAsync(id);
+        Assert.Equal("Succeeded", e.GetProperty("status").GetString());
+        Assert.Equal("Skipped", Assert.Single(Steps(e, "assemble-pack")).GetProperty("status").GetString());
+    }
+
+    [Fact]
     public async Task EmptyList_TakesTheEmptyPath_AndTheLoopStepsAreSkipped()
     {
         var key = await Kit.PublishInvoiceWorkflowAsync(forEachConfig: Config(field: "nothing"));

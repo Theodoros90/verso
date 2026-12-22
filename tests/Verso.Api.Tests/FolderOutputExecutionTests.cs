@@ -66,6 +66,24 @@ public sealed class FolderOutputExecutionTests(MigratedDatabaseFixture fixture) 
     }
 
     [Fact]
+    public async Task Saves_a_zip_of_the_runs_pdfs_when_a_pack_comes_first()
+    {
+        _folder.Replaced = false;
+        var pack = new JsonObject { ["mode"] = "real", ["name"] = "Pack", ["received"] = false, ["format"] = "zip", ["filename"] = "{{invoice.number}}-pack.zip" };
+        var key = await Kit.PublishInvoiceWorkflowAsync(packConfig: pack, folderConfig: Config(fileName: "{{invoice.number}}-pack.zip"));
+        var id = await Kit.SubmitNewAsync(key, ExecutionTestKit.Sample);
+
+        await Kit.RunEngineAsync(id, _printer, _store, _jobs, combiner: new FakePdfCombiner(), metadataFolder: _folder);
+
+        var done = await Kit.GetExecutionAsync(id);
+        Assert.Equal("Succeeded", done.GetProperty("status").GetString());
+        var write = Assert.Single(_folder.Writes);
+        Assert.Equal("INV-2026-003901-pack.zip", write.FileName);
+        using var archive = new System.IO.Compression.ZipArchive(new MemoryStream(write.Content), System.IO.Compression.ZipArchiveMode.Read);
+        Assert.Equal(["INV-2026-003901.pdf", "INV-2026-003901-copy.pdf"], archive.Entries.Select(e => e.FullName).ToList());
+    }
+
+    [Fact]
     public async Task Saves_the_pdf_once_under_the_file_name_built_from_the_data()
     {
         _folder.Replaced = false;

@@ -11,7 +11,9 @@ namespace Verso.Application.Executions;
 /// The For each step (prototype: "For each": "Repeats the next steps for every item in a list"). It reads a list from the run's data and
 /// runs the steps after its <c>each</c> output once per item; an empty (or missing) list leaves by <c>empty</c> instead. The steps of the
 /// loop are everything reachable from <c>each</c>; one step of them may connect back into the For each to end an item (a path that simply
-/// ends does the same). There is no output for "all items done": when the last item is finished the run ends as Succeeded.
+/// ends does the same). When the last item is finished the run ends as Succeeded, unless the optional <c>done</c> output is connected: then the steps after it
+/// run once, with the data as it was before the loop and no current item (ADR 0061), so one step can gather what every item made (Assemble document pack
+/// with its documents set to the whole run).
 /// <para>
 /// Mode <c>each</c> keeps the whole record and adds the current item to it under the item name (default <c>item</c>, so
 /// <c>{{item.description}}</c> works in later steps). Mode <c>split</c> makes each item its own record for the rest of the workflow: an
@@ -23,6 +25,7 @@ public static class ForEach
 {
     public const string Each = "each";
     public const string Empty = "empty";
+    public const string Done = "done";
 
     public const string ModeEach = "each";
     public const string ModeSplit = "split";
@@ -30,6 +33,7 @@ public static class ForEach
     public const string DefaultItemName = "item";
     public const string DefaultEachLabel = "For each item";
     public const string DefaultEmptyLabel = "No items";
+    public const string DefaultDoneLabel = "After all items";
 
     /// <summary>A run takes at most five minutes (plan §6.3); this keeps a loop of PDFs inside that, and the step history readable.</summary>
     public const int MaxItems = 200;
@@ -42,11 +46,12 @@ public static class ForEach
         [ModeSplit] = "split: turn each item into its own record for the rest of the workflow",
     };
 
-    /// <summary>The step's outputs: <c>each</c> (required) and <c>empty</c> (optional), named by the settings.</summary>
+    /// <summary>The step's outputs: <c>each</c> (required), <c>empty</c> and <c>done</c> (optional), named by the settings.</summary>
     public static IReadOnlyList<PortDto> Ports(JsonElement config) =>
     [
         new PortDto(Each, IfElse.SettingText(config, "eachLabel") is { Length: > 0 } e ? e : DefaultEachLabel, true),
         new PortDto(Empty, IfElse.SettingText(config, "emptyLabel") is { Length: > 0 } m ? m : DefaultEmptyLabel, false),
+        new PortDto(Done, IfElse.SettingText(config, "doneLabel") is { Length: > 0 } d ? d : DefaultDoneLabel, false),
     ];
 
     public static string ItemName(JsonElement config) =>
