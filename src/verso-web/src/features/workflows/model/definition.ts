@@ -53,6 +53,25 @@ export function addNode(def: WorkflowDefinition, type: NodeTypeDto, position: { 
   return { def: { ...def, nodes: [...def.nodes, node] }, id }
 }
 
+/**
+ * Copies a node with its settings (deep copy), titled "… copy", a little below and right of the original, with no connections.
+ * Unknown id: the definition comes back unchanged with id undefined.
+ */
+export function duplicateNode(def: WorkflowDefinition, id: string): { def: WorkflowDefinition; id?: string } {
+  const source = def.nodes.find((n) => n.id === id)
+  if (!source) return { def }
+  const newId = uniqueId(new Set(def.nodes.map((n) => n.id)), source.type)
+  const title = `${source.title} copy`.slice(0, 100)
+  const node: DefNode = {
+    id: newId,
+    type: source.type,
+    title,
+    position: { x: round(source.position.x + 40), y: round(source.position.y + 120) },
+    config: structuredClone(source.config),
+  }
+  return { def: { ...def, nodes: [...def.nodes, node] }, id: newId }
+}
+
 export function moveNode(def: WorkflowDefinition, id: string, position: { x: number; y: number }): WorkflowDefinition {
   const x = round(position.x)
   const y = round(position.y)

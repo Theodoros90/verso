@@ -11,7 +11,7 @@ import {
   type EdgeChange,
   type NodeChange,
 } from '@xyflow/react'
-import { ChevronDown, CircleAlert, CircleCheck, FilePlus2, Pause, Play, Redo2, Save, Search, Trash2, Undo2, UploadCloud } from 'lucide-react'
+import { ChevronDown, CircleAlert, CircleCheck, Copy, FilePlus2, Pause, Play, Redo2, Save, Search, Trash2, Undo2, UploadCloud } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useBlocker, useNavigate, useParams } from 'react-router'
 
@@ -29,7 +29,7 @@ import { workflowsApi } from '@/lib/api/workflows'
 import { useExecutionLive } from '@/features/executions/useExecutionLive'
 import { inferSchema, modelFields, scalarPaths, schemaFields } from '@/features/templates/model/schema'
 
-import { addNode, asDefinition, connect, moveNode, nextPosition, outputPorts, removeEdges, removeNodes, updateNode, type WorkflowDefinition } from '../model/definition'
+import { addNode, asDefinition, connect, duplicateNode, moveNode, nextPosition, outputPorts, removeEdges, removeNodes, updateNode, type WorkflowDefinition } from '../model/definition'
 import { edgeRunStates, runStates, TestRunPanel, type PanelTab } from './TestRunPanel'
 import { useTestReplay } from './useTestReplay'
 import { backEdges, canConnect } from '../model/loops'
@@ -379,6 +379,27 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
     [actions, def, readOnly],
   )
 
+  /** Why a step can't be copied: a workflow starts with each kind of input once (ADR 0055); undefined when it can. */
+  const duplicateBlocked = (id: string): string | undefined => {
+    const node = def.nodes.find((n) => n.id === id)
+    if (!node) return 'Select a step to duplicate.'
+    const t = typeOf.get(node.type)
+    if (t?.category === 'input') return `A workflow starts with each kind of input once, so a${/^[AEIOU]/.test(t.label) ? 'n' : ''} ${t.label} step can't be duplicated.`
+    if (NOT_AVAILABLE_TYPES.has(node.type)) return 'This step is not available yet.'
+    return undefined
+  }
+
+  const duplicateStep = (id: string) => {
+    if (readOnly) return
+    const blocked = duplicateBlocked(id)
+    if (blocked) {
+      setBanner({ tone: 'warn', message: blocked })
+      return
+    }
+    const result = duplicateNode(def, id)
+    if (result.id) actions.edit(() => result.def, { select: result.id })
+  }
+
   const addType = (type: NodeTypeDto, position?: { x: number; y: number }) => {
     if (readOnly || NOT_AVAILABLE_TYPES.has(type.type)) return
     const result = addNode(def, type, position ?? nextPosition(def, state.selection ?? undefined))
@@ -501,6 +522,12 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
   }
 
   // ---------- keyboard and leave guard ----------
+  const duplicateRef = useRef(duplicateStep)
+  const selectionRef = useRef(state.selection)
+  useEffect(() => {
+    duplicateRef.current = duplicateStep
+    selectionRef.current = state.selection
+  })
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey
@@ -510,7 +537,10 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
         return
       }
       if (isEditable(e.target)) return
-      if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+      if (mod && e.key.toLowerCase() === 'd') {
+        e.preventDefault() // the browser's bookmark shortcut otherwise
+        if (selectionRef.current) duplicateRef.current(selectionRef.current)
+      } else if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) {
         e.preventDefault()
         actions.undo()
       } else if (mod && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) {
@@ -921,6 +951,8 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
             canTest={canEdit}
             onChange={(patch, key) => actions.edit((d) => updateNode(d, selected.id, patch), { key: `${selected.id}:${key}` })}
             onDelete={() => actions.edit((d) => removeNodes(d, [selected.id]), { select: null })}
+            onDuplicate={() => duplicateStep(selected.id)}
+            duplicateBlockedReason={duplicateBlocked(selected.id)}
           />
         ) : (
           <div className="px-3.5 py-3.5">
@@ -935,7 +967,7 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
             </dl>
             {workflow.description && <p className="mt-3 text-[12.5px] text-ink-2">{workflow.description}</p>}
             <p className="mt-4 text-[12.5px] text-ink-3">
-              Select a step to edit its settings. Connect an output (right side of a step) to the next step's input (left side). Delete a selected step or connection with Delete.
+              Select a step to edit its settings. Connect an output (right side of a step) to the next step's input (left side). Delete a selected step or connection with Delete; copy a selected step with Ctrl+D.
             </p>
           </div>
         )}
@@ -962,6 +994,8 @@ function NodeSettings({
   canTest,
   onChange,
   onDelete,
+  onDuplicate,
+  duplicateBlockedReason,
 }: {
   node: WorkflowDefinition['nodes'][number]
   nodeType?: NodeTypeDto
@@ -982,6 +1016,9 @@ function NodeSettings({
   canTest: boolean
   onChange: (patch: { title?: string; config?: Record<string, unknown> }, key: string) => void
   onDelete: () => void
+  onDuplicate: () => void
+  /** Why this step can't be copied (an input step: each kind once); undefined when it can. */
+  duplicateBlockedReason?: string
 }) {
   const Icon = NODE_ICONS[node.type] ?? CircleAlert
   const fieldErrors = (field: string) => issues.filter((i) => i.field === field).map((i) => i.message)
@@ -1076,10 +1113,16 @@ function NodeSettings({
         )}
       </section>
       {!readOnly && (
-        <div className="px-3.5 py-3.5">
-          <Button size="sm" variant="ghost" className="text-err" onClick={onDelete}>
-            <Trash2 /> Delete step
-          </Button>
+        <div className="flex flex-col gap-2 px-3.5 py-3.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" onClick={onDuplicate} disabled={duplicateBlockedReason != null} title={duplicateBlockedReason ?? 'Copy this step with its settings (Ctrl+D)'}>
+              <Copy /> Duplicate
+            </Button>
+            <Button size="sm" variant="ghost" className="text-err" onClick={onDelete}>
+              <Trash2 /> Delete step
+            </Button>
+          </div>
+          {duplicateBlockedReason && <p className="text-[12px] text-ink-3">{duplicateBlockedReason}</p>}
         </div>
       )}
     </div>

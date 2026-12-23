@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { NodeTypeDto } from '@/lib/api/generated'
 
-import { addNode, asDefinition, classifyPorts, connect, procedurePorts, signaturePorts, moveNode, nextPosition, outputPorts, removeEdges, removeNodes, switchPorts, updateNode, type WorkflowDefinition } from './definition'
+import { addNode, asDefinition, classifyPorts, connect, duplicateNode,procedurePorts, signaturePorts, moveNode, nextPosition, outputPorts, removeEdges, removeNodes, switchPorts, updateNode, type WorkflowDefinition } from './definition'
 
 const validateType: NodeTypeDto = {
   type: 'validate',
@@ -54,6 +54,20 @@ describe('workflow definition edits', () => {
     expect(r.nodes.map((n) => n.id)).toEqual(['trigger'])
     expect(r.edges).toEqual([])
     expect(removeEdges(d, ['trigger-out']).edges).toEqual([])
+  })
+
+  it('duplicates a node with a deep copy of its settings, a new id, a "copy" title and no connections', () => {
+    let d = addNode(start, validateType, { x: 280, y: 0 }).def
+    d = updateNode(d, 'validate', { title: 'Check invoice', config: { required: ['invoice.number'], types: [] } })
+    d = connect(d, 'trigger', 'out', 'validate', 'in')
+
+    const r = duplicateNode(d, 'validate')
+    expect(r.id).toBe('validate-2')
+    expect(r.def.nodes[2]).toEqual({ id: 'validate-2', type: 'validate', title: 'Check invoice copy', position: { x: 320, y: 120 }, config: { required: ['invoice.number'], types: [] } })
+    expect(r.def.edges).toEqual(d.edges)
+    ;(r.def.nodes[2]!.config.required as string[]).push('x')
+    expect(d.nodes[1]!.config.required).toEqual(['invoice.number'])
+    expect(duplicateNode(d, 'missing')).toEqual({ def: d })
   })
 
   it('leaves untouched parts identical (round-trip) and returns the same object for no-op moves', () => {

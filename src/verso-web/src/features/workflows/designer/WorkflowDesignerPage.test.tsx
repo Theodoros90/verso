@@ -726,6 +726,33 @@ describe('Workflow designer', { timeout: 20_000 }, () => {
     expect(saved.nodes[3]).toMatchObject({ type: 'validate', title: 'Validate data', config: { required: [], types: [] } })
   })
 
+  it('duplicates any step with its settings (button and Ctrl+D), but not an input step', async () => {
+    const calls = mockApi()
+    await open()
+    const user = userEvent.setup()
+
+    // An input: each kind once (ADR 0055), so it can't be copied.
+    selectNode(await screen.findByText('ERP webhook'))
+    expect(await screen.findByRole('button', { name: /Duplicate/ })).toBeDisabled()
+
+    selectNode(screen.getByText('Validate invoice data'))
+    await user.click(await screen.findByRole('button', { name: /Duplicate/ }))
+    expect(await screen.findByText('Validate invoice data copy', { selector: '.truncate.text-\\[13px\\]' })).toBeInTheDocument()
+
+    selectNode(screen.getByText('Generate invoice PDF'))
+    await screen.findByRole('heading', { name: 'Generate PDF', level: 3 })
+    await user.keyboard('{Control>}d{/Control}')
+    expect(await screen.findByText('Generate invoice PDF copy', { selector: '.truncate.text-\\[13px\\]' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /Save draft/ }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    const saved = (calls.find((c) => c.method === 'PUT')!.body as { definition: typeof definition }).definition
+    expect(saved.nodes.map((n) => n.id)).toEqual(['trigger', 'validate', 'pdf', 'validate-2', 'generate-pdf'])
+    expect(saved.nodes[3]!.config).toEqual(definition.nodes[1]!.config)
+    expect(saved.nodes[4]!.config).toEqual(definition.nodes[2]!.config)
+    expect(saved.edges).toEqual(definition.edges) // copies start unconnected
+  })
+
   it('adds a Generate DOCX step with its Word defaults and an Editing choice', async () => {
     const calls = mockApi()
     await open()
