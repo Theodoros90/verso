@@ -29,6 +29,8 @@ public interface IVersoDbContext
     DbSet<Verso.Domain.Connections.MailboxConnectionTest> MailboxConnectionTests { get; }
     DbSet<Verso.Domain.Connections.SftpConnection> SftpConnections { get; }
     DbSet<Verso.Domain.Connections.SftpConnectionTest> SftpConnectionTests { get; }
+    DbSet<Verso.Domain.Connections.FtpsConnection> FtpsConnections { get; }
+    DbSet<Verso.Domain.Connections.FtpsConnectionTest> FtpsConnectionTests { get; }
     DbSet<Verso.Domain.Connections.SignatureConnection> SignatureConnections { get; }
     DbSet<Verso.Domain.Connections.SignatureConnectionTest> SignatureConnectionTests { get; }
     DbSet<AuditEntry> AuditEntries { get; }
@@ -53,6 +55,7 @@ public interface IVersoDbContext
     DbSet<MailAttachment> MailAttachments { get; }
     DbSet<MailboxWatch> MailboxWatches { get; }
     DbSet<SftpWatch> SftpWatches { get; }
+    DbSet<FtpsWatch> FtpsWatches { get; }
     DbSet<DatabaseWatch> DatabaseWatches { get; }
     DbSet<ScheduleWatch> ScheduleWatches { get; }
     DbSet<DedupKey> DedupKeys { get; }

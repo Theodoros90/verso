@@ -1,0 +1,49 @@
+namespace Verso.Domain.Ingestion;
+
+/// <summary>
+/// The poll state of one workflow whose inputs include an FTPS folder input (ADR 0064), exactly as <see cref="SftpWatch"/> is for SFTP: taken by a
+/// conditional update of <see cref="LockedUntil"/>, <see cref="FailingSince"/> set while polls fail. Never holds a host, a login, a file name or a secret.
+/// </summary>
+public sealed class FtpsWatch
+{
+    private FtpsWatch() { } // EF Core
+
+    public Guid WorkflowId { get; private set; }
+    public string WorkflowKey { get; private set; } = "";
+    public string ConnectionKey { get; private set; } = "";
+    public DateTimeOffset? LastPollAt { get; private set; }
+    public DateTimeOffset? LockedUntil { get; private set; }
+    /// <summary>Null after a successful poll; the code of the last failure otherwise (for example <c>ftps.login_failed</c>).</summary>
+    public string? LastCode { get; private set; }
+    public DateTimeOffset? FailingSince { get; private set; }
+    public int LastStarted { get; private set; }
+
+    public static FtpsWatch Start(Guid workflowId, string workflowKey, string connectionKey) =>
+        new() { WorkflowId = workflowId, WorkflowKey = workflowKey, ConnectionKey = connectionKey };
+
+    /// <summary>Records a successful poll. Returns true when this ends an outage.</summary>
+    public bool Succeed(string connectionKey, int started, DateTimeOffset now)
+    {
+        var recovered = FailingSince is not null;
+        ConnectionKey = connectionKey;
+        LastPollAt = now;
+        LockedUntil = null;
+        LastCode = null;
+        FailingSince = null;
+        LastStarted = started;
+        return recovered;
+    }
+
+    /// <summary>Records a failed poll. Returns true when this starts an outage (the first failure after a success).</summary>
+    public bool Fail(string connectionKey, string code, DateTimeOffset now)
+    {
+        var first = FailingSince is null;
+        ConnectionKey = connectionKey;
+        LastPollAt = now;
+        LockedUntil = null;
+        LastCode = code.Length > 64 ? code[..64] : code;
+        FailingSince ??= now;
+        LastStarted = 0;
+        return first;
+    }
+}

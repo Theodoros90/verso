@@ -11,6 +11,7 @@ using Verso.Databases;
 using Verso.Mailboxes;
 using Verso.Scripting;
 using Verso.Sftp;
+using Verso.Ftp;
 using Verso.Worker;
 
 var builder = Host.CreateApplicationBuilder(args);
@@ -55,6 +56,8 @@ builder.Services.AddVersoMailboxConnections(builder.Configuration); // MailboxCo
 builder.Services.AddVersoMailboxReaders(); // Microsoft 365, Gmail, IMAP, POP3 readers (Verso.Mailboxes, ADR 0024)
 builder.Services.AddVersoSftpConnections(builder.Configuration); // SftpConnections:AllowedServers, Test connection and Upload to SFTP (ADR 0040)
 builder.Services.AddVersoSftpClient(); // the SSH.NET client (Verso.Sftp)
+builder.Services.AddVersoFtpsConnections(builder.Configuration); // FtpsConnections:AllowedServers, Test connection and the FTPS folder input (ADR 0064)
+builder.Services.AddVersoFtpsClient(); // the FluentFTP client (Verso.Ftp)
 builder.Services.AddVersoScripting(); // the Jint engine of Transform data JavaScript rules (Verso.Scripting, ADR 0048)
 builder.Services.AddVersoSignatureConnections(builder.Configuration); // DocuSign: Test connection, Request e-signature and the envelope follow-up (ADR 0042)
 
@@ -83,6 +86,7 @@ builder.Services.AddHostedService<EventTimeoutService>(); // Wait for event: tim
 builder.Services.AddHostedService<SignaturePollingService>(); // Request e-signature: follows sent envelopes, at most once per 15 minutes each (ADR 0042)
 builder.Services.AddHostedService<MailboxPollingService>(); // Email inbox: reads the mailboxes of Email inbox steps (ADR 0024)
 builder.Services.AddHostedService<SftpPollingService>(); // SFTP folder input: reads the folders of SFTP folder inputs with a connection (ADR 0044)
+builder.Services.AddHostedService<FtpsPollingService>(); // FTPS folder input: reads the folders of FTPS folder inputs (ADR 0064)
 builder.Services.AddHostedService<ScheduledTriggerService>(); // Scheduled trigger: starts a run at the times of an enabled trigger's cron (ADR 0026)
 builder.Services.AddHostedService<DatabasePollingService>(); // Database query input: runs the scheduled SELECT of Database query inputs (ADR 0025)
 

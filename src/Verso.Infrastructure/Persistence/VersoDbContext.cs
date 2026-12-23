@@ -33,6 +33,8 @@ public sealed class VersoDbContext(DbContextOptions<VersoDbContext> options) : D
     public DbSet<Verso.Domain.Connections.MailboxConnectionTest> MailboxConnectionTests => Set<Verso.Domain.Connections.MailboxConnectionTest>();
     public DbSet<Verso.Domain.Connections.SftpConnection> SftpConnections => Set<Verso.Domain.Connections.SftpConnection>();
     public DbSet<Verso.Domain.Connections.SftpConnectionTest> SftpConnectionTests => Set<Verso.Domain.Connections.SftpConnectionTest>();
+    public DbSet<Verso.Domain.Connections.FtpsConnection> FtpsConnections => Set<Verso.Domain.Connections.FtpsConnection>();
+    public DbSet<Verso.Domain.Connections.FtpsConnectionTest> FtpsConnectionTests => Set<Verso.Domain.Connections.FtpsConnectionTest>();
     public DbSet<Verso.Domain.Connections.SignatureConnection> SignatureConnections => Set<Verso.Domain.Connections.SignatureConnection>();
     public DbSet<Verso.Domain.Connections.SignatureConnectionTest> SignatureConnectionTests => Set<Verso.Domain.Connections.SignatureConnectionTest>();
     public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
@@ -57,6 +59,7 @@ public sealed class VersoDbContext(DbContextOptions<VersoDbContext> options) : D
     public DbSet<MailAttachment> MailAttachments => Set<MailAttachment>();
     public DbSet<MailboxWatch> MailboxWatches => Set<MailboxWatch>();
     public DbSet<SftpWatch> SftpWatches => Set<SftpWatch>();
+    public DbSet<FtpsWatch> FtpsWatches => Set<FtpsWatch>();
     public DbSet<DatabaseWatch> DatabaseWatches => Set<DatabaseWatch>();
     public DbSet<ScheduleWatch> ScheduleWatches => Set<ScheduleWatch>();
     public DbSet<DedupKey> DedupKeys => Set<DedupKey>();

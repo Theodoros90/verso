@@ -824,7 +824,7 @@ public sealed partial class ExecutionEngine(
     private Task<Outcome> ExecuteRealNodeAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct) => node.Type switch
     {
         // The payload arrived with the submission (for folder-input, the Worker read the file and submitted it).
-        NodeCatalog.ApiTrigger or NodeCatalog.ErpConnector or NodeCatalog.SftpFolder or NodeCatalog.DatabaseQuery or NodeCatalog.ScheduledTrigger
+        NodeCatalog.ApiTrigger or NodeCatalog.ErpConnector or NodeCatalog.SftpFolder or NodeCatalog.FtpsFolder or NodeCatalog.DatabaseQuery or NodeCatalog.ScheduledTrigger
             or NodeCatalog.ManualTrigger or NodeCatalog.FolderInput => Task.FromResult(new Outcome("out", null)),
         NodeCatalog.FormSubmission => Task.FromResult(FormSubmission(run, node)),
         NodeCatalog.FileUpload => FileUploadAsync(run, node, ct),

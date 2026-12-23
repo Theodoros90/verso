@@ -295,6 +295,50 @@ public static class DependencyInjection
     }
 
     /// <summary>
+    /// Worker only: the optional <c>FtpsConnections:AllowedServers</c> limit, Test connection and the FTPS folder input (ADR 0064, section <c>FtpsInput</c>
+    /// with the limits of the SFTP folder input). The FluentFTP client (<see cref="Application.Ftps.IFtpsClient"/>) comes from Verso.Ftp.
+    /// </summary>
+    public static IServiceCollection AddVersoFtpsConnections(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddSingleton(new Application.Ftps.FtpsConnectionOptions
+        {
+            AllowedServers = [.. configuration.GetSection(Application.Ftps.FtpsConnectionOptions.Section).GetSection(nameof(Application.Ftps.FtpsConnectionOptions.AllowedServers)).GetChildren().Select(c => c.Value ?? "").Where(v => v.Length > 0)],
+        });
+        services.AddScoped<Application.Ftps.FtpsConnectionTestRunner>();
+
+        var inputSection = configuration.GetSection(Application.Ftps.FtpsInputOptions.Section);
+        var input = new Application.Ftps.FtpsInputOptions();
+        if (int.TryParse(inputSection[nameof(input.MaxFilesPerPoll)], CultureInfo.InvariantCulture, out var perPoll) && perPoll > 0)
+        {
+            input.MaxFilesPerPoll = perPoll;
+        }
+
+        if (int.TryParse(inputSection[nameof(input.MaxListedPerPoll)], CultureInfo.InvariantCulture, out var listed) && listed > 0)
+        {
+            input.MaxListedPerPoll = listed;
+        }
+
+        if (long.TryParse(inputSection[nameof(input.MaxFileBytes)], CultureInfo.InvariantCulture, out var maxFile) && maxFile > 0)
+        {
+            input.MaxFileBytes = maxFile;
+        }
+
+        if (TimeSpan.TryParse(inputSection[nameof(input.MinFileAge)], CultureInfo.InvariantCulture, out var age) && age >= TimeSpan.Zero)
+        {
+            input.MinFileAge = age;
+        }
+
+        if (TimeSpan.TryParse(inputSection[nameof(input.Lease)], CultureInfo.InvariantCulture, out var lease) && lease > TimeSpan.Zero)
+        {
+            input.Lease = lease;
+        }
+
+        services.AddSingleton(input);
+        services.AddScoped<Application.Ftps.FtpsFolderPolling>();
+        return services;
+    }
+
+    /// <summary>
     /// Worker only: the DocuSign client, Test connection, the Request e-signature step and the polling of sent envelopes (ADR 0042, section
     /// <c>ESignature</c>: <c>PollInterval</c>, at least 15 minutes).
     /// </summary>

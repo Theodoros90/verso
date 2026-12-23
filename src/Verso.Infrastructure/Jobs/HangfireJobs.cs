@@ -44,6 +44,7 @@ public static class HangfireJobs
         services.AddScoped<Verso.Application.Connections.IMappingSuggestionJobs, HangfireMappingSuggestionJobs>();
         services.AddScoped<Verso.Application.Assistant.IAssistantJobs, HangfireAssistantJobs>();
         services.AddScoped<Verso.Application.Sftp.ISftpConnectionTestJobs, HangfireSftpConnectionTestJobs>();
+        services.AddScoped<Verso.Application.Ftps.IFtpsConnectionTestJobs, HangfireFtpsConnectionTestJobs>();
         services.AddScoped<Verso.Application.Signatures.ISignatureConnectionTestJobs, HangfireSignatureConnectionTestJobs>();
         return services;
     }
@@ -78,6 +79,8 @@ public static class HangfireJobs
         services.AddScoped<AssistantCleanupJob>();
         services.AddScoped<SftpConnectionTestJob>();
         services.AddScoped<SftpConnectionTestCleanupJob>();
+        services.AddScoped<FtpsConnectionTestJob>();
+        services.AddScoped<FtpsConnectionTestCleanupJob>();
         services.AddScoped<SignatureConnectionTestJob>();
         services.AddScoped<SignatureConnectionTestCleanupJob>();
         return services;
@@ -96,6 +99,7 @@ public static class HangfireJobs
         recurring.AddOrUpdate<MappingSuggestionCleanupJob>(MappingSuggestionCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<AssistantCleanupJob>(AssistantCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<SftpConnectionTestCleanupJob>(SftpConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
+        recurring.AddOrUpdate<FtpsConnectionTestCleanupJob>(FtpsConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<SignatureConnectionTestCleanupJob>(SignatureConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<ExecutionDispatchJob>(ExecutionDispatchJobId, j => j.RunAsync(CancellationToken.None), Cron.Minutely());
     }
@@ -109,6 +113,7 @@ public static class HangfireJobs
     public const string MappingSuggestionCleanupJobId = "mapping-suggestion-cleanup";
     public const string AssistantCleanupJobId = "assistant-cleanup";
     public const string SftpConnectionTestCleanupJobId = "sftp-connection-test-cleanup";
+    public const string FtpsConnectionTestCleanupJobId = "ftps-connection-test-cleanup";
     public const string SignatureConnectionTestCleanupJobId = "signature-connection-test-cleanup";
 
     /// <summary>The SQL that creates the Hangfire schema; used by the migration so the schema is versioned with ours.</summary>
@@ -337,6 +342,25 @@ public sealed class AssistantJob(Verso.Application.Assistant.AssistantRunner run
 
 /// <summary>Hourly: deletes Assistant questions and answers older than 24 hours.</summary>
 public sealed class AssistantCleanupJob(Verso.Application.Assistant.AssistantRunner runner)
+{
+    [AutomaticRetry(Attempts = 0)]
+    public Task RunAsync(CancellationToken cancellationToken) => runner.CleanupAsync(cancellationToken);
+}
+
+internal sealed class HangfireFtpsConnectionTestJobs(IBackgroundJobClient client) : Verso.Application.Ftps.IFtpsConnectionTestJobs
+{
+    public void Enqueue(Guid testId) => client.Enqueue<FtpsConnectionTestJob>(j => j.RunAsync(testId, CancellationToken.None));
+}
+
+/// <summary>Hangfire entry point for "Test connection" of an FTPS connection (ADR 0064): checks the certificate, signs in and counts the entries. Not retried (the user can test again).</summary>
+public sealed class FtpsConnectionTestJob(Verso.Application.Ftps.FtpsConnectionTestRunner runner)
+{
+    [AutomaticRetry(Attempts = 0)]
+    public Task RunAsync(Guid testId, CancellationToken cancellationToken) => runner.RunAsync(testId, cancellationToken);
+}
+
+/// <summary>Hourly: deletes FTPS connection tests older than 24 hours.</summary>
+public sealed class FtpsConnectionTestCleanupJob(Verso.Application.Ftps.FtpsConnectionTestRunner runner)
 {
     [AutomaticRetry(Attempts = 0)]
     public Task RunAsync(CancellationToken cancellationToken) => runner.CleanupAsync(cancellationToken);

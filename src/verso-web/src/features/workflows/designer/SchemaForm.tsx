@@ -14,6 +14,7 @@ import { ApiConnectionSelect } from './ApiConnectionSelect'
 import { DatabaseCommandParameters, DatabaseCommandSelect } from './DatabaseCommandFields'
 import { DatabaseConnectionSelect } from './DatabaseConnectionSelect'
 import { MailboxConnectionSelect } from './MailboxConnectionSelect'
+import { FtpsConnectionSelect } from './FtpsConnectionSelect'
 import { SftpConnectionSelect } from './SftpConnectionSelect'
 import { SignatureConnectionSelect } from './SignatureConnectionSelect'
 import { SmsConnectionSelect } from './SmsConnectionSelect'
@@ -38,7 +39,7 @@ export interface FieldSchema {
   'x-requires-sending'?: boolean
   /** An SFTP connection the step reads files through (SFTP folder input, ADR 0044): its reading switch must be on. */
   'x-requires-reading'?: boolean
-  'x-widget'?: 'multiline' | 'template' | 'template-version' | 'data-path' | 'pattern' | 'json' | 'endpoint-path' | 'mono' | 'folder-path' | 'legacy' | 'conditions' | 'branches' | 'retention' | 'email-relay' | 'database-connection' | 'api-connection' | 'sms-connection' | 'mailbox-connection' | 'sftp-connection' | 'signature-connection' | 'sql' | 'script' | 'database-command' | 'command-parameters'
+  'x-widget'?: 'multiline' | 'template' | 'template-version' | 'data-path' | 'pattern' | 'json' | 'endpoint-path' | 'mono' | 'folder-path' | 'legacy' | 'conditions' | 'branches' | 'retention' | 'email-relay' | 'database-connection' | 'api-connection' | 'sms-connection' | 'mailbox-connection' | 'sftp-connection' | 'ftps-connection' | 'signature-connection' | 'sql' | 'script' | 'database-command' | 'command-parameters'
   /** On a database connection field: "None" is a choice (the step is then simulated, ADR 0025). */
   'x-allow-none'?: boolean
   /** On a SQL field: the statement may not use @parameters (it runs before any run data exists, ADR 0025). */
@@ -398,6 +399,9 @@ function StringInput({
   }
   if (field['x-widget'] === 'sftp-connection') {
     return <SftpConnectionSelect {...common} requiresReading={field['x-requires-reading'] === true} value={value} onChange={(v) => onChange(v, path)} />
+  }
+  if (field['x-widget'] === 'ftps-connection') {
+    return <FtpsConnectionSelect {...common} value={value} onChange={(v) => onChange(v, path)} />
   }
 
   if (field['x-widget'] === 'sql') {

@@ -926,6 +926,28 @@ public static class GraphValidator
                     yield return new(Error, "config.invalid", message, NodeId: node.Id, Field: field);
                 }
 
+                if (RemotePollProblem(node) is { } sftpPoll)
+                {
+                    yield return sftpPoll;
+                }
+
+                break;
+
+            case NodeCatalog.FtpsFolder:
+                // ADR 0064: the rules of a connected SFTP folder input. The schema requires the connection; whether it exists is not checked here.
+                if (Sftp.SftpInputSettings.Parse(c) is { } ftpsInput)
+                {
+                    foreach (var (field, message) in ftpsInput.Problems())
+                    {
+                        yield return new(Error, "config.invalid", message, NodeId: node.Id, Field: field);
+                    }
+                }
+
+                if (RemotePollProblem(node) is { } ftpsPoll)
+                {
+                    yield return ftpsPoll;
+                }
+
                 break;
 
             case NodeCatalog.UploadSftp:
@@ -1252,6 +1274,14 @@ public static class GraphValidator
     /// A Database query input with a connection (ADR 0025): one SELECT without parameters, a key column, a schedule this Worker can evaluate.
     /// The connection key shape and the ranges are checked by the schema; whether the connection exists is not checked here (like the Query database step).
     /// </summary>
+    /// <summary>An SFTP or FTPS folder input set to a custom check interval needs its milliseconds, as the Folder input does.</summary>
+    private static WorkflowIssueDto? RemotePollProblem(WorkflowNode node) =>
+        node.Config.ValueKind == JsonValueKind.Object
+        && node.Config.TryGetProperty("poll", out var poll) && poll.ValueKind == JsonValueKind.String && poll.GetString() == Ingestion.FolderPaths.CustomInterval
+        && !(node.Config.TryGetProperty("pollMs", out var ms) && ms.ValueKind == JsonValueKind.Number)
+            ? new(Error, "config.required", $"Type the check interval in milliseconds ({Sftp.SftpInputSettings.MinCustomPollMs} to {Ingestion.FolderPaths.MaxCustomIntervalMs}).", NodeId: node.Id, Field: "pollMs")
+            : null;
+
     private static IEnumerable<WorkflowIssueDto> DatabaseInputRules(WorkflowNode node)
     {
         var settings = Ingestion.DatabaseInputSettings.Parse(node.Config)!;

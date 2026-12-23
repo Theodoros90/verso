@@ -8,6 +8,7 @@ import { Field, Input, Select, Textarea } from '@/components/ui/form'
 import { apiConnectionsApi } from '@/lib/api/apiConnections'
 import { databaseConnectionsApi } from '@/lib/api/databaseConnections'
 import { emailRelaysApi } from '@/lib/api/emailRelays'
+import { ftpsConnectionsApi } from '@/lib/api/ftpsConnections'
 import { mailboxConnectionsApi } from '@/lib/api/mailboxConnections'
 import { sftpConnectionsApi } from '@/lib/api/sftpConnections'
 import { signatureConnectionsApi } from '@/lib/api/signatureConnections'
@@ -16,6 +17,7 @@ import { cn } from '@/lib/utils'
 
 import { AUTH_METHODS, CONNECTION_GROUPS, simulateTest, type Connection, type ConnectionGroup, type SimulatedTest } from './connections'
 import { API_AUTH, apiBody, apiErrorsOf, ApiFields, blankApi, validateApi, type ApiErrors } from './ApiFields'
+import { blankFtps, FTPS_AUTH, FtpsFields, ftpsBody, ftpsErrorsOf, validateFtps, type FtpsErrors } from './FtpsFields'
 import { blankDb, dbBody, dbErrorsOf, DbFields, SQL_AUTH, validateDb, type DbErrors } from './DbFields'
 import { blankRelay, relayBody, relayErrorsOf, RelayFields, SMTP_AUTH, validateRelay, type RelayErrors } from './RelayFields'
 import { blankMailbox, MAILBOX_AUTH, MailboxFields, mailboxBody, mailboxErrorsOf, validateMailbox, type MailboxErrors } from './MailboxFields'
@@ -51,6 +53,7 @@ export function ConnectionDialog({
   onSmsCreated,
   onMailboxCreated,
   onSftpCreated,
+  onFtpsCreated,
   onSignatureCreated,
   onClose,
 }: {
@@ -70,6 +73,8 @@ export function ConnectionDialog({
   onMailboxCreated: (name: string) => void
   /** A real SFTP connection was created from this dialog. */
   onSftpCreated: (name: string) => void
+  /** A real FTPS connection was created from this dialog. */
+  onFtpsCreated: (name: string) => void
   /** A real e-signature (DocuSign) connection was created from this dialog. */
   onSignatureCreated: (name: string) => void
   onClose: () => void
@@ -89,6 +94,8 @@ export function ConnectionDialog({
   const [mailboxErrors, setMailboxErrors] = useState<MailboxErrors>({})
   const [sftp, setSftp] = useState(blankSftp)
   const [sftpErrors, setSftpErrors] = useState<SftpErrors>({})
+  const [ftps, setFtps] = useState(blankFtps)
+  const [ftpsErrors, setFtpsErrors] = useState<FtpsErrors>({})
   const [signature, setSignature] = useState(blankSignature)
   const [signatureErrors, setSignatureErrors] = useState<SignatureErrors>({})
   const [saving, setSaving] = useState(false)
@@ -104,8 +111,9 @@ export function ConnectionDialog({
   const isSms = isNew && draft.auth === SMS_AUTH
   const isMailbox = isNew && draft.auth === MAILBOX_AUTH
   const isSftp = isNew && draft.auth === SFTP_AUTH
+  const isFtps = isNew && draft.auth === FTPS_AUTH
   const isSignature = isNew && draft.auth === SIGNATURE_AUTH
-  const isReal = isRelay || isDb || isApi || isSms || isMailbox || isSftp || isSignature
+  const isReal = isRelay || isDb || isApi || isSms || isMailbox || isSftp || isFtps || isSignature
 
   const set = (patch: Partial<Draft>) => {
     setDraft((d) => ({ ...d, ...patch }))
@@ -228,6 +236,23 @@ export function ConnectionDialog({
     }
   }
 
+  const saveFtps = async () => {
+    const local = validateFtps(ftps, draft.name, false)
+    if (errors.name && draft.name.trim()) local.name = errors.name
+    setFtpsErrors(local)
+    if (Object.keys(local).length > 0) return
+    setSaving(true)
+    try {
+      await ftpsConnectionsApi.create(ftpsBody(ftps, draft.name))
+      setFtps((f) => ({ ...f, password: '' })) // the typed password does not stay in memory longer than needed
+      onFtpsCreated(draft.name.trim())
+    } catch (e) {
+      setFtpsErrors(ftpsErrorsOf(e, 'Could not create the FTPS connection.'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const saveSignature = async () => {
     const local = validateSignature(signature, draft.name, false)
     if (errors.name && draft.name.trim()) local.name = errors.name
@@ -252,6 +277,10 @@ export function ConnectionDialog({
     }
     if (isSftp) {
       void saveSftp()
+      return
+    }
+    if (isFtps) {
+      void saveFtps()
       return
     }
     if (isMailbox) {
@@ -303,8 +332,8 @@ export function ConnectionDialog({
       }
     >
       <form className="flex flex-col gap-3.5" onSubmit={(e) => { e.preventDefault(); save() }} noValidate>
-        <Field label="Name" htmlFor="cn-name" error={isRelay ? relayErrors.name : isDb ? dbErrors.name : isApi ? apiErrors.name : isSms ? smsErrors.name : isMailbox ? mailboxErrors.name : isSftp ? sftpErrors.name : isSignature ? signatureErrors.name : submitted ? errors.name : undefined}>
-          <Input id="cn-name" value={draft.name} onChange={(e) => set({ name: e.target.value })} aria-invalid={isRelay ? !!relayErrors.name : isDb ? !!dbErrors.name : isApi ? !!apiErrors.name : isSms ? !!smsErrors.name : isMailbox ? !!mailboxErrors.name : isSftp ? !!sftpErrors.name : isSignature ? !!signatureErrors.name : submitted && !!errors.name} placeholder="e.g. Finance API" autoFocus />
+        <Field label="Name" htmlFor="cn-name" error={isRelay ? relayErrors.name : isDb ? dbErrors.name : isApi ? apiErrors.name : isSms ? smsErrors.name : isMailbox ? mailboxErrors.name : isSftp ? sftpErrors.name : isFtps ? ftpsErrors.name : isSignature ? signatureErrors.name : submitted ? errors.name : undefined}>
+          <Input id="cn-name" value={draft.name} onChange={(e) => set({ name: e.target.value })} aria-invalid={isRelay ? !!relayErrors.name : isDb ? !!dbErrors.name : isApi ? !!apiErrors.name : isSms ? !!smsErrors.name : isMailbox ? !!mailboxErrors.name : isSftp ? !!sftpErrors.name : isFtps ? !!ftpsErrors.name : isSignature ? !!signatureErrors.name : submitted && !!errors.name} placeholder="e.g. Finance API" autoFocus />
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Group" htmlFor="cn-group">
@@ -314,8 +343,8 @@ export function ConnectionDialog({
               ))}
             </Select>
           </Field>
-          <Field label="Authentication" htmlFor="cn-auth" hint={isNew && !isReal ? 'Choose SMTP credentials for a real email connection, Database login for a real database (SQL Server, PostgreSQL, MySQL / MariaDB, Oracle), HTTP API for a real web API, SMS (Brevo) for a real SMS connection, Mailbox (Email inbox) to read a real mailbox, SFTP (SSH) to upload files to a real SFTP server, or E-signature (DocuSign) to send documents for signature.' : undefined}>
-            <Select id="cn-auth" value={draft.auth} onChange={(e) => set({ auth: e.target.value, ...(e.target.value === SMTP_AUTH || e.target.value === SMS_AUTH || e.target.value === SFTP_AUTH || e.target.value === SIGNATURE_AUTH ? { group: 'Delivery channels' as const } : {}), ...(e.target.value === SQL_AUTH || e.target.value === API_AUTH || e.target.value === MAILBOX_AUTH ? { group: 'Data sources' as const } : {}) })}>
+          <Field label="Authentication" htmlFor="cn-auth" hint={isNew && !isReal ? 'Choose SMTP credentials for a real email connection, Database login for a real database (SQL Server, PostgreSQL, MySQL / MariaDB, Oracle), HTTP API for a real web API, SMS (Brevo) for a real SMS connection, Mailbox (Email inbox) to read a real mailbox, SFTP (SSH) to upload files to a real SFTP server, FTPS (FTP over TLS) to read files from a real FTPS server, or E-signature (DocuSign) to send documents for signature.' : undefined}>
+            <Select id="cn-auth" value={draft.auth} onChange={(e) => set({ auth: e.target.value, ...(e.target.value === SMTP_AUTH || e.target.value === SMS_AUTH || e.target.value === SFTP_AUTH || e.target.value === SIGNATURE_AUTH ? { group: 'Delivery channels' as const } : {}), ...(e.target.value === SQL_AUTH || e.target.value === API_AUTH || e.target.value === MAILBOX_AUTH || e.target.value === FTPS_AUTH ? { group: 'Data sources' as const } : {}) })}>
               {[...new Set([...AUTH_METHODS, draft.auth])].map((a) => (
                 <option key={a}>{a}</option>
               ))}
@@ -333,6 +362,12 @@ export function ConnectionDialog({
             {!administer && <p role="alert" className="text-[13px] text-err">Only administrators can create SFTP connections.</p>}
             <SftpFields form={sftp} errors={sftpErrors} existing={null} onChange={(patch) => { setSftp((s) => ({ ...s, ...patch })); setSftpErrors({}) }} />
             <p className="text-xs text-ink-3">After you create it, open Configure and use Test connection. It checks the server's host key and signs in; nothing is written.</p>
+          </>
+        ) : isFtps ? (
+          <>
+            {!administer && <p role="alert" className="text-[13px] text-err">Only administrators can create FTPS connections.</p>}
+            <FtpsFields form={ftps} errors={ftpsErrors} existing={null} onChange={(patch) => { setFtps((f) => ({ ...f, ...patch })); setFtpsErrors({}) }} />
+            <p className="text-xs text-ink-3">After you create it, open Configure and use Test connection. It checks the server's certificate and signs in over TLS; nothing is written.</p>
           </>
         ) : isMailbox ? (
           <>

@@ -535,6 +535,42 @@ export interface FormatSettingsDto {
   updatedAt: string | null
 }
 
+export interface FtpsConnectionDto {
+  id: string
+  key: string
+  name: string
+  host: string
+  port: number
+  userName: string
+  encryption: string
+  certificateThumbprint: string
+  timeoutSeconds: number
+  isActive: boolean
+  hasPassword: boolean
+  allowReading: boolean
+  updatedAt: string
+  updatedBy: string
+}
+
+export interface FtpsConnectionOptionDto {
+  key: string
+  name: string
+  allowsReading: boolean
+}
+
+export interface FtpsConnectionTestDto {
+  id: string
+  connectionKey: string
+  status: string
+  code: string | null
+  message: string | null
+  presentedThumbprint: string | null
+  certificateTrusted: boolean | null
+  entryCount: number | null
+  requestedAt: string
+  completedAt: string | null
+}
+
 export interface HealthCheckEntry {
   name: string
   status: string
@@ -882,6 +918,20 @@ export interface SaveFormatSetRequest {
   currencySymbol: string | null
   currencyPosition: string | null
   currencySpaced: boolean | null
+}
+
+export interface SaveFtpsConnectionRequest {
+  key: string | null
+  name: string | null
+  host: string | null
+  port: number | null
+  userName: string | null
+  encryption: string | null
+  certificateThumbprint: string | null
+  timeoutSeconds: number | null
+  password: string | null
+  clearPassword: boolean | null
+  allowReading: boolean | null
 }
 
 export interface SaveMailboxConnectionRequest {

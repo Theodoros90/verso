@@ -12,13 +12,17 @@ public sealed partial record SftpInputSettings(string Connection, string Folder,
 {
     public const int MaxFolderLength = 300;
 
-    /// <summary>The <c>poll</c> setting as a time span (5 minutes for an unknown value).</summary>
-    public static TimeSpan IntervalOf(string poll) => poll switch
-    {
-        "every-minute" => TimeSpan.FromMinutes(1),
-        "hourly" => TimeSpan.FromHours(1),
-        _ => TimeSpan.FromMinutes(5),
-    };
+    /// <summary>The shortest custom check interval: the polling services look for due checks every 15 seconds.</summary>
+    public const int MinCustomPollMs = 15_000;
+
+    /// <summary>
+    /// The <c>poll</c> setting as a time span: the Folder input's choices, or <c>custom</c> with <paramref name="pollMs"/> (kept within
+    /// <see cref="MinCustomPollMs"/> and a day). 5 minutes for an unknown value or a custom one without milliseconds.
+    /// </summary>
+    public static TimeSpan IntervalOf(string poll, int? pollMs = null) =>
+        poll == Ingestion.FolderPaths.CustomInterval
+            ? pollMs is { } ms ? TimeSpan.FromMilliseconds(Math.Clamp(ms, MinCustomPollMs, Ingestion.FolderPaths.MaxCustomIntervalMs)) : TimeSpan.FromMinutes(5)
+            : Ingestion.FolderPaths.Intervals.TryGetValue(poll, out var t) ? t : TimeSpan.FromMinutes(5);
 
     /// <summary>The settings of a step with a connection, or null (no connection: simulated).</summary>
     public static SftpInputSettings? Parse(JsonElement config)
@@ -29,7 +33,7 @@ public sealed partial record SftpInputSettings(string Connection, string Folder,
             return null;
         }
 
-        return new SftpInputSettings(connection, NormaliseFolder(Text(config, "folder")), Text(config, "pattern"), IntervalOf(Text(config, "poll")),
+        return new SftpInputSettings(connection, NormaliseFolder(Text(config, "folder")), Text(config, "pattern"), IntervalOf(Text(config, "poll"), Integer(config, "pollMs")),
             NormaliseFolder(Text(config, "processedFolder")), NormaliseFolder(Text(config, "failedFolder")));
     }
 
@@ -79,6 +83,9 @@ public sealed partial record SftpInputSettings(string Connection, string Folder,
         var trimmed = folder.Trim();
         return trimmed.Length > 1 ? trimmed.TrimEnd('/') : trimmed;
     }
+
+    private static int? Integer(JsonElement config, string name) =>
+        config.ValueKind == JsonValueKind.Object && config.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var i) ? i : null;
 
     private static string Text(JsonElement config, string name) =>
         config.ValueKind == JsonValueKind.Object && config.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()!.Trim() : "";

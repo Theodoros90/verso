@@ -305,6 +305,26 @@ public sealed class GraphValidatorTests
         Assert.False(result.Valid);
     }
 
+    [Theory]
+    [InlineData("sftp-folder")]
+    [InlineData("ftps-folder")]
+    public void RemoteFolderInput_CustomPollNeedsItsMilliseconds(string type)
+    {
+        var definition = InvoiceStandard(TemplateId);
+        definition["nodes"]![0] = new JsonObject
+        {
+            ["id"] = "trigger", ["type"] = type, ["title"] = "Remote folder", ["position"] = new JsonObject { ["x"] = 0, ["y"] = 80 },
+            ["config"] = new JsonObject { ["connection"] = "partner", ["folder"] = "/inbound", ["pattern"] = "*.json", ["poll"] = "custom", ["processedFolder"] = "/inbound/done", ["failedFolder"] = "/inbound/bad" },
+        };
+        Assert.Contains(Validate(definition).Issues, i => i.NodeId == "trigger" && i.Field == "pollMs" && i.Severity == GraphValidator.Error);
+
+        definition["nodes"]![0]!["config"]!["pollMs"] = 30_000;
+        Assert.DoesNotContain(Validate(definition).Issues, i => i.NodeId == "trigger" && i.Severity == GraphValidator.Error);
+
+        definition["nodes"]![0]!["config"]!["pollMs"] = 5_000; // below the 15-second minimum
+        Assert.Contains(Validate(definition).Issues, i => i.NodeId == "trigger" && i.Field == "pollMs");
+    }
+
     private static JsonObject SftpTrigger(string host, string folder = "/inbound", string pattern = "*.xml") => new JsonObject
     {
         ["id"] = "trigger", ["type"] = "sftp-folder", ["title"] = "SFTP folder", ["position"] = new JsonObject { ["x"] = 0, ["y"] = 80 },
@@ -1240,6 +1260,7 @@ public sealed class GraphValidatorTests
                 NodeCatalog.FolderOutput => ["location"], // the key of a configured folder location (ADR 0059)
                 NodeCatalog.RunCommand => ["command"],
                 NodeCatalog.QueryDatabase or NodeCatalog.WriteDatabase or NodeCatalog.CallProcedure or NodeCatalog.FetchApi or NodeCatalog.SendSms => ["connection"],
+                NodeCatalog.FtpsFolder => ["connection"], // FTPS folder (ADR 0064): no simulated mode, an FTPS connection is required
                 NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiDraft => ["connection", "model"], // the bank's model server and the model it runs (ADR 0027)
                 // Deliver via API (ADR 0041): a connection OR a simulated address, which the graph rules ask for (DeliverApiNodeTests), not the schema.
                 _ => Array.Empty<string>(),

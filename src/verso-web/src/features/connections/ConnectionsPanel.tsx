@@ -7,17 +7,19 @@ import { Switch } from '@/components/ui/form'
 import { apiConnectionsApi } from '@/lib/api/apiConnections'
 import { databaseConnectionsApi } from '@/lib/api/databaseConnections'
 import { emailRelaysApi } from '@/lib/api/emailRelays'
+import { ftpsConnectionsApi } from '@/lib/api/ftpsConnections'
 import { mailboxConnectionsApi } from '@/lib/api/mailboxConnections'
 import { sftpConnectionsApi } from '@/lib/api/sftpConnections'
 import { signatureConnectionsApi } from '@/lib/api/signatureConnections'
 import { smsConnectionsApi } from '@/lib/api/smsConnections'
-import type { ApiConnectionDto, DatabaseConnectionDto, EmailRelayDto, MailboxConnectionDto, SftpConnectionDto, SignatureConnectionDto, SmsConnectionDto } from '@/lib/api/generated'
+import type { ApiConnectionDto, DatabaseConnectionDto, EmailRelayDto, FtpsConnectionDto, MailboxConnectionDto, SftpConnectionDto, SignatureConnectionDto, SmsConnectionDto } from '@/lib/api/generated'
 
 import { newLocalId, useConnections } from '../configuration/stores'
 import { ConnectionDialog, type ConnectionDraft } from './ConnectionDialog'
 import { ApiCard, ApiEditDialog, useApiConnections } from './ApiConnectionCards'
 import { DatabaseCard, DatabaseEditDialog, useDatabaseConnections } from './DatabaseConnectionCards'
 import { RelayCard, RelayEditDialog, useEmailRelays } from './EmailRelayCards'
+import { FtpsCard, FtpsEditDialog, useFtpsConnections } from './FtpsConnectionCards'
 import { MailboxCard, MailboxEditDialog, useMailboxConnections } from './MailboxConnectionCards'
 import { SftpCard, SftpEditDialog, useSftpConnections } from './SftpConnectionCards'
 import { SignatureCard, SignatureEditDialog, useSignatureConnections } from './SignatureConnectionCards'
@@ -48,6 +50,8 @@ export function ConnectionsPanel() {
   const [editingMailbox, setEditingMailbox] = useState<MailboxConnectionDto | null>(null)
   const sftps = useSftpConnections()
   const [editingSftp, setEditingSftp] = useState<SftpConnectionDto | null>(null)
+  const ftps = useFtpsConnections()
+  const [editingFtps, setEditingFtps] = useState<FtpsConnectionDto | null>(null)
   const signatures = useSignatureConnections()
   const [editingSignature, setEditingSignature] = useState<SignatureConnectionDto | null>(null)
 
@@ -132,6 +136,16 @@ export function ConnectionsPanel() {
     }
   }
 
+  const toggleFtps = async (c: FtpsConnectionDto, active: boolean) => {
+    try {
+      await (active ? ftpsConnectionsApi.activate(c.id) : ftpsConnectionsApi.deactivate(c.id))
+      setNotice({ tone: 'ok', text: `${c.name} turned ${active ? 'on' : 'off'}.` })
+      await ftps.reload()
+    } catch {
+      setNotice({ tone: 'err', text: `Could not change ${c.name}.` })
+    }
+  }
+
   const toggleSignature = async (c: SignatureConnectionDto, active: boolean) => {
     try {
       await (active ? signatureConnectionsApi.activate(c.id) : signatureConnectionsApi.deactivate(c.id))
@@ -142,7 +156,7 @@ export function ConnectionsPanel() {
     }
   }
 
-  const relayNames = [...relays.map((r) => r.name), ...dbs.connections.map((c) => c.name), ...apis.connections.map((c) => c.name), ...smss.connections.map((c) => c.name), ...mailboxes.connections.map((c) => c.name), ...sftps.connections.map((c) => c.name), ...signatures.connections.map((c) => c.name)]
+  const relayNames = [...relays.map((r) => r.name), ...dbs.connections.map((c) => c.name), ...apis.connections.map((c) => c.name), ...smss.connections.map((c) => c.name), ...mailboxes.connections.map((c) => c.name), ...sftps.connections.map((c) => c.name), ...ftps.connections.map((c) => c.name), ...signatures.connections.map((c) => c.name)]
 
   return (
     <div className="px-5 py-4">
@@ -170,8 +184,9 @@ export function ConnectionsPanel() {
         const groupSms = group.name === 'Delivery channels' ? smss.connections : []
         const groupMailboxes = group.name === 'Data sources' ? mailboxes.connections : []
         const groupSftps = group.name === 'Delivery channels' ? sftps.connections : []
+        const groupFtps = group.name === 'Data sources' ? ftps.connections : []
         const groupSignatures = group.name === 'Delivery channels' ? signatures.connections : []
-        if (items.length === 0 && groupRelays.length === 0 && groupDbs.length === 0 && groupApis.length === 0 && groupSms.length === 0 && groupMailboxes.length === 0 && groupSftps.length === 0 && groupSignatures.length === 0) return null
+        if (items.length === 0 && groupRelays.length === 0 && groupDbs.length === 0 && groupApis.length === 0 && groupSms.length === 0 && groupMailboxes.length === 0 && groupSftps.length === 0 && groupFtps.length === 0 && groupSignatures.length === 0) return null
         return (
           <section key={group.name} aria-labelledby={groupId(group.name)} className="mt-5 first-of-type:mt-0">
             <div className="mb-3 flex items-baseline gap-2.5">
@@ -190,6 +205,9 @@ export function ConnectionsPanel() {
               ))}
               {groupMailboxes.map((c) => (
                 <MailboxCard key={c.id} connection={c} onToggle={(active) => void toggleMailbox(c, active)} onConfigure={() => setEditingMailbox(c)} />
+              ))}
+              {groupFtps.map((c) => (
+                <FtpsCard key={c.id} connection={c} onToggle={(active) => void toggleFtps(c, active)} onConfigure={() => setEditingFtps(c)} />
               ))}
               {groupApis.map((c) => (
                 <ApiCard key={c.id} connection={c} onToggle={(active) => void toggleApi(c, active)} onConfigure={() => setEditingApi(c)} />
@@ -241,9 +259,9 @@ export function ConnectionsPanel() {
         )
       })}
 
-      {(loadError || dbs.loadError || apis.loadError || smss.loadError || mailboxes.loadError || sftps.loadError || signatures.loadError) && <p role="alert" className="mt-4 text-[13px] text-err">Could not load the email, database, API, SMS, mailbox, SFTP or e-signature connections.</p>}
+      {(loadError || dbs.loadError || apis.loadError || smss.loadError || mailboxes.loadError || sftps.loadError || ftps.loadError || signatures.loadError) && <p role="alert" className="mt-4 text-[13px] text-err">Could not load the email, database, API, SMS, mailbox, SFTP, FTPS or e-signature connections.</p>}
 
-      <p className="mt-6 text-xs text-ink-3">Prototype: these connections are synthetic, kept in this browser only, and the test is simulated. No external service is contacted and no secret is stored. The exceptions are an email connection (authentication SMTP credentials), a database connection (authentication Database login) an API connection (authentication HTTP API), an SMS connection (authentication SMS (Brevo)), a mailbox connection (authentication Mailbox (Email inbox)), an SFTP connection (authentication SFTP (SSH)) and an e-signature connection (authentication E-signature (DocuSign)): they are real, stored on the server, and their passwords and keys are encrypted and never shown again.</p>
+      <p className="mt-6 text-xs text-ink-3">Prototype: these connections are synthetic, kept in this browser only, and the test is simulated. No external service is contacted and no secret is stored. The exceptions are an email connection (authentication SMTP credentials), a database connection (authentication Database login) an API connection (authentication HTTP API), an SMS connection (authentication SMS (Brevo)), a mailbox connection (authentication Mailbox (Email inbox)), an SFTP connection (authentication SFTP (SSH)), an FTPS connection (authentication FTPS (FTP over TLS)) and an e-signature connection (authentication E-signature (DocuSign)): they are real, stored on the server, and their passwords and keys are encrypted and never shown again.</p>
 
       {editing && (
         <ConnectionDialog
@@ -265,6 +283,11 @@ export function ConnectionsPanel() {
             setEditing(null)
             setNotice({ tone: 'ok', text: `SFTP connection “${name}” created.` })
             void sftps.reload()
+          }}
+          onFtpsCreated={(name) => {
+            setEditing(null)
+            setNotice({ tone: 'ok', text: `FTPS connection “${name}” created.` })
+            void ftps.reload()
           }}
           onSignatureCreated={(name) => {
             setEditing(null)
@@ -312,6 +335,19 @@ export function ConnectionsPanel() {
             setEditingSftp(null)
             setNotice({ tone: 'ok', text: `Settings saved for ${name}.` })
             await sftps.reload()
+          }}
+        />
+      )}
+
+      {editingFtps && (
+        <FtpsEditDialog
+          key={editingFtps.id}
+          connection={editingFtps}
+          onClose={() => setEditingFtps(null)}
+          onSaved={async (name) => {
+            setEditingFtps(null)
+            setNotice({ tone: 'ok', text: `Settings saved for ${name}.` })
+            await ftps.reload()
           }}
         />
       )}

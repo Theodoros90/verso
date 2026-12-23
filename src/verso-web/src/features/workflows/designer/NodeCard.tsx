@@ -29,6 +29,7 @@ export const NODE_ICONS: Record<string, LucideIcon> = {
   'erp-connector': Database,
   'file-upload': Upload,
   'sftp-folder': FolderInput,
+  'ftps-folder': FolderInput,
   'email-inbox': Inbox,
   'database-query': DatabaseZap,
   'query-database': TableProperties,

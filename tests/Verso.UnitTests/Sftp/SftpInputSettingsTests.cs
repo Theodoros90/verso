@@ -34,8 +34,21 @@ public sealed class SftpInputSettingsTests
     [InlineData("every-minute", 1)]
     [InlineData("every-5-minutes", 5)]
     [InlineData("hourly", 60)]
+    [InlineData("every-15-minutes", 15)]
     [InlineData("whenever", 5)]
+    [InlineData("custom", 5)] // custom without milliseconds
     public void The_poll_setting_gives_the_interval(string poll, int minutes) => Assert.Equal(TimeSpan.FromMinutes(minutes), SftpInputSettings.IntervalOf(poll));
+
+    [Theory]
+    [InlineData(30_000, 30_000)]
+    [InlineData(500, 15_000)] // never shorter than the Worker's 15-second look for due checks
+    [InlineData(999_999_999, 86_400_000)] // at most a day
+    public void A_custom_poll_takes_its_milliseconds_within_limits(int pollMs, int expectedMs)
+    {
+        Assert.Equal(TimeSpan.FromMilliseconds(expectedMs), SftpInputSettings.IntervalOf("custom", pollMs));
+        Assert.Equal(TimeSpan.FromMilliseconds(expectedMs),
+            Parse($$"""{ "connection": "partner", "folder": "/in", "poll": "custom", "pollMs": {{pollMs}}, "processedFolder": "/done", "failedFolder": "/bad" }""")!.Interval);
+    }
 
     [Theory]
     [InlineData("/inbound", "", "/inbound/failed", "processedFolder")]

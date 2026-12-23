@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The FTPS client of the FTPS folder input and of Test connection for FTPS connections (ADR 0064), on FluentFTP (MIT), approved 2026-12-23.
+    Referenced only by Verso.Worker, like Verso.Sftp: the API never connects to an FTP server or loads FluentFTP. FTPS only: plain FTP is never used.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\Verso.Application\Verso.Application.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="FluentFTP" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Verso.UnitTests" />
+    <InternalsVisibleTo Include="Verso.Api.Tests" />
+  </ItemGroup>
+</Project>

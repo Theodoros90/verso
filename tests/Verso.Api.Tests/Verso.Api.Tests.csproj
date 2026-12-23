@@ -17,6 +17,7 @@
     <ProjectReference Include="..\..\src\Verso.Databases\Verso.Databases.csproj" />
     <ProjectReference Include="..\..\src\Verso.Mailboxes\Verso.Mailboxes.csproj" />
     <ProjectReference Include="..\..\src\Verso.Sftp\Verso.Sftp.csproj" />
+    <ProjectReference Include="..\..\src\Verso.Ftp\Verso.Ftp.csproj" />
     <ProjectReference Include="..\..\src\Verso.Scripting\Verso.Scripting.csproj" />
   </ItemGroup>
   <ItemGroup>

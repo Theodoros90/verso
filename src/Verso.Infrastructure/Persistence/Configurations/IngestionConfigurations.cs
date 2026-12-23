@@ -269,3 +269,17 @@ internal sealed class SignatureRequestConfiguration : IEntityTypeConfiguration<S
         builder.HasIndex(r => r.ResolvedAt).HasDatabaseName("IX_SignatureRequests_Resolved");
     }
 }
+
+internal sealed class FtpsWatchConfiguration : IEntityTypeConfiguration<FtpsWatch>
+{
+    public void Configure(EntityTypeBuilder<FtpsWatch> builder)
+    {
+        // ADR 0064. The workflow id references another schema by value, no foreign key (plan section 3).
+        builder.ToTable("FtpsWatches", Schemas.Ingestion);
+        builder.HasKey(w => w.WorkflowId);
+        builder.Property(w => w.WorkflowId).ValueGeneratedNever();
+        builder.Property(w => w.WorkflowKey).HasMaxLength(100).IsRequired();
+        builder.Property(w => w.ConnectionKey).HasMaxLength(64).IsRequired();
+        builder.Property(w => w.LastCode).HasMaxLength(64);
+    }
+}

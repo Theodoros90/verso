@@ -655,6 +655,13 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 : null)
             .OfType<object>()
             .ToList();
+        // FTPS folder inputs (ADR 0064): the same record for FTPS servers.
+        var ftpsReads = parsed.Nodes.Where(n => n.Type == NodeCatalog.FtpsFolder)
+            .Select(n => Sftp.SftpInputSettings.Parse(n.Config) is { } s
+                ? new { nodeId = n.Id, connection = s.Connection, folder = s.Folder, pattern = s.Pattern, processedFolder = s.ProcessedFolder, failedFolder = s.FailedFolder }
+                : null)
+            .OfType<object>()
+            .ToList();
         // Deliver via API steps with a connection (ADR 0041): where a workflow posts, the path TEMPLATE, what it sends and where an answer goes.
         var apiDeliveries = parsed.Nodes.Where(n => n.Type == NodeCatalog.DeliverApi && Executions.DeliverApiStep.IsReal(n.Config))
             .Select(n => new
@@ -811,6 +818,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (sftpReads.Count > 0)
         {
             details["sftpReads"] = sftpReads;
+        }
+
+        if (ftpsReads.Count > 0)
+        {
+            details["ftpsReads"] = ftpsReads;
         }
 
         if (apiDeliveries.Count > 0)

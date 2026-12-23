@@ -403,6 +403,40 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
     }
 
     [Fact]
+    public async Task FtpsConnectionTestAndPoll_RunUnderTheApiAndWorkerRoles()
+    {
+        using var client = grants.Api.CreateClient();
+        var key = $"lpft-{Guid.NewGuid():N}"[..20];
+        using var created = await client.PostAsJsonAsync(new Uri("/api/v1/ftps-connections", UriKind.Relative),                         // API: create, encrypted password
+            new { key, name = "LP ftps", host = "ftps.example.test", userName = "reader", encryption = "explicit", password = "lp-ftps-secret", allowReading = true });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = (await ExecutionTestKit.ReadAsync(created)).GetProperty("id").GetGuid();
+
+        using var test = await client.PostAsync(new Uri($"/api/v1/ftps-connections/{id}/tests", UriKind.Relative), null);              // API: request a test
+        Assert.Equal(HttpStatusCode.Accepted, test.StatusCode);
+        var testId = (await ExecutionTestKit.ReadAsync(test)).GetProperty("id").GetGuid();
+
+        var ftps = new RecordingFtpsClient();
+        var protector = grants.BaseFactory.Services.GetRequiredService<ISecretProtector>();
+        await using (var db = grants.WorkerDb())
+        {
+            await new Verso.Application.Ftps.FtpsConnectionTestRunner(db, protector, ftps, new Verso.Application.Ftps.FtpsConnectionOptions(), TimeProvider.System).RunAsync(testId, CancellationToken.None); // Worker: connect, record
+        }
+
+        Assert.Equal("lp-ftps-secret", Assert.Single(ftps.Probed).Password); // decrypted in the Worker only
+        using var done = await client.GetAsync(new Uri($"/api/v1/ftps-connections/tests/{testId}", UriKind.Relative));                 // API: read the result
+        Assert.Equal("Succeeded", (await ExecutionTestKit.ReadAsync(done)).GetProperty("status").GetString());
+
+        await using (var db = grants.WorkerDb())
+        {
+            var polling = new Verso.Application.Ftps.FtpsFolderPolling(db, protector, ftps, new Verso.Application.Ftps.FtpsConnectionOptions(), new Verso.Application.Ftps.FtpsInputOptions(),
+                new RecordingExecutionJobs(), TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance);
+            await polling.RunOnceAsync(CancellationToken.None);                                                                            // Worker: reads watches and connections
+            Assert.Equal(1, await new Verso.Application.Ftps.FtpsConnectionTestRunner(db, protector, ftps, new Verso.Application.Ftps.FtpsConnectionOptions(), new ShiftedClock(TimeSpan.FromDays(2))).CleanupAsync(CancellationToken.None)); // Worker: cleanup
+        }
+    }
+
+    [Fact]
     public async Task EmailRelayTest_RunsUnderTheApiAndWorkerRoles()
     {
         using var client = grants.Api.CreateClient();
@@ -747,6 +781,11 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
     [InlineData(LeastPrivilegeFixture.WorkerUser, "UPDATE [connections].[SftpConnections] SET [AllowUploads] = 1")]
     [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[SftpConnectionTests]")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "INSERT INTO [connections].[SftpConnectionTests] ([Id], [ConnectionId], [ConnectionKey], [Status], [RequestedBy], [RequestedAt]) VALUES (NEWID(), NEWID(), N'x', N'Queued', N'x', SYSDATETIMEOFFSET())")]
+    [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[FtpsConnections]")]
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "DELETE FROM [connections].[FtpsConnections]")]
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "UPDATE [connections].[FtpsConnections] SET [AllowReading] = 1")]
+    [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[FtpsConnectionTests]")]
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "INSERT INTO [connections].[FtpsConnectionTests] ([Id], [ConnectionId], [ConnectionKey], [Status], [RequestedBy], [RequestedAt]) VALUES (NEWID(), NEWID(), N'x', N'Queued', N'x', SYSDATETIMEOFFSET())")]
     [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[MappingSuggestions]")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "INSERT INTO [connections].[MappingSuggestions] ([Id], [ConnectionKey], [Model], [SourceFields], [TargetFields], [Status], [RequestedBy], [RequestedAt]) VALUES (NEWID(), N'x', N'x', N'[]', N'[]', N'Queued', N'x', SYSDATETIMEOFFSET())")]
     [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[DatabaseConnections]")]

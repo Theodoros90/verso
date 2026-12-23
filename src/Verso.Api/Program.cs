@@ -153,6 +153,7 @@ app.MapEmailRelayEndpoints();
 app.MapDatabaseConnectionEndpoints();
 app.MapMailboxConnectionEndpoints();
 app.MapSftpConnectionEndpoints();
+app.MapFtpsConnectionEndpoints();
 app.MapSignatureConnectionEndpoints();
 app.MapApiConnectionEndpoints();
 app.MapSmsConnectionEndpoints();

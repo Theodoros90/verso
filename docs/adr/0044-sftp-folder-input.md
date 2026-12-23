@@ -26,7 +26,7 @@ An SFTP folder input with a `connection` (dropdown; "None (simulated: nothing is
 
 - `folder` (required): the folder to read, starting with `/`.
 - `pattern`: a file pattern such as `*.xml` (`*` and `?`, letters, digits, `.`, `_`, `-`, at most 100 characters, case-insensitive). Empty reads every file.
-- `poll` ("Check for files"): every minute, every 5 minutes (default) or hourly.
+- `poll` ("Check for files"): every minute, every 5 minutes (default) or hourly. (Changed 2026-12-23 on the owner's request "should be like folder input": the Folder input's choices, every minute, every 5 minutes, every 15 minutes, hourly or custom with `pollMs` in milliseconds, at least 15,000 because the polling service looks for due checks every 15 seconds and each check signs in to the partner's server, at most a day; a custom choice without milliseconds is the error `config.required` on `pollMs`. Steps saved before keep their value.)
 - `processedFolder` (default `/inbound/processed`) and `failedFolder` (default `/inbound/failed`), shown only with a connection: where a file goes after it started a run, or when it can't. Both are required, must differ from the read folder, and must exist: Verso never creates folders.
 
 Folders are checked at design time (`/`-rooted, safe characters, no `.` or `..` parts). The host moves from the schema's required fields to the graph rules: a step without a connection still needs one.

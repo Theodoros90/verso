@@ -20,7 +20,7 @@ public sealed record NodeTypeDto(
     JsonElement Defaults);
 
 /// <summary>
-/// The node catalog is code, not data (plan §4). Types: api-trigger, erp-connector, file-upload, sftp-folder, email-inbox, database-query and scheduled-trigger (simulated), form-submission (real with fields: a form signed-in Operators and Admins fill in, checked by the step, ADR 0043), manual-trigger (real: a Run… button submits the typed value, ADR 0034),
+/// The node catalog is code, not data (plan §4). Types: ftps-folder (real: reads an FTPS server through an FTPS connection, ADR 0064), api-trigger, erp-connector, file-upload, sftp-folder, email-inbox, database-query and scheduled-trigger (simulated), form-submission (real with fields: a form signed-in Operators and Admins fill in, checked by the step, ADR 0043), manual-trigger (real: a Run… button submits the typed value, ADR 0034),
 /// folder-input (real: the Worker reads approved folders, see Ingestion), parse (real: JSON/XML/CSV text in a field of the data), map-fields (real: copies and transforms fields), transform (real: calculates and reshapes values with fixed rules), lookup-enrich (simulated: configures a keyed lookup, nothing is looked up), deduplicate (simulated: the outcome is the one chosen in the step, nothing is stored), merge-data (real: joins the data with a lookup table typed into the step), query-database (real: one SELECT typed into the step, run by the Worker on a Database connection, ADR 0019), run-command (real: runs one shared database command kept in Configuration, reads only, ADR 0052), call-procedure (real: calls one stored procedure by name on a Database connection that allows procedures, reads or changes data, ADR 0039), if-else (real: sends the run down a yes or no path by comparing one field), switch (real: routes the run by a field's value into one of several branches), for-each (real: repeats the steps after it once per item of a list), parallel-branches (real: runs two paths one after the other, ADR 0009), wait-branches (real: the join of the two paths, ADR 0009), wait-event (simulated, or real: pauses the run until an event with the same key is posted to the API, ADR 0036), approval (real: pauses the run until a person approves or declines, ADR 0002), validate, generate-pdf, generate-docx (real, ADR 0003), generate-email (real: an HTML email body built from the step's own text, ADR 0004; never sent), combine-pdfs (real: joins the PDFs the run generated into one, ADR 0005), protect-pdf (real: locks the run's PDF with a password, AES-256, ADR 0056), send-email (real: SMTP through the relay in the Worker's configuration, ADR 0006), print-queue (real: PDF and job file into a configured spool folder, ADR 0007), ai-extract (real: a model on the bank's model server reads named values from the run's document, Verso checks them, ADR 0027), ai-classify (real: the same model sorts the run's document into one of the author's categories, one output per category, ADR 0028), human-review (real: pauses the run until a person corrects and approves the values under one field, next to the run's document, ADR 0029), ai-draft (real: the model drafts a short text from facts picked from the run data; its output must lead straight to a Human review, ADR 0030), request-signature (simulated, or real: sends one DocuSign envelope through a signature connection and waits for the signers, ADR 0042), assemble-pack (real with mode real: the run's documents in one ZIP or combined PDF, ADR 0035; simulated otherwise), archive.
 /// Adding a type here (with a handler in M7) needs no schema change.
 /// </summary>
@@ -30,6 +30,7 @@ public static class NodeCatalog
     public const string ErpConnector = "erp-connector";
     public const string FileUpload = "file-upload";
     public const string SftpFolder = "sftp-folder";
+    public const string FtpsFolder = "ftps-folder";
     public const string EmailInbox = "email-inbox";
     public const string DatabaseQuery = "database-query";
     public const string FormSubmission = "form-submission";
@@ -298,11 +299,14 @@ public static class NodeCatalog
         ["portal-customers"] = "Portal customers (not supported)",
     };
 
-    public static readonly IReadOnlyDictionary<string, string> SftpPolls= new Dictionary<string, string>
+    /// <summary>Check intervals of the SFTP and FTPS folder inputs: the Folder input's choices (<see cref="FolderScanIntervals"/>), the custom one in <c>pollMs</c>.</summary>
+    public static readonly IReadOnlyDictionary<string, string> RemotePolls = new Dictionary<string, string>
     {
         ["every-minute"] = "Every minute",
         ["every-5-minutes"] = "Every 5 minutes",
+        ["every-15-minutes"] = "Every 15 minutes",
         ["hourly"] = "Hourly",
+        [Ingestion.FolderPaths.CustomInterval] = "Custom (milliseconds)",
     };
 
     private const string HostPattern = @"^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$";
@@ -483,7 +487,10 @@ public static class NodeCatalog
                   "description": "The folder on the server, starting with /, such as /inbound." },
                 "pattern": { "type": "string", "title": "File pattern", "maxLength": 100, "pattern": "{{Escape(FilePatternPattern)}}", "x-widget": "mono",
                   "description": "For example *.xml. Leave empty for every file. With a connection only .json, .xml, .csv and .xlsx files can start a run." },
-                "poll": { "type": "string", "title": "Check for files", "enum": {{JsonSerializer.Serialize(SftpPolls.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(SftpPolls.Values)}} },
+                "poll": { "type": "string", "title": "Check for files", "enum": {{JsonSerializer.Serialize(RemotePolls.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(RemotePolls.Values)}} },
+                "pollMs": { "type": "integer", "title": "Custom check interval (milliseconds)", "minimum": {{Sftp.SftpInputSettings.MinCustomPollMs}}, "maximum": {{Ingestion.FolderPaths.MaxCustomIntervalMs}},
+                  "x-showWhen": { "field": "poll", "equals": "{{Ingestion.FolderPaths.CustomInterval}}" },
+                  "description": "Time between checks, for example 30000 for every 30 seconds; at least 15000 (the Worker looks for due checks every 15 seconds). Each check signs in to the server, so a short interval means more load on it." },
                 "processedFolder": { "type": "string", "title": "Move processed files to", "maxLength": 300, "pattern": "{{Escape("^$|" + FolderPattern)}}", "x-widget": "mono", "x-showWhen": { "field": "connection", "filled": true },
                   "description": "A folder on the server, such as /inbound/processed. It must exist and differ from the folder that is read." },
                 "failedFolder": { "type": "string", "title": "Move files that can't start a run to", "maxLength": 300, "pattern": "{{Escape("^$|" + FolderPattern)}}", "x-widget": "mono", "x-showWhen": { "field": "connection", "filled": true },
@@ -491,6 +498,30 @@ public static class NodeCatalog
               "required": ["folder", "poll"] }
             """,
             """{ "connection": "", "host": "", "folder": "/inbound", "pattern": "*.xml", "poll": "every-5-minutes", "processedFolder": "/inbound/processed", "failedFolder": "/inbound/failed" }"""),
+
+        Node(FtpsFolder, "FTPS folder", "input",
+            "Starts one run for each new file in a folder on an FTP server reached over TLS (FTPS; plain FTP is never used), through an FTPS connection an administrator created and allowed workflows to read (ADR 0064). A JSON file is the run's data; an XML or CSV file is passed as text for a Parse step, and an Excel workbook (.xlsx) as the CSV text of its first sheet. Each file is then moved to the processed folder, or to the failed folder when it can't start a run.",
+            [], [new PortDto("out", "Out", true)],
+            $$"""
+            { "type": "object",
+              "properties": {
+                "connection": { "type": "string", "title": "FTPS connection", "minLength": 1, "maxLength": 64, "pattern": "{{Escape(Ftps.FtpsRules.KeyPattern)}}", "x-widget": "ftps-connection",
+                  "description": "Which FTPS connection to read through. Connections are created once in Configuration, Connections (authentication FTPS)." },
+                "folder": { "type": "string", "title": "Folder", "minLength": 1, "maxLength": 300, "pattern": "{{Escape(FolderPattern)}}", "x-widget": "mono",
+                  "description": "The folder on the server, starting with /, such as /inbound." },
+                "pattern": { "type": "string", "title": "File pattern", "maxLength": 100, "pattern": "{{Escape(FilePatternPattern)}}", "x-widget": "mono",
+                  "description": "For example *.xml. Leave empty for every file. Only .json, .xml, .csv and .xlsx files can start a run." },
+                "poll": { "type": "string", "title": "Check for files", "enum": {{JsonSerializer.Serialize(RemotePolls.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(RemotePolls.Values)}} },
+                "pollMs": { "type": "integer", "title": "Custom check interval (milliseconds)", "minimum": {{Sftp.SftpInputSettings.MinCustomPollMs}}, "maximum": {{Ingestion.FolderPaths.MaxCustomIntervalMs}},
+                  "x-showWhen": { "field": "poll", "equals": "{{Ingestion.FolderPaths.CustomInterval}}" },
+                  "description": "Time between checks, for example 30000 for every 30 seconds; at least 15000 (the Worker looks for due checks every 15 seconds). Each check signs in to the server, so a short interval means more load on it." },
+                "processedFolder": { "type": "string", "title": "Move processed files to", "minLength": 1, "maxLength": 300, "pattern": "{{Escape(FolderPattern)}}", "x-widget": "mono",
+                  "description": "A folder on the server, such as /inbound/processed. It must exist and differ from the folder that is read." },
+                "failedFolder": { "type": "string", "title": "Move files that can't start a run to", "minLength": 1, "maxLength": 300, "pattern": "{{Escape(FolderPattern)}}", "x-widget": "mono",
+                  "description": "A folder on the server, such as /inbound/failed: files too large, of another type or not a JSON object." } },
+              "required": ["connection", "folder", "poll", "processedFolder", "failedFolder"] }
+            """,
+            """{ "connection": "", "folder": "/inbound", "pattern": "*.xml", "poll": "every-5-minutes", "processedFolder": "/inbound/processed", "failedFolder": "/inbound/failed" }"""),
 
         Node(EmailInbox, "Email inbox", "input",
             "Starts one run for each new email in a mailbox an administrator connected and allowed workflows to read (ADR 0024): the Worker reads the folder, checks the attachments and starts a run with the sender, subject, text and attachment references, then marks the email processed. Without a mailbox connection the step is simulated and runs are submitted to POST /api/v1/workflows/{key}/executions.",
