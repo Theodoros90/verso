@@ -170,4 +170,39 @@ public sealed class RecordParserTests
 
     [Fact]
     public void Bom_IsIgnored() => Assert.Equal("""{"a":1}""", Json(Run("﻿{\"a\":1}")));
+
+    [Fact]
+    public void AllRecords_KeepsEveryCsvRow_UnderTheListField()
+    {
+        var r = Run("name,amount\nMaria,10\nAndreas,20.5", """{ "records": "all" }""");
+        Assert.Null(r.Issue);
+        Assert.Equal(2, r.Records);
+        Assert.Equal("""{"rows":[{"name":"Maria","amount":10},{"name":"Andreas","amount":20.5}]}""", Json(r));
+
+        Assert.Equal("""{"people":[{"name":"Maria"}]}""", Json(Run("name\nMaria", """{ "records": "all", "listField": "people" }""")));
+    }
+
+    [Fact]
+    public void AllRecords_MakesASingleObjectAListOfOne_AndFollowsTheRecordPath()
+    {
+        Assert.Equal("""{"rows":[{"a":1}]}""", Json(Run("""{ "a": 1 }""", """{ "records": "all" }""")));
+        Assert.Equal("""{"rows":[{"n":1},{"n":2}]}""", Json(Run("""{ "list": { "item": [ { "n": 1 }, { "n": 2 } ] } }""", """{ "records": "all", "recordPath": "list.item" }""")));
+    }
+
+    [Fact]
+    public void AllRecords_RefusesAListOfScalars_AndABadListField()
+    {
+        var scalars = Run("[ { \"a\": 1 }, 2 ]", """{ "records": "all" }""");
+        Assert.Equal("parse.not_record", scalars.Issue!.Code);
+        Assert.Contains("Record 2", scalars.Issue.Message, StringComparison.Ordinal);
+        Assert.Equal("parse.list_field", Run("a\n1", """{ "records": "all", "listField": "a.b" }""").Issue!.Code);
+    }
+
+    [Fact]
+    public void OneRecord_StaysTheDefault_ForStepsSavedBefore()
+    {
+        Assert.Equal("parse.not_single", Run("name\nMaria\nAndreas").Issue!.Code);
+        Assert.Equal("parse.not_single", Run("name\nMaria\nAndreas", """{ "records": "one" }""").Issue!.Code);
+        Assert.Null(Run("name\nMaria").Records);
+    }
 }

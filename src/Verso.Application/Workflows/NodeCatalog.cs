@@ -470,7 +470,7 @@ public static class NodeCatalog
             """{ "accept": "PDF, XML, CSV", "maxSize": "25mb", "who": "staff" }"""),
 
         Node(SftpFolder, "SFTP folder", "input",
-            "Starts one run for each new file in a folder on an SFTP server, through an SFTP connection an administrator created and allowed workflows to read (ADR 0044). A JSON file is the run's data; an XML or CSV file is passed as text for a Parse step. Each file is then moved to the processed folder, or to the failed folder when it can't start a run. With 'None (simulated)' nothing connects to a server and runs are submitted to POST /api/v1/workflows/{key}/executions.",
+            "Starts one run for each new file in a folder on an SFTP server, through an SFTP connection an administrator created and allowed workflows to read (ADR 0044). A JSON file is the run's data; an XML or CSV file is passed as text for a Parse step, and an Excel workbook (.xlsx) as the CSV text of its first sheet. Each file is then moved to the processed folder, or to the failed folder when it can't start a run. With 'None (simulated)' nothing connects to a server and runs are submitted to POST /api/v1/workflows/{key}/executions.",
             [], [new PortDto("out", "Out", true)],
             $$"""
             { "type": "object",
@@ -482,7 +482,7 @@ public static class NodeCatalog
                 "folder": { "type": "string", "title": "Folder", "minLength": 1, "maxLength": 300, "pattern": "{{Escape(FolderPattern)}}", "x-widget": "mono",
                   "description": "The folder on the server, starting with /, such as /inbound." },
                 "pattern": { "type": "string", "title": "File pattern", "maxLength": 100, "pattern": "{{Escape(FilePatternPattern)}}", "x-widget": "mono",
-                  "description": "For example *.xml. Leave empty for every file. With a connection only .json, .xml and .csv files can start a run." },
+                  "description": "For example *.xml. Leave empty for every file. With a connection only .json, .xml, .csv and .xlsx files can start a run." },
                 "poll": { "type": "string", "title": "Check for files", "enum": {{JsonSerializer.Serialize(SftpPolls.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(SftpPolls.Values)}} },
                 "processedFolder": { "type": "string", "title": "Move processed files to", "maxLength": 300, "pattern": "{{Escape("^$|" + FolderPattern)}}", "x-widget": "mono", "x-showWhen": { "field": "connection", "filled": true },
                   "description": "A folder on the server, such as /inbound/processed. It must exist and differ from the folder that is read." },
@@ -616,7 +616,7 @@ public static class NodeCatalog
                 "sourcePath": { "type": "string", "title": "Source folder", "maxLength": {{Ingestion.FolderPaths.MaxPathLength}}, "x-widget": "folder-path",
                   "description": "Absolute path as the Worker's server sees it, such as D:\\Invoices\\in, \\\\fileserver\\share\\in or /mnt/verso/in. The Worker's service account needs Modify access." },
                 "pattern": { "type": "string", "title": "File pattern", "minLength": 1, "maxLength": 100, "pattern": "{{Escape(Ingestion.FolderPaths.FilePatternPattern)}}", "x-widget": "mono",
-                  "description": "For example *.json or *.xml (XML and CSV files reach a Parse step as text). Senders write under a temporary name (such as .tmp) and rename when the file is complete." },
+                  "description": "For example *.json or *.xml (XML and CSV files reach a Parse step as text, an Excel workbook (*.xlsx) as the CSV text of its first sheet). Senders write under a temporary name (such as .tmp) and rename when the file is complete." },
                 "includeSubfolders": { "type": "boolean", "title": "Include subfolders" },
                 "interval": { "type": "string", "title": "Scan interval", "enum": {{JsonSerializer.Serialize(FolderScanIntervals.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(FolderScanIntervals.Values)}} },
                 "intervalMs": { "type": "integer", "title": "Custom scan interval (milliseconds)", "minimum": {{Ingestion.FolderPaths.MinCustomIntervalMs}}, "maximum": {{Ingestion.FolderPaths.MaxCustomIntervalMs}},
@@ -641,7 +641,7 @@ public static class NodeCatalog
             """),
 
         Node(ParseContent, "Parse JSON / XML / CSV", "process",
-            "Turns raw file content into structured data: reads the text in one field of the submitted data and replaces the run's data with that one record. A list is accepted only with a single entry.",
+            "Turns raw file content into structured data: reads the text in one field of the submitted data (an Excel workbook arrives as CSV text) and replaces the run's data with that one record, or with every record as a list for a For each step.",
             [In], [new PortDto("success", "Success", true), new PortDto("failed", "Failed", false)],
             $$"""
             { "type": "object",
@@ -653,10 +653,15 @@ public static class NodeCatalog
                   "description": "UTF-8: the field holds the text itself. The others: the field holds the file's bytes as base64." },
                 "recordPath": { "type": "string", "title": "Record path (optional)", "maxLength": 200, "pattern": "{{Escape(OptionalDataPathPattern)}}", "x-widget": "mono",
                   "description": "Dotted names down to the record, such as invoices.invoice. XML keeps its root element's name. Leave empty to use the whole content." },
-                "numbers": { "type": "boolean", "title": "Read plain numbers in XML and CSV as numbers" } },
+                "numbers": { "type": "boolean", "title": "Read plain numbers in XML and CSV as numbers" },
+                "records": { "type": "string", "title": "Records", "enum": {{JsonSerializer.Serialize(Executions.RecordParser.RecordModes.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.RecordParser.RecordModes.Values)}},
+                  "description": "One record: the content must hold exactly one, and it becomes the run's data. Every record: the run's data becomes a list (each CSV or Excel row is one record) for a For each step." },
+                "listField": { "type": "string", "title": "List field", "maxLength": 64, "pattern": "{{Escape(Executions.RecordParser.ListFieldPattern)}}", "x-widget": "mono",
+                  "x-showWhen": { "field": "records", "equals": "{{Executions.RecordParser.AllRecords}}" },
+                  "description": "The name the list gets in the run's data, such as rows. A For each step then loops over rows." } },
               "required": ["source", "format", "encoding"] }
             """,
-            """{ "source": "content", "format": "auto", "encoding": "utf-8", "recordPath": "", "numbers": true }"""),
+            """{ "source": "content", "format": "auto", "encoding": "utf-8", "recordPath": "", "numbers": true, "records": "one", "listField": "rows" }"""),
 
         Node(MapFields, "Map fields", "process",
             "Turns source data into the template's data model: each row copies a field to a new name, optionally transformed. Fields no row mentions stay as they are.",

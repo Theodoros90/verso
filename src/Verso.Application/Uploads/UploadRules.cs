@@ -22,6 +22,7 @@ public static class UploadRules
     private static readonly byte[] PdfHeader = "%PDF-"u8.ToArray();
     private static readonly byte[] PngHeader = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
     private static readonly byte[] JpgHeader = [0xFF, 0xD8, 0xFF];
+    private static readonly byte[] CompoundFileHeader = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 
     public static IReadOnlyDictionary<string, UploadType> Types { get; } = new Dictionary<string, UploadType>(StringComparer.Ordinal)
     {
@@ -32,6 +33,8 @@ public static class UploadRules
         ["TXT"] = new(".txt", "text/plain", true),
         ["PNG"] = new(".png", "image/png", false),
         ["JPG"] = new(".jpg", "image/jpeg", false),
+        // ADR 0063: checked by reading it as a workbook; the run gets its first sheet as CSV text.
+        ["XLSX"] = new(Ingestion.ExcelWorkbook.Extension, Ingestion.ExcelWorkbook.ContentType, false),
     };
 
     private static readonly Dictionary<string, long> Sizes = new(StringComparer.Ordinal)
@@ -94,6 +97,18 @@ public static class UploadRules
         if (type is null)
         {
             return new("upload.type_not_allowed", "This kind of file is not accepted here.");
+        }
+
+        if (type.Extension == Ingestion.ExcelWorkbook.Extension)
+        {
+            if (!Ingestion.ExcelWorkbook.LooksLikeZip(content) && !content.StartsWith(CompoundFileHeader))
+            {
+                return new("upload.content_mismatch", "The content of the file does not match its file name extension.");
+            }
+
+            // Reading it is the check: a workbook Verso can't read is refused here, not later in the run.
+            var (_, problem) = Ingestion.ExcelWorkbook.ToCsv(content.ToArray());
+            return problem is null ? null : new("upload." + problem.Code.Replace("workbook.", "workbook_", StringComparison.Ordinal), problem.Message);
         }
 
         var ok = type.Extension switch

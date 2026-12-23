@@ -75,6 +75,42 @@ public sealed class UploadServicePayloadTests(Xunit.Abstractions.ITestOutputHelp
         Assert.True(allocated < 4L * content.Length,$"Allocated {allocated:N0} bytes for a {content.Length:N0}-byte CSV.");
     }
 
+    [Fact]
+    public void An_excel_workbook_carries_its_first_sheet_as_csv_text()
+    {
+        var content = MinimalWorkbook("""<row r="1"><c r="A1" t="inlineStr"><is><t>name</t></is></c><c r="B1" t="inlineStr"><is><t>amount</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Synthetic, Ltd</t></is></c><c r="B2"><v>12.5</v></c></row>""");
+        var xlsx = UploadRules.Types["XLSX"];
+        Assert.Null(UploadRules.Check("customers.xlsx", content, [xlsx]));
+        var upload = Upload.Stage(Guid.NewGuid(), "customers.xlsx", xlsx.Extension, xlsx.ContentType, content, DocumentKeys.Sha256Hex(content), "synthetic.operator", DateTimeOffset.UtcNow);
+
+        using var payload = UploadService.Payload(upload, content, xlsx);
+
+        Assert.Equal("name,amount\r\n\"Synthetic, Ltd\",12.5\r\n", payload.RootElement.GetProperty("content").GetString());
+        Assert.Equal("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", payload.RootElement.GetProperty("upload").GetProperty("contentType").GetString());
+    }
+
+    internal static byte[] MinimalWorkbook(string sheetData)
+    {
+        const string rels = "http://schemas.openxmlformats.org/package/2006/relationships";
+        const string office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        using var buffer = new MemoryStream();
+        using (var zip = new System.IO.Compression.ZipArchive(buffer, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+        {
+            void Add(string path, string xml)
+            {
+                using var writer = new StreamWriter(zip.CreateEntry(path).Open());
+                writer.Write(xml);
+            }
+
+            Add("_rels/.rels", $"""<Relationships xmlns="{rels}"><Relationship Id="rId1" Type="{office}/officeDocument" Target="xl/workbook.xml"/></Relationships>""");
+            Add("xl/workbook.xml", $"""<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="{office}"><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>""");
+            Add("xl/_rels/workbook.xml.rels", $"""<Relationships xmlns="{rels}"><Relationship Id="rId1" Type="{office}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""");
+            Add("xl/worksheets/sheet1.xml", $"""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>{sheetData}</sheetData></worksheet>""");
+        }
+
+        return buffer.ToArray();
+    }
+
     [Theory]
     [InlineData(900_000)] // fits: the text is carried
     [InlineData(3_000_000)] // the largest file still decoded; its text is too long and dropped (the worst case)

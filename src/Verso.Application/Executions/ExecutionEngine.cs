@@ -1020,7 +1020,9 @@ public sealed partial class ExecutionEngine(
         }
 
         run.Data = parsed;
-        return new Outcome("success", new { format = result.Format });
+        return result.Records is { } records
+            ? new Outcome("success", new { format = result.Format, records })
+            : new Outcome("success", new { format = result.Format });
     }
 
     /// <summary>A row that can't be applied is a data problem (port 'failed', the run ends Rejected unless the workflow handles it). The result holds no values.</summary>

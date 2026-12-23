@@ -292,7 +292,8 @@ public sealed partial class UploadService(
 
     /// <summary>
     /// <c>{ "upload": { id, fileName, contentType, size, sha256 } }</c>, plus <c>"content"</c> with the text of an XML, CSV, TXT or JSON
-    /// file (UTF-8 without byte-order mark, trimmed, as Folder input does) when the whole payload stays within the data limit.
+    /// file (UTF-8 without byte-order mark, trimmed, as Folder input does), or the CSV text of an Excel workbook's first sheet (ADR 0063),
+    /// when the whole payload stays within the data limit.
     /// A file of more than 3 bytes per allowed character cannot fit (a UTF-8 character is at most 3 bytes per UTF-16 character),
     /// so its text is never decoded: a 25 MB CSV costs no extra memory here.
     /// </summary>
@@ -310,7 +311,16 @@ public sealed partial class UploadService(
             ["sha256"] = upload.Sha256,
         };
 
-        if (type.IsText && content.LongLength <= 3L * ExecutionService.MaxDataChars)
+        if (type.Extension == Ingestion.ExcelWorkbook.Extension && Ingestion.ExcelWorkbook.ToCsv(content).Csv is { } csv)
+        {
+            // ADR 0063: the first sheet as CSV text, for a Parse step, when it fits the data limit (as for a CSV file).
+            var withSheet = new JsonObject { ["upload"] = reference.DeepClone(), ["content"] = csv }.ToJsonString(PayloadJson);
+            if (withSheet.Length <= ExecutionService.MaxDataChars)
+            {
+                return JsonDocument.Parse(withSheet);
+            }
+        }
+        else if (type.IsText && content.LongLength <= 3L * ExecutionService.MaxDataChars)
         {
             var bytes = content.AsSpan();
             if (bytes.StartsWith<byte>([0xEF, 0xBB, 0xBF]))

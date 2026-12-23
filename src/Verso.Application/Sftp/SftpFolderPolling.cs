@@ -283,10 +283,21 @@ public sealed partial class SftpFolderPolling(
         return SftpUploadService.Settings(connection, credentials);
     }
 
-    /// <summary>The run's data, as the Folder input makes it: a JSON object as it is; XML or CSV as <c>{ "content": "…" }</c>. Otherwise a reason.</summary>
+    /// <summary>
+    /// The run's data, as the Folder input makes it: a JSON object as it is; XML or CSV as <c>{ "content": "…" }</c>; an Excel workbook
+    /// as the CSV text of its first sheet (ADR 0063). Otherwise a reason.
+    /// </summary>
     internal static (JsonDocument? Data, string? Reason) DataOf(string fileName, byte[] content)
     {
         var extension = Path.GetExtension(fileName).ToLowerInvariant();
+        if (extension == Ingestion.ExcelWorkbook.Extension)
+        {
+            var (csv, problem) = Ingestion.ExcelWorkbook.ToCsv(content);
+            return csv is null
+                ? (null, problem!.Code)
+                : (JsonDocument.Parse(JsonSerializer.Serialize(new Dictionary<string, string> { ["content"] = csv })), null);
+        }
+
         if (extension is ".xml" or ".csv")
         {
             var bytes = content.AsSpan();

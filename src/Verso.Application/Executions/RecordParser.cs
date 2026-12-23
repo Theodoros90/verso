@@ -12,8 +12,8 @@ namespace Verso.Application.Executions;
 /// <summary>A problem found while parsing. Messages say what is wrong and where (line, row, setting); they never echo content.</summary>
 public sealed record ParseIssue(string Code, string Message);
 
-/// <summary>The parsed record, or the reason there is none.</summary>
-public sealed record ParseResult(JsonElement? Data, string? Format, ParseIssue? Issue);
+/// <summary>The parsed record (or, with Records "all", the data holding the list of records), or the reason there is none.</summary>
+public sealed record ParseResult(JsonElement? Data, string? Format, ParseIssue? Issue, int? Records = null);
 
 /// <summary>
 /// The Parse step (prototype: "Parse JSON / XML / CSV"). Reads raw file content from a field of the submitted data and
@@ -26,7 +26,9 @@ public sealed record ParseResult(JsonElement? Data, string? Format, ParseIssue? 
 /// <item>CSV: the first row names the columns; the delimiter (comma, semicolon, tab or pipe) is detected; each row is an object.</item>
 /// </list>
 /// XML and CSV carry only text, so values that are plain decimal numbers can be read as numbers (setting "numbers").
-/// One run makes one document: the record must be a single object, so a list is accepted only when it has exactly one entry.
+/// With Records "one" (the default and every step saved before) the record must be a single object, so a list is accepted only when
+/// it has exactly one entry. With Records "all" (ADR 0063) every record is kept: the run's data becomes <c>{ "&lt;list field&gt;": [ … ] }</c>
+/// (a single object is a list of one), for a For each step to make one document per row.
 /// </summary>
 public static partial class RecordParser
 {
@@ -37,6 +39,19 @@ public static partial class RecordParser
     public const string DefaultSource = "content";
     public const int MaxCsvRows = 10_000;
     public const int MaxDepth = 32;
+
+    public const string OneRecord = "one";
+    public const string AllRecords = "all";
+    public const string DefaultListField = "rows";
+
+    /// <summary>A plain name: the list is written at the top of the data, never inside another field.</summary>
+    public const string ListFieldPattern = "^[A-Za-z_][A-Za-z0-9_]{0,63}$";
+
+    public static readonly IReadOnlyDictionary<string, string> RecordModes = new Dictionary<string, string>
+    {
+        [OneRecord] = "One record",
+        [AllRecords] = "Every record, as a list",
+    };
 
     public static readonly IReadOnlyDictionary<string, string> Formats = new Dictionary<string, string>
     {
@@ -120,6 +135,11 @@ public static partial class RecordParser
             }
         }
 
+        if (Setting(config, "records", OneRecord) == AllRecords)
+        {
+            return AsList(node, format, Setting(config, "listField", DefaultListField));
+        }
+
         if (node is JsonArray list)
         {
             if (list.Count != 1)
@@ -139,6 +159,42 @@ public static partial class RecordParser
     }
 
     private static ParseResult Fail(string code, string message) => new(null, null, new ParseIssue(code, message));
+
+    /// <summary>Records "all": every record (a single object is a list of one) under <paramref name="listField"/>, each an object.</summary>
+    private static ParseResult AsList(JsonNode? node, string format, string listField)
+    {
+        if (!Regex.IsMatch(listField, ListFieldPattern))
+        {
+            return Fail("parse.list_field", "The list field must be a plain name: letters, digits and '_', not starting with a digit.");
+        }
+
+        var items = node switch
+        {
+            JsonArray array => array,
+            JsonObject record => new JsonArray(record.DeepClone()),
+            _ => null,
+        };
+        if (items is null)
+        {
+            return Fail("parse.not_record", "The content isn't a record (an object with named fields) or a list of records.");
+        }
+
+        if (items.Count > MaxCsvRows)
+        {
+            return Fail("parse.too_large", $"The content holds more than {MaxCsvRows:N0} records.");
+        }
+
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (items[i] is not JsonObject)
+            {
+                return Fail("parse.not_record", $"Record {i + 1} of the list isn't a record (an object with named fields).");
+            }
+        }
+
+        var data = new JsonObject { [listField] = items.Parent is null ? items : items.DeepClone() };
+        return new ParseResult(JsonSerializer.SerializeToElement(data), format, null, items.Count);
+    }
 
     private static string Setting(JsonElement config, string name, string fallback) =>
         config.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(v.GetString()) ? v.GetString()!.Trim() : fallback;

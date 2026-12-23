@@ -219,7 +219,7 @@ public sealed class FolderInputTests : IDisposable
         var rows = await RowsAsync(key);
         Assert.Equal(3, rows.Count);
         Assert.All(rows, r => Assert.Equal((FolderFileStatus.Completed, FolderFileOutcome.Failed, "file.invalid_json", (Guid?)null), (r.Status, r.Outcome, r.ErrorCode, r.ExecutionId)));
-        Assert.Contains("JSON, XML and CSV", rows.Single(r => r.FileName == "invoice.docx").ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("JSON, XML, CSV and Excel", rows.Single(r => r.FileName == "invoice.docx").ErrorMessage, StringComparison.Ordinal);
         Assert.Empty(_jobs.Enqueued);
         Assert.Equal(6, FilesIn("out/failed").Length); // three files and three error files
     }
@@ -245,6 +245,29 @@ public sealed class FolderInputTests : IDisposable
         var inputs = await db.Executions.AsNoTracking().Where(e => rows.Select(r => r.ExecutionId).Contains(e.Id)).Select(e => e.InputPayload).ToListAsync();
         Assert.Contains(inputs, i => JsonNode.Parse(i)!["content"]!.GetValue<string>() == "<?xml version=\"1.0\"?><A><B>1</B></A>");
         Assert.Contains(inputs, i => JsonNode.Parse(i)!["content"]!.GetValue<string>() == "id,name\n1,Ann");
+    }
+
+    [Fact]
+    public async Task ExcelWorkbooks_AreSubmittedAsTheCsvOfTheirFirstSheet_AndUnreadableOnesFail()
+    {
+        var key = await PublishAsync(Trigger(pattern: "*"));
+        var workbook = UploadServicePayloadTests.MinimalWorkbook("""<row r="1"><c r="A1" t="inlineStr"><is><t>id</t></is></c><c r="B1" t="inlineStr"><is><t>name</t></is></c></row><row r="2"><c r="A2"><v>1</v></c><c r="B2" t="inlineStr"><is><t>Ann</t></is></c></row>""");
+        File.WriteAllBytes(Path.Combine(_root, "in", "accounts.xlsx"), workbook);
+        File.SetLastWriteTimeUtc(Path.Combine(_root, "in", "accounts.xlsx"), DateTime.UtcNow.AddSeconds(-5));
+        Drop("old.xlsx", "not a workbook");
+
+        await PassAsync();
+
+        var rows = await RowsAsync(key);
+        Assert.Equal(2, rows.Count);
+        var failed = rows.Single(r => r.FileName == "old.xlsx");
+        Assert.Equal((FolderFileOutcome.Failed, "workbook.unreadable", (Guid?)null), (failed.Outcome, failed.ErrorCode, failed.ExecutionId));
+        var read = rows.Single(r => r.FileName == "accounts.xlsx");
+        Assert.NotNull(read.ExecutionId);
+        await using var scope = _fixture.Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<VersoDbContext>();
+        var input = await db.Executions.AsNoTracking().Where(e => e.Id == read.ExecutionId).Select(e => e.InputPayload).SingleAsync();
+        Assert.Equal("id,name\r\n1,Ann\r\n", JsonNode.Parse(input)!["content"]!.GetValue<string>());
     }
 
     [Fact]

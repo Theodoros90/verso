@@ -352,11 +352,25 @@ public sealed partial class FolderIngestion(
         {
             file.Route(FolderFileOutcome.Failed, "file.too_large", $"The file is larger than {options.MaxFileBytes:N0} bytes.");
         }
+        else if (IsWorkbookName(file.FileName))
+        {
+            // An Excel workbook: its first sheet as CSV text, for a Parse step (ADR 0063).
+            var (csv, problem) = ExcelWorkbook.ToCsv(content.Content);
+            if (csv is null)
+            {
+                file.Route(FolderFileOutcome.Failed, problem!.Code, problem.Message);
+            }
+            else
+            {
+                using var data = JsonDocument.Parse(JsonSerializer.Serialize(new Dictionary<string, string> { ["content"] = csv }));
+                await SubmitAsync(file, data.RootElement, runAgain, counters, ct);
+            }
+        }
         else if ((IsTextName(file.FileName) ? WrapText(content.Content) : ParseObject(content.Content)) is not { } data)
         {
             file.Route(FolderFileOutcome.Failed, "file.invalid_json", IsJsonName(file.FileName)
                 ? "The file isn't a JSON object (synthetic invoice data is expected)."
-                : "Only JSON, XML and CSV files can be read (.json, .xml, .csv).");
+                : "Only JSON, XML, CSV and Excel files can be read (.json, .xml, .csv, .xlsx).");
         }
         else
         {
@@ -532,6 +546,8 @@ public sealed partial class FolderIngestion(
     private static FolderRef Working(FolderFile f) => new(f.ProcessedLocation, f.ProcessedSubfolder);
 
     private static bool IsJsonName(string fileName) => fileName.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsWorkbookName(string fileName) => fileName.EndsWith(ExcelWorkbook.Extension, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>XML and CSV files are passed on as text; a Parse step later in the workflow turns them into data (ADR 0001, addendum 3).</summary>
     private static bool IsTextName(string fileName) =>

@@ -203,4 +203,16 @@ public sealed class UploadRulesTests
         Assert.True(name.Length <= 200);
         Assert.EndsWith(".pdf", name);
     }
+
+    [Fact]
+    public void Check_accepts_a_readable_workbook_and_refuses_others_named_xlsx()
+    {
+        var xlsx = UploadRules.ParseAccept("XLSX");
+        var workbook = Ingestion.ExcelWorkbookTests.Workbook("""<row r="1"><c r="A1" t="inlineStr"><is><t>a</t></is></c></row>""");
+        Assert.Null(UploadRules.Check("Customers.XLSX", workbook, xlsx));
+        Assert.Equal("upload.content_mismatch", UploadRules.Check("a.xlsx", Utf8("a,b\n1,2"), xlsx)!.Code);
+        Assert.Equal("upload.workbook_protected", UploadRules.Check("a.xlsx", [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0], xlsx)!.Code);
+        Assert.Equal("upload.workbook_empty", UploadRules.Check("a.xlsx", Ingestion.ExcelWorkbookTests.Workbook(""), xlsx)!.Code);
+        Assert.Equal("upload.type_not_allowed", UploadRules.Check("a.xlsx", workbook, All)!.Code);
+    }
 }
