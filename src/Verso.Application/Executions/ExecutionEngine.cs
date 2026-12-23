@@ -16,6 +16,7 @@ using Verso.Rendering.Docx;
 using Verso.Rendering.Email;
 using Verso.Rendering.Html;
 using Verso.Rendering.Layout;
+using ExcelWorkbookWriter = Verso.Application.Ingestion.ExcelWorkbookWriter;
 
 namespace Verso.Application.Executions;
 
@@ -612,6 +613,8 @@ public sealed partial class ExecutionEngine(
         or (NodeCatalog.UploadSftp, UploadSftpStep.Failed)
         or (NodeCatalog.WriteMetadata, MetadataFileStep.Failed)
         or (NodeCatalog.FolderOutput, FolderOutputStep.Failed)
+        or (NodeCatalog.GenerateExcel, GenerateExcelStep.Failed)
+        or (NodeCatalog.AppendExcel, AppendExcelStep.Failed)
         or (NodeCatalog.DeliverApi, DeliverApiStep.Failed)
         or (NodeCatalog.RequestSignature, RequestSignatureStep.Failed or RequestSignatureStep.NotSigned)
         or (NodeCatalog.AiExtract, "failed" or "needs-review")
@@ -844,6 +847,8 @@ public sealed partial class ExecutionEngine(
         NodeCatalog.Validate => Task.FromResult(Validate(run, node)),
         NodeCatalog.GeneratePdf or NodeCatalog.GenerateDocx => GenerateDocumentAsync(run, node, ct),
         NodeCatalog.GenerateEmail => GenerateEmailAsync(run, node, ct),
+        NodeCatalog.GenerateExcel => GenerateExcelAsync(run, node, ct),
+        NodeCatalog.AppendExcel => AppendExcelAsync(run, node, ct),
         NodeCatalog.CombinePdfs => CombinePdfsAsync(run, node, ct),
         NodeCatalog.ProtectPdf => ProtectPdfAsync(run, node, ct),
         NodeCatalog.SendEmail => SendEmailAsync(run, node, ct),
@@ -2475,6 +2480,8 @@ public sealed partial class ExecutionEngine(
                 $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the metadata file may or may not be in the folder. Check the folder before retrying."),
             NodeCatalog.FolderOutput => ("folder.outcome_unknown", FolderOutputMessages.OutcomeUnknown,
                 $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the file may or may not be in the folder. Check the folder before retrying."),
+            NodeCatalog.AppendExcel => ("excel.outcome_unknown", ExcelMessages.OutcomeUnknown,
+                $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the rows may or may not be in the workbook. Open the file and check before retrying."),
             NodeCatalog.DeliverApi => ("api.outcome_unknown", ApiDeliveryMessages.OutcomeUnknown,
                 $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the delivery may or may not have reached the API. Check with the receiving system before retrying."),
             NodeCatalog.RequestSignature => ("signature.outcome_unknown", Signatures.SignatureMessages.OutcomeUnknown,
@@ -2742,6 +2749,161 @@ public sealed partial class ExecutionEngine(
             JsonSerializer.Serialize(new { executionId = execution.Id, nodeId = node.Id, iteration = run.Iteration, key = location, folder, fileName, sizeBytes = bytes.Length, sha256 = document.Sha256, replaced }),
             execution.CorrelationId));
         return new Outcome(FolderOutputStep.Saved, new { key = location, folder, fileName, sizeBytes = bytes.Length, sha256 = document.Sha256, replaced, durationMs });
+    }
+
+    /// <summary>
+    /// Generate Excel (ADR 0065): the list at the step's data path becomes the rows of a new workbook, which is stored like any generated document. A list
+    /// the data doesn't have, an item that isn't an object or a value that doesn't fit its column is the data's fault: port 'failed' (the run ends Rejected
+    /// unless handled). The result holds counts and the file's name, never a cell value.
+    /// </summary>
+    private async Task<Outcome> GenerateExcelAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        var execution = run.Execution;
+        if (await FindDocumentAsync(execution.Id, node.Id, run.Iteration, ct) is { } existing)
+        {
+            run.Document = existing;
+            return new Outcome(GenerateExcelStep.Success, DocumentResult(existing, []));
+        }
+
+        var (columns, columnsProblem) = ExcelRows.ParseColumns(GenerateExcelStep.Columns(node.Config));
+        var sheetName = GenerateExcelStep.SheetName(node.Config);
+        if (columnsProblem is not null || ExcelWorkbookWriter.ValidateSheetName(sheetName) is not null)
+        {
+            // Checked when the workflow is published: only a definition changed outside Verso gets here.
+            throw new StepException("excel.bad_settings", $"Step '{node.Title}' has columns or a sheet name that can't be used.", retryable: false);
+        }
+
+        var (rows, issues) = ExcelRows.Build(run.Data, GenerateExcelStep.List(node.Config), columns);
+        if (rows is null)
+        {
+            return new Outcome(GenerateExcelStep.Failed, new { issues });
+        }
+
+        var content = ExcelWorkbookWriter.Create(sheetName, [.. columns.Select(c => c.Header)], rows);
+        var key = DocumentKeys.Staging(execution.Id, node.Id, run.Iteration, DocumentNames.Xlsx);
+        await store.WriteAsync(key, content, ct);
+
+        var pattern = PatternText.Resolve(GenerateExcelStep.Text(node.Config, "fileName"), run.Data, run.Formats);
+        var document = Document.Generate(
+            execution.Id, node.Id, templateVersionId: null, DocumentNames.FileName(pattern.Text, DocumentNames.Xlsx), content.LongLength,
+            DocumentKeys.Sha256Hex(content), store.Provider, key, clock.GetUtcNow(), iteration: run.Iteration, contentType: Document.XlsxContentType);
+        db.Documents.Add(document);
+        run.Document = document;
+        return new Outcome(GenerateExcelStep.Success, new
+        {
+            documentId = document.Id, document.FileName, document.SizeBytes, document.Sha256, rows = rows.Count, columns = columns.Count,
+            warnings = pattern.Missing.Select(p => $"fileName: no value for '{p}'"),
+        });
+    }
+
+    /// <summary>
+    /// Add rows to Excel (ADR 0065): reads the workbook from a configured location, adds the list's rows below the first sheet's last row (or builds a new
+    /// workbook when the file isn't there and the step says to create it) and puts it back under a temporary name, then renames it over the old one after
+    /// checking that the file is still the one that was read. Data the step can't turn into rows is port 'failed'. Trouble before the rename is retried when
+    /// it may pass (the file is open in Excel, was changed meanwhile); from the rename on any failure is an unknown outcome and never retried. A workbook
+    /// Verso can't read or write fails the run (an operator fixes the file and retries). The result and the audit entry hold the file's name, counts, size
+    /// and SHA-256, never a cell value.
+    /// </summary>
+    private async Task<Outcome> AppendExcelAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        var config = node.Config;
+        var location = AppendExcelStep.Location(config);
+        var folder = AppendExcelStep.SubFolder(config);
+        var (columns, columnsProblem) = ExcelRows.ParseColumns(GenerateExcelStep.Columns(config));
+        var sheetName = GenerateExcelStep.SheetName(config);
+        if (!PrintQueues.IsValidKey(location) || !MetadataFileStep.IsValidSubFolder(folder) || columnsProblem is not null || ExcelWorkbookWriter.ValidateSheetName(sheetName) is not null)
+        {
+            // Checked when the workflow is published: only a definition changed outside Verso gets here.
+            throw new StepException("excel.bad_settings", $"Step '{node.Title}' needs a location key, a sub-folder of plain folder names, columns and a sheet name that can be used.", retryable: false);
+        }
+
+        var (fileName, nameIssues) = AppendExcelStep.ResolveFileName(AppendExcelStep.Text(config, "fileName"), run.Data);
+        if (fileName is null)
+        {
+            return new Outcome(AppendExcelStep.Failed, new { issues = nameIssues });
+        }
+
+        var (rows, issues) = ExcelRows.Build(run.Data, GenerateExcelStep.List(config), columns);
+        if (rows is null)
+        {
+            return new Outcome(AppendExcelStep.Failed, new { issues });
+        }
+
+        var headers = columns.Select(c => c.Header).ToList();
+        var execution = run.Execution;
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        byte[]? before;
+        try
+        {
+            before = await metadataFolder.ReadAsync(location, folder, fileName, AppendExcelStep.MaxFileBytes, ct);
+        }
+        catch (MetadataFileException ex)
+        {
+            throw new StepException(ex.Code, ex.Message, ex.Retryable);
+        }
+
+        var created = before is null;
+        byte[] content;
+        if (before is null)
+        {
+            if (!AppendExcelStep.CreateWhenMissing(config))
+            {
+                throw new StepException("excel.file_missing", "The workbook isn't in the folder, and the step is set to fail when it is missing. Put the file there, then retry the run.", retryable: false);
+            }
+
+            content = ExcelWorkbookWriter.Create(sheetName, headers, rows);
+        }
+        else if (rows.Count == 0)
+        {
+            return new Outcome(AppendExcelStep.Saved, new { key = location, folder, fileName, rowsAdded = 0, created = false, changed = false });
+        }
+        else
+        {
+            var (updated, problem) = ExcelWorkbookWriter.AppendRows(before, headers, rows);
+            if (updated is null)
+            {
+                throw new StepException(problem!.Code, problem.Message, retryable: false);
+            }
+
+            content = updated;
+        }
+
+        if (content.LongLength > AppendExcelStep.MaxFileBytes)
+        {
+            throw new StepException("workbook.too_large", $"The workbook would be larger than {AppendExcelStep.MaxFileBytes / (1024 * 1024)} MB.", retryable: false);
+        }
+
+        try
+        {
+            await metadataFolder.WriteAsync(
+                new MetadataFileWrite(location, folder, fileName, UploadSftpStep.TempName(execution.Id, node.Id, run.Iteration), content, Overwrite: !created,
+                    ExpectedSha256: before is null ? null : DocumentKeys.Sha256Hex(before)), ct);
+        }
+        catch (MetadataFileException ex)
+        {
+            if (ex.Code == "file.exists")
+            {
+                throw new StepException("file.changed", "The workbook appeared in the folder while the step ran. Nothing was changed; the step reads it again.", retryable: true);
+            }
+
+            throw ex.OutcomeUnknown
+                ? new StepException("excel.outcome_unknown", ExcelMessages.OutcomeUnknown, retryable: false)
+                : new StepException(ex.Code, ex.Message, ex.Retryable);
+        }
+        catch (Exception ex) when (ex is not (OperationCanceledException or StepException))
+        {
+            // The writer reports failures as MetadataFileExceptions; anything else is unexpected and may have come after the rename was sent.
+            throw new StepException("excel.outcome_unknown", ExcelMessages.OutcomeUnknown, retryable: false);
+        }
+
+        var durationMs = (long)System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        var sha256 = DocumentKeys.Sha256Hex(content);
+        // Audited when the file is known to be in place; saved with the step's success (the same SaveChanges in RunStepAsync).
+        db.AuditEntries.Add(AuditEntry.Record(
+            ExecutionService.Actions.ExcelRowsAdded, ExecutionService.EntityType, execution.Id.ToString(), ActorId, ActorName, clock.GetUtcNow(),
+            JsonSerializer.Serialize(new { executionId = execution.Id, nodeId = node.Id, iteration = run.Iteration, key = location, folder, fileName, rowsAdded = rows.Count, created, sizeBytes = content.Length, sha256 }),
+            execution.CorrelationId));
+        return new Outcome(AppendExcelStep.Saved, new { key = location, folder, fileName, rowsAdded = rows.Count, created, changed = true, sizeBytes = content.Length, sha256, durationMs });
     }
 
     /// <summary>Upload to SFTP without a connection is simulated: nothing connects to a server. The step succeeds and its result says that nothing was uploaded.</summary>
@@ -3713,7 +3875,11 @@ public sealed partial class ExecutionEngine(
                 execution.Reject("approval.declined", $"The approval in step '{last.Title}' was declined.", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
-            case (NodeCatalog.GeneratePdf or NodeCatalog.GenerateDocx or NodeCatalog.GenerateEmail, "failed"):
+            case (NodeCatalog.AppendExcel, AppendExcelStep.Failed):
+                execution.Reject("data.excel_invalid", $"The data can't be added to the workbook in step '{last.Title}' (see its issues).", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
+            case (NodeCatalog.GeneratePdf or NodeCatalog.GenerateDocx or NodeCatalog.GenerateEmail or NodeCatalog.GenerateExcel, "failed"):
                 execution.Reject("document.data_incomplete", $"The data can't produce a complete document in step '{last.Title}' (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
@@ -3868,6 +4034,7 @@ public sealed partial class ExecutionEngine(
                 NodeCatalog.UploadSftp => (Sftp.SftpMessages.OutcomeUnknown, "sftp.outcome_unknown", "the file was being uploaded"),
                 NodeCatalog.WriteMetadata => (MetadataMessages.OutcomeUnknown, "metadata.outcome_unknown", "the metadata file was being written"),
                 NodeCatalog.FolderOutput => (FolderOutputMessages.OutcomeUnknown, "folder.outcome_unknown", "the file was being saved"),
+                NodeCatalog.AppendExcel => (ExcelMessages.OutcomeUnknown, "excel.outcome_unknown", "the workbook was being updated"),
                 NodeCatalog.DeliverApi => (ApiDeliveryMessages.OutcomeUnknown, "api.outcome_unknown", "the delivery was being sent"),
                 NodeCatalog.RequestSignature => (Signatures.SignatureMessages.OutcomeUnknown, "signature.outcome_unknown", "the envelope was being sent"),
                 _ => (DatabaseQueryMessages.OutcomeUnknown, "db.query_failed", "the statement was running"),

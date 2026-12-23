@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Options;
+using Verso.Application.Documents;
 using Verso.Application.Executions;
 
 namespace Verso.Infrastructure.Ingestion;
@@ -63,6 +64,11 @@ public sealed class LocalMetadataFolderWriter(IOptions<FileOutputOptions> option
             throw new MetadataFileException("file.unavailable", $"The folder of local location '{write.Location}' can't be written to.", retryable: true, inner: ex);
         }
 
+        if (write.ExpectedSha256 is not null)
+        {
+            CheckUnchanged(write.Location, target, temp, write.ExpectedSha256);
+        }
+
         try
         {
             File.Move(temp, target, overwrite: write.Overwrite);
@@ -80,6 +86,86 @@ public sealed class LocalMetadataFolderWriter(IOptions<FileOutputOptions> option
         }
 
         return write.Overwrite && replaced;
+    }
+
+    /// <summary>
+    /// Reads a file of a location (ADR 0065): the same location, sub-folder and link rules as writing. Null when the file isn't there. Nothing is changed;
+    /// a failure is retryable only when it may pass (the file is open in another program).
+    /// </summary>
+    public async Task<byte[]?> ReadAsync(string location, string subFolder, string fileName, long maxBytes, CancellationToken ct)
+    {
+        if (!options.Value.Locations.TryGetValue(location, out var configured) || string.IsNullOrWhiteSpace(configured.Path))
+        {
+            throw new MetadataFileException("file.location_unknown", $"The local location '{location}' isn't set up on this server (FileOutput:Locations).", retryable: false);
+        }
+
+        if (!MetadataFileStep.IsValidSubFolder(subFolder) || !UploadSftpStep.IsValidFileName(fileName))
+        {
+            throw new MetadataFileException("file.path_not_allowed", "The folder or file name isn't allowed.", retryable: false);
+        }
+
+        var target = Path.Combine(ResolveFolder(location, configured.Path, subFolder), fileName);
+        try
+        {
+            var info = new FileInfo(target);
+            if (!info.Exists)
+            {
+                return null;
+            }
+
+            if (info.LinkTarget is not null || info.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            {
+                throw new MetadataFileException("file.path_not_allowed", $"The file in local location '{location}' is a link and can't be used.", retryable: false);
+            }
+
+            if (info.Length > maxBytes)
+            {
+                throw new MetadataFileException("file.too_large", $"The file in local location '{location}' is larger than {maxBytes / (1024 * 1024)} MB.", retryable: false);
+            }
+
+            return await File.ReadAllBytesAsync(target, ct);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            throw new MetadataFileException("file.permission_denied", $"The Worker may not read the file in local location '{location}'.", retryable: false, inner: ex);
+        }
+        catch (IOException ex)
+        {
+            throw new MetadataFileException("file.unavailable", $"The file in local location '{location}' can't be read (it may be open in another program).", retryable: true, inner: ex);
+        }
+    }
+
+    /// <summary>Just before the rename: the file being replaced is still the one that was read and no other program holds it. Else nothing has changed and trying again is safe.</summary>
+    private static void CheckUnchanged(string key, string target, string temp, string expectedSha256)
+    {
+        try
+        {
+            using var current = new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.None);
+            using var buffer = new MemoryStream();
+            current.CopyTo(buffer);
+            if (DocumentKeys.Sha256Hex(buffer.ToArray()) == expectedSha256)
+            {
+                return;
+            }
+
+            TryDelete(temp);
+            throw new MetadataFileException("file.changed", $"The file in local location '{key}' was changed by someone else while the step ran.", retryable: true);
+        }
+        catch (FileNotFoundException ex)
+        {
+            TryDelete(temp);
+            throw new MetadataFileException("file.changed", $"The file in local location '{key}' was removed while the step ran.", retryable: true, inner: ex);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            TryDelete(temp);
+            throw new MetadataFileException("file.permission_denied", $"The Worker may not replace the file in local location '{key}'.", retryable: false, inner: ex);
+        }
+        catch (IOException ex)
+        {
+            TryDelete(temp);
+            throw new MetadataFileException("file.in_use", $"The file in local location '{key}' is open in another program (such as Excel) and can't be replaced.", retryable: true, inner: ex);
+        }
     }
 
     /// <summary>The folder to write in: inside the location, existing, and no link or junction below the location.</summary>

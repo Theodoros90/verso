@@ -632,6 +632,20 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 ifExists = Executions.FolderOutputStep.Overwrite(n.Config) ? Executions.UploadSftpStep.IfExistsOverwrite : Executions.UploadSftpStep.IfExistsFail,
             })
             .ToList();
+        // Generate Excel and Add rows to Excel steps (ADR 0065): where each workbook goes and which list and columns fill it. Settings only, never a value.
+        var excelSheets = parsed.Nodes.Where(n => n.Type is NodeCatalog.GenerateExcel or NodeCatalog.AppendExcel)
+            .Select(n => new
+            {
+                nodeId = n.Id,
+                step = n.Type,
+                location = n.Type == NodeCatalog.AppendExcel ? Executions.AppendExcelStep.Location(n.Config) : null,
+                folder = n.Type == NodeCatalog.AppendExcel ? Executions.AppendExcelStep.SubFolder(n.Config) : null,
+                fileName = Executions.AppendExcelStep.Text(n.Config, "fileName"),
+                ifMissing = n.Type == NodeCatalog.AppendExcel ? (Executions.AppendExcelStep.CreateWhenMissing(n.Config) ? Executions.AppendExcelStep.IfMissingCreate : Executions.AppendExcelStep.IfMissingFail) : null,
+                list = Executions.GenerateExcelStep.List(n.Config),
+                columns = Executions.GenerateExcelStep.Columns(n.Config),
+            })
+            .ToList();
         // Protect PDF steps (ADR 0056): how each password is made. Only the TEMPLATE of a data password, never a value or a generated password.
         var pdfProtections = parsed.Nodes.Where(n => n.Type == NodeCatalog.ProtectPdf)
             .Select(n =>
@@ -803,6 +817,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (folderOutputs.Count > 0)
         {
             details["folderOutputs"] = folderOutputs;
+        }
+
+        if (excelSheets.Count > 0)
+        {
+            details["excelSheets"] = excelSheets;
         }
 
         if (pdfProtections.Count > 0)

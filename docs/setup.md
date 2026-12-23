@@ -248,7 +248,7 @@ The Assistant page ([ADR 0045](adr/0045-assistant.md)) asks a language model on 
 
 ## 13. Write metadata file (optional)
 
-The Write metadata file step ([ADR 0046](adr/0046-write-metadata-file.md)) needs nothing for an SFTP target beyond an SFTP connection that allows uploads. For a **local folder** target the Worker needs `FileOutput:Locations` (key, `Name`, `Path`): in Development add, for example, `"FileOutput": { "Locations": { "dms-inbox": { "Name": "Local inbox", "Path": "C:\\Temp\\verso-meta" } } }` to the Worker's `appsettings.Development.json` and create the folder first (Verso never creates it). Details for servers: runbook B8i.
+The Write metadata file step ([ADR 0046](adr/0046-write-metadata-file.md)) needs nothing for an SFTP target beyond an SFTP connection that allows uploads. For a **local folder** target the Worker needs `FileOutput:Locations` (key, `Name`, `Path`): in Development add, for example, `"FileOutput": { "Locations": { "dms-inbox": { "Name": "Local inbox", "Path": "C:\\Temp\\verso-meta" } } }` to the Worker's `appsettings.Development.json` and create the folder first (Verso never creates it). Details for servers: runbook B8i. The same `FileOutput:Locations` serve Folder output and the Add rows to Excel step ([ADR 0065](adr/0065-excel-output.md), runbook B8j), which also reads the workbook it updates.
 
 ## Troubleshooting
 

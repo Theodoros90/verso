@@ -59,6 +59,8 @@ public sealed partial class ExecutionService(IVersoDbContext db, IExecutionJobs 
         public const string MetadataFileWritten = "MetadataFileWritten";
         /// <summary>A Folder output step saved the document as a file in a local location (by the Worker, ADR 0059): <c>{ executionId, nodeId, iteration, key, folder, fileName, sizeBytes, sha256, replaced }</c>; never the content.</summary>
         public const string FolderFileSaved = "FolderFileSaved";
+        /// <summary>An Add rows to Excel step put rows into a workbook in a local location (by the Worker, ADR 0065): <c>{ executionId, nodeId, iteration, key, folder, fileName, rowsAdded, created, sizeBytes, sha256 }</c>; never a cell value or a path.</summary>
+        public const string ExcelRowsAdded = "ExcelRowsAdded";
         /// <summary>A Deliver via API step's POST was answered 2xx (by the Worker, ADR 0041): <c>{ executionId, nodeId, iteration, connection, status, bytesSent, idempotencyKey }</c>; never the path, the body or the answer.</summary>
         public const string ApiDeliverySent = "ApiDeliverySent";
         /// <summary>A Request e-signature step sent its envelope (by the Worker, ADR 0042): <c>{ executionId, nodeId, iteration, connection, envelopeId, signers, requestKey }</c>; never a name, an address, the subject or the message.</summary>

@@ -1257,7 +1257,7 @@ public sealed class GraphValidatorTests
                 NodeCatalog.SwitchRoute => ["field"],
                 NodeCatalog.ForEach => ["field"],
                 NodeCatalog.PrintQueue => ["queue"],
-                NodeCatalog.FolderOutput => ["location"], // the key of a configured folder location (ADR 0059)
+                NodeCatalog.FolderOutput or NodeCatalog.AppendExcel => ["location"], // the key of a configured folder location (ADR 0059, ADR 0065)
                 NodeCatalog.RunCommand => ["command"],
                 NodeCatalog.QueryDatabase or NodeCatalog.WriteDatabase or NodeCatalog.CallProcedure or NodeCatalog.FetchApi or NodeCatalog.SendSms => ["connection"],
                 NodeCatalog.FtpsFolder => ["connection"], // FTPS folder (ADR 0064): no simulated mode, an FTPS connection is required

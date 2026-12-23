@@ -66,6 +66,8 @@ public static class NodeCatalog
     public const string GenerateEmail = "generate-email";
     public const string CombinePdfs = "combine-pdfs";
     public const string ProtectPdf = "protect-pdf";
+    public const string GenerateExcel = "generate-excel";
+    public const string AppendExcel = "append-excel";
     public const string AssemblePack = "assemble-pack";
     public const string SendEmail = "send-email";
     public const string PrintQueue = "print-queue";
@@ -87,7 +89,7 @@ public static class NodeCatalog
     /// a final failure, a succeeded one is only replayed on resume, and a For each containing one checks that its list is unchanged before resuming (ADR 0020).
     /// (A step may still ask for a retry with a retryable <c>StepException</c> when it knows nothing has changed yet, as Upload to SFTP does before its rename.)
     /// </summary>
-    public static bool ChangesOutsideWorld(string type) => type is WriteDatabase or SendSms or WriteMetadata or FolderOutput;
+    public static bool ChangesOutsideWorld(string type) => type is WriteDatabase or SendSms or WriteMetadata or FolderOutput or AppendExcel;
 
     /// <summary>
     /// <see cref="ChangesOutsideWorld(string)"/> for one node: also a Call stored procedure step whose effect is "Changes data" (ADR 0039) and an Upload to SFTP
@@ -102,7 +104,7 @@ public static class NodeCatalog
         || (type == RequestSignature && Executions.RequestSignatureStep.IsReal(config));
 
     /// <summary>Every step that leaves a document for a later Archive step: the template steps and the HTML email (which needs no template).</summary>
-    public static bool ProducesDocument(string type) => IsDocumentStep(type) || type is GenerateEmail or CombinePdfs or ProtectPdf;
+    public static bool ProducesDocument(string type) => IsDocumentStep(type) || type is GenerateEmail or GenerateExcel or CombinePdfs or ProtectPdf;
 
     /// <summary>What a Send email step attaches: nothing, or the run's current document.</summary>
     public static readonly IReadOnlyDictionary<string, string> EmailAttach = new Dictionary<string, string>
@@ -1129,6 +1131,24 @@ public static class NodeCatalog
             """,
             """{ "layout": "invoice", "subject": "Invoice {{invoice.number}}", "preheader": "", "body": "Dear {{customer.name}},\n\nYour invoice {{invoice.number}} is ready.", "buttonLabel": "", "buttonUrl": "", "footer": "", "fileName": "{{invoice.number}}.html", "darkMode": true }"""),
 
+        Node(GenerateExcel, "Generate Excel", "doc",
+            "Makes a new Excel workbook (.xlsx) from a list in the run's data (ADR 0065): one row per item, one column per line of 'Columns', a bold header row. The workbook becomes the run's document, so Folder output, Upload to SFTP, Send email and Archive take it. Put it after the step that fetches the list (Query database, Fetch from API, Parse to a list of rows).",
+            [In], [new PortDto(Executions.GenerateExcelStep.Success, "Success", true), new PortDto(Executions.GenerateExcelStep.Failed, "Failed", false)],
+            $$$"""
+            { "type": "object",
+              "properties": {
+                "list": { "type": "string", "title": "List in the data", "minLength": 1, "maxLength": 200, "x-widget": "mono",
+                  "description": "The data path of the list, such as rows or account.entries. Each item must be an object with fields." },
+                "columns": { "type": "string", "title": "Columns (one per line)", "minLength": 1, "maxLength": 4000, "x-widget": "multiline",
+                  "description": "Header = field in each item, such as 'Customer = name' or 'Amount = amount | number'. A type after | makes the cell text, number or date (yyyy-mm-dd); without one the value keeps the kind it has in the data. Up to 50 columns." },
+                "sheetName": { "type": "string", "title": "Sheet name", "maxLength": 31,
+                  "description": "Up to 31 characters, none of [ ] : * ? / \\. Empty uses 'Data'." },
+                "fileName": { "type": "string", "title": "Output filename pattern", "minLength": 1, "maxLength": 200, "x-widget": "pattern",
+                  "description": "Use fields such as {{customer.id}}-statement.xlsx." } },
+              "required": ["list", "columns", "fileName"] }
+            """,
+            """{ "list": "rows", "columns": "Name = name\nAmount = amount | number", "sheetName": "Data", "fileName": "report.xlsx" }"""),
+
         Node(CombinePdfs, "Combine PDFs", "doc",
             "Joins the PDFs this run has already generated into one PDF, with optional bookmarks. Documents made by Generate PDF steps earlier on the path (and, in a For each loop, for the same item) are used.",
             [In], [new PortDto("success", "Success", true), new PortDto("failed", "Failed", false)],
@@ -1241,6 +1261,30 @@ public static class NodeCatalog
               "required": ["location"] }
             """,
             """{ "location": "", "folder": "", "fileName": "", "ifExists": "fail" }"""),
+
+        Node(AppendExcel, "Add rows to Excel", "output",
+            "Adds rows from a list in the run's data below the last row of an existing Excel workbook (.xlsx), or creates the workbook when it isn't there (ADR 0065). The file is in a folder on the Verso server or a share it can reach, one an administrator set up. It is rewritten under a temporary name and renamed when complete; once renamed it is never changed again automatically. Everything else in the file is kept, but a table (Format as Table) isn't stretched and no formula is calculated. Close the file in Excel first: a file someone has open can't be replaced.",
+            [In], [new PortDto(Executions.AppendExcelStep.Saved, "Saved", true), new PortDto(Executions.AppendExcelStep.Failed, "Failed", false)],
+            $$"""
+            { "type": "object",
+              "properties": {
+                "location": { "type": "string", "title": "Folder location", "minLength": 2, "maxLength": 64, "pattern": "{{Escape(Executions.FolderOutputStep.LocationKeyPattern)}}", "x-widget": "mono",
+                  "description": "The location's key as the administrator configured it (FileOutput:Locations), such as ledgers. Lower-case letters, digits and hyphens. You never type a path." },
+                "folder": { "type": "string", "title": "Sub-folder (optional)", "maxLength": 300, "x-widget": "mono",
+                  "description": "A folder inside the location, such as ledgers/2026. It must already exist: Verso never creates folders." },
+                "fileName": { "type": "string", "title": "Workbook file name", "minLength": 5, "maxLength": {{Executions.UploadSftpStep.MaxFileNameTemplateLength}}, "x-widget": "pattern",
+                  "description": "Must end in .xlsx, such as ledger.xlsx or account-{{FileNameExample}}.xlsx. Letters, digits, spaces, '.', '-' and '_' only." },
+                "ifMissing": { "type": "string", "title": "If the file isn't there", "enum": {{JsonSerializer.Serialize(Executions.AppendExcelStep.IfMissing.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.AppendExcelStep.IfMissing.Values)}}, "default": "{{Executions.AppendExcelStep.IfMissingCreate}}",
+                  "description": "Create makes a new workbook with a header row. Fail ends the run Failed, so someone can put the file in place and retry." },
+                "list": { "type": "string", "title": "List in the data", "minLength": 1, "maxLength": 200, "x-widget": "mono",
+                  "description": "The data path of the list, such as rows or account.entries. Each item must be an object with fields. Nothing is added when the list is empty." },
+                "columns": { "type": "string", "title": "Columns (one per line)", "minLength": 1, "maxLength": 4000, "x-widget": "multiline",
+                  "description": "Header = field in each item, such as 'Customer = name' or 'Amount = amount | number'. Values go into columns A, B, C... in this order, whatever the file's headers say. The headers are written only when the file is created or its sheet is empty." },
+                "sheetName": { "type": "string", "title": "Sheet name (new file)", "maxLength": 31,
+                  "description": "The sheet of a file that is created. An existing file's first visible sheet is used. Empty uses 'Data'." } },
+              "required": ["location", "fileName", "list", "columns"] }
+            """,
+            """{ "location": "", "folder": "", "fileName": "ledger.xlsx", "ifMissing": "create", "list": "rows", "columns": "Name = name\nAmount = amount | number", "sheetName": "Data" }"""),
 
         Node(UploadSftp, "Upload to SFTP", "output",
             "Puts the generated document in a folder on an SFTP server, through an SFTP connection an administrator created and allowed uploads for (ADR 0040). The file is written under a temporary name and renamed when complete; once renamed it is never uploaded again automatically. With 'None (simulated)' nothing connects to a server and the step uploads nothing.",

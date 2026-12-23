@@ -170,4 +170,109 @@ public sealed class LocalMetadataFolderWriterTests : IDisposable
         Assert.Equal("file.path_not_allowed", failure.Code);
         Assert.Empty(Names(_outside));
     }
+
+    // Reading and replacing a file that was read (Add rows to Excel, ADR 0065) ------------------------------------------
+
+    private static string Sha(string text) => Verso.Application.Documents.DocumentKeys.Sha256Hex(Encoding.UTF8.GetBytes(text));
+
+    [Fact]
+    public async Task Reads_a_file_and_returns_null_when_it_is_not_there()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_root, "ledger.xlsx"), "old");
+
+        Assert.Equal("old", Encoding.UTF8.GetString((await Writer().ReadAsync("dms-inbox", "", "ledger.xlsx", 1024, CancellationToken.None))!));
+        Assert.Null(await Writer().ReadAsync("dms-inbox", "", "missing.xlsx", 1024, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Reads_only_inside_the_location_and_only_a_known_location()
+    {
+        var unknown = await Assert.ThrowsAsync<MetadataFileException>(() => Writer().ReadAsync("elsewhere", "", "a.xlsx", 1024, CancellationToken.None));
+        var outside = await Assert.ThrowsAsync<MetadataFileException>(() => Writer().ReadAsync("dms-inbox", "../x", "a.xlsx", 1024, CancellationToken.None));
+        var name = await Assert.ThrowsAsync<MetadataFileException>(() => Writer().ReadAsync("dms-inbox", "", "..\\a.xlsx", 1024, CancellationToken.None));
+        var missingFolder = await Assert.ThrowsAsync<MetadataFileException>(() => Writer().ReadAsync("dms-inbox", "nope", "a.xlsx", 1024, CancellationToken.None));
+
+        Assert.Equal(["file.location_unknown", "file.path_not_allowed", "file.path_not_allowed", "file.folder_not_found"], [unknown.Code, outside.Code, name.Code, missingFolder.Code]);
+        Assert.All(new[] { unknown, outside, name, missingFolder }, e => Assert.DoesNotContain(_root, e.Message, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task A_file_larger_than_allowed_is_not_read()
+    {
+        await File.WriteAllBytesAsync(Path.Combine(_root, "big.xlsx"), new byte[2048]);
+
+        var failure = await Assert.ThrowsAsync<MetadataFileException>(() => Writer().ReadAsync("dms-inbox", "", "big.xlsx", 1024, CancellationToken.None));
+
+        Assert.Equal("file.too_large", failure.Code);
+        Assert.False(failure.Retryable);
+    }
+
+    [Fact]
+    public async Task A_file_open_for_writing_elsewhere_is_a_retryable_read_failure()
+    {
+        var path = Path.Combine(_root, "open.xlsx");
+        await using var holder = new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
+
+        var failure = await Assert.ThrowsAsync<MetadataFileException>(() => Writer().ReadAsync("dms-inbox", "", "open.xlsx", 1024, CancellationToken.None));
+
+        Assert.Equal("file.unavailable", failure.Code);
+        Assert.True(failure.Retryable);
+    }
+
+    [Fact]
+    public async Task Replaces_the_file_when_it_is_still_the_one_that_was_read()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_root, "ledger.xlsx"), "old");
+
+        var replaced = await Writer().WriteAsync(Write(fileName: "ledger.xlsx", overwrite: true, content: "new") with { ExpectedSha256 = Sha("old") }, CancellationToken.None);
+
+        Assert.True(replaced);
+        Assert.Equal("new", await File.ReadAllTextAsync(Path.Combine(_root, "ledger.xlsx")));
+        Assert.Equal(["ledger.xlsx"], Names(_root));
+    }
+
+    [Fact]
+    public async Task Changes_nothing_when_someone_else_changed_the_file_meanwhile()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_root, "ledger.xlsx"), "changed by someone");
+
+        var failure = await Assert.ThrowsAsync<MetadataFileException>(() =>
+            Writer().WriteAsync(Write(fileName: "ledger.xlsx", overwrite: true, content: "new") with { ExpectedSha256 = Sha("old") }, CancellationToken.None));
+
+        Assert.Equal("file.changed", failure.Code);
+        Assert.True(failure.Retryable);
+        Assert.False(failure.OutcomeUnknown);
+        Assert.Equal("changed by someone", await File.ReadAllTextAsync(Path.Combine(_root, "ledger.xlsx")));
+        Assert.Equal(["ledger.xlsx"], Names(_root)); // the temporary file is removed
+    }
+
+    [Fact]
+    public async Task Changes_nothing_when_the_file_was_removed_meanwhile()
+    {
+        var failure = await Assert.ThrowsAsync<MetadataFileException>(() =>
+            Writer().WriteAsync(Write(fileName: "ledger.xlsx", overwrite: true, content: "new") with { ExpectedSha256 = Sha("old") }, CancellationToken.None));
+
+        Assert.Equal("file.changed", failure.Code);
+        Assert.True(failure.Retryable);
+        Assert.Empty(Names(_root));
+    }
+
+    [Fact]
+    public async Task Changes_nothing_when_the_file_is_open_in_another_program()
+    {
+        var path = Path.Combine(_root, "ledger.xlsx");
+        await File.WriteAllTextAsync(path, "old");
+        await using var holder = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read); // as Excel keeps a workbook open
+
+        var failure = await Assert.ThrowsAsync<MetadataFileException>(() =>
+            Writer().WriteAsync(Write(fileName: "ledger.xlsx", overwrite: true, content: "new") with { ExpectedSha256 = Sha("old") }, CancellationToken.None));
+
+        Assert.Equal("file.in_use", failure.Code);
+        Assert.True(failure.Retryable);
+        Assert.False(failure.OutcomeUnknown);
+        Assert.DoesNotContain(_root, failure.Message, StringComparison.OrdinalIgnoreCase);
+        holder.Dispose();
+        Assert.Equal("old", await File.ReadAllTextAsync(path));
+        Assert.Equal(["ledger.xlsx"], Names(_root));
+    }
 }

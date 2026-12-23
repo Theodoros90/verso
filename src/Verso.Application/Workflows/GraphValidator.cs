@@ -541,6 +541,8 @@ public static class GraphValidator
         (NodeCatalog.IfElse, "yes") => "Records that meet the condition end the run here.",
         (NodeCatalog.IfElse, "no") => "Records that don't meet the condition end the run here.",
         (NodeCatalog.GeneratePdf or NodeCatalog.GenerateDocx or NodeCatalog.GenerateEmail, "failed") => "Data that can't make a complete document will end the run as Rejected.",
+        (NodeCatalog.GenerateExcel, "failed") => "A list the data doesn't have, or a value that doesn't fit its column, will end the run as Rejected.",
+        (NodeCatalog.AppendExcel, "failed") => "A file name or a list the data can't make, or a value that doesn't fit its column, will end the run as Rejected.",
         (NodeCatalog.SendEmail, "failed") => "Data that can't make a complete email will end the run as Rejected.",
         (NodeCatalog.QueryDatabase, "failed") => "Data that can't make a valid query (for example a missing value for a parameter) will end the run as Rejected.",
         (NodeCatalog.WriteDatabase, "failed") => "Data that can't make a valid statement (for example a missing value for a parameter) will end the run as Rejected.",
@@ -991,6 +993,23 @@ public static class GraphValidator
                 if (Executions.FolderOutputStep.ValidateFileNameTemplate(Executions.FolderOutputStep.Text(c, "fileName")) is { } folderNameProblem)
                 {
                     yield return new(Error, "config.invalid", folderNameProblem, NodeId: node.Id, Field: "fileName");
+                }
+
+                break;
+
+            case NodeCatalog.GenerateExcel:
+                // ADR 0065. The shapes and lengths are checked by the schema.
+                foreach (var (field, message) in Executions.GenerateExcelStep.Check(c))
+                {
+                    yield return new(Error, "config.invalid", message, NodeId: node.Id, Field: field);
+                }
+
+                break;
+
+            case NodeCatalog.AppendExcel:
+                foreach (var (field, message) in Executions.AppendExcelStep.Check(c))
+                {
+                    yield return new(Error, "config.invalid", message, NodeId: node.Id, Field: field);
                 }
 
                 break;

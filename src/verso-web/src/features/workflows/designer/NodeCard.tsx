@@ -1,5 +1,5 @@
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
-import { Archive, Check, CircleCheck, CircleDashed, CircleX, Hourglass, LoaderCircle, TriangleAlert, ArrowLeftRight, CalendarClock, Circle, CloudDownload, Clock, CopyCheck, Database, DatabaseZap, ClipboardList, FileBraces, FileLock, FileCode, Files, FilePenLine, Folders, FolderOutput, FileSignature, FileText, LayoutTemplate, FolderInput, FolderSync, GitBranch, GitFork, GitMerge, Inbox, Merge, Mail, MessageSquareText, MousePointerClick, PencilLine, PenLine, Printer, Repeat, ScanEye, ScanText, Send, Server, Shuffle, ShieldCheck, Search, Split, SquareFunction, SquareTerminal, TableProperties, Tags, Upload, UserCheck, Webhook, type LucideIcon } from 'lucide-react'
+import { Archive, Check, CircleCheck, CircleDashed, CircleX, Hourglass, LoaderCircle, TriangleAlert, ArrowLeftRight, CalendarClock, Circle, CloudDownload, Clock, CopyCheck, Database, DatabaseZap, ClipboardList, FileBraces, FileLock, FileCode, Files, FilePenLine, Folders, FolderOutput, FileSignature, FileText, LayoutTemplate, FolderInput, FolderSync, GitBranch, GitFork, GitMerge, Inbox, Merge, Mail, MessageSquareText, MousePointerClick, PencilLine, PenLine, Printer, Repeat, ScanEye, ScanText, Send, Server, Shuffle, ShieldCheck, Search, Split, SquareFunction, SquareTerminal, TableProperties, Tags, Upload, UserCheck, Webhook, Sheet, FileSpreadsheet, type LucideIcon } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 import type { NodeTypeDto, WorkflowIssueDto } from '@/lib/api/generated'
@@ -59,6 +59,8 @@ export const NODE_ICONS: Record<string, LucideIcon> = {
   'generate-pdf': FileText,
   'generate-docx': FilePenLine,
   'generate-email': LayoutTemplate,
+  'generate-excel': FileSpreadsheet,
+  'append-excel': Sheet,
   'combine-pdfs': Files,
   'assemble-pack': Folders,
   'send-email': Mail,

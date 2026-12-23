@@ -46,6 +46,45 @@ internal sealed class FakeMetadataFolderWriter : IMetadataFolderWriter
             throw Failure;
         }
 
+        // A write with an expected SHA-256 replaces the file it read: it becomes what ReadAsync returns from now on.
+        lock (_files)
+        {
+            _files[(write.Location, write.SubFolder, write.FileName)] = write.Content;
+        }
+
         return Task.FromResult(Replaced);
+    }
+
+    private readonly Dictionary<(string Location, string SubFolder, string FileName), byte[]> _files = [];
+
+    /// <summary>Puts a file where <see cref="ReadAsync"/> finds it (Add rows to Excel).</summary>
+    public void Seed(string location, string subFolder, string fileName, byte[] content)
+    {
+        lock (_files)
+        {
+            _files[(location, subFolder, fileName)] = content;
+        }
+    }
+
+    /// <summary>The file as it is now: seeded, or the last one written under that name. Null when there is none.</summary>
+    public byte[]? Current(string location, string subFolder, string fileName)
+    {
+        lock (_files)
+        {
+            return _files.TryGetValue((location, subFolder, fileName), out var content) ? content : null;
+        }
+    }
+
+    /// <summary>Thrown by <see cref="ReadAsync"/> instead of returning the file.</summary>
+    public MetadataFileException? ReadFailure { get; set; }
+
+    public Task<byte[]?> ReadAsync(string location, string subFolder, string fileName, long maxBytes, CancellationToken ct)
+    {
+        if (ReadFailure is not null)
+        {
+            throw ReadFailure;
+        }
+
+        return Task.FromResult(Current(location, subFolder, fileName));
     }
 }

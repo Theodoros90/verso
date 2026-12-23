@@ -382,6 +382,18 @@ The `write-metadata` step ([ADR 0046](adr/0046-write-metadata-file.md)) writes *
 - Other codes: `file.location_unknown` (the key isn't in `FileOutput:Locations`), `file.folder_not_found`, `file.permission_denied`, `file.path_not_allowed`, `file.exists` (the file is already there and the step says not to overwrite: the run ends Rejected unless the Failed output is connected).
 - **Check:** run a workflow with the step and open the file; the step result shows the target, folder, file name, format, size and SHA-256, never the content. The publish audit records each step's target, format and template (structure and field paths, no values; entries from before addendum 1 hold the XML as `xml`, later ones as `template`).
 
+### B8j. Excel workbooks: Generate Excel and Add rows to Excel
+
+[ADR 0065](adr/0065-excel-output.md). **Generate Excel** makes a new `.xlsx` from a list in the run's data and needs nothing set up: it is a document like a PDF, so Folder output, Upload to SFTP, Send email and Archive take it. **Add rows to Excel** adds rows to a workbook in a **local location**, the same `FileOutput:Locations` as Folder output and Write metadata file ([B8i](#b8i-write-metadata-file-an-xml-json-csv-or-text-file-next-to-the-document)): create the folder, give the Worker's service account **Modify** on it, list it in the Worker's configuration, restart the Worker. Authors type only the key.
+
+- **Close the workbook in Excel before a run.** A file someone has open can't be replaced: the step retries, then the run fails with `file.in_use`. Run it again once the file is closed.
+- **Two people, one file.** The Worker replaces the file only if it is still exactly the one it read; if someone saved a change meanwhile the step reads it again (`file.changed`), so no one's rows are lost.
+- **What is kept and what isn't.** Other sheets, styles, widths and merged cells are kept. A table (Format as Table) is not stretched to the new rows, and formulas recalculate when the file is next opened. Rows go from column A in the order of the step's column lines, below the last row of the first visible sheet.
+- **A run failed with `excel.outcome_unknown`**: the Worker had started the rename (or stopped in the middle of the step), so the rows may be in the file. Open the workbook and check before retrying the run: a retry adds the rows again.
+- **Other failures:** `workbook.unreadable` / `workbook.protected` (not an `.xlsx`, or an old `.xls` or a password-protected file), `workbook.too_large` (the file is over 25 MB, its sheet over 16 MB, or it would pass 100,000 rows), `excel.file_missing` (the step is set to fail when the file isn't there), and the location codes of B8i. A run ends **Rejected** `data.excel_invalid` (or `document.data_incomplete` for Generate Excel) when the data can't make the file name or the rows: the step result lists the item, the column and the data path, never a value.
+- **Text is never a formula.** A value such as `=1+1` is written as that text.
+- **Check:** run a workflow with the step and open the workbook. The step result shows the file name, rows added, whether it was created, size and SHA-256; the audit has `ExcelRowsAdded`; the publish audit records each step's list, columns and file name template under `excelSheets`.
+
 ### B9. Print queue
 
 The `print-queue` step ([ADR 0007](adr/0007-print-queue.md)) makes the **Worker** write a PDF and a small job file into a spool folder that the print system (or the print house's import job) picks up. Workflow authors type only a queue **key**; the folder behind it is yours to set. Without a matching queue, a run reaching the step fails with `print.queue_unknown`.

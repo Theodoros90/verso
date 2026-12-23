@@ -76,9 +76,9 @@ public static class ExcelWorkbook
         }
     }
 
-    private static readonly WorkbookProblem Unreadable = new("workbook.unreadable", "The file isn't an Excel workbook (.xlsx) that Verso can read.");
+    internal static readonly WorkbookProblem Unreadable = new("workbook.unreadable", "The file isn't an Excel workbook (.xlsx) that Verso can read.");
 
-    private static WorkbookProblem TooLarge(string what) => new("workbook.too_large", $"The workbook {what}.");
+    internal static WorkbookProblem TooLarge(string what) => new("workbook.too_large", $"The workbook {what}.");
 
     private static (string? Csv, WorkbookProblem? Problem) Read(ZipArchive zip)
     {
@@ -139,20 +139,39 @@ public static class ExcelWorkbook
 
     // Package parts ----------------------------------------------------------------------------------------------------
 
-    private sealed record Relationship(string Type, string Target);
+    /// <summary>Where the first visible sheet and the styles of a workbook are (part names inside the package).</summary>
+    internal sealed record SheetLocation(string SheetPath, string? StylesPath);
+
+    /// <summary>The first visible sheet's part and the styles part, or null when the package has no sheet to use (ADR 0065 writes into it).</summary>
+    internal static SheetLocation? Locate(ZipArchive zip)
+    {
+        var workbookPath = OfficeDocument(zip) ?? "xl/workbook.xml";
+        var relations = Relationships(zip, RelationshipsPathOf(workbookPath));
+        var (sheetRelation, _) = FirstVisibleSheet(zip, workbookPath);
+        if (sheetRelation is null || !relations.TryGetValue(sheetRelation, out var sheet))
+        {
+            return null;
+        }
+
+        var folder = workbookPath.Contains('/', StringComparison.Ordinal) ? workbookPath[..(workbookPath.LastIndexOf('/') + 1)] : "";
+        var styles = relations.Values.FirstOrDefault(r => r.Type.EndsWith("/styles", StringComparison.Ordinal)) is { } st ? Resolve(folder, st.Target) : null;
+        return new SheetLocation(Resolve(folder, sheet.Target), styles);
+    }
+
+    internal sealed record Relationship(string Type, string Target);
 
     private static string? OfficeDocument(ZipArchive zip) =>
         Relationships(zip, "_rels/.rels").Values.FirstOrDefault(r => r.Type.EndsWith("/officeDocument", StringComparison.Ordinal)) is { } r
             ? Resolve("", r.Target) : null;
 
-    private static string RelationshipsPathOf(string part)
+    internal static string RelationshipsPathOf(string part)
     {
         var slash = part.LastIndexOf('/');
         return slash < 0 ? "_rels/" + part + ".rels" : part[..(slash + 1)] + "_rels/" + part[(slash + 1)..] + ".rels";
     }
 
     /// <summary>A relationship target as a part name: absolute ("/xl/…") or relative to <paramref name="folder"/>, with "../" resolved.</summary>
-    private static string Resolve(string folder, string target)
+    internal static string Resolve(string folder, string target)
     {
         var path = target.StartsWith('/') ? target[1..] : folder + target;
         var parts = new List<string>();
@@ -174,7 +193,7 @@ public static class ExcelWorkbook
         return string.Join('/', parts);
     }
 
-    private static Dictionary<string, Relationship> Relationships(ZipArchive zip, string path)
+    internal static Dictionary<string, Relationship> Relationships(ZipArchive zip, string path)
     {
         var result = new Dictionary<string, Relationship>(StringComparer.Ordinal);
         using var reader = Open(zip, path, MaxSmallPartBytes, required: false);
@@ -197,7 +216,7 @@ public static class ExcelWorkbook
     }
 
     /// <summary>The relationship id of the first sheet that isn't hidden, and whether dates count from 1904.</summary>
-    private static (string? Relation, bool Date1904) FirstVisibleSheet(ZipArchive zip, string workbookPath)
+    internal static (string? Relation, bool Date1904) FirstVisibleSheet(ZipArchive zip, string workbookPath)
     {
         using var reader = Open(zip, workbookPath, MaxSmallPartBytes, required: true)!;
         var date1904 = false;
@@ -548,7 +567,7 @@ public static class ExcelWorkbook
 
     // Reading ----------------------------------------------------------------------------------------------------------
 
-    private static XmlReader? Open(ZipArchive zip, string path, long limit, bool required)
+    internal static XmlReader? Open(ZipArchive zip, string path, long limit, bool required)
     {
         var entry = zip.GetEntry(path);
         if (entry is null)
@@ -574,7 +593,7 @@ public static class ExcelWorkbook
         return XmlReader.Create(new LimitedStream(entry.Open(), limit), settings);
     }
 
-    private sealed class WorkbookException(WorkbookProblem problem) : Exception(problem.Message)
+    internal sealed class WorkbookException(WorkbookProblem problem) : Exception(problem.Message)
     {
         public WorkbookProblem Problem { get; } = problem;
     }

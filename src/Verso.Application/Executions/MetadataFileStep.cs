@@ -373,7 +373,7 @@ public static class MetadataMessages
 }
 
 /// <summary>One metadata file to put in a configured local location: written to <see cref="TempName"/> in the folder, then renamed to <see cref="FileName"/>.</summary>
-public sealed record MetadataFileWrite(string Location, string SubFolder, string FileName, string TempName, byte[] Content, bool Overwrite)
+public sealed record MetadataFileWrite(string Location, string SubFolder, string FileName, string TempName, byte[] Content, bool Overwrite, string? ExpectedSha256 = null)
 {
     private bool PrintMembers(StringBuilder builder)
     {
@@ -396,5 +396,15 @@ public sealed class MetadataFileException(string code, string message, bool retr
 /// </summary>
 public interface IMetadataFolderWriter
 {
+    /// <summary>
+    /// Writes the file. With <see cref="MetadataFileWrite.ExpectedSha256"/> (Add rows to Excel, ADR 0065) the file already there must still have that SHA-256
+    /// and be free to replace, else nothing is changed and a retryable <c>file.changed</c> / <c>file.in_use</c> is thrown.
+    /// </summary>
     Task<bool> WriteAsync(MetadataFileWrite write, CancellationToken ct);
+
+    /// <summary>
+    /// Reads a file of a configured location (Add rows to Excel, ADR 0065) under the same location, sub-folder and link rules as <see cref="WriteAsync"/>.
+    /// Null when there is no such file. Larger than <paramref name="maxBytes"/> is a <c>file.too_large</c> exception, never read.
+    /// </summary>
+    Task<byte[]?> ReadAsync(string location, string subFolder, string fileName, long maxBytes, CancellationToken ct);
 }

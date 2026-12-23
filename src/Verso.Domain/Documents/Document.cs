@@ -20,6 +20,8 @@ public sealed class Document
     public const string HtmlContentType = "text/html";
     /// <summary>An Assemble document pack's ZIP package (ADR 0035).</summary>
     public const string ZipContentType = "application/zip";
+    /// <summary>A Generate Excel step's workbook (ADR 0065).</summary>
+    public const string XlsxContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
     private Document() { } // EF Core
 
