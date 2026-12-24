@@ -104,4 +104,97 @@ public sealed class FormSubmissionStepTests
             Assert.Equal(expected, Assert.Single(problems).Field);
         }
     }
+
+    // ----- ADR 0070: Show when, repeating sections, file answers -----
+
+    private static IReadOnlyList<FormField> FieldsOf(string rows)
+    {
+        using var config = JsonDocument.Parse($$"""{ "fields": {{rows}} }""");
+        Assert.Empty(FormSubmissionStep.Problems(config.RootElement));
+        return FormSubmissionStep.Fields(config.RootElement);
+    }
+
+    private const string Conditional = """
+        [ { "label": "Urgent", "path": "urgent", "type": "yes-no" },
+          { "label": "Reason", "path": "reason", "type": "text", "required": true, "showField": "urgent", "showOp": "equals", "showValue": "true" },
+          { "label": "Amount", "path": "amount", "type": "number" },
+          { "label": "Approver", "path": "approver", "type": "text", "required": true, "showField": "amount", "showOp": "greater", "showValue": "10000" } ]
+        """;
+
+    [Fact]
+    public void A_field_shown_by_an_earlier_answer_is_required_only_then()
+    {
+        var form = FieldsOf(Conditional);
+
+        Assert.Empty(Check("""{ "urgent": false, "amount": 50 }""", form));
+        Assert.Equal(["reason"], Check("""{ "urgent": true, "amount": 50 }""", form).Select(i => i.Field));
+        Assert.Equal(["approver"], Check("""{ "urgent": false, "amount": 25000 }""", form).Select(i => i.Field)); // numbers compare as numbers
+        Assert.Empty(Check("""{ "urgent": true, "reason": "Court date", "amount": 25000, "approver": "J. Smith" }""", form));
+    }
+
+    [Fact]
+    public void An_answer_to_a_hidden_field_is_an_issue_that_never_repeats_the_value()
+    {
+        var issue = Assert.Single(Check("""{ "urgent": false, "reason": "secret text" }""", FieldsOf(Conditional)));
+
+        Assert.Equal(("form.answer_unexpected", "reason"), (issue.Code, issue.Field));
+        Assert.DoesNotContain("secret", issue.Message, StringComparison.Ordinal);
+    }
+
+    private const string Holders = """
+        [ { "label": "Account holders", "path": "holders", "type": "list", "min": 1, "max": 2 },
+          { "label": "Name", "path": "name", "type": "text", "required": true, "section": "holders" },
+          { "label": "Minor", "path": "minor", "type": "yes-no", "section": "holders" },
+          { "label": "Guardian", "path": "guardian", "type": "text", "required": true, "section": "holders", "showField": "minor", "showOp": "equals", "showValue": "true" } ]
+        """;
+
+    [Fact]
+    public void A_repeating_section_checks_each_item_and_its_count()
+    {
+        var form = FieldsOf(Holders);
+
+        Assert.Empty(Check("""{ "holders": [ { "name": "A", "minor": false }, { "name": "B", "minor": true, "guardian": "C" } ] }""", form));
+        Assert.Equal(["holders"], Check("""{ "holders": [] }""", form).Select(i => i.Field));
+        Assert.Equal(["holders"], Check("""{}""", form).Select(i => i.Field));
+        Assert.Equal(["holders"], Check("""{ "holders": [ { "name": "A" }, { "name": "B" }, { "name": "C" } ] }""", form).Select(i => i.Field));
+        Assert.Equal(["holders[1].guardian"], Check("""{ "holders": [ { "name": "A", "minor": false }, { "name": "B", "minor": true } ] }""", form).Select(i => i.Field));
+        Assert.Equal(["holders"], Check("""{ "holders": "A" }""", form).Select(i => i.Field));
+    }
+
+    [Fact]
+    public void An_issue_in_an_item_names_the_item_by_number()
+    {
+        var issue = Assert.Single(Check("""{ "holders": [ { "name": "A" }, { "minor": false } ] }""", FieldsOf(Holders)));
+
+        Assert.Contains("item 2 of 'Account holders'", issue.Message, StringComparison.Ordinal);
+    }
+
+    private const string Files = """
+        [ { "label": "ID scan", "path": "idScan", "type": "file", "required": true, "accept": "PDF, PNG" },
+          { "label": "Holders", "path": "holders", "type": "list" },
+          { "label": "Mandate", "path": "mandate", "type": "file", "section": "holders" } ]
+        """;
+
+    [Fact]
+    public void A_file_answer_names_an_uploaded_file_and_is_found_in_form_order()
+    {
+        var form = FieldsOf(Files);
+        var (a, b) = (Guid.NewGuid(), Guid.NewGuid());
+        var data = $$"""{ "idScan": { "id": "{{a}}", "fileName": "id.pdf" }, "holders": [ {}, { "mandate": { "id": "{{b}}" } } ] }""";
+
+        Assert.Empty(Check(data, form));
+        using var document = JsonDocument.Parse(data);
+        var answers = FormSubmissionStep.FileAnswers(document.RootElement, form);
+        Assert.Equal([(a, "idScan"), (b, "holders[1].mandate")], answers.Select(x => (x.UploadId, x.Path)));
+        Assert.Equal(["idScan"], Check("""{ "idScan": "id.pdf" }""", form).Select(i => i.Field)); // not an upload reference
+    }
+
+    [Fact]
+    public void A_form_has_at_most_ten_files()
+    {
+        var form = FieldsOf("""[ { "label": "Docs", "path": "docs", "type": "list" }, { "label": "File", "path": "file", "type": "file", "section": "docs" } ]""");
+        var items = string.Join(", ", Enumerable.Range(0, FormSubmissionStep.MaxFiles + 1).Select(_ => $$"""{ "file": { "id": "{{Guid.NewGuid()}}" } }"""));
+
+        Assert.Contains(Check($$"""{ "docs": [ {{items}} ] }""", form), i => i.Message.Contains("at most 10 files", StringComparison.Ordinal));
+    }
 }

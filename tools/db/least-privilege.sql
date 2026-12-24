@@ -42,8 +42,9 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON SCHEMA::hangfire TO verso_api;  -- the H
 GRANT SELECT                 ON SCHEMA::ingestion  TO verso_api;  -- approved locations, folder status (reported by the Worker)
 GRANT INSERT, UPDATE         ON OBJECT::ingestion.FolderAccessTests TO verso_api;  -- "Test access" requests
 GRANT INSERT, UPDATE         ON OBJECT::ingestion.TypedFolderPaths       TO verso_api;  -- paths typed into Folder input steps (recorded when a workflow is published)
-GRANT INSERT, UPDATE, DELETE ON OBJECT::ingestion.Uploads                TO verso_api;  -- File upload: stage the file, link its run, drop it when the run can't start or it expired (ADR 0023)
+GRANT INSERT, UPDATE, DELETE ON OBJECT::ingestion.Uploads                TO verso_api;  -- File upload: stage the file, link its run, drop it when the run can't start or it expired (ADR 0023); form files (ADR 0070)
 GRANT UPDATE                 ON OBJECT::ingestion.EventWaits             TO verso_api;  -- Wait for event: an arriving event resolves the waits it matches (ADR 0036)
+GRANT UPDATE                 ON OBJECT::ingestion.FormRequests           TO verso_api;  -- Customer forms: the customer's answers use the link (ADR 0071); the Worker creates and expires links
 GRANT EXECUTE                ON OBJECT::workflows.DeleteNeverRunWorkflow TO verso_api;  -- the one way to delete a workflow: deactivated and never run (ADR 0057)
 GRANT EXECUTE                ON OBJECT::templates.DeleteUnusedTemplate   TO verso_api;  -- the one way to delete a template: no workflow names it, no run or document used it (ADR 0058)
 

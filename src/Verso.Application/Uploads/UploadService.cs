@@ -248,7 +248,7 @@ public sealed partial class UploadService(
     private async Task<Result<Submission>?> FindDuplicateAsync(Guid workflowId, string sha256, CancellationToken ct)
     {
         var existing = await db.Uploads.AsNoTracking()
-            .Where(u => u.WorkflowId == workflowId && u.Sha256 == sha256)
+            .Where(u => u.WorkflowId == workflowId && u.Sha256 == sha256 && u.Kind == UploadKind.Run)
             .Select(u => new { u.Id, u.Status })
             .SingleOrDefaultAsync(ct);
         if (existing is null)

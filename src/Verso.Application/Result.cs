@@ -8,6 +8,9 @@ public enum ErrorKind
     PreconditionRequired,
     PreconditionFailed,
     Forbidden,
+
+    /// <summary>A limit on how often something may be done (ADR 0071: a customer form's daily cap).</summary>
+    TooManyRequests,
 }
 
 /// <summary>An expected failure of a use case. <see cref="Code"/> is stable and documented; clients can rely on it.</summary>

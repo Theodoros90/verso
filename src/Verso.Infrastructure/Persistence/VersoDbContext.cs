@@ -65,6 +65,7 @@ public sealed class VersoDbContext(DbContextOptions<VersoDbContext> options) : D
     public DbSet<DedupKey> DedupKeys => Set<DedupKey>();
     public DbSet<EventWait> EventWaits => Set<EventWait>();
     public DbSet<SignatureRequest> SignatureRequests => Set<SignatureRequest>();
+    public DbSet<FormRequest> FormRequests => Set<FormRequest>();
 
     public void SetOriginalRowVersion(TemplateVersion version, byte[] rowVersion) =>
         Entry(version).Property(v => v.RowVersion).OriginalValue = rowVersion;

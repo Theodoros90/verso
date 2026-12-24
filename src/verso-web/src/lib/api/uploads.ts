@@ -1,7 +1,7 @@
 /** Upload endpoints of a workflow with a File upload start (docs/api.md, ADR 0023). */
 import { getAccessToken, UNAUTHORIZED_EVENT } from '../auth'
 import { ApiError, request, type Problem } from './client'
-import type { SubmissionDto, UploadSettingsDto } from './generated'
+import type { FormFileDto, SubmissionDto, UploadSettingsDto } from './generated'
 
 export interface UploadResult {
   submission: SubmissionDto
@@ -58,4 +58,33 @@ export const uploadsApi = {
       xhr.send(form)
     })
   },
+}
+
+/**
+ * Stages a file answer of a staff form before the form is sent (ADR 0070): `field` is the file field's path, or `section.path` inside a repeating section.
+ * The answer to put under the field is the returned reference; the form's run takes the file.
+ */
+export async function uploadFormFile(key: string, field: string, file: File, signal?: AbortSignal): Promise<FormFileDto> {
+  const token = await getAccessToken()
+  const form = new FormData()
+  form.append('file', file)
+  const headers = new Headers({ Accept: 'application/json' })
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+  let response: Response
+  try {
+    response = await fetch(`${path(key)}/form-files?field=${encodeURIComponent(field)}`, { method: 'POST', body: form, headers, signal })
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error
+    throw new ApiError(0, { title: 'The upload was refused or interrupted: check the file size limit and try again.' })
+  }
+  if (response.status === 401 && token) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
+  if (response.status === 201) return (await response.json()) as FormFileDto
+  let problem: Problem = { title: `Request failed (HTTP ${response.status}).` }
+  try {
+    const text = await response.text()
+    if (text) problem = JSON.parse(text) as Problem
+  } catch {
+    // keep the generic problem
+  }
+  throw new ApiError(response.status, problem)
 }

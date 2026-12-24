@@ -474,16 +474,20 @@ public static class GraphValidator
         var (needed, name) = Setting(node.Config, "source") switch
         {
             Executions.ExtractFieldsStep.SourceUpload => (NodeCatalog.FileUpload, "File upload"),
-            Executions.ExtractFieldsStep.SourceAttachment => (NodeCatalog.EmailInbox, "Email inbox"),
+            Executions.ExtractFieldsStep.SourceAttachment => (NodeCatalog.EmailInbox, "Email inbox (or Form submission with a file field)"),
             _ => ("", ""),
         };
-        if (needed.Length == 0 || leading.All(t => t.Type == needed))
+        // ADR 0070: a form with a file field gives received files too, read by the same number as email attachments.
+        bool Gives(WorkflowNode input) => input.Type == needed
+            || (needed == NodeCatalog.EmailInbox && input.Type == NodeCatalog.FormSubmission
+                && Executions.FormSubmissionStep.Fields(input.Config).Any(f => f.Type == Executions.FormSubmissionStep.File));
+        if (needed.Length == 0 || leading.All(Gives))
         {
             return null;
         }
 
-        var other = leading.Where(t => t.Type != needed).Select(t => $"'{t.Title}'");
-        var what = needed == NodeCatalog.FileUpload ? "The uploaded file" : "An email attachment";
+        var other = leading.Where(t => !Gives(t)).Select(t => $"'{t.Title}'");
+        var what = needed == NodeCatalog.FileUpload ? "The uploaded file" : "An email attachment or form file";
         var instead = needed == NodeCatalog.FileUpload ? "Choose an email attachment" : "Choose the uploaded file";
         return inputs.Count == 1
             ? $"{what} needs a workflow that starts with a{(needed == NodeCatalog.EmailInbox ? "n" : "")} {name} step. {instead}, or change the trigger."
@@ -548,6 +552,7 @@ public static class GraphValidator
         (NodeCatalog.WriteDatabase, "failed") => "Data that can't make a valid statement (for example a missing value for a parameter) will end the run as Rejected.",
         (NodeCatalog.FetchApi, "failed") => "Data that can't make a valid request (for example a missing value for the path or a query parameter) will end the run as Rejected.",
         (NodeCatalog.FormSubmission, "failed") => "A submission that doesn't answer the form (a required answer missing, an answer of the wrong type) will end the run as Rejected.",
+        (NodeCatalog.CreateFormLink, "failed") => "A carried value the data doesn't have will end the run as Rejected.",
         (NodeCatalog.EmailInbox, "failed") => "An email without an accepted attachment (when one is required) will end its run as Rejected.",
         (NodeCatalog.SendSms, "failed") => "Data that can't make a valid message (a missing value, an invalid number or a country that isn't allowed) will end the run as Rejected.",
         (NodeCatalog.FetchApi, "not-found") => "A request that finds nothing (HTTP 404, an empty answer or a JSON null) ends the run here.",
@@ -603,15 +608,19 @@ public static class GraphValidator
                 break;
 
             case NodeCatalog.FormSubmission when c.TryGetProperty("fields", out var formRows) && formRows.ValueKind == JsonValueKind.Array && formRows.GetArrayLength() > 0:
-                // A form (ADR 0043): signed-in staff only, and every field one the dialog can show and the step can check.
-                if (Executions.FormSubmissionStep.Access(c) != Executions.FormSubmissionStep.AccessStaff)
-                {
-                    yield return new(Error, "form.portal_not_supported", "Verso doesn't publish forms outside the bank: choose Signed-in staff.", NodeId: node.Id, Field: "access");
-                }
-
+                // A form (ADR 0043, 0070, 0071): every field one the dialog or the customer page can show and the step can check (no files on a customer form).
                 foreach (var (field, message) in Executions.FormSubmissionStep.Problems(c))
                 {
                     yield return new(Error, "config.invalid", message, NodeId: node.Id, Field: field);
+                }
+
+                break;
+
+            case NodeCatalog.CreateFormLink:
+                // ADR 0071: the carried values are name = data.path lines; the target workflow is checked when the link is made (it may be published later).
+                if (Forms.CreateFormLinkStep.ParseCarry(Setting(c, "carry") ?? "").Problem is { } carryProblem)
+                {
+                    yield return new(Error, "config.invalid", carryProblem, NodeId: node.Id, Field: "carry");
                 }
 
                 break;

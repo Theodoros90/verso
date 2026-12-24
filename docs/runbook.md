@@ -448,6 +448,33 @@ The `file-upload` step ([ADR 0023](adr/0023-file-upload-step.md)) lets a signed-
    **The copy in the document store is not cleaned up.** When a run takes the file, the Worker writes it to `Documents:RootPath/staging/<execution id>/<step id>.<ext>`; nothing deletes that copy yet (the staging cleanup after an Archive step only removes generated documents), so it stays until a cleanup is decided (open question 5 of ADR 0023). These files **are the uploaded data**: give the `staging` folder the same access protection and backup treatment as the archived documents, and delete old ones only by hand and only after their runs have finished.
 6. **Finding a stuck or expired upload.** Start from the run in Executions: a run that fails `upload.expired` waited longer than the retention (usually no Worker was running) and a run that fails `upload.missing` points at a file that is not its own (see C2). In the database, `SELECT Id, WorkflowId, ExecutionId, FileName, Size, Sha256, Status, UploadedBy, CreatedAt FROM ingestion.Uploads WHERE ExecutionId = '<run id>'` (or by `WorkflowId` and `CreatedAt`; the run's key is `upload:<Id without dashes>`) shows the row: `Staged` (waiting for its run), `Taken` (the Worker has it, bytes dropped) or `Expired`. Many `Staged` rows mean the Worker is not running or not picking runs up (C2, "Runs stay Queued"). Never read or copy the `Content` column outside a test system: it is the uploaded file.
 
+### B11. Forms: files on staff forms, and customer forms through personal links
+
+**Files on staff forms** ([ADR 0070](adr/0070-form-conditions-lists-files.md)) use the File upload staging (B10): the same `Limits:MaxUploadBytes`, `Limits:UploadsPerMinute` and `Uploads:Retention`, and the same IIS request filtering limit, now also for `POST /api/v1/workflows/*/form-files`. A file staged for a form that was never sent is expired by the hourly pass. Apply the migration `FormFileUploads` (it adds `Kind` and `Position` to `ingestion.Uploads` and creates `ingestion.FormRequests`) and run `tools/db/least-privilege.sql` again (the API gets UPDATE on `ingestion.FormRequests`).
+
+**Customer forms** ([ADR 0071](adr/0071-public-customer-forms.md)) are the only part of Verso a person outside the bank reaches. Keep them off until every step below is done.
+
+1. **Reverse proxy.** Publish to the internet **only** these paths of the Verso site, and nothing else (no `/api/*`, no `/hubs/*`, no other SPA route):
+   - `/f/*` (the form page: the SPA's `index.html`),
+   - `/assets/*` (the SPA's scripts, styles and fonts),
+   - `/api/v1/public/*` (the two form endpoints).
+
+   The proxy must pass the client's address in `X-Forwarded-For`. Without it, every customer shares the proxy's address and one rate-limit budget.
+2. **API settings:**
+
+   | Setting | Default | Meaning |
+   |---|---|---|
+   | `PublicForms:Enabled` | `false` | The public endpoints answer 404 while false. |
+   | `PublicForms:PerAddressPerMinute` | `10` | Requests per client address and minute (429 with `Retry-After`). |
+   | `PublicForms:ProofOfWorkBits` | `16` | Work the browser does before each send (about a second on a phone; each extra bit doubles it). |
+   | `PublicForms:DailyCapPerWorkflow` | `500` | Customer answers per workflow per UTC day (429 `form.daily_cap`). |
+   | `ForwardedHeaders:KnownProxies` | empty | IP addresses of the reverse proxies whose `X-Forwarded-For` is trusted. Empty: the header is ignored. |
+   | `Secrets:MasterKey` | (required) | Already set for connections; the API uses it to check challenges. |
+
+3. **Worker settings:** `PublicForms:BaseUrl`, the https address customers open (for example `https://forms.example-bank.test`), and the same `Secrets:MasterKey` as the API. Without either, a Create form link step fails the run `form_link.not_configured`. **Changing the master key invalidates every open link** (the token is derived from it).
+4. **Check** after deploying, from outside the bank: open a link made by a test workflow, send it, open it again (it must say the link is no longer valid), and confirm `https://<public host>/api/v1/workflows` and `/` other than `/f/*` are not reachable.
+5. **Tracing a customer answer.** The audit has `FormLinkCreated` (request id, target workflow) on the run that made the link and `PublicFormSubmitted` (request id) on the customer's run; `ingestion.FormRequests` keeps every link with its status (`Open`, `Used`, `Expired`), the run that made it and the run it started. Carried values are emptied once a link is used or expires. Neither the token, the answers nor the customer's address is logged or audited.
+
 ---
 
 ## Part C. Operations

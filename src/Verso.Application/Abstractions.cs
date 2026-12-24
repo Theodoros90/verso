@@ -61,6 +61,7 @@ public interface IVersoDbContext
     DbSet<DedupKey> DedupKeys { get; }
     DbSet<EventWait> EventWaits { get; }
     DbSet<SignatureRequest> SignatureRequests { get; }
+    DbSet<FormRequest> FormRequests { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 

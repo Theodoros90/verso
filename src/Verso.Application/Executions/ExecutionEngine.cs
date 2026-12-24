@@ -35,7 +35,7 @@ public sealed class StepException(string code, string message, bool retryable) :
 /// Hangfire's own retry is off for this job); data problems end the run as Rejected.
 /// </summary>
 public sealed partial class ExecutionEngine(
-    IVersoDbContext db, IPdfPrinter printer, IDocxWriter docx, IPdfCombiner combiner, IPdfProtector protector, IPdfPasswords passwords, IEmailSender email, IPrintSpooler spooler, IDatabaseQuery query, IDatabaseWrite write, IApiFetch apiFetch, IApiDelivery apiDelivery, IAiExtract aiExtract, ISmsSend sms, Sftp.ISftpUpload sftp, IMetadataFolderWriter metadataFolder, Signatures.ISignatureSend signatures, IScriptRunner scripts, IDedupKeys dedup, IDocumentStore store, IExecutionJobs jobs, TimeProvider clock, ILogger<ExecutionEngine> logger)
+    IVersoDbContext db, IPdfPrinter printer, IDocxWriter docx, IPdfCombiner combiner, IPdfProtector protector, IPdfPasswords passwords, IEmailSender email, IPrintSpooler spooler, IDatabaseQuery query, IDatabaseWrite write, IApiFetch apiFetch, IApiDelivery apiDelivery, IAiExtract aiExtract, ISmsSend sms, Sftp.ISftpUpload sftp, IMetadataFolderWriter metadataFolder, Signatures.ISignatureSend signatures, IScriptRunner scripts, IDedupKeys dedup, IDocumentStore store, IExecutionJobs jobs, TimeProvider clock, ILogger<ExecutionEngine> logger, Forms.FormLinkSettings? formLinks = null)
 {
     /// <summary>Attempts per step (plan §6.3), within one execution attempt.</summary>
     public const int MaxStepAttempts = 3;
@@ -513,7 +513,8 @@ public sealed partial class ExecutionEngine(
         var escalation = Text("escalateAfter", Approval.DefaultEscalation);
         var instructions = Text("instructions", "").Trim();
         var dueAt = Approval.Escalations.TryGetValue(escalation, out var e) ? now + e.After : (DateTimeOffset?)null;
-        var document = run.Start.Type is NodeCatalog.FileUpload or NodeCatalog.EmailInbox;
+        var document = run.Start.Type is NodeCatalog.FileUpload or NodeCatalog.EmailInbox
+            || (run.Start.Type == NodeCatalog.FormSubmission && FormSubmissionStep.Fields(run.Start.Config).Any(f => f.Type == FormSubmissionStep.File));
         var request = new JsonObject
         {
             ["reviewer"] = reviewer, ["escalateAfter"] = escalation, ["requestedAt"] = now, ["dueAt"] = dueAt, ["field"] = field,
@@ -572,7 +573,7 @@ public sealed partial class ExecutionEngine(
     /// type; otherwise 'failed' (unconnected: Rejected data.form_invalid). The result holds the count of fields and the issues, never a value.
     /// Without fields (a step saved before ADR 0043) the data passes on as before.
     /// </summary>
-    private static Outcome FormSubmission(Run run, Workflows.WorkflowNode node)
+    private async Task<Outcome> FormSubmissionAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
     {
         var fields = FormSubmissionStep.Fields(node.Config);
         if (fields.Count == 0)
@@ -580,10 +581,188 @@ public sealed partial class ExecutionEngine(
             return new Outcome("out", null);
         }
 
-        var issues = FormSubmissionStep.Check(run.Data, fields);
-        return issues.Count == 0
-            ? new Outcome("out", new { fields = fields.Count })
-            : new Outcome(FormSubmissionStep.Failed, new { fields = fields.Count, issues = issues.Select(i => new { code = i.Code, message = i.Message, field = i.Field }) });
+        var issues = FormSubmissionStep.Check(run.Data, fields).ToList();
+        var answers = issues.Count == 0 ? FormSubmissionStep.FileAnswers(run.Data, fields) : [];
+
+        // ADR 0070: each file answer must name a form file of this workflow, staged by the person who sent the form, of a type and size its field takes,
+        // and not taken by another run. Checked for every file before any is taken, so a data fault changes nothing.
+        var execution = run.Execution;
+        var uploads = new List<(FormFileAnswer Answer, Domain.Ingestion.Upload Upload)>();
+        foreach (var answer in answers)
+        {
+            var upload = await db.Uploads.SingleOrDefaultAsync(u => u.Id == answer.UploadId, ct);
+            var maxBytes = Uploads.UploadRules.MaxBytes(answer.Field.MaxSize, Uploads.UploadRules.DefaultCeilingBytes);
+            if (upload is null || upload.Kind != Domain.Ingestion.UploadKind.FormFile || upload.WorkflowId != execution.WorkflowId
+                || upload.UploadedBy != execution.SubmittedBy
+                || !FormSubmissionStep.FileTypes(answer.Field).Any(t => t.Extension == upload.Extension) || upload.Size > maxBytes
+                || uploads.Any(u => u.Upload.Id == upload.Id))
+            {
+                issues.Add(("form.answer_invalid", $"'{answer.Field.Label}' ({answer.Path}) must be a file uploaded for this form.", answer.Path));
+                continue;
+            }
+
+            if (upload.ExecutionId is { } other && other != execution.Id)
+            {
+                throw FormFileUnavailable(node, answer);
+            }
+
+            uploads.Add((answer, upload));
+        }
+
+        if (issues.Count > 0)
+        {
+            return new Outcome(FormSubmissionStep.Failed, new { fields = fields.Count, issues = issues.Select(i => new { code = i.Code, message = i.Message, field = i.Field }) });
+        }
+
+        if (uploads.Count == 0)
+        {
+            return new Outcome("out", new { fields = fields.Count });
+        }
+
+        var root = JsonNode.Parse(run.Data.GetRawText())!;
+        var position = 0;
+        foreach (var (answer, upload) in uploads)
+        {
+            position++;
+            if (upload.Status == Domain.Ingestion.UploadStatus.Expired)
+            {
+                throw FormFileUnavailable(node, answer);
+            }
+
+            var key = DocumentKeys.Staging(execution.Id, FormFileNode(node.Id, position), 0, upload.Extension);
+            var stored = await store.ReadAsync(key, ct);
+            if (stored is null || DocumentKeys.Sha256Hex(stored) != upload.Sha256)
+            {
+                if (upload.Content is not { } content)
+                {
+                    throw FormFileUnavailable(node, answer);
+                }
+
+                await store.WriteAsync(key, content, ct);
+            }
+
+            upload.TakeForForm(execution.Id, position); // saved with the step's success
+            SetAt(root, answer.Path, new JsonObject
+            {
+                ["id"] = upload.Id.ToString(),
+                ["fileName"] = upload.FileName,
+                ["contentType"] = upload.ContentType,
+                ["size"] = upload.Size,
+                ["sha256"] = upload.Sha256,
+            });
+        }
+
+        run.Data = JsonSerializer.Deserialize<JsonElement>(root.ToJsonString());
+        return new Outcome("out", new { fields = fields.Count, files = uploads.Count });
+    }
+
+    /// <summary>
+    /// Create form link (ADR 0071): one personal, one-use link for one customer to a workflow's customer form, kept in Verso's own database (only the token's
+    /// hash), with the carried values for the form's run. The link (<c>{ url, expiresAt }</c>) is merged under the result name. A carried value the data can't
+    /// give takes 'failed' (nothing is created). A resumed run finds the same link. A test run makes none: its URL ends in <c>test-link</c>.
+    /// </summary>
+    private async Task<Outcome> CreateFormLinkAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        var (items, problem) = Forms.CreateFormLinkStep.ParseCarry(QuerySetting(node, "carry"));
+        if (problem is not null)
+        {
+            throw new StepException("form_link.config", $"Step '{node.Title}': {problem}", retryable: false);
+        }
+
+        var (values, issues) = Forms.CreateFormLinkStep.ResolveCarry(items, run.Data);
+        if (issues.Count == 0 && values.ToJsonString().Length > FormRequest.MaxCarriedLength)
+        {
+            issues.Add(("form_link.values_too_long", $"The carried values are longer than {FormRequest.MaxCarriedLength:N0} characters together.", ""));
+        }
+
+        if (issues.Count > 0)
+        {
+            return new Outcome(Forms.CreateFormLinkStep.Failed, new { issues = issues.Select(i => new { code = i.Code, message = i.Message, field = i.Field }) });
+        }
+
+        var resultName = Forms.CreateFormLinkStep.ResultName(node.Config);
+        var workflowKey = QuerySetting(node, "workflow").Trim();
+        var now = clock.GetUtcNow();
+        var execution = run.Execution;
+        if (execution.IsTest)
+        {
+            // ADR 0047: a test run makes no link anyone could open.
+            var testUrl = Forms.FormLinks.Url(formLinks?.BaseUrl ?? "", Forms.FormLinks.TestToken) ?? "https://forms.example" + Forms.FormLinks.PagePath + Forms.FormLinks.TestToken;
+            var testExpires = now.AddDays(Forms.CreateFormLinkStep.ExpiresDays(node.Config));
+            run.Data = WithResult(run.Data, resultName, new JsonObject { ["url"] = testUrl, ["expiresAt"] = testExpires }, "form_link.data_not_object");
+            return new Outcome(Forms.CreateFormLinkStep.Created, new { simulated = true, test = true, note = "Test run: no link was made.", workflow = workflowKey });
+        }
+
+        if (formLinks is null || !formLinks.Keys.IsConfigured || Forms.FormLinks.Url(formLinks.BaseUrl, "x") is null)
+        {
+            throw new StepException("form_link.not_configured",
+                $"Step '{node.Title}' can't make a link: the Worker needs PublicForms:BaseUrl (an https address) and Secrets:MasterKey. Ask an administrator.", retryable: false);
+        }
+
+        var link = await db.FormRequests.SingleOrDefaultAsync(r => r.SourceExecutionId == execution.Id && r.SourceNodeId == node.Id && r.SourceIteration == run.Iteration, ct);
+        if (link is null)
+        {
+            var target = await db.Workflows.AsNoTracking().Include(w => w.Versions).SingleOrDefaultAsync(w => w.Key == workflowKey, ct);
+            if (target is null || !target.IsActive || target.LatestPublished is not { } version
+                || FormRunStep.Read(version.Definition, FormSubmissionStep.AccessPortal) is null)
+            {
+                throw new StepException("form_link.target_invalid",
+                    $"Step '{node.Title}' can't make a link: workflow '{workflowKey}' must be active and its latest published version must start with a Form submission step for customers that has fields.", retryable: false);
+            }
+
+            var id = Guid.CreateVersion7(now);
+            link = FormRequest.Create(id, target.Id, target.Key, Forms.FormLinks.Hash(formLinks.Keys.Token(id)), values.ToJsonString(),
+                execution.Id, node.Id, run.Iteration, now, now.AddDays(Forms.CreateFormLinkStep.ExpiresDays(node.Config)));
+            db.FormRequests.Add(link); // saved with the step's success
+            db.AuditEntries.Add(AuditEntry.Record(Forms.CreateFormLinkStep.FormLinkCreatedAction, ExecutionService.EntityType, execution.Id.ToString(), ActorId, ActorName, now,
+                JsonSerializer.Serialize(new { requestId = id, workflowKey = target.Key, expiresAt = link.ExpiresAt }), execution.CorrelationId));
+        }
+
+        var url = Forms.FormLinks.Url(formLinks.BaseUrl, formLinks.Keys.Token(link.Id))!;
+        run.Data = WithResult(run.Data, resultName, new JsonObject { ["url"] = url, ["expiresAt"] = link.ExpiresAt }, "form_link.data_not_object");
+        return new Outcome(Forms.CreateFormLinkStep.Created, new { requestId = link.Id, workflow = link.WorkflowKey, expiresAt = link.ExpiresAt });
+    }
+
+    /// <summary>The staging name of a form's n-th file (ADR 0070): <c>{node}-f{n}</c>.</summary>
+    internal static string FormFileNode(string nodeId, int position) => $"{nodeId}-f{position}";
+
+    private static StepException FormFileUnavailable(Workflows.WorkflowNode node, FormFileAnswer answer) =>
+        new("form.file_unavailable", $"Step '{node.Title}' can't take the file of '{answer.Field.Label}' ({answer.Path}): it is no longer available or another run took it. Send the form again.", retryable: false);
+
+    /// <summary>Replaces the value at a path such as <c>holders[1].idScan</c> that <see cref="FormSubmissionStep.FileAnswers"/> found.</summary>
+    private static void SetAt(JsonNode root, string path, JsonNode value)
+    {
+        var parts = path.Split('.');
+        var current = root;
+        for (var i = 0; i < parts.Length; i++)
+        {
+            var part = parts[i];
+            var bracket = part.IndexOf('[', StringComparison.Ordinal);
+            var name = bracket < 0 ? part : part[..bracket];
+            var last = i == parts.Length - 1;
+            if (bracket < 0)
+            {
+                if (last)
+                {
+                    current[name] = value;
+                    return;
+                }
+
+                current = current[name]!;
+            }
+            else
+            {
+                var index = int.Parse(part[(bracket + 1)..^1], System.Globalization.CultureInfo.InvariantCulture);
+                var list = current[name]!.AsArray();
+                if (last)
+                {
+                    list[index] = value;
+                    return;
+                }
+
+                current = list[index]!;
+            }
+        }
     }
 
     private sealed record StepResult(string? Port, ExecutionStep Step);
@@ -829,7 +1008,8 @@ public sealed partial class ExecutionEngine(
         // The payload arrived with the submission (for folder-input, the Worker read the file and submitted it).
         NodeCatalog.ApiTrigger or NodeCatalog.ErpConnector or NodeCatalog.SftpFolder or NodeCatalog.FtpsFolder or NodeCatalog.DatabaseQuery or NodeCatalog.ScheduledTrigger
             or NodeCatalog.ManualTrigger or NodeCatalog.FolderInput => Task.FromResult(new Outcome("out", null)),
-        NodeCatalog.FormSubmission => Task.FromResult(FormSubmission(run, node)),
+        NodeCatalog.FormSubmission => FormSubmissionAsync(run, node, ct),
+        NodeCatalog.CreateFormLink => CreateFormLinkAsync(run, node, ct),
         NodeCatalog.FileUpload => FileUploadAsync(run, node, ct),
         NodeCatalog.EmailInbox => EmailInboxAsync(run, node, ct),
         NodeCatalog.LookupEnrich => LookupEnrichAsync(run, node, ct),
@@ -1627,6 +1807,14 @@ public sealed partial class ExecutionEngine(
                 .OrderBy(a => a.Position).ToListAsync(ct);
             staged.AddRange(rows.Select(a => (DocumentKeys.Staging(execution.Id, $"{trigger.Id}-a{a.Position}", 0, a.Extension), a.Sha256, a.Extension, a.FileName)));
         }
+        else if (trigger.Type == NodeCatalog.FormSubmission)
+        {
+            // ADR 0070: every file the run's form took, in form order.
+            var rows = await db.Uploads.AsNoTracking()
+                .Where(u => u.ExecutionId == execution.Id && u.Kind == UploadKind.FormFile && u.Position != null)
+                .OrderBy(u => u.Position).ToListAsync(ct);
+            staged.AddRange(rows.Select(u => (DocumentKeys.Staging(execution.Id, FormFileNode(trigger.Id, u.Position!.Value), 0, u.Extension), u.Sha256, u.Extension, u.FileName)));
+        }
 
         var files = new List<ReceivedFile>(staged.Count);
         foreach (var (key, sha256, extension, fileName) in staged)
@@ -2286,7 +2474,20 @@ public sealed partial class ExecutionEngine(
         var execution = run.Execution;
         var trigger = run.Start;
         string key, sha256, extension;
-        if (QuerySetting(node, "source") == ExtractFieldsStep.SourceAttachment)
+        if (QuerySetting(node, "source") == ExtractFieldsStep.SourceAttachment && trigger.Type == NodeCatalog.FormSubmission)
+        {
+            // ADR 0070: the n-th file the run's form took, in form order.
+            var position = Math.Clamp(QueryNumber(node, "attachment", 1), 1, ExtractFieldsStep.MaxAttachment);
+            var file = await db.Uploads.AsNoTracking()
+                .SingleOrDefaultAsync(u => u.ExecutionId == execution.Id && u.Kind == UploadKind.FormFile && u.Position == position, ct);
+            if (file is null)
+            {
+                return NoSource($"The form has no file number {position}.");
+            }
+
+            (key, sha256, extension) = (DocumentKeys.Staging(execution.Id, FormFileNode(trigger.Id, position), 0, file.Extension), file.Sha256, file.Extension);
+        }
+        else if (QuerySetting(node, "source") == ExtractFieldsStep.SourceAttachment)
         {
             var position = Math.Clamp(QueryNumber(node, "attachment", 1), 1, ExtractFieldsStep.MaxAttachment);
             var references = trigger.Type == NodeCatalog.EmailInbox && run.Data.TryGetProperty("attachments", out var list) && list.ValueKind == JsonValueKind.Array
@@ -3623,7 +3824,17 @@ public sealed partial class ExecutionEngine(
             return;
         }
 
-        if (node.Type == NodeCatalog.ProtectPdf)
+        if (node.Type == NodeCatalog.FormSubmission && step.OutputPort == "out")
+        {
+            // ADR 0070: the file answers are rewritten with what was stored; taking them again finds them taken by this run and changes nothing else.
+            await FormSubmissionAsync(run, node, ct);
+        }
+        else if (node.Type == NodeCatalog.CreateFormLink && step.OutputPort == Forms.CreateFormLinkStep.Created)
+        {
+            // ADR 0071: the link is found again (one per run, step and item) and its address made again from the key; nothing new is created.
+            await CreateFormLinkAsync(run, node, ct);
+        }
+        else if (node.Type == NodeCatalog.ProtectPdf)
         {
             // ADR 0056: a step that took 'failed' made nothing and leaves the source document in place. A locked document is the run's document from here
             // on, and its generated password is derived again (it is never stored), but only with the master key it was made with.
@@ -3989,6 +4200,10 @@ public sealed partial class ExecutionEngine(
                 break;
             case (NodeCatalog.FormSubmission, FormSubmissionStep.Failed):
                 execution.Reject("data.form_invalid", $"The submitted data doesn't answer the form of step '{last.Title}' (see its issues).", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
+            case (NodeCatalog.CreateFormLink, Forms.CreateFormLinkStep.Failed):
+                execution.Reject("data.form_link_invalid", $"Step '{last.Title}' can't make the form link: a value it carries is missing or not a plain value (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
             case (NodeCatalog.EmailInbox, "failed"):

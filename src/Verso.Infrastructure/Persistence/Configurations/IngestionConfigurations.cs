@@ -113,8 +113,11 @@ internal sealed class UploadConfiguration : IEntityTypeConfiguration<Upload>
         builder.Property(u => u.Content).HasColumnType("varbinary(max)");
         builder.Property(u => u.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
         builder.Property(u => u.UploadedBy).HasMaxLength(200).IsRequired();
+        builder.Property(u => u.Kind).HasConversion<string>().HasMaxLength(16).IsUnicode(false).HasDefaultValue(UploadKind.Run).HasSentinel((UploadKind)(-1)).IsRequired();
 
-        builder.HasIndex(u => new { u.WorkflowId, u.Sha256 }).IsUnique().HasDatabaseName("UX_Uploads_WorkflowHash");
+        // The same file starts one File upload run only; form files (ADR 0070) may repeat.
+        builder.HasIndex(u => new { u.WorkflowId, u.Sha256 }).IsUnique().HasFilter("[Kind] = 'Run'").HasDatabaseName("UX_Uploads_WorkflowHash");
+        builder.HasIndex(u => new { u.ExecutionId, u.Position }).HasFilter("[Kind] = 'FormFile'").HasDatabaseName("IX_Uploads_FormFiles");
         builder.HasIndex(u => new { u.Status, u.CreatedAt }).HasDatabaseName("IX_Uploads_StatusCreated");
     }
 }
@@ -281,5 +284,28 @@ internal sealed class FtpsWatchConfiguration : IEntityTypeConfiguration<FtpsWatc
         builder.Property(w => w.WorkflowKey).HasMaxLength(100).IsRequired();
         builder.Property(w => w.ConnectionKey).HasMaxLength(64).IsRequired();
         builder.Property(w => w.LastCode).HasMaxLength(64);
+    }
+}
+
+internal sealed class FormRequestConfiguration : IEntityTypeConfiguration<FormRequest>
+{
+    public void Configure(EntityTypeBuilder<FormRequest> builder)
+    {
+        // ADR 0071. Workflow and run ids reference other schemas by value, no foreign key (plan section 3).
+        builder.ToTable("FormRequests", Schemas.Ingestion);
+        builder.HasKey(r => r.Id);
+        builder.Property(r => r.Id).ValueGeneratedNever();
+        builder.Property(r => r.WorkflowKey).HasMaxLength(FormRequest.MaxWorkflowKeyLength).IsRequired();
+        builder.Property(r => r.TokenHash).HasMaxLength(64).IsFixedLength().IsUnicode(false).IsRequired();
+        builder.Property(r => r.Carried).HasMaxLength(FormRequest.MaxCarriedLength).IsRequired();
+        builder.Property(r => r.SourceNodeId).HasMaxLength(FormRequest.MaxNodeIdLength).IsRequired();
+        builder.Property(r => r.Status).HasConversion<string>().HasMaxLength(16).IsUnicode(false).IsRequired();
+        builder.Property(r => r.RowVersion).IsRowVersion();
+
+        // The page finds a link by its token's hash; one link per run, step and loop item (a resumed run finds it); the daily cap counts used links.
+        builder.HasIndex(r => r.TokenHash).IsUnique().HasDatabaseName("UX_FormRequests_TokenHash");
+        builder.HasIndex(r => new { r.SourceExecutionId, r.SourceNodeId, r.SourceIteration }).IsUnique().HasDatabaseName("UX_FormRequests_Source");
+        builder.HasIndex(r => new { r.WorkflowId, r.UsedAt }).HasFilter("[UsedAt] IS NOT NULL").HasDatabaseName("IX_FormRequests_Used");
+        builder.HasIndex(r => r.ExpiresAt).HasFilter("[Status] = 'Open'").HasDatabaseName("IX_FormRequests_Open");
     }
 }

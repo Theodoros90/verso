@@ -38,6 +38,8 @@ public static class DependencyInjection
         // Encrypts the passwords Verso stores (ADR 0015). The master key comes from the environment or a secret store, never from the database.
         services.AddSingleton<Application.Mail.ISecretProtector>(new Security.AesGcmSecretProtector(configuration["Secrets:MasterKey"]));
         services.AddSingleton<Application.Executions.IPdfPasswords>(new Security.MasterKeyPdfPasswords(configuration["Secrets:MasterKey"]));
+        services.AddSingleton<Application.Forms.IFormLinkKeys>(new Security.MasterKeyFormLinks(configuration["Secrets:MasterKey"])); // ADR 0071
+        services.AddSingleton(Options.Create(PublicFormOptionsFrom(configuration))); // ADR 0071
 
         services.AddSingleton(Options.Create(UploadOptionsFrom(configuration)));
 
@@ -449,6 +451,45 @@ public static class DependencyInjection
             }
 
             options.Retention = retention;
+        }
+
+        return options;
+    }
+
+    /// <summary>
+    /// Customer form settings (ADR 0071), section <c>PublicForms</c>. Out-of-range limits are refused at start rather than weakened silently.
+    /// </summary>
+    public static Application.Forms.PublicFormOptions PublicFormOptionsFrom(IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        var section = configuration.GetSection(Application.Forms.PublicFormOptions.Section);
+        var options = new Application.Forms.PublicFormOptions
+        {
+            Enabled = bool.TryParse(section["Enabled"], out var enabled) && enabled,
+            BaseUrl = section["BaseUrl"]?.Trim() ?? "",
+        };
+
+        int Number(string name, int fallback, int min, int max)
+        {
+            if (section[name] is not { } text)
+            {
+                return fallback;
+            }
+
+            if (!int.TryParse(text, CultureInfo.InvariantCulture, out var value) || value < min || value > max)
+            {
+                throw new InvalidOperationException($"{Application.Forms.PublicFormOptions.Section}:{name} must be a number from {min} to {max}.");
+            }
+
+            return value;
+        }
+
+        options.PerAddressPerMinute = Number(nameof(options.PerAddressPerMinute), options.PerAddressPerMinute, 1, 600);
+        options.ProofOfWorkBits = Number(nameof(options.ProofOfWorkBits), options.ProofOfWorkBits, 8, 24);
+        options.DailyCapPerWorkflow = Number(nameof(options.DailyCapPerWorkflow), options.DailyCapPerWorkflow, 1, 100_000);
+        if (options.BaseUrl.Length > 0 && Application.Forms.FormLinks.Url(options.BaseUrl, "x") is null)
+        {
+            throw new InvalidOperationException($"{Application.Forms.PublicFormOptions.Section}:BaseUrl must be an absolute https address without a query, such as https://forms.bank.example.");
         }
 
         return options;

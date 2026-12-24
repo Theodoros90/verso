@@ -4,7 +4,7 @@ namespace Verso.Worker;
 
 /// <summary>
 /// File upload retention (ADR 0023; runs only here): once an hour, staged uploads no run has taken within <c>Uploads:Retention</c> are
-/// expired or deleted. A failing pass is logged and the next one tries again; each row's state is in the database.
+/// expired or deleted, and customer form links past their time expire (ADR 0071). A failing pass is logged and the next one tries again; each row's state is in the database.
 /// </summary>
 internal sealed partial class UploadRetentionService(IServiceScopeFactory scopes, ILogger<UploadRetentionService> logger) : BackgroundService
 {
@@ -18,6 +18,7 @@ internal sealed partial class UploadRetentionService(IServiceScopeFactory scopes
             {
                 await using var scope = scopes.CreateAsyncScope();
                 var changed = await scope.ServiceProvider.GetRequiredService<UploadRetention>().RunOnceAsync(stoppingToken);
+                changed += await scope.ServiceProvider.GetRequiredService<Verso.Application.Forms.FormRequestRetention>().RunOnceAsync(stoppingToken); // ADR 0071
                 if (changed > 0)
                 {
                     LogPass(logger, changed);
@@ -48,7 +49,7 @@ internal sealed partial class UploadRetentionService(IServiceScopeFactory scopes
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Upload retention pass: {Changed} unused upload(s) expired or removed")]
+    [LoggerMessage(Level = LogLevel.Information, Message = "Upload retention pass: {Changed} unused upload(s) or form link(s) expired or removed")]
     private static partial void LogPass(ILogger logger, int changed);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Upload retention pass failed")]

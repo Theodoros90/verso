@@ -586,6 +586,16 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                     .Items.Select(f => new { name = f.Name, path = f.Path }).ToList(),
             })
             .ToList();
+        // Create form link steps (ADR 0071): which customer form a workflow sends links to, for how long, and which data paths it carries.
+        var formLinks = parsed.Nodes.Where(n => n.Type == NodeCatalog.CreateFormLink)
+            .Select(n => new
+            {
+                nodeId = n.Id,
+                workflow = Forms.CreateFormLinkStep.Setting(n.Config, "workflow"),
+                expiresDays = Forms.CreateFormLinkStep.ExpiresDays(n.Config),
+                carry = Forms.CreateFormLinkStep.ParseCarry(Forms.CreateFormLinkStep.Setting(n.Config, "carry")).Items.Select(c => new { name = c.Name, path = c.Path }).ToList(),
+            })
+            .ToList();
         // Send SMS steps: the connection key and the number and text TEMPLATES (placeholders and fixed words); a data value never exists at design time.
         var smsSends = parsed.Nodes.Where(n => n.Type == NodeCatalog.SendSms)
             .Select(n => new
@@ -804,6 +814,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (aiDrafts.Count > 0)
         {
             details["aiDrafts"] = aiDrafts;
+        }
+
+        if (formLinks.Count > 0)
+        {
+            details["formLinks"] = formLinks;
         }
 
         if (smsSends.Count > 0)

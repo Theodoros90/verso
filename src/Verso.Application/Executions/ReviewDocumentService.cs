@@ -32,7 +32,7 @@ public sealed class ReviewDocumentService(IVersoDbContext db, IDocumentStore sto
         }
 
         // The trigger is the run's first step; its id and type say where the Worker staged the file (ADR 0023 / 0024).
-        var trigger = execution.Steps.Where(s => s.NodeType is NodeCatalog.FileUpload or NodeCatalog.EmailInbox).OrderBy(s => s.Sequence).FirstOrDefault();
+        var trigger = execution.Steps.Where(s => s.NodeType is NodeCatalog.FileUpload or NodeCatalog.EmailInbox or NodeCatalog.FormSubmission).OrderBy(s => s.Sequence).FirstOrDefault();
         (string Key, string Sha256, string Extension, string FileName)? file = null;
         if (trigger?.NodeType == NodeCatalog.FileUpload && execution.IdempotencyKey.StartsWith(Uploads.UploadService.KeyPrefix, StringComparison.Ordinal)
             && Guid.TryParseExact(execution.IdempotencyKey[Uploads.UploadService.KeyPrefix.Length..], "N", out var uploadId))
@@ -56,9 +56,21 @@ public sealed class ReviewDocumentService(IVersoDbContext db, IDocumentStore sto
             }
         }
 
+        else if (trigger?.NodeType == NodeCatalog.FormSubmission)
+        {
+            // ADR 0070: the n-th file the run's form took.
+            var position = Math.Clamp(request?["attachment"]?.GetValue<int>() ?? 1, 1, ExtractFieldsStep.MaxAttachment);
+            var upload = await db.Uploads.AsNoTracking()
+                .SingleOrDefaultAsync(u => u.ExecutionId == execution.Id && u.Kind == Domain.Ingestion.UploadKind.FormFile && u.Position == position, ct);
+            if (upload is not null)
+            {
+                file = (DocumentKeys.Staging(execution.Id, ExecutionEngine.FormFileNode(trigger.NodeId, position), 0, upload.Extension), upload.Sha256, upload.Extension, upload.FileName);
+            }
+        }
+
         if (file is not { } found)
         {
-            return AppError.NotFound("review.no_document", "This run has no document to show (it did not start from a File upload or an Email inbox attachment).");
+            return AppError.NotFound("review.no_document", "This run has no document to show (it did not start from a File upload, an Email inbox attachment or a form with a file).");
         }
 
         var bytes = await store.ReadAsync(found.Key, ct);

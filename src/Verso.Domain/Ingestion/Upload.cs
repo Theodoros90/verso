@@ -8,8 +8,15 @@ public enum UploadStatus
     Expired,
 }
 
+/// <summary>What an upload is for: the file a File upload run starts with (ADR 0023), or a file answer of a form (ADR 0070).</summary>
+public enum UploadKind
+{
+    Run,
+    FormFile,
+}
+
 /// <summary>
-/// One file uploaded for a workflow's File upload step (ADR 0023). The bytes are kept only while it is
+/// One file uploaded for a workflow's File upload step (ADR 0023) or for a file field of its form (ADR 0070). The bytes are kept only while it is
 /// <see cref="UploadStatus.Staged"/>; the record (name, size, hash) stays as the trace.
 /// </summary>
 public sealed class Upload
@@ -22,6 +29,8 @@ public sealed class Upload
 
     public Guid Id { get; private set; }
     public Guid WorkflowId { get; private set; }
+
+    public UploadKind Kind { get; private set; }
 
     /// <summary>Sanitised (no path, at most 200 characters).</summary>
     public string FileName { get; private set; } = "";
@@ -40,10 +49,21 @@ public sealed class Upload
 
     public UploadStatus Status { get; private set; }
     public Guid? ExecutionId { get; private set; }
+
+    /// <summary>A form file's place among the run's form files (1, 2, ...), set when the run takes it; null for a run upload.</summary>
+    public int? Position { get; private set; }
+
     public string UploadedBy { get; private set; } = "";
     public DateTimeOffset CreatedAt { get; private set; }
 
-    public static Upload Stage(Guid workflowId, string fileName, string extension, string contentType, byte[] content, string sha256, string uploadedBy, DateTimeOffset now)
+    public static Upload Stage(Guid workflowId, string fileName, string extension, string contentType, byte[] content, string sha256, string uploadedBy, DateTimeOffset now) =>
+        Create(UploadKind.Run, workflowId, fileName, extension, contentType, content, sha256, uploadedBy, now);
+
+    /// <summary>A file answer of a form, staged before the form is sent; no run yet (ADR 0070).</summary>
+    public static Upload StageFormFile(Guid workflowId, string fileName, string extension, string contentType, byte[] content, string sha256, string uploadedBy, DateTimeOffset now) =>
+        Create(UploadKind.FormFile, workflowId, fileName, extension, contentType, content, sha256, uploadedBy, now);
+
+    private static Upload Create(UploadKind kind, Guid workflowId, string fileName, string extension, string contentType, byte[] content, string sha256, string uploadedBy, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(content);
         ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
@@ -60,6 +80,7 @@ public sealed class Upload
         {
             Id = Guid.CreateVersion7(now),
             WorkflowId = workflowId,
+            Kind = kind,
             FileName = fileName,
             Extension = extension,
             ContentType = contentType,
@@ -79,6 +100,24 @@ public sealed class Upload
     {
         Status = UploadStatus.Taken;
         Content = null;
+    }
+
+    /// <summary>A form's run took this form file as its <paramref name="position"/>-th (ADR 0070). Taking it again for the same run changes nothing.</summary>
+    public void TakeForForm(Guid executionId, int position)
+    {
+        if (Kind != UploadKind.FormFile)
+        {
+            throw new DomainRuleException("upload.kind", $"Upload {Id} is not a form file.");
+        }
+
+        if (ExecutionId is { } other && other != executionId)
+        {
+            throw new DomainRuleException("upload.taken", $"Upload {Id} was taken by another run.");
+        }
+
+        ExecutionId = executionId;
+        Position = position;
+        MarkTaken();
     }
 
     /// <summary>The file was never used. Only a Staged upload expires.</summary>

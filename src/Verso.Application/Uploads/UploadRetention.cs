@@ -20,15 +20,17 @@ public sealed class UploadRetention(IVersoDbContext db, TimeProvider clock, IOpt
         var cutoff = clock.GetUtcNow() - options.Value.Retention;
         var old = await db.Uploads.AsNoTracking()
             .Where(u => u.Status == UploadStatus.Staged && u.CreatedAt < cutoff)
-            .Select(u => u.Id)
+            .Select(u => new { u.Id, u.Kind })
             .ToListAsync(ct);
 
         var changed = 0;
-        foreach (var id in old)
+        foreach (var (id, kind) in old.Select(u => (u.Id, u.Kind)))
         {
             ct.ThrowIfCancellationRequested();
             var key = UploadService.KeyPrefix + id.ToString("N");
-            if (await db.Executions.AnyAsync(e => e.IdempotencyKey == key, ct))
+
+            // A form file (ADR 0070) is named by a run's data, not its key: expired, never deleted, so a late run says the file is no longer available.
+            if (kind == UploadKind.FormFile || await db.Executions.AnyAsync(e => e.IdempotencyKey == key, ct))
             {
                 changed += await db.Uploads.Where(u => u.Id == id && u.Status == UploadStatus.Staged)
                     .ExecuteUpdateAsync(s => s.SetProperty(u => u.Status, UploadStatus.Expired).SetProperty(u => u.Content, (byte[]?)null), ct);

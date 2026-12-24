@@ -47,6 +47,10 @@ public static class DependencyInjection
         services.AddScoped<ExecutionService>();
         services.AddScoped<EventService>(); // events for Wait for event steps (ADR 0036)
         services.AddScoped<Uploads.UploadService>();
+        services.AddScoped<Uploads.FormFileService>();
+        services.AddSingleton<Forms.FormLinkSettings>(); // ADR 0071
+        services.AddScoped<Forms.PublicFormService>();
+        services.AddScoped<Forms.FormRequestRetention>();
         services.AddScoped<ExecutionQueries>();
         services.AddScoped<DocumentService>();
         services.AddScoped<Executions.ReviewDocumentService>(); // the run's document for a Human review (ADR 0029)

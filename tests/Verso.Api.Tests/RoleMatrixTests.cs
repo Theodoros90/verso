@@ -172,6 +172,10 @@ public sealed class RoleMatrixTests(MigratedDatabaseFixture fixture)
         { "POST", "/api/v1/workflows/{key}/executions", "/api/v1/workflows/no-such-workflow/executions", "OX" },
         { "POST", "/api/v1/workflows/{key}/uploads", "/api/v1/workflows/no-such-workflow/uploads", "OX" },
         { "GET", "/api/v1/workflows/{key}/upload-settings", "/api/v1/workflows/no-such-workflow/upload-settings", "OX" },
+        { "POST", "/api/v1/workflows/{key}/form-files", "/api/v1/workflows/no-such-workflow/form-files?field=f", "OX" },
+        // Customer forms (ADR 0071): no sign-in; switched off in tests, so every caller gets the same 404.
+        { "GET", "/api/v1/public/forms/{token}", "/api/v1/public/forms/no-such-link", Anyone },
+        { "POST", "/api/v1/public/forms/{token}", "/api/v1/public/forms/no-such-link", Anyone },
         { "POST", "/api/v1/events", "/api/v1/events", "OX" },
         { "GET", "/api/v1/executions/", "/api/v1/executions", AnyRole },
         { "GET", "/api/v1/executions/{id:guid}", $"/api/v1/executions/{Id}", AnyRole },

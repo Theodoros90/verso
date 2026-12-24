@@ -45,6 +45,7 @@ public static class NodeCatalog
     public const string WriteDatabase = "write-database";
     public const string CallProcedure = "call-procedure";
     public const string RunCommand = "run-command";
+    public const string CreateFormLink = "request-form";
     public const string FetchApi = "fetch-api";
     public const string SendSms = "send-sms";
     public const string AiExtract = "ai-extract";
@@ -298,7 +299,7 @@ public static class NodeCatalog
     public static readonly IReadOnlyDictionary<string, string> FormAccess = new Dictionary<string, string>
     {
         ["staff"] = "Signed-in staff",
-        ["portal-customers"] = "Portal customers (not supported)",
+        ["portal-customers"] = "Customers (personal link)",
     };
 
     /// <summary>Check intervals of the SFTP and FTPS folder inputs: the Folder input's choices (<see cref="FolderScanIntervals"/>), the custom one in <c>pollMs</c>.</summary>
@@ -582,7 +583,7 @@ public static class NodeCatalog
             """{ "connection": "", "conn": "Core banking", "query": "SELECT * FROM customers WHERE customer_id = :customerId", "params": "{\"customerId\":\"C-001\"}", "sql": "SELECT id, name, email FROM customers WHERE status = 'NEW' ORDER BY id", "keyColumn": "id", "cron": "*/15 * * * *", "tz": "Europe/Nicosia", "maxRows": 100, "timeoutSeconds": 30 }"""),
 
         Node(FormSubmission, "Form submission", "input",
-            "Starts a run from a form that signed-in Operators and Admins fill in from the workflow list (Fill in form…). Each answer goes under its field's data path, and the step checks the data against the form. No public form is published.",
+            "Starts a run from a form. Signed-in staff: Operators and Admins fill it in from the workflow list (Fill in form…). Customers (personal link): a Create form link step makes a one-use link for one customer (ADR 0071). Each answer goes under its field's data path, and the step checks the data against the form.",
             [], [new PortDto("out", "Out", true), new PortDto(Executions.FormSubmissionStep.Failed, "Failed", false)],
             $$"""
             { "type": "object",
@@ -590,14 +591,22 @@ public static class NodeCatalog
                 "name": { "type": "string", "title": "Form name", "minLength": 1, "maxLength": 100 },
                 "access": { "type": "string", "title": "Access", "enum": {{JsonSerializer.Serialize(FormAccess.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(FormAccess.Values)}} },
                 "fields": { "type": "array", "title": "Form fields", "maxItems": {{Executions.FormSubmissionStep.MaxFields}},
-                  "description": "The questions of the form. Each answer goes into the run data under its data path. Choice: list the choices separated by commas.",
+                  "description": "The questions of the form. Each answer goes into the run data under its data path. A repeating section's answers are a list: a field whose Section is that section's data path is asked in each item, its data path inside the item. Show when: ask the field only when an earlier field's answer matches.",
                   "items": { "type": "object", "required": ["label", "path", "type"],
                     "properties": {
                       "label": { "type": "string", "title": "Label", "maxLength": {{Executions.FormSubmissionStep.MaxLabelLength}} },
                       "path": { "type": "string", "title": "Data path", "maxLength": 200, "x-widget": "mono" },
                       "type": { "type": "string", "title": "Type", "enum": {{JsonSerializer.Serialize(Executions.FormSubmissionStep.Types.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.FormSubmissionStep.Types.Values)}} },
-                      "options": { "type": "string", "title": "Choices (for Choice)", "maxLength": {{Executions.FormSubmissionStep.MaxOptionsText}} },
-                      "required": { "type": "boolean", "title": "Required" } } } },
+                      "options": { "type": "string", "title": "Choices (separated by commas)", "maxLength": {{Executions.FormSubmissionStep.MaxOptionsText}}, "x-showWhen": { "field": "type", "equals": "{{Executions.FormSubmissionStep.Choice}}" } },
+                      "min": { "type": "integer", "title": "Fewest items", "minimum": 0, "maximum": {{Executions.FormSubmissionStep.MaxItems}}, "x-showWhen": { "field": "type", "equals": "{{Executions.FormSubmissionStep.List}}" } },
+                      "max": { "type": "integer", "title": "Most items", "minimum": 1, "maximum": {{Executions.FormSubmissionStep.MaxItems}}, "x-showWhen": { "field": "type", "equals": "{{Executions.FormSubmissionStep.List}}" } },
+                      "accept": { "type": "string", "title": "Accepted file types (empty: PDF)", "maxLength": 200, "x-showWhen": { "field": "type", "equals": "{{Executions.FormSubmissionStep.File}}" } },
+                      "maxSize": { "type": "string", "title": "Largest file", "enum": {{JsonSerializer.Serialize(UploadSizes.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(UploadSizes.Values)}}, "x-showWhen": { "field": "type", "equals": "{{Executions.FormSubmissionStep.File}}" } },
+                      "required": { "type": "boolean", "title": "Required" },
+                      "section": { "type": "string", "title": "Section (data path of a repeating section above; empty: none)", "maxLength": 200, "x-widget": "mono", "x-showWhen": { "field": "type", "notEquals": "{{Executions.FormSubmissionStep.List}}" } },
+                      "showField": { "type": "string", "title": "Show when field (data path of an earlier field; empty: always)", "maxLength": 200, "x-widget": "mono" },
+                      "showOp": { "type": "string", "title": "Show when it", "enum": {{JsonSerializer.Serialize(Executions.FormSubmissionStep.ShowOps.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.FormSubmissionStep.ShowOps.Values)}}, "x-showWhen": { "field": "showField", "filled": true } },
+                      "showValue": { "type": "string", "title": "Show when value (yes / no: true or false)", "maxLength": {{Executions.FormSubmissionStep.MaxShowValueLength}}, "x-showWhen": { "field": "showField", "filled": true } } } } },
                 "sample": { "type": "string", "title": "Sample submission (JSON, simulated)", "maxLength": 4000, "x-widget": "json", "x-showWhen": { "field": "fields", "filled": false } } },
               "required": ["name", "access"] }
             """,
@@ -861,6 +870,22 @@ public static class NodeCatalog
               "required": ["command", "resultName"] }
             """,
             """{ "command": "", "parameters": "", "resultName": "result" }"""),
+
+        Node(CreateFormLink, "Create form link", "process",
+            "Makes a personal link for one customer to a customer form (ADR 0071): the link works once and expires after the days you choose. The link is added to the data under the result name (url, expiresAt) for a following Send email or Send SMS step, such as {{formLink.url}}. The customer's answers start a run of the form's workflow, with the carried values under formRequest.",
+            [In], [new PortDto(Forms.CreateFormLinkStep.Created, "Created", true), new PortDto(Forms.CreateFormLinkStep.Failed, "Failed", false)],
+            $$"""
+            { "type": "object",
+              "properties": {
+                "workflow": { "type": "string", "title": "Form workflow (key)", "minLength": 1, "maxLength": 100, "x-widget": "mono",
+                  "description": "The key of the workflow that starts with a Form submission step for Customers (personal link)." },
+                "expiresDays": { "type": "integer", "title": "Link works for (days)", "minimum": 1, "maximum": {{Forms.CreateFormLinkStep.MaxExpiresDays}} },
+                "carry": { "type": "string", "title": "Values carried into the form's run", "maxLength": 2000, "x-widget": "multiline",
+                  "description": "One name = data.path per line, such as customerId = customer.id. The form's run gets them under formRequest; the customer never sees them." },
+                "resultName": { "type": "string", "title": "Result name", "minLength": 1, "maxLength": 30, "pattern": "{{Escape(Executions.DatabaseQueryStep.ResultNamePattern)}}", "x-widget": "mono" } },
+              "required": ["workflow", "resultName"] }
+            """,
+            """{ "workflow": "", "expiresDays": 7, "carry": "customerId = customer.id", "resultName": "formLink" }"""),
 
         Node(CallProcedure, "Call stored procedure", "process",
             "Calls one stored procedure on a database connection by its name, with parameters taken from the run's data (ADR 0039). One that only reads runs in a transaction that is always rolled back, and its first result is added to the data under the result name. One that changes data needs writes switched on too, is committed, never retried automatically and never repeated on resume. The connection must have stored procedures switched on by an administrator. SQL Server and MySQL / MariaDB only.",

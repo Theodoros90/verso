@@ -2007,6 +2007,87 @@ namespace Verso.Infrastructure.Persistence.Migrations
                     b.ToTable("FolderWatches", "ingestion");
                 });
 
+            modelBuilder.Entity("Verso.Domain.Ingestion.FormRequest", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Carried")
+                        .IsRequired()
+                        .HasMaxLength(4096)
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid?>("ExecutionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<Guid>("SourceExecutionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("SourceIteration")
+                        .HasColumnType("int");
+
+                    b.Property<string>("SourceNodeId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(16)");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("char(64)")
+                        .IsFixedLength();
+
+                    b.Property<DateTimeOffset?>("UsedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("WorkflowId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("WorkflowKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ExpiresAt")
+                        .HasDatabaseName("IX_FormRequests_Open")
+                        .HasFilter("[Status] = 'Open'");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique()
+                        .HasDatabaseName("UX_FormRequests_TokenHash");
+
+                    b.HasIndex("WorkflowId", "UsedAt")
+                        .HasDatabaseName("IX_FormRequests_Used")
+                        .HasFilter("[UsedAt] IS NOT NULL");
+
+                    b.HasIndex("SourceExecutionId", "SourceNodeId", "SourceIteration")
+                        .IsUnique()
+                        .HasDatabaseName("UX_FormRequests_Source");
+
+                    b.ToTable("FormRequests", "ingestion");
+                });
+
             modelBuilder.Entity("Verso.Domain.Ingestion.FtpsWatch", b =>
                 {
                     b.Property<Guid>("WorkflowId")
@@ -2354,6 +2435,17 @@ namespace Verso.Infrastructure.Persistence.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(16)")
+                        .HasDefaultValue("Run");
+
+                    b.Property<int?>("Position")
+                        .HasColumnType("int");
+
                     b.Property<string>("Sha256")
                         .IsRequired()
                         .HasMaxLength(64)
@@ -2379,12 +2471,17 @@ namespace Verso.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ExecutionId", "Position")
+                        .HasDatabaseName("IX_Uploads_FormFiles")
+                        .HasFilter("[Kind] = 'FormFile'");
+
                     b.HasIndex("Status", "CreatedAt")
                         .HasDatabaseName("IX_Uploads_StatusCreated");
 
                     b.HasIndex("WorkflowId", "Sha256")
                         .IsUnique()
-                        .HasDatabaseName("UX_Uploads_WorkflowHash");
+                        .HasDatabaseName("UX_Uploads_WorkflowHash")
+                        .HasFilter("[Kind] = 'Run'");
 
                     b.ToTable("Uploads", "ingestion");
                 });

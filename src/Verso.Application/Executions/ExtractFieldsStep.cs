@@ -72,7 +72,7 @@ public static partial class ExtractFieldsStep
     public static readonly IReadOnlyDictionary<string, string> Sources = new Dictionary<string, string>
     {
         [SourceUpload] = "The uploaded file",
-        [SourceAttachment] = "An email attachment",
+        [SourceAttachment] = "An email attachment or form file",
     };
 
     public const string OcrReviewAlways = "always";

@@ -14,6 +14,7 @@ using Verso.Api.Mail;
 using Verso.Api.Realtime;
 using Verso.Api.Templates;
 using Verso.Api.Uploads;
+using Verso.Api.PublicForms;
 using Verso.Api.Configuration;
 using Verso.Api.Workflows;
 using Verso.Application;
@@ -54,6 +55,9 @@ builder.Services.AddRateLimiter(options =>
             Window = TimeSpan.FromMinutes(1),
             QueueLimit = 0,
         }));
+    // Customer forms (ADR 0071): no sign-in, so per client address.
+    var publicFormsPerMinute = Verso.Infrastructure.DependencyInjection.PublicFormOptionsFrom(builder.Configuration).PerAddressPerMinute;
+    options.AddPolicy(Verso.Api.PublicForms.PublicFormEndpoints.RateLimit, http => Verso.Api.PublicForms.PublicFormEndpoints.Partition(http, publicFormsPerMinute));
     options.OnRejected = (ctx, _) =>
     {
         ctx.HttpContext.Response.Headers.RetryAfter = "60";
@@ -120,7 +124,29 @@ builder.Services.AddHostedService<ExecutionEventRelay>();
 // Archived documents are read for downloads (the Worker writes them); both use Documents:RootPath.
 builder.Services.AddVersoDocumentStore(builder.Configuration);
 
+// Behind the bank's reverse proxy (ADR 0071): the client address comes from X-Forwarded-For, but only from the proxies listed.
+var knownProxies = builder.Configuration.GetSection("ForwardedHeaders:KnownProxies").Get<string[]>() ?? [];
+if (knownProxies.Length > 0)
+{
+    builder.Services.Configure<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions>(o =>
+    {
+        o.ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor;
+        o.KnownProxies.Clear();
+        o.KnownIPNetworks.Clear();
+        foreach (var proxy in knownProxies)
+        {
+            o.KnownProxies.Add(System.Net.IPAddress.Parse(proxy));
+        }
+    });
+}
+
 var app = builder.Build();
+
+if (knownProxies.Length > 0)
+{
+    app.UseForwardedHeaders();
+}
+
 
 app.UseCorrelationId();
 app.UseHttpLogging();
@@ -164,6 +190,7 @@ app.MapAssistantEndpoints();
 app.MapConfigurationEndpoints();
 app.MapExecutionEndpoints();
 app.MapUploadEndpoints();
+app.MapPublicFormEndpoints();
 app.MapDocumentEndpoints();
 app.MapAuditEndpoints();
 app.MapFolderInputEndpoints();

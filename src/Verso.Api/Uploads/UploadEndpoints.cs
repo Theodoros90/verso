@@ -76,7 +76,77 @@ public static class UploadEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
+        // ADR 0070: a file answer of a staff form, staged before the form is sent; no run starts.
+        app.MapPost("/api/v1/workflows/{key}/form-files", FormFileAsync)
+            .WithTags("Uploads")
+            .WithName("UploadFormFile")
+            .RequireAuthorization(Policies.Operate)
+            .RequireRateLimiting(UploadRateLimit)
+            .DisableAntiforgery()
+            .AddOpenApiOperationTransformer((operation, _, _) =>
+            {
+                operation.RequestBody = new OpenApiRequestBody
+                {
+                    Required = true,
+                    Content = new Dictionary<string, OpenApiMediaType>
+                    {
+                        ["multipart/form-data"] = new()
+                        {
+                            Schema = new OpenApiSchema
+                            {
+                                Type = JsonSchemaType.Object,
+                                Required = new HashSet<string> { FilePart },
+                                Properties = new Dictionary<string, IOpenApiSchema> { [FilePart] = new OpenApiSchema { Type = JsonSchemaType.String, Format = "binary" } },
+                            },
+                        },
+                    },
+                };
+                return Task.CompletedTask;
+            })
+            .Produces<FormFileDto>(StatusCodes.Status201Created)
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status413PayloadTooLarge);
+
         return app;
+    }
+
+    /// <summary>
+    /// In order: the workflow's published staff form has a file field <paramref name="field"/> (404 / 409, before the body is read); the request's body
+    /// limit is raised to the ceiling + 1 MB; one file part, read only up to the field's limit + 1 byte (400 / 413); then it is checked and staged (201).
+    /// </summary>
+    private static async Task<IResult> FormFileAsync(string key, string? field, FormFileService service, IOptions<UploadOptions> options, HttpContext http, CancellationToken ct)
+    {
+        var maxBytes = await service.MaxBytesAsync(key, field ?? "", ct);
+        if (!maxBytes.IsSuccess)
+        {
+            return maxBytes.Error!.ToProblem();
+        }
+
+        if (http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } sizeLimit)
+        {
+            sizeLimit.MaxRequestBodySize = options.Value.CeilingBytes + MultipartOverheadBytes;
+        }
+
+        var file = await ReadOneFileAsync(http, maxBytes.Value, ct);
+        if (file.TooLarge)
+        {
+            return TooLarge(await service.TooLargeAsync(key, field!, ct));
+        }
+
+        if (file.Problem is { } problem)
+        {
+            return Invalid(problem);
+        }
+
+        var result = await service.AcceptAsync(key, field!, file.FileName!, file.Content!, ct);
+        if (!result.IsSuccess)
+        {
+            return result.Error!.Code == "upload.too_large" ? TooLarge(result.Error) : result.Error.ToProblem();
+        }
+
+        return Results.Created($"/api/v1/workflows/{key}/form-files/{result.Value!.Id}", result.Value);
     }
 
     /// <summary>
@@ -99,11 +169,44 @@ public static class UploadEndpoints
             sizeLimit.MaxRequestBodySize = options.Value.CeilingBytes + MultipartOverheadBytes;
         }
 
+        var file = await ReadOneFileAsync(http, settings.Value!.MaxBytes, ct);
+        if (file.TooLarge)
+        {
+            return TooLarge(await service.TooLargeAsync(key, ct));
+        }
+
+        if (file.Problem is { } problem)
+        {
+            return Invalid(problem);
+        }
+
+        var (fileName, content) = (file.FileName!, file.Content!);
+        var result = await service.AcceptAsync(key, fileName, content, http.Request.Headers[CorrelationId.Header].FirstOrDefault() ?? CorrelationId.Get(http), ct);
+        if (!result.IsSuccess)
+        {
+            return result.Error!.Code == "upload.too_large" ? TooLarge(result.Error) : result.Error.ToProblem();
+        }
+
+        var submission = result.Value!;
+        return submission.Created
+            ? Results.Accepted($"/api/v1/executions/{submission.Execution.ExecutionId}", submission.Execution)
+            : Results.Ok(submission.Execution);
+    }
+
+    /// <summary>The one file of a multipart body, its problem (400), or too large (413).</summary>
+    internal sealed record OneFile(string? FileName, byte[]? Content, string? Problem, bool TooLarge);
+
+    /// <summary>
+    /// Reads a multipart body that holds exactly one part, a file named <c>file</c>, into memory only up to <paramref name="maxBytes"/> + 1 byte:
+    /// a larger file is refused at once without reading the rest.
+    /// </summary>
+    internal static async Task<OneFile> ReadOneFileAsync(HttpContext http, long maxBytes, CancellationToken ct)
+    {
         if (!MediaTypeHeaderValue.TryParse(http.Request.ContentType, out var mediaType)
             || !mediaType.MediaType.Equals("multipart/form-data", StringComparison.OrdinalIgnoreCase)
             || HeaderUtilities.RemoveQuotes(mediaType.Boundary).Value is not { Length: > 0 and <= 70 } boundary)
         {
-            return Invalid("Send the file as multipart/form-data with one part named 'file'.");
+            return new(null, null, "Send the file as multipart/form-data with one part named 'file'.", false);
         }
 
         string? fileName = null;
@@ -115,13 +218,13 @@ public static class UploadEndpoints
             {
                 if (content is not null || !IsFilePart(section, out var name))
                 {
-                    return Invalid("Send exactly one part: the file, named 'file'. No other parts or fields.");
+                    return new(null, null, "Send exactly one part: the file, named 'file'. No other parts or fields.", false);
                 }
 
-                content = await ReadLimitedAsync(section.Body, settings.Value!.MaxBytes, ct);
+                content = await ReadLimitedAsync(section.Body, maxBytes, ct);
                 if (content is null)
                 {
-                    return TooLarge(await service.TooLargeAsync(key, ct));
+                    return new(null, null, null, true);
                 }
 
                 fileName = name;
@@ -129,28 +232,14 @@ public static class UploadEndpoints
         }
         catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
         {
-            return TooLarge(await service.TooLargeAsync(key, ct)); // the body is over the request limit (ceiling + 1 MB)
+            return new(null, null, null, true); // the body is over the request limit (ceiling + 1 MB)
         }
         catch (InvalidDataException)
         {
-            return Invalid("The multipart body is malformed.");
+            return new(null, null, "The multipart body is malformed.", false);
         }
 
-        if (content is null)
-        {
-            return Invalid("Send exactly one part: the file, named 'file'.");
-        }
-
-        var result = await service.AcceptAsync(key, fileName!, content, http.Request.Headers[CorrelationId.Header].FirstOrDefault() ?? CorrelationId.Get(http), ct);
-        if (!result.IsSuccess)
-        {
-            return result.Error!.Code == "upload.too_large" ? TooLarge(result.Error) : result.Error.ToProblem();
-        }
-
-        var submission = result.Value!;
-        return submission.Created
-            ? Results.Accepted($"/api/v1/executions/{submission.Execution.ExecutionId}", submission.Execution)
-            : Results.Ok(submission.Execution);
+        return content is null ? new(null, null, "Send exactly one part: the file, named 'file'.", false) : new(fileName, content, null, false);
     }
 
     /// <summary>A <c>form-data</c> part named <c>file</c> that carries a file name.</summary>

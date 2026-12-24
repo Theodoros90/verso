@@ -3,44 +3,20 @@ import { Link } from 'react-router'
 
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
-import { Field, Input, Select, Switch } from '@/components/ui/form'
 import { ApiError } from '@/lib/api/client'
 import { executionsApi } from '@/lib/api/executions'
-import type { FormRunDto, FormRunFieldDto, SubmissionDto } from '@/lib/api/generated'
+import type { FormRunDto, SubmissionDto } from '@/lib/api/generated'
+import { uploadFormFile } from '@/lib/api/uploads'
 
-import { setAt } from './RunWorkflowDialog'
+import { FormFields, type UploadFile } from './form/FormFields'
+import { type Answers, blankAnswers, formData, formProblems } from './form/formModel'
 
-/** The longest text answer (the step refuses longer ones). */
-const MAX_TEXT = 1000
-
-type Answers = Record<string, string | boolean>
-
-/** The answer a field starts with: unticked for yes / no, empty for the rest. */
-const blank = (field: FormRunFieldDto) => (field.type === 'yes-no' ? false : '')
-
-/** The run data from the answers: each one under its field's path, as the step expects it (numbers as numbers, yes / no as true / false); empty answers left out. */
-export function formData(fields: FormRunFieldDto[], answers: Answers): Record<string, unknown> {
-  const data: Record<string, unknown> = {}
-  for (const field of fields) {
-    const answer = answers[field.path]
-    if (field.type === 'yes-no') setAt(data, field.path, answer === true)
-    else if (typeof answer === 'string' && answer.trim() !== '') setAt(data, field.path, field.type === 'number' ? Number(answer) : answer.trim())
-  }
-  return data
-}
-
-/** Why an answer can't be sent yet, or null. */
-function problemOf(field: FormRunFieldDto, answer: string | boolean | undefined): string | null {
-  if (field.type === 'yes-no') return null
-  const text = typeof answer === 'string' ? answer.trim() : ''
-  if (text === '') return field.required ? 'Required.' : null
-  if (field.type === 'number' && !Number.isFinite(Number(text))) return 'Enter a number.'
-  return null
-}
+export { formData } from './form/formModel'
 
 /**
  * Starts a run of a workflow that begins with a Form submission step (ADR 0043): shows the step's form and submits the answers through the
- * ordinary submit endpoint, so all its checks apply, and the step checks the data against the form again.
+ * ordinary submit endpoint, so all its checks apply, and the step checks the data against the form again. ADR 0070: fields shown by an earlier answer,
+ * repeating sections, and file fields whose files are uploaded as soon as they are chosen.
  */
 export function FillFormDialog({
   workflowKey,
@@ -70,14 +46,14 @@ export function FillFormDialog({
 
   useEffect(() => {
     if (!open) return
-    setAnswers(Object.fromEntries(form.fields.map((f) => [f.path, blank(f)])))
+    setAnswers(blankAnswers(form.fields))
     setTouched(false)
     setProblem(null)
     setResult(null)
   }, [open, form])
 
-  const problems = Object.fromEntries(form.fields.map((f) => [f.path, problemOf(f, answers[f.path])]))
-  const ready = Object.values(problems).every((p) => p === null)
+  const problems = formProblems(form.fields, answers)
+  const ready = Object.keys(problems).length === 0
 
   const start = async () => {
     setTouched(true)
@@ -94,7 +70,7 @@ export function FillFormDialog({
     }
   }
 
-  const set = (path: string, value: string | boolean) => setAnswers((a) => ({ ...a, [path]: value }))
+  const upload: UploadFile = (field, file) => uploadFormFile(workflowKey, field.section ? `${field.section}.${field.path}` : field.path, file)
   const locked = busy || result !== null
 
   return (
@@ -122,40 +98,7 @@ export function FillFormDialog({
           void start()
         }}
       >
-        {form.fields.map((field, i) => {
-          const id = `form-field-${i}`
-          const label = field.required && field.type !== 'yes-no' ? `${field.label} *` : field.label
-          const error = touched ? (problems[field.path] ?? undefined) : undefined
-          const answer = answers[field.path]
-          if (field.type === 'yes-no') {
-            return <Switch key={field.path} checked={answer === true} onCheckedChange={(v) => set(field.path, v)} label={field.label} disabled={locked} />
-          }
-          return (
-            <Field key={field.path} label={label} htmlFor={id} error={error}>
-              {field.type === 'choice' ? (
-                <Select id={id} value={typeof answer === 'string' ? answer : ''} disabled={locked} aria-invalid={!!error} onChange={(e) => set(field.path, e.target.value)}>
-                  <option value="">{field.required ? 'Choose…' : 'None'}</option>
-                  {field.options.map((o) => (
-                    <option key={o} value={o}>
-                      {o}
-                    </option>
-                  ))}
-                </Select>
-              ) : (
-                <Input
-                  id={id}
-                  type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text'}
-                  step={field.type === 'number' ? 'any' : undefined}
-                  maxLength={field.type === 'text' ? MAX_TEXT : undefined}
-                  value={typeof answer === 'string' ? answer : ''}
-                  disabled={locked}
-                  aria-invalid={!!error}
-                  onChange={(e) => set(field.path, e.target.value)}
-                />
-              )}
-            </Field>
-          )
-        })}
+        <FormFields fields={form.fields} answers={answers} onChange={setAnswers} problems={problems} touched={touched} locked={locked} upload={upload} />
         {/* Enter in a text box sends the form. */}
         <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
         {problem && (

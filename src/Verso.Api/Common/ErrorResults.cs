@@ -18,6 +18,7 @@ public static class ErrorResults
         var status = error.Kind switch
         {
             ErrorKind.Forbidden => StatusCodes.Status403Forbidden,
+            ErrorKind.TooManyRequests => StatusCodes.Status429TooManyRequests,
             ErrorKind.NotFound => StatusCodes.Status404NotFound,
             ErrorKind.Conflict => StatusCodes.Status409Conflict,
             ErrorKind.PreconditionRequired => StatusCodes.Status428PreconditionRequired,

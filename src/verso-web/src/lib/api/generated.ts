@@ -492,6 +492,14 @@ export interface FolderWatchDto {
   lastFilesFound: number
 }
 
+export interface FormFileDto {
+  id: string
+  fileName: string
+  contentType: string
+  size: number
+  sha256: string
+}
+
 export interface FormRunDto {
   name: string
   fields: FormRunFieldDto[]
@@ -504,6 +512,14 @@ export interface FormRunFieldDto {
   type: string
   required: boolean
   options: string[]
+  section: string
+  min: number
+  max: number
+  showField: string
+  showOp: string
+  showValue: string
+  accept: string[]
+  maxBytes: number
 }
 
 export interface FormatSetDto {
@@ -795,6 +811,25 @@ export interface ProblemDetails {
   status?: number | null
   detail?: string | null
   instance?: string | null
+}
+
+export interface PublicFormAnswersRequest {
+  answers: JsonElement
+  challenge: string | null
+  nonce: string | null
+  website: string | null
+}
+
+export interface PublicFormDto {
+  name: string
+  fields: FormRunFieldDto[]
+  expiresAt: string
+  challenge: string
+  bits: number
+}
+
+export interface PublicFormReceivedDto {
+  received: boolean
 }
 
 export interface ReceiveEventRequest {

@@ -400,7 +400,17 @@ public sealed class GraphValidatorTests
     [Theory]
     [InlineData("staff", """[ { "label": "Customer ID", "path": "customerId", "type": "text", "required": true } ]""", null)]
     [InlineData("staff", """[ { "label": "Kind", "path": "kind", "type": "choice", "options": "A, B" } ]""", null)]
-    [InlineData("portal-customers", """[ { "label": "Customer ID", "path": "customerId", "type": "text" } ]""", "form.portal_not_supported")] // no public form
+    [InlineData("portal-customers", """[ { "label": "Customer ID", "path": "customerId", "type": "text" } ]""", null)] // a customer form (ADR 0071)
+    [InlineData("portal-customers", """[ { "label": "ID scan", "path": "scan", "type": "file" } ]""", "config.invalid")] // no files on a customer form
+    [InlineData("portal-customers", """[ { "label": "Ref", "path": "formRequest.ref", "type": "text" } ]""", "config.invalid")] // reserved for the link's values
+    [InlineData("staff", """[ { "label": "ID scan", "path": "scan", "type": "file", "accept": "PDF, PNG", "maxSize": "10mb" } ]""", null)] // ADR 0070
+    [InlineData("staff", """[ { "label": "ID scan", "path": "scan", "type": "file", "accept": "EXE" } ]""", "config.invalid")]
+    [InlineData("staff", """[ { "label": "Holders", "path": "holders", "type": "list", "min": 1, "max": 4 }, { "label": "Name", "path": "name", "type": "text", "section": "holders" } ]""", null)]
+    [InlineData("staff", """[ { "label": "Name", "path": "name", "type": "text", "section": "holders" }, { "label": "Holders", "path": "holders", "type": "list" } ]""", "config.invalid")] // the section comes first
+    [InlineData("staff", """[ { "label": "Holders", "path": "holders", "type": "list", "min": 5, "max": 2 } ]""", "config.invalid")]
+    [InlineData("staff", """[ { "label": "Urgent", "path": "urgent", "type": "yes-no" }, { "label": "Reason", "path": "reason", "type": "text", "showField": "urgent", "showOp": "equals", "showValue": "true" } ]""", null)]
+    [InlineData("staff", """[ { "label": "Reason", "path": "reason", "type": "text", "showField": "urgent", "showOp": "equals", "showValue": "true" }, { "label": "Urgent", "path": "urgent", "type": "yes-no" } ]""", "config.invalid")] // an earlier field only
+    [InlineData("staff", """[ { "label": "Urgent", "path": "urgent", "type": "yes-no" }, { "label": "Reason", "path": "reason", "type": "text", "showField": "urgent", "showOp": "equals" } ]""", "config.invalid")] // a comparison needs a value
     [InlineData("staff", """[ { "label": "Customer ID", "path": "customer id", "type": "text" } ]""", "config.invalid")]
     [InlineData("staff", """[ { "label": "A", "path": "a", "type": "text" }, { "label": "B", "path": "a.b", "type": "text" } ]""", "config.invalid")]
     [InlineData("staff", """[ { "label": "Kind", "path": "kind", "type": "choice", "options": "" } ]""", "config.invalid")]
@@ -1259,6 +1269,7 @@ public sealed class GraphValidatorTests
                 NodeCatalog.PrintQueue => ["queue"],
                 NodeCatalog.FolderOutput or NodeCatalog.AppendExcel => ["location"], // the key of a configured folder location (ADR 0059, ADR 0065)
                 NodeCatalog.RunCommand => ["command"],
+                NodeCatalog.CreateFormLink => ["workflow"], // the key of the workflow with the customer form (ADR 0071)
                 NodeCatalog.QueryDatabase or NodeCatalog.WriteDatabase or NodeCatalog.CallProcedure or NodeCatalog.FetchApi or NodeCatalog.SendSms => ["connection"],
                 NodeCatalog.FtpsFolder => ["connection"], // FTPS folder (ADR 0064): no simulated mode, an FTPS connection is required
                 NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiDraft => ["connection", "model"], // the bank's model server and the model it runs (ADR 0027)
