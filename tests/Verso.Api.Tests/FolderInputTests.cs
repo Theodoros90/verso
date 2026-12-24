@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
@@ -342,6 +343,67 @@ public sealed class FolderInputTests : IDisposable
         await PassAsync(TimeSpan.FromMinutes(2));
         Assert.Empty(_jobs.Enqueued);
         Assert.Equal("file.duplicate", (await RowsAsync(key)).Single(r => r.FileName == "a-again.json").ErrorCode);
+    }
+
+    private void DropBytes(string name, byte[] content)
+    {
+        var path = Path.Combine(_root, "in", name);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, content);
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(-5));
+    }
+
+    [Fact]
+    public async Task Zip_SetToUnpack_StartsOneRunPerFileInside_MovesToProcessedAtOnce_AndTheSameZipAgainIsADuplicate()
+    {
+        // ADR 0072.
+        var trigger = Trigger(pattern: "*.zip");
+        trigger["config"]!["zip"] = "unpack";
+        var key = await PublishAsync(trigger);
+        var data = ExecutionTestKit.Fixture("invoice/sample.json");
+        var zip = SftpFolderInputTests.Zip(("in/a.json", Encoding.UTF8.GetBytes(data)), ("b.csv", Encoding.UTF8.GetBytes("number,total\nINV-9,10")));
+        DropBytes("batch.zip", zip);
+
+        await PassAsync();
+
+        Assert.Equal(2, _jobs.Enqueued.Count);
+        var row = Assert.Single(await RowsAsync(key));
+        Assert.Equal(FolderFileStatus.Completed, row.Status);
+        Assert.Equal(FolderFileOutcome.Processed, row.Outcome);
+        Assert.Contains("batch.zip", FilesIn("out/processed"));
+        var runs = await WithDb(db => db.Executions.AsNoTracking().Where(e => e.WorkflowKey == key).ToListAsync());
+        Assert.Equal(["a.json", "b.csv"], runs.Select(r => (string)JsonNode.Parse(r.InputPayload)!["zip"]!["entry"]!).Order(StringComparer.Ordinal));
+        Assert.Contains(runs, r => JsonNode.Parse(r.InputPayload)!["content"] is not null); // the CSV as text for a Parse step
+
+        // The same ZIP again: a duplicate, no new run.
+        while (_jobs.Enqueued.TryDequeue(out _))
+        {
+        }
+
+        DropBytes("batch-again.zip", zip);
+        await PassAsync(TimeSpan.FromMinutes(2));
+        Assert.Empty(_jobs.Enqueued);
+        Assert.Equal("file.duplicate", (await RowsAsync(key)).Single(r => r.FileName == "batch-again.zip").ErrorCode);
+    }
+
+    [Fact]
+    public async Task Zip_IsRefusedByDefault_AndWhenAFileInsideCantStartARun()
+    {
+        var key = await PublishAsync(Trigger(pattern: "*.zip"));
+        DropBytes("batch.zip", SftpFolderInputTests.Zip(("a.json", Encoding.UTF8.GetBytes(ExecutionTestKit.Fixture("invoice/sample.json")))));
+        await PassAsync();
+        Assert.Empty(_jobs.Enqueued);
+        Assert.Equal("file.invalid_json", Assert.Single(await RowsAsync(key)).ErrorCode);
+        Assert.Contains("batch.zip", FilesIn("out/failed"));
+
+        Directory.CreateDirectory(Path.Combine(_in, "zips")); // its own folder: the first workflow keeps scanning the source folder
+        var trigger = Trigger(sourceSubfolder: "zips", pattern: "*.zip");
+        trigger["config"]!["zip"] = "unpack";
+        var unpackKey = await PublishAsync(trigger);
+        DropBytes("zips/bad.zip", SftpFolderInputTests.Zip(("a.json", Encoding.UTF8.GetBytes(ExecutionTestKit.Fixture("invoice/sample.json"))), ("../escape.json", Encoding.UTF8.GetBytes("{}"))));
+        await PassAsync(TimeSpan.FromMinutes(2));
+        Assert.Empty(_jobs.Enqueued);
+        Assert.Equal("zip.entry_name", (await RowsAsync(unpackKey)).Single(r => r.FileName == "bad.zip").ErrorCode);
     }
 
     [Fact]

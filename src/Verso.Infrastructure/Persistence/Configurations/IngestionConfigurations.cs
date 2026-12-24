@@ -118,6 +118,10 @@ internal sealed class UploadConfiguration : IEntityTypeConfiguration<Upload>
         // The same file starts one File upload run only; form files (ADR 0070) may repeat.
         builder.HasIndex(u => new { u.WorkflowId, u.Sha256 }).IsUnique().HasFilter("[Kind] = 'Run'").HasDatabaseName("UX_Uploads_WorkflowHash");
         builder.HasIndex(u => new { u.ExecutionId, u.Position }).HasFilter("[Kind] = 'FormFile'").HasDatabaseName("IX_Uploads_FormFiles");
+
+        // ADR 0072: the same ZIP starts its files' runs once; two uploads of it at the same moment can't both stage them.
+        builder.Property(u => u.ZipSha256).HasMaxLength(64).IsFixedLength().IsUnicode(false);
+        builder.HasIndex(u => new { u.WorkflowId, u.ZipSha256, u.ZipNumber }).IsUnique().HasFilter("[Kind] = 'ZipEntry'").HasDatabaseName("UX_Uploads_ZipEntries");
         builder.HasIndex(u => new { u.Status, u.CreatedAt }).HasDatabaseName("IX_Uploads_StatusCreated");
     }
 }

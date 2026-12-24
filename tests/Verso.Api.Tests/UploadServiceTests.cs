@@ -108,6 +108,69 @@ public sealed class UploadServiceTests : IDisposable
     private Task<List<Verso.Domain.Audit.AuditEntry>> AuditAsync(string action, string workflowKey) =>
         WithDb(db => db.AuditEntries.AsNoTracking().Where(a => a.Action == action && a.Details!.Contains(workflowKey)).ToListAsync());
 
+    private Task<Result<ZipUploadDto>> AcceptZipAsync(string key, string fileName, byte[] content) =>
+        WithDb(db => Service(db).AcceptZipAsync(key, fileName, content, null, CancellationToken.None));
+
+    [Fact]
+    public async Task A_zip_stages_each_file_as_its_own_upload_and_run_with_the_zip_field()
+    {
+        // ADR 0072.
+        var key = await PublishAsync("ZIP, PDF, CSV");
+        var zip = SftpFolderInputTests.Zip(("in/a.pdf", Pdf), ("rows.csv", Encoding.UTF8.GetBytes("n\n1")), ("__MACOSX/._a.pdf", Encoding.UTF8.GetBytes("junk")));
+
+        var result = await AcceptZipAsync(key, "../batch.zip", zip);
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.True(result.Value!.Created);
+        Assert.Equal(2, result.Value.Executions.Count);
+        Assert.Equal(2, _jobs.Enqueued.Count);
+        var rows = (await RowsAsync(key)).OrderBy(r => r.ZipNumber).ToList();
+        Assert.All(rows, r => Assert.Equal(UploadKind.ZipEntry, r.Kind));
+        Assert.All(rows, r => Assert.Equal(DocumentKeys.Sha256Hex(zip), r.ZipSha256));
+        Assert.Equal(["a.pdf", "rows.csv"], rows.Select(r => r.FileName));
+        Assert.Equal(result.Value.Executions.Select(e => (Guid?)e.ExecutionId), rows.Select(r => r.ExecutionId));
+
+        var payload = await PayloadAsync(result.Value.Executions[1].ExecutionId);
+        Assert.Equal("n\n1", payload.GetProperty("content").GetString());
+        Assert.Equal(rows[1].Id, payload.GetProperty("upload").GetProperty("id").GetGuid());
+        var zipField = payload.GetProperty("zip");
+        Assert.Equal("batch.zip", zipField.GetProperty("name").GetString()); // no path from the browser
+        Assert.Equal("rows.csv", zipField.GetProperty("entry").GetString());
+        Assert.Equal(2, zipField.GetProperty("number").GetInt32());
+        Assert.Equal(2, zipField.GetProperty("of").GetInt32());
+
+        Assert.Single(await AuditAsync(Verso.Application.Ingestion.ZipInput.UnpackedAction, key));
+        Assert.Equal(2, (await AuditAsync(UploadService.Actions.FileUploaded, key)).Count);
+    }
+
+    [Fact]
+    public async Task A_zip_with_a_refused_file_starts_nothing_unless_the_step_skips_such_files()
+    {
+        var key = await PublishAsync("ZIP, PDF");
+        var zip = SftpFolderInputTests.Zip(("a.pdf", Pdf), ("notes.csv", Encoding.UTF8.GetBytes("n\n1")));
+
+        var refused = await AcceptZipAsync(key, "batch.zip", zip);
+
+        Assert.False(refused.IsSuccess);
+        Assert.Equal("zip.entry_refused", refused.Error!.Code);
+        Assert.Empty(await RowsAsync(key));
+        Assert.Empty(_jobs.Enqueued);
+        Assert.Contains(await AuditAsync(UploadService.Actions.FileUploadRejected, key), a => a.Details!.Contains("zip.entry_refused", StringComparison.Ordinal));
+
+        var trigger = UploadTrigger("ZIP, PDF");
+        trigger["config"]!["zipBadEntries"] = "skip";
+        var skipKey = await _kit.PublishInvoiceWorkflowAsync(trigger: trigger);
+        var skipped = await AcceptZipAsync(skipKey, "batch.zip", zip);
+        Assert.True(skipped.IsSuccess, skipped.Error?.Message);
+        Assert.Single(skipped.Value!.Executions);
+
+        var bomb = await AcceptZipAsync(skipKey, "bomb.zip", SftpFolderInputTests.Zip(("zeros.pdf", new byte[2 * 1024 * 1024])));
+        Assert.Equal("zip.too_large", bomb.Error!.Code); // 2 MB of zeros from a few KB: past the 100:1 ratio
+
+        var nested = await AcceptZipAsync(skipKey, "nested.zip", SftpFolderInputTests.Zip(("inner.zip", zip)));
+        Assert.Equal("zip.no_entries", nested.Error!.Code); // a ZIP inside a ZIP is never opened
+    }
+
     [Fact]
     public async Task Accepts_a_valid_pdf_and_starts_a_run_with_a_reference_payload()
     {

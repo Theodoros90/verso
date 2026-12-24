@@ -62,6 +62,7 @@ public static class UploadEndpoints
             })
             .Produces<SubmissionDto>(StatusCodes.Status202Accepted)
             .Produces<SubmissionDto>()
+            .Produces<ZipUploadDto>(StatusCodes.Status201Created)
             .ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict)
@@ -181,6 +182,18 @@ public static class UploadEndpoints
         }
 
         var (fileName, content) = (file.FileName!, file.Content!);
+        if (Application.Ingestion.ZipPackage.IsZipName(fileName))
+        {
+            // ADR 0072: one run per file inside; always 201 with the list, Created false when the same ZIP was uploaded before.
+            var zip = await service.AcceptZipAsync(key, fileName, content, http.Request.Headers[CorrelationId.Header].FirstOrDefault() ?? CorrelationId.Get(http), ct);
+            if (!zip.IsSuccess)
+            {
+                return zip.Error!.Code == "upload.too_large" ? TooLarge(zip.Error) : zip.Error.ToProblem();
+            }
+
+            return Results.Json(zip.Value, statusCode: StatusCodes.Status201Created);
+        }
+
         var result = await service.AcceptAsync(key, fileName, content, http.Request.Headers[CorrelationId.Header].FirstOrDefault() ?? CorrelationId.Get(http), ct);
         if (!result.IsSuccess)
         {

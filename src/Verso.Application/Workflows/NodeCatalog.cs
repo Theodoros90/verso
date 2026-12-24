@@ -303,6 +303,14 @@ public static class NodeCatalog
     };
 
     /// <summary>Check intervals of the SFTP and FTPS folder inputs: the Folder input's choices (<see cref="FolderScanIntervals"/>), the custom one in <c>pollMs</c>.</summary>
+    /// <summary>ADR 0072: the ZIP settings of the Folder, SFTP folder and FTPS folder inputs (properties of the schema, ending with a comma).</summary>
+    private const string ZipProperties = """
+                "zip": { "type": "string", "title": "ZIP files", "enum": ["refuse", "unpack"], "x-enumLabels": ["Refuse them (moved to the failed folder)", "Unpack them: one run per file inside"], "default": "refuse",
+                  "description": "Unpack: each file inside a .zip starts its own run, as if it had arrived alone (the same types and size limit; folders inside are ignored, ZIPs inside a ZIP and password-protected ZIPs refused; at most 100 files and 100 MB unpacked). The ZIP is moved once all its runs have started. The file pattern must match .zip files." },
+                "zipBadEntries": { "type": "string", "title": "Files in a ZIP Verso can't take", "enum": ["refuse-zip", "skip"], "x-enumLabels": ["Refuse the whole ZIP (nothing runs)", "Skip them and run the rest"], "default": "refuse-zip",
+                  "x-showWhen": { "field": "zip", "equals": "unpack" } },
+    """;
+
     public static readonly IReadOnlyDictionary<string, string> RemotePolls = new Dictionary<string, string>
     {
         ["every-minute"] = "Every minute",
@@ -464,14 +472,17 @@ public static class NodeCatalog
             """{ "system": "dynamics-365", "entity": "Invoices", "mode": "on-post" }"""),
 
         Node(FileUpload, "File upload", "input",
-            "A signed-in operator uploads one file in Verso. Checked, then a run starts with a reference to the file.",
+            "A signed-in operator uploads one file in Verso. Checked, then a run starts with a reference to the file. With ZIP accepted, each file inside a ZIP starts its own run.",
             [], [new PortDto("out", "Out", true)],
             $$"""
             { "type": "object",
               "properties": {
-                "accept": { "type": "string", "title": "Accepted file types", "minLength": 1, "maxLength": 200 },
+                "accept": { "type": "string", "title": "Accepted file types", "minLength": 1, "maxLength": 200,
+                  "description": "Comma-separated: PDF, XML, CSV, JSON, TXT, DAT, PNG, JPG, TIFF, XLSX, ZIP. With ZIP, also list the types allowed inside it (such as ZIP, PDF): each file inside starts its own run, as if uploaded alone." },
                 "maxSize": { "type": "string", "title": "Largest file", "enum": {{JsonSerializer.Serialize(UploadSizes.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(UploadSizes.Values)}} },
-                "who": { "type": "string", "title": "Who can upload", "enum": {{JsonSerializer.Serialize(Uploaders.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Uploaders.Values)}} } },
+                "who": { "type": "string", "title": "Who can upload", "enum": {{JsonSerializer.Serialize(Uploaders.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Uploaders.Values)}} },
+                "zipBadEntries": { "type": "string", "title": "Files in a ZIP Verso can't take", "enum": ["refuse-zip", "skip"], "x-enumLabels": ["Refuse the whole ZIP (nothing runs)", "Skip them and run the rest"], "default": "refuse-zip",
+                  "description": "Only for an uploaded ZIP: a file inside of a type not listed, or whose content doesn't match its name." } },
               "required": ["accept", "maxSize", "who"] }
             """,
             """{ "accept": "PDF, XML, CSV", "maxSize": "25mb", "who": "staff" }"""),
@@ -494,6 +505,7 @@ public static class NodeCatalog
                 "pollMs": { "type": "integer", "title": "Custom check interval (milliseconds)", "minimum": {{Sftp.SftpInputSettings.MinCustomPollMs}}, "maximum": {{Ingestion.FolderPaths.MaxCustomIntervalMs}},
                   "x-showWhen": { "field": "poll", "equals": "{{Ingestion.FolderPaths.CustomInterval}}" },
                   "description": "Time between checks, for example 30000 for every 30 seconds; at least 15000 (the Worker looks for due checks every 15 seconds). Each check signs in to the server, so a short interval means more load on it." },
+            {{ZipProperties}}
                 "processedFolder": { "type": "string", "title": "Move processed files to", "maxLength": 300, "pattern": "{{Escape("^$|" + FolderPattern)}}", "x-widget": "mono", "x-showWhen": { "field": "connection", "filled": true },
                   "description": "A folder on the server, such as /inbound/processed. It must exist and differ from the folder that is read." },
                 "failedFolder": { "type": "string", "title": "Move files that can't start a run to", "maxLength": 300, "pattern": "{{Escape("^$|" + FolderPattern)}}", "x-widget": "mono", "x-showWhen": { "field": "connection", "filled": true },
@@ -518,6 +530,7 @@ public static class NodeCatalog
                 "pollMs": { "type": "integer", "title": "Custom check interval (milliseconds)", "minimum": {{Sftp.SftpInputSettings.MinCustomPollMs}}, "maximum": {{Ingestion.FolderPaths.MaxCustomIntervalMs}},
                   "x-showWhen": { "field": "poll", "equals": "{{Ingestion.FolderPaths.CustomInterval}}" },
                   "description": "Time between checks, for example 30000 for every 30 seconds; at least 15000 (the Worker looks for due checks every 15 seconds). Each check signs in to the server, so a short interval means more load on it." },
+            {{ZipProperties}}
                 "processedFolder": { "type": "string", "title": "Move processed files to", "minLength": 1, "maxLength": 300, "pattern": "{{Escape(FolderPattern)}}", "x-widget": "mono",
                   "description": "A folder on the server, such as /inbound/processed. It must exist and differ from the folder that is read." },
                 "failedFolder": { "type": "string", "title": "Move files that can't start a run to", "minLength": 1, "maxLength": 300, "pattern": "{{Escape(FolderPattern)}}", "x-widget": "mono",
@@ -540,7 +553,7 @@ public static class NodeCatalog
                   "description": "The folder (Gmail: the label) to read, such as Inbox. POP3 always reads the inbox." },
                 "attachments": { "type": "boolean", "title": "Include attachments" },
                 "accept": { "type": "string", "title": "Accepted attachment types", "maxLength": 200,
-                  "description": "Comma-separated: PDF, XML, CSV, JSON, TXT, DAT, PNG, JPG, TIFF, XLSX. Other attachments are listed as rejected and not kept." },
+                  "description": "Comma-separated: PDF, XML, CSV, JSON, TXT, DAT, PNG, JPG, TIFF, XLSX, ZIP. Other attachments are listed as rejected and not kept. With ZIP, also list the types allowed inside it: a ZIP is replaced by the files inside it, each checked as an attachment." },
                 "maxSize": { "type": "string", "title": "Largest attachment", "enum": {{JsonSerializer.Serialize(UploadSizes.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(UploadSizes.Values)}} },
                 "requireAttachment": { "type": "boolean", "title": "Require an attachment",
                   "description": "An email without an accepted attachment ends its run as Rejected (or takes the Failed path)." },
@@ -670,6 +683,7 @@ public static class NodeCatalog
                   "description": "An error file (name.error.json) explains each failure." },
                 "duplicates": { "type": "string", "title": "If the same file arrives again", "enum": ["skip", "run-again"], "x-enumLabels": ["Skip it (never run the same content twice)", "Run it again (a new run each time)"], "default": "skip",
                   "description": "Skip (the default): a file with exactly the same content as one already picked up is sent to the failed folder as file.duplicate. Run again: every file starts a new run, so dropping the same file again makes the document again; pair it with Overwrite in the output step to replace the old file." },
+            {{ZipProperties}}
                 "sourceLocation": { "type": "string", "maxLength": 64, "pattern": "{{Escape(Ingestion.FolderPaths.LocationKeyPattern)}}", "x-widget": "legacy" },
                 "sourceSubfolder": { "type": "string", "maxLength": {{Ingestion.FolderPaths.MaxSubfolderLength}}, "pattern": "{{Escape(Ingestion.FolderPaths.SubfolderPattern)}}", "x-widget": "legacy" },
                 "processedLocation": { "type": "string", "maxLength": 64, "pattern": "{{Escape(Ingestion.FolderPaths.LocationKeyPattern)}}", "x-widget": "legacy" },

@@ -688,6 +688,20 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 : null)
             .OfType<object>()
             .ToList();
+        // Inputs that unpack ZIPs (ADR 0072): Folder / SFTP / FTPS inputs set to unpack, File upload and Email inbox steps that accept ZIP.
+        var zipInputs = parsed.Nodes
+            .Select(n => n.Type switch
+            {
+                NodeCatalog.FolderInput or NodeCatalog.SftpFolder or NodeCatalog.FtpsFolder when Ingestion.ZipSettings.Parse(n.Config) is { Unpack: true } z =>
+                    (object)new { nodeId = n.Id, type = n.Type, badEntries = z.SkipBadEntries ? Ingestion.ZipSettings.BadEntriesSkip : Ingestion.ZipSettings.BadEntriesRefuse },
+                NodeCatalog.FileUpload when Uploads.UploadRules.AcceptsZip(Uploads.UploadRules.ParseAccept(ConfigText(n.Config, "accept"))) =>
+                    new { nodeId = n.Id, type = n.Type, badEntries = Ingestion.ZipSettings.Parse(n.Config).SkipBadEntries ? Ingestion.ZipSettings.BadEntriesSkip : Ingestion.ZipSettings.BadEntriesRefuse },
+                NodeCatalog.EmailInbox when Uploads.UploadRules.AcceptsZip(Uploads.UploadRules.ParseAccept(ConfigText(n.Config, "accept"))) =>
+                    new { nodeId = n.Id, type = n.Type, badEntries = Ingestion.ZipSettings.BadEntriesSkip },
+                _ => null,
+            })
+            .OfType<object>()
+            .ToList();
         // Deliver via API steps with a connection (ADR 0041): where a workflow posts, the path TEMPLATE, what it sends and where an answer goes.
         var apiDeliveries = parsed.Nodes.Where(n => n.Type == NodeCatalog.DeliverApi && Executions.DeliverApiStep.IsReal(n.Config))
             .Select(n => new
@@ -861,6 +875,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
             details["ftpsReads"] = ftpsReads;
         }
 
+        if (zipInputs.Count > 0)
+        {
+            details["zipInputs"] = zipInputs;
+        }
+
         if (apiDeliveries.Count > 0)
         {
             details["apiDeliveries"] = apiDeliveries;
@@ -948,4 +967,7 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
             v.CreatedAt, v.CreatedBy, v.UpdatedAt, v.UpdatedBy, v.PublishedAt, v.PublishedBy);
         return new Versioned<WorkflowVersionDto>(dto, ETag.From(v.RowVersion));
     }
+
+    private static string ConfigText(JsonElement config, string name) =>
+        config.ValueKind == JsonValueKind.Object && config.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
 }

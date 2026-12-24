@@ -8,11 +8,12 @@ public enum UploadStatus
     Expired,
 }
 
-/// <summary>What an upload is for: the file a File upload run starts with (ADR 0023), or a file answer of a form (ADR 0070).</summary>
+/// <summary>What an upload is for: the file a File upload run starts with (ADR 0023), a file answer of a form (ADR 0070), or one file of an uploaded ZIP, which starts its own run (ADR 0072).</summary>
 public enum UploadKind
 {
     Run,
     FormFile,
+    ZipEntry,
 }
 
 /// <summary>
@@ -53,8 +54,26 @@ public sealed class Upload
     /// <summary>A form file's place among the run's form files (1, 2, ...), set when the run takes it; null for a run upload.</summary>
     public int? Position { get; private set; }
 
+    /// <summary>For a file of an uploaded ZIP (ADR 0072): the ZIP's SHA-256 (lowercase hex), so the same ZIP again finds its runs; null otherwise.</summary>
+    public string? ZipSha256 { get; private set; }
+
+    /// <summary>For a file of an uploaded ZIP: its number among the ZIP's accepted files (1, 2, ...); null otherwise.</summary>
+    public int? ZipNumber { get; private set; }
+
     public string UploadedBy { get; private set; } = "";
     public DateTimeOffset CreatedAt { get; private set; }
+
+    /// <summary>One file of an uploaded ZIP; it starts its own run (ADR 0072).</summary>
+    public static Upload StageZipEntry(
+        Guid workflowId, string fileName, string extension, string contentType, byte[] content, string sha256, string uploadedBy, DateTimeOffset now, string zipSha256, int zipNumber)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(zipSha256);
+        ArgumentOutOfRangeException.ThrowIfLessThan(zipNumber, 1);
+        var upload = Create(UploadKind.ZipEntry, workflowId, fileName, extension, contentType, content, sha256, uploadedBy, now);
+        upload.ZipSha256 = zipSha256;
+        upload.ZipNumber = zipNumber;
+        return upload;
+    }
 
     public static Upload Stage(Guid workflowId, string fileName, string extension, string contentType, byte[] content, string sha256, string uploadedBy, DateTimeOffset now) =>
         Create(UploadKind.Run, workflowId, fileName, extension, contentType, content, sha256, uploadedBy, now);

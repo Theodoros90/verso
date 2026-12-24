@@ -217,6 +217,7 @@ public sealed partial class FtpsFolderPolling(
             .ToHashSet(StringComparer.Ordinal);
 
         var started = 0;
+        var handled = 0;
         foreach (var file in listed)
         {
             ct.ThrowIfCancellationRequested();
@@ -227,12 +228,65 @@ public sealed partial class FtpsFolderPolling(
                 continue;
             }
 
-            if (started >= options.MaxFilesPerPoll)
+            if (handled >= options.MaxFilesPerPoll)
             {
                 break;
             }
 
+            handled++;
             var content = file.Size > options.MaxFileBytes ? null : await session.ReadAsync(settings.Folder, file.Name, options.MaxFileBytes, ct);
+            if (content is not null && settings.ZipOptions.Unpack && Ingestion.ZipPackage.IsZipName(file.Name))
+            {
+                // ADR 0072: one run per file inside; the ZIP moves once, as one file. A second poll finds the same runs by their keys.
+                var (zipRuns, zipProblem) = Ingestion.ZipInput.Prepare(file.Name, content, settings.ZipOptions, options.MaxFileBytes, SftpFolderPolling.DataOf);
+                if (zipRuns is null)
+                {
+                    counters.Rejected++;
+                    Audit(Actions.FileRejected, workflowId, new { workflowKey, connection = connection!.Key, reason = zipProblem!.Code });
+                    await db.SaveChangesAsync(ct);
+                    await MoveAsync(session, settings.Folder, file.Name, settings.FailedFolder, runKey, workflowKey, ct);
+                    continue;
+                }
+
+                using (zipRuns)
+                {
+                    var outcome = Start.Started;
+                    foreach (var run in zipRuns.Runs)
+                    {
+                        outcome = await StartRunAsync(workflowKey, Ingestion.ZipInput.EntryKey(RunKeyPrefix, runKey, run.Number), run.Data.RootElement, ct);
+                        if (outcome != Start.Started)
+                        {
+                            break;
+                        }
+                    }
+
+                    switch (outcome)
+                    {
+                        case Start.Started:
+                            started += zipRuns.Runs.Count;
+                            counters.Started += zipRuns.Runs.Count;
+                            Audit(Ingestion.ZipInput.UnpackedAction, workflowId, new
+                            {
+                                workflowKey, input = NodeCatalog.FtpsFolder, connection = connection!.Key, sha256 = Documents.DocumentKeys.Sha256Hex(content),
+                                size = content.LongLength, entries = zipRuns.Runs.Count, skipped = zipRuns.Skipped, unpackedBytes = zipRuns.UnpackedBytes,
+                            });
+                            await db.SaveChangesAsync(ct);
+                            await MoveAsync(session, settings.Folder, file.Name, settings.ProcessedFolder, runKey, workflowKey, ct);
+                            break;
+                        case Start.Refused:
+                            counters.Rejected++;
+                            Audit(Actions.FileRejected, workflowId, new { workflowKey, connection = connection!.Key, reason = "file.data_refused" });
+                            await db.SaveChangesAsync(ct);
+                            await MoveAsync(session, settings.Folder, file.Name, settings.FailedFolder, runKey, workflowKey, ct);
+                            break;
+                        case Start.Raced:
+                            break;
+                    }
+                }
+
+                continue;
+            }
+
             var (data, reason) = content is null ? (null, "file.too_large") : SftpFolderPolling.DataOf(file.Name, content);
             if (data is null)
             {

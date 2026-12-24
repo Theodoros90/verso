@@ -37,15 +37,43 @@ public sealed class SftpFolderInputTests(MigratedDatabaseFixture fixture) : IDis
         return key;
     }
 
-    private static JsonObject Trigger(string connection, string pattern = "") => new()
+    private static JsonObject Trigger(string connection, string pattern = "", string? zip = null, string? zipBadEntries = null)
     {
-        ["id"] = "trigger", ["type"] = "sftp-folder", ["title"] = "SFTP folder", ["position"] = new JsonObject { ["x"] = 0, ["y"] = 80 },
-        ["config"] = new JsonObject
+        var config = new JsonObject
         {
             ["connection"] = connection, ["folder"] = "/inbound", ["pattern"] = pattern, ["poll"] = "every-minute",
             ["processedFolder"] = "/inbound/processed", ["failedFolder"] = "/inbound/failed",
-        },
-    };
+        };
+        if (zip is not null)
+        {
+            config["zip"] = zip;
+        }
+
+        if (zipBadEntries is not null)
+        {
+            config["zipBadEntries"] = zipBadEntries;
+        }
+
+        return new JsonObject
+        {
+            ["id"] = "trigger", ["type"] = "sftp-folder", ["title"] = "SFTP folder", ["position"] = new JsonObject { ["x"] = 0, ["y"] = 80 }, ["config"] = config,
+        };
+    }
+
+    internal static byte[] Zip(params (string Name, byte[] Content)[] entries)
+    {
+        using var buffer = new MemoryStream();
+        using (var archive = new System.IO.Compression.ZipArchive(buffer, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var (name, content) in entries)
+            {
+                using var stream = archive.CreateEntry(name).Open();
+                stream.Write(content);
+            }
+        }
+
+        return buffer.ToArray();
+    }
 
     private async Task<SftpPassResult> PollAsync(RecordingSftpClient server)
     {
@@ -110,6 +138,77 @@ public sealed class SftpFolderInputTests(MigratedDatabaseFixture fixture) : IDis
         Assert.All(rejected, d => Assert.DoesNotContain("scan.pdf", d, StringComparison.Ordinal)); // no file names in the audit
         Assert.Single(await AuditAsync(SftpFolderPolling.Actions.FilesReceived, workflowKey));
         Assert.Equal(Pinned, Assert.Single(server.Opened).PinnedFingerprint);
+    }
+
+    [Fact]
+    public async Task A_zip_starts_one_run_per_file_inside_and_moves_once_even_after_a_failed_move()
+    {
+        // ADR 0072.
+        var connection = await CreateConnectionAsync();
+        var workflowKey = await Kit.PublishInvoiceWorkflowAsync(trigger: Trigger(connection, zip: "unpack"));
+        var server = new RecordingSftpClient { MoveFailure = "sftp.permission_denied" };
+        var second = ExecutionTestKit.Sample.DeepClone().AsObject();
+        second["invoice"]!["number"] = "INV-ZIP-2";
+        server.Files["/inbound/batch.zip"] = (Zip(("2026/one.json", Utf8(ExecutionTestKit.Sample.ToJsonString())), ("two.json", Utf8(second.ToJsonString())),
+            ("__MACOSX/._one.json", Utf8("junk"))), Old);
+
+        var first = await PollAsync(server);
+
+        Assert.Equal(2, first.Started);
+        var runs = await RunsAsync(workflowKey);
+        Assert.Equal(2, runs.Count);
+        Assert.All(runs, r => Assert.StartsWith(SftpFolderPolling.RunKeyPrefix, r.IdempotencyKey, StringComparison.Ordinal));
+        var zipFields = runs.Select(r => JsonNode.Parse(r.InputPayload)!["zip"]!).OrderBy(z => (int)z["number"]!).ToList();
+        Assert.Equal(["one.json", "two.json"], zipFields.Select(z => (string)z["entry"]!));
+        Assert.All(zipFields, z => Assert.Equal("batch.zip", (string)z["name"]!));
+        Assert.True(server.Files.ContainsKey("/inbound/batch.zip")); // the move failed
+
+        server.MoveFailure = null;
+        await MakeDueAsync(workflowKey);
+        await PollAsync(server);
+
+        Assert.Equal(2, (await RunsAsync(workflowKey)).Count); // the same runs, found by their keys
+        Assert.True(server.Files.ContainsKey("/inbound/processed/batch.zip"));
+        var unpacked = await AuditAsync(Application.Ingestion.ZipInput.UnpackedAction, workflowKey);
+        Assert.NotEmpty(unpacked);
+        Assert.All(unpacked, d => Assert.DoesNotContain("one.json", d, StringComparison.Ordinal)); // counts and hashes, never names
+    }
+
+    [Fact]
+    public async Task A_zip_is_refused_by_default_and_when_a_file_inside_is_refused()
+    {
+        var connection = await CreateConnectionAsync();
+        var refuseKey = await Kit.PublishInvoiceWorkflowAsync(trigger: Trigger(connection));
+        var server = new RecordingSftpClient();
+        server.Files["/inbound/batch.zip"] = (Zip(("one.json", Utf8(ExecutionTestKit.Sample.ToJsonString()))), Old);
+        await PollAsync(server);
+        Assert.Empty(await RunsAsync(refuseKey));
+        Assert.True(server.Files.ContainsKey("/inbound/failed/batch.zip"));
+        Assert.Contains("file.unsupported_type", Assert.Single(await AuditAsync(SftpFolderPolling.Actions.FileRejected, refuseKey)), StringComparison.Ordinal);
+
+        var connection2 = await CreateConnectionAsync();
+        var unpackKey = await Kit.PublishInvoiceWorkflowAsync(trigger: Trigger(connection2, zip: "unpack"));
+        var server2 = new RecordingSftpClient();
+        server2.Files["/inbound/batch.zip"] = (Zip(("one.json", Utf8(ExecutionTestKit.Sample.ToJsonString())), ("scan.pdf", Utf8("%PDF-1.7"))), Old);
+        await PollAsync(server2);
+        Assert.Empty(await RunsAsync(unpackKey)); // all or nothing
+        Assert.True(server2.Files.ContainsKey("/inbound/failed/batch.zip"));
+        Assert.Contains("zip.entry_refused", Assert.Single(await AuditAsync(SftpFolderPolling.Actions.FileRejected, unpackKey)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_zip_with_bad_files_skipped_runs_the_rest()
+    {
+        var connection = await CreateConnectionAsync();
+        var workflowKey = await Kit.PublishInvoiceWorkflowAsync(trigger: Trigger(connection, zip: "unpack", zipBadEntries: "skip"));
+        var server = new RecordingSftpClient();
+        server.Files["/inbound/batch.zip"] = (Zip(("one.json", Utf8(ExecutionTestKit.Sample.ToJsonString())), ("scan.pdf", Utf8("%PDF-1.7"))), Old);
+
+        await PollAsync(server);
+
+        Assert.Single(await RunsAsync(workflowKey));
+        Assert.True(server.Files.ContainsKey("/inbound/processed/batch.zip"));
+        Assert.Contains("\"skipped\":1", Assert.Single(await AuditAsync(Application.Ingestion.ZipInput.UnpackedAction, workflowKey)), StringComparison.Ordinal);
     }
 
     [Fact]

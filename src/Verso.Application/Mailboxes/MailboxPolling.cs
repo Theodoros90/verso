@@ -289,7 +289,14 @@ public sealed partial class MailboxPolling(
         }
     }
 
-    /// <summary>Stages the accepted attachments and submits the run; both commit together, or nothing is kept.</summary>
+    /// <summary>An attachment's name as listed among the rejected ones: sanitised, with its own extension or <c>.bin</c>.</summary>
+    private static string Label(string? fileName) =>
+        UploadRules.SafeFileName(Path.GetFileNameWithoutExtension(fileName ?? ""), Path.GetExtension(fileName ?? "").ToLowerInvariant() is { Length: > 1 and <= 8 } e ? e : ".bin");
+
+    /// <summary>
+    /// Stages the accepted attachments and submits the run; both commit together, or nothing is kept. A ZIP the step accepts is replaced by the
+    /// files inside it (ADR 0072), numbered in place among the attachments.
+    /// </summary>
     private async Task<bool> StartRunAsync(Guid workflowId, string workflowKey, string connectionKey, string runKey, EmailInboxSettings settings, MailContent content, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
@@ -299,22 +306,56 @@ public sealed partial class MailboxPolling(
         if (settings.Attachments)
         {
             var position = 0;
-            foreach (var (file, index) in content.Attachments.Select((f, i) => (f, i)))
+            var counted = 0;
+            var inside = UploadRules.InsideZip(settings.Accept);
+            foreach (var attachment in content.Attachments)
             {
-                var label = UploadRules.SafeFileName(Path.GetFileNameWithoutExtension(file.Name ?? ""), Path.GetExtension(file.Name ?? "").ToLowerInvariant() is { Length: > 1 and <= 8 } e ? e : ".bin");
-                string? reason = index >= options.MaxAttachmentsPerEmail ? "mail.too_many_attachments"
-                    : file.Content.LongLength > settings.MaxAttachmentBytes ? "upload.too_large"
-                    : UploadRules.Check(file.Name ?? "", file.Content, settings.Accept)?.Code;
-                if (reason is not null)
+                var attachmentLabel = Label(attachment.Name);
+                if (counted < options.MaxAttachmentsPerEmail && attachment.Content.LongLength <= settings.MaxAttachmentBytes
+                    && Ingestion.ZipPackage.IsZipName(attachment.Name) && UploadRules.AcceptsZip(settings.Accept)
+                    && UploadRules.Check(attachment.Name ?? "", attachment.Content, settings.Accept) is null)
                 {
-                    rejected.Add(new JsonObject { ["name"] = label, ["reason"] = reason });
+                    // ADR 0072: an accepted ZIP is replaced, in place, by the files inside it; each is checked like an attachment of its own.
+                    var (entries, zipProblem) = Ingestion.ZipPackage.Unpack(attachment.Content, new Ingestion.ZipLimits(settings.MaxAttachmentBytes));
+                    if (entries is null)
+                    {
+                        counted++;
+                        rejected.Add(new JsonObject { ["name"] = attachmentLabel, ["reason"] = zipProblem!.Code });
+                        continue;
+                    }
+
+                    Audit(Ingestion.ZipInput.UnpackedAction, "Workflow", workflowId, new
+                    {
+                        workflowKey, input = NodeCatalog.EmailInbox, connection = connectionKey, sha256 = DocumentKeys.Sha256Hex(attachment.Content),
+                        size = attachment.Content.LongLength, entries = entries.Count, unpackedBytes = entries.Sum(e => e.Content.LongLength),
+                    });
+                    foreach (var entry in entries)
+                    {
+                        Consider(entry.Name, entry.Content, $"{attachmentLabel} / {Label(entry.Name)}", inside);
+                    }
+
                     continue;
                 }
 
-                var type = UploadRules.Match(file.Name ?? "", settings.Accept)!;
-                var name = UploadService.StoredName(file.Name ?? "", type.Extension);
-                var sha256 = DocumentKeys.Sha256Hex(file.Content);
-                var row = MailAttachment.Stage(workflowId, runKey, position++, name, type.Extension, type.ContentType, file.Content, sha256, now);
+                Consider(attachment.Name, attachment.Content, attachmentLabel, settings.Accept);
+            }
+
+            void Consider(string? fileName, byte[] bytes, string label, IReadOnlyList<UploadType> accept)
+            {
+                var index = counted++;
+                string? reason = index >= options.MaxAttachmentsPerEmail ? "mail.too_many_attachments"
+                    : bytes.LongLength > settings.MaxAttachmentBytes ? "upload.too_large"
+                    : UploadRules.Check(fileName ?? "", bytes, accept)?.Code;
+                if (reason is not null)
+                {
+                    rejected.Add(new JsonObject { ["name"] = label, ["reason"] = reason });
+                    return;
+                }
+
+                var type = UploadRules.Match(fileName ?? "", accept)!;
+                var name = UploadService.StoredName(fileName ?? "", type.Extension);
+                var sha256 = DocumentKeys.Sha256Hex(bytes);
+                var row = MailAttachment.Stage(workflowId, runKey, position++, name, type.Extension, type.ContentType, bytes, sha256, now);
                 staged.Add(row);
                 accepted.Add(new JsonObject
                 {

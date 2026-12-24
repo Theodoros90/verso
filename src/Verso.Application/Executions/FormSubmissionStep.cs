@@ -270,6 +270,10 @@ public static class FormSubmissionStep
                     {
                         yield return ($"{at}.accept", acceptProblem);
                     }
+                    else if (Setting(row, "accept") is { Length: > 0 } zipAccept && Uploads.UploadRules.AcceptsZip(Uploads.UploadRules.ParseAccept(zipAccept)))
+                    {
+                        yield return ($"{at}.accept", "A form's file field can't take a ZIP: list the types of the files themselves."); // ADR 0072
+                    }
 
                     if (Setting(row, "maxSize") is { Length: > 0 } size && size is not ("1mb" or "10mb" or "25mb"))
                     {

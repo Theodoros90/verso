@@ -292,6 +292,27 @@ public sealed class FtpsTests(MigratedDatabaseFixture fixture) : IDisposable
     }
 
     [Fact]
+    public async Task A_zip_set_to_unpack_starts_one_run_per_file_inside()
+    {
+        // ADR 0072: the FTPS input shares the SFTP input's settings and ZIP handling.
+        var connection = (await CreateAsync(Body(UniqueKey(), allowReading: true))).GetProperty("key").GetString()!;
+        var trigger = Trigger(connection);
+        trigger["config"]!["zip"] = "unpack";
+        var workflowKey = await Kit.PublishInvoiceWorkflowAsync(trigger: trigger);
+        var server = new RecordingFtpsClient();
+        server.Files["/inbound/batch.zip"] = (SftpFolderInputTests.Zip(("a.json", Utf8(ExecutionTestKit.Sample.ToJsonString())), ("b.csv", Utf8("number,total\nINV-9,10\n"))), Old);
+
+        var result = await PollAsync(server);
+
+        Assert.Equal(2, result.Started);
+        var runs = await RunsAsync(workflowKey);
+        Assert.Equal(2, runs.Count);
+        Assert.All(runs, r => Assert.StartsWith(FtpsFolderPolling.RunKeyPrefix, r.IdempotencyKey, StringComparison.Ordinal));
+        Assert.True(server.Files.ContainsKey("/inbound/processed/batch.zip"));
+        Assert.Single(await AuditAsync(Application.Ingestion.ZipInput.UnpackedAction, workflowKey));
+    }
+
+    [Fact]
     public async Task A_file_whose_move_failed_is_moved_on_the_next_poll_without_a_second_run()
     {
         var connection = (await CreateAsync(Body(UniqueKey(), allowReading: true))).GetProperty("key").GetString()!;

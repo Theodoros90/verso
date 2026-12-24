@@ -2469,6 +2469,15 @@ namespace Verso.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("WorkflowId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<int?>("ZipNumber")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ZipSha256")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("char(64)")
+                        .IsFixedLength();
+
                     b.HasKey("Id");
 
                     b.HasIndex("ExecutionId", "Position")
@@ -2482,6 +2491,11 @@ namespace Verso.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("UX_Uploads_WorkflowHash")
                         .HasFilter("[Kind] = 'Run'");
+
+                    b.HasIndex("WorkflowId", "ZipSha256", "ZipNumber")
+                        .IsUnique()
+                        .HasDatabaseName("UX_Uploads_ZipEntries")
+                        .HasFilter("[Kind] = 'ZipEntry'");
 
                     b.ToTable("Uploads", "ingestion");
                 });

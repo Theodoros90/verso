@@ -1385,3 +1385,8 @@ export interface WorkflowVersionSummaryDto {
   publishedAt: string | null
   publishedBy: string | null
 }
+
+export interface ZipUploadDto {
+  executions: SubmissionDto[]
+  created: boolean
+}

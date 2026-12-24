@@ -50,6 +50,16 @@ public sealed class FileUploadNodeTests
     }
 
     [Fact]
+    public void Zip_needs_the_types_allowed_inside_it()
+    {
+        // ADR 0072.
+        var alone = Validate("""{ "accept": "ZIP", "maxSize": "25mb", "who": "staff" }""");
+        Assert.Contains(alone.Issues, i => i.NodeId == "trigger" && i.Field == "accept" && i.Severity == GraphValidator.Error && i.Message.Contains("ZIP needs", StringComparison.Ordinal));
+        var withPdf = Validate("""{ "accept": "ZIP, PDF", "maxSize": "25mb", "who": "staff", "zipBadEntries": "skip" }""");
+        Assert.DoesNotContain(withPdf.Issues, i => i.Severity == GraphValidator.Error);
+    }
+
+    [Fact]
     public void Unknown_accept_type_is_rejected_on_accept()
     {
         var result = Validate("""{ "accept": "DOCX", "maxSize": "25mb", "who": "staff" }""");

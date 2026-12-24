@@ -191,10 +191,36 @@ export function UploadFileDialog({
           )}
           {result && (
             <div role="status" className="rounded-lg border border-ok/30 bg-ok-soft px-4 py-2.5 text-[13px] text-ok">
-              <p>{result.alreadyUploaded ? 'This file was already uploaded; showing the first run' : 'The file was uploaded and a new run has started.'}</p>
-              <Link to={`/executions/${result.submission.executionId}`} className="font-medium underline">
-                Open the run
-              </Link>
+              {result.zipRuns ? (
+                <>
+                  <p>
+                    {result.alreadyUploaded
+                      ? `This ZIP was already uploaded; its ${result.zipRuns.length === 1 ? 'run is' : `${result.zipRuns.length} runs are`} listed below.`
+                      : `The ZIP was unpacked: ${result.zipRuns.length === 1 ? 'one run has' : `${result.zipRuns.length} runs have`} started, one per file inside.`}
+                  </p>
+                  <ul className="mt-1 flex flex-col gap-0.5">
+                    {result.zipRuns.slice(0, 10).map((run, i) => (
+                      <li key={run.executionId}>
+                        <Link to={`/executions/${run.executionId}`} className="font-medium underline">
+                          Open run {i + 1}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                  {result.zipRuns.length > 10 && (
+                    <Link to="/executions" className="font-medium underline">
+                      See all runs
+                    </Link>
+                  )}
+                </>
+              ) : (
+                <>
+                  <p>{result.alreadyUploaded ? 'This file was already uploaded; showing the first run' : 'The file was uploaded and a new run has started.'}</p>
+                  <Link to={`/executions/${result.submission.executionId}`} className="font-medium underline">
+                    Open the run
+                  </Link>
+                </>
+              )}
             </div>
           )}
         </div>

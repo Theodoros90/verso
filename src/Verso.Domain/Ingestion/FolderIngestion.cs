@@ -244,6 +244,20 @@ public sealed class FolderFile
         LockedUntil = null;
     }
 
+    /// <summary>
+    /// A ZIP whose files all started their runs (ADR 0072): it owns the first of them (so the same ZIP dropped again is found as a duplicate) and goes
+    /// to the processed location at once, without waiting for the runs.
+    /// </summary>
+    public void Unpacked(Guid firstExecutionId)
+    {
+        EnsureStatus(FolderFileStatus.Claimed);
+        ExecutionId = firstExecutionId;
+        Status = FolderFileStatus.Delivering;
+        Outcome = FolderFileOutcome.Processed;
+        ErrorCode = null;
+        ErrorMessage = null;
+    }
+
     /// <summary>The outcome is decided: the file now goes to the processed or failed location.</summary>
     public void Route(FolderFileOutcome outcome, string? code, string? message)
     {

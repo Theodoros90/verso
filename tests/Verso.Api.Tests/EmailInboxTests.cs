@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using MimeKit;
 using Verso.Application.Documents;
+using Verso.Application.Ingestion;
 using Verso.Application.Mail;
 using Verso.Application.Mailboxes;
 using Verso.Domain.Executions;
@@ -232,6 +233,35 @@ public sealed class EmailInboxTests : IDisposable
         Assert.Equal(pdf.Length, file.GetProperty("size").GetInt64());
         Assert.Empty(trigger.GetProperty("result").GetProperty("rejected").EnumerateArray());
         Assert.DoesNotContain("Invoice", trigger.GetProperty("result").GetRawText(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_zip_attachment_the_step_accepts_is_replaced_by_the_files_inside_it()
+    {
+        var address = UniqueAddress();
+        var connection = await CreateConnectionAsync(address);
+        var workflowKey = await _kit.PublishInvoiceWorkflowAsync(trigger: InboxTrigger(connection, new JsonObject { ["accept"] = "ZIP, PDF" }));
+        var box = new FakeMailbox(address);
+        var first = SyntheticPdf();
+        var second = SyntheticPdf();
+        var zip = SftpFolderInputTests.Zip(("a.pdf", first), ("docs/b.pdf", second), ("notes.exe", [0x4D, 0x5A, 0x90]));
+        var bomb = SftpFolderInputTests.Zip(("big.pdf", new byte[2 * 1024 * 1024]));
+        box.Add("1:30", "customer@bank.example", "Invoices", Mail("Invoices", new MailFile("pack.zip", zip), new MailFile("other.zip", bomb)));
+
+        await PollAsync(box);
+
+        var run = Assert.Single(await RunsAsync(workflowKey));
+        using var input = JsonDocument.Parse(run.InputPayload);
+        Assert.Equal(["a.pdf", "b.pdf"], input.RootElement.GetProperty("attachments").EnumerateArray().Select(a => a.GetProperty("fileName").GetString()));
+        var rejected = input.RootElement.GetProperty("rejectedAttachments").EnumerateArray()
+            .Select(r => (r.GetProperty("name").GetString(), r.GetProperty("reason").GetString())).ToList();
+        Assert.Contains(("pack.zip / notes.exe", "upload.type_not_allowed"), rejected);
+        Assert.Contains(rejected, r => r.Item1 == "other.zip" && r.Item2 is "zip.too_large" or "zip.entry_too_large"); // a bomb: refused before it is read out
+        var staged = await WithDb(db => db.MailAttachments.AsNoTracking().Where(a => a.RunKey == run.IdempotencyKey).OrderBy(a => a.Position).ToListAsync());
+        Assert.Equal([first, second], staged.Select(s => s.Content!));
+        var unpacked = Assert.Single(await AuditAsync(ZipInput.UnpackedAction), d => d.Contains(workflowKey, StringComparison.Ordinal));
+        Assert.Contains(DocumentKeys.Sha256Hex(zip), unpacked, StringComparison.Ordinal);
+        Assert.DoesNotContain("a.pdf", unpacked, StringComparison.Ordinal);
     }
 
     [Fact]

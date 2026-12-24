@@ -96,6 +96,32 @@ public sealed class UploadApiTests : IDisposable
             .Select(d => JsonSerializer.Deserialize<JsonElement>(d).GetProperty("rule").GetString()!).ToList());
 
     [Fact]
+    public async Task A_zip_gets_201_with_one_run_per_file_inside_and_again_the_same_runs()
+    {
+        // ADR 0072.
+        var key = await PublishAsync("ZIP, PDF");
+        var zip = SftpFolderInputTests.Zip(("scans/a.pdf", Pdf("a")), ("b.pdf", Pdf("b")));
+
+        using var response = await UploadAsync(_operator, key, "scans.zip", zip);
+
+        Assert.True(response.StatusCode == HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+        var body = await ReadAsync(response);
+        Assert.True(body.GetProperty("created").GetBoolean());
+        var ids = body.GetProperty("executions").EnumerateArray().Select(e => e.GetProperty("executionId").GetGuid()).ToList();
+        Assert.Equal(2, ids.Distinct().Count());
+        Assert.Equal(2, await UploadRowsAsync(key));
+
+        using var again = await UploadAsync(_operator, key, "renamed.zip", zip);
+        Assert.Equal(HttpStatusCode.Created, again.StatusCode);
+        var second = await ReadAsync(again);
+        Assert.False(second.GetProperty("created").GetBoolean());
+        Assert.Equal(ids, second.GetProperty("executions").EnumerateArray().Select(e => e.GetProperty("executionId").GetGuid()));
+
+        using var refused = await UploadAsync(_operator, await PublishAsync("PDF"), "scans.zip", zip);
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode); // ZIP not listed: refused like any other type
+    }
+
+    [Fact]
     public async Task Operator_uploads_pdf_and_gets_202_with_location()
     {
         var key = await PublishAsync();

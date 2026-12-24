@@ -190,6 +190,16 @@ public sealed class FormSubmissionStepTests
     }
 
     [Fact]
+    public void A_file_field_never_takes_a_zip()
+    {
+        // ADR 0072: a ZIP is unpacked only by File upload and Email inbox, never kept as a form's file.
+        using var config = JsonDocument.Parse("""{ "who": "staff", "fields": [ { "label": "Scans", "path": "scans", "type": "file", "accept": "ZIP, PDF" } ] }""");
+        var problem = Assert.Single(FormSubmissionStep.Problems(config.RootElement));
+        Assert.Equal("fields[0].accept", problem.Field);
+        Assert.Contains("ZIP", problem.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_form_has_at_most_ten_files()
     {
         var form = FieldsOf("""[ { "label": "Docs", "path": "docs", "type": "list" }, { "label": "File", "path": "file", "type": "file", "section": "docs" } ]""");

@@ -15,8 +15,12 @@ public sealed record FolderRef(string Location, string Subfolder)
 /// typed, an approved location key plus subfolder (<c>sourceLocation</c> + <c>sourceSubfolder</c>, and so on).
 /// </summary>
 public sealed record FolderInputSettings(
-    FolderRef Source, string Pattern, bool IncludeSubfolders, string Interval, FolderRef Processed, FolderRef Failed, int? IntervalMs = null, bool RunAgain = false)
+    FolderRef Source, string Pattern, bool IncludeSubfolders, string Interval, FolderRef Processed, FolderRef Failed, int? IntervalMs = null, bool RunAgain = false,
+    ZipSettings? Zip = null)
 {
+    /// <summary>What the step does with a ZIP (ADR 0072); off for every step saved before.</summary>
+    public ZipSettings ZipOptions => Zip ?? ZipSettings.Off;
+
     /// <summary>The <c>duplicates</c> setting: the same file content is skipped (the default, and every step saved before).</summary>
     public const string DuplicatesSkip = "skip";
 
@@ -47,7 +51,7 @@ public sealed record FolderInputSettings(
         int? intervalMs = config.TryGetProperty("intervalMs", out var ms) && ms.ValueKind == JsonValueKind.Number && ms.TryGetInt32(out var n) ? n : null;
         var settings = new FolderInputSettings(
             Ref(config, SourceRole), Text(config, "pattern"), include, Text(config, "interval"), Ref(config, ProcessedRole), Ref(config, FailedRole), intervalMs,
-            Text(config, "duplicates") == DuplicatesRunAgain);
+            Text(config, "duplicates") == DuplicatesRunAgain, ZipSettings.Parse(config));
         return settings.Source.Location.Length == 0 || settings.Pattern.Length == 0
                || settings.Processed.Location.Length == 0 || settings.Failed.Location.Length == 0
             ? null

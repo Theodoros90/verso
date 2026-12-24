@@ -8,8 +8,12 @@ namespace Verso.Application.Sftp;
 /// The settings of an SFTP folder input (ADR 0044), read from its config. A step without a connection (every step saved before) stays simulated and
 /// gives null.
 /// </summary>
-public sealed partial record SftpInputSettings(string Connection, string Folder, string Pattern, TimeSpan Interval, string ProcessedFolder, string FailedFolder)
+public sealed partial record SftpInputSettings(string Connection, string Folder, string Pattern, TimeSpan Interval, string ProcessedFolder, string FailedFolder,
+    Ingestion.ZipSettings? Zip = null)
 {
+    /// <summary>What the step does with a ZIP (ADR 0072); off for every step saved before.</summary>
+    public Ingestion.ZipSettings ZipOptions => Zip ?? Ingestion.ZipSettings.Off;
+
     public const int MaxFolderLength = 300;
 
     /// <summary>The shortest custom check interval: the polling services look for due checks every 15 seconds.</summary>
@@ -34,7 +38,7 @@ public sealed partial record SftpInputSettings(string Connection, string Folder,
         }
 
         return new SftpInputSettings(connection, NormaliseFolder(Text(config, "folder")), Text(config, "pattern"), IntervalOf(Text(config, "poll"), Integer(config, "pollMs")),
-            NormaliseFolder(Text(config, "processedFolder")), NormaliseFolder(Text(config, "failedFolder")));
+            NormaliseFolder(Text(config, "processedFolder")), NormaliseFolder(Text(config, "failedFolder")), Ingestion.ZipSettings.Parse(config));
     }
 
     /// <summary>The design-time problems of a connected step, as (setting, message); none when it can poll.</summary>

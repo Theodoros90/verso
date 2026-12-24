@@ -112,6 +112,37 @@ public sealed class FileUploadStepTests : IDisposable
     }
 
     [Fact]
+    public async Task Each_file_of_an_uploaded_zip_is_taken_by_its_own_run()
+    {
+        // ADR 0072: a file of a ZIP is staged and taken exactly as a file uploaded alone.
+        var trigger = UploadTrigger();
+        trigger["config"]!["accept"] = "ZIP, PDF";
+        var key = await _kit.PublishInvoiceWorkflowAsync(trigger: trigger);
+        var (a, b) = (SyntheticPdf(), SyntheticPdf());
+        var zip = SftpFolderInputTests.Zip(("a.pdf", a), ("b.pdf", b));
+        var result = await WithDb(db =>
+        {
+            var user = new Operator();
+            var service = new UploadService(db, new ExecutionService(db, _jobs, user, TimeProvider.System, NullLogger<ExecutionService>.Instance),
+                user, TimeProvider.System, Options.Create(new UploadOptions()), NullLogger<UploadService>.Instance);
+            return service.AcceptZipAsync(key, "scans.zip", zip, null, CancellationToken.None);
+        });
+        Assert.True(result.IsSuccess, result.Error?.Message);
+
+        foreach (var (submission, bytes) in result.Value!.Executions.Zip([a, b]))
+        {
+            await RunAsync(submission.ExecutionId);
+            Assert.Equal(bytes, await _store.ReadAsync(DocumentKeys.Staging(submission.ExecutionId, "trigger", 0, ".pdf"), CancellationToken.None));
+            var step = TriggerStep(await _kit.GetExecutionAsync(submission.ExecutionId));
+            Assert.Equal("Succeeded", step.GetProperty("status").GetString());
+        }
+
+        var rows = await WithDb(db => db.Uploads.AsNoTracking().Where(u => u.ZipSha256 == DocumentKeys.Sha256Hex(zip)).ToListAsync());
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, r => Assert.Equal(UploadStatus.Taken, r.Status));
+    }
+
+    [Fact]
     public async Task Step_result_has_name_size_hash_and_no_bytes_or_key()
     {
         var key = await PublishAsync();

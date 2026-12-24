@@ -110,6 +110,12 @@ public sealed partial class UploadService(
         }
 
         var type = UploadRules.Match(fileName, target.Types)!; // Check passed, so the extension matched
+        if (type.Extension == Ingestion.ZipPackage.Extension)
+        {
+            // A ZIP starts one run per file inside (ADR 0072); the endpoint sends it to AcceptZipAsync. Never staged as one file.
+            return AppError.Validation(new Dictionary<string, string[]> { ["file"] = ["A ZIP starts one run per file inside it; send it to AcceptZipAsync."] });
+        }
+
         var sha256 = DocumentKeys.Sha256Hex(content);
         if (await FindDuplicateAsync(target.WorkflowId, sha256, ct) is { } duplicate)
         {
@@ -175,11 +181,202 @@ public sealed partial class UploadService(
         return submitted;
     }
 
+    /// <summary>
+    /// An uploaded ZIP (ADR 0072), in order: the workflow takes uploads and lists ZIP; the ZIP is within the size limit and starts like one; the same ZIP
+    /// was not uploaded to this workflow before (its runs are answered, not created). Then it is read in memory (<see cref="Ingestion.ZipPackage"/>), every
+    /// file inside is checked against the other listed types and the same size limit (one refused file refuses the ZIP, unless the step skips such
+    /// files), and each accepted file is staged as its own upload and starts its own run, exactly as if it had been uploaded alone. The ZIP is not kept.
+    /// </summary>
+    public async Task<Result<ZipUploadDto>> AcceptZipAsync(string workflowKey, string fileName, byte[] content, string? correlationId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        var target = await FindTargetAsync(workflowKey, ct);
+        if (target.Error is not null)
+        {
+            return target.Error;
+        }
+
+        var problem = content.LongLength > target.MaxBytes ? TooLarge(target.MaxBytes) : UploadRules.Check(fileName, content, target.Types);
+        if (problem is null && !Ingestion.ZipPackage.IsZipName(fileName))
+        {
+            problem = new("upload.type_not_allowed", "This kind of file is not accepted here.");
+        }
+
+        if (problem is not null)
+        {
+            await RejectAsync(target.WorkflowId, workflowKey, problem.Code, ct);
+            return ToError(problem);
+        }
+
+        var zipSha256 = DocumentKeys.Sha256Hex(content);
+        if (await FindZipDuplicateAsync(target.WorkflowId, zipSha256, ct) is { } duplicate)
+        {
+            return duplicate;
+        }
+
+        var (entries, zipProblem) = Ingestion.ZipPackage.Unpack(content, new Ingestion.ZipLimits(target.MaxBytes));
+        if (entries is null)
+        {
+            await RejectAsync(target.WorkflowId, workflowKey, zipProblem!.Code, ct);
+            return ToError(new UploadProblem(zipProblem.Code, zipProblem.Message));
+        }
+
+        var inside = UploadRules.InsideZip(target.Types);
+        var accepted = new List<(Ingestion.ZipEntryFile Entry, UploadType Type)>();
+        var skipped = 0;
+        foreach (var entry in entries)
+        {
+            var entryProblem = Ingestion.ZipPackage.IsZipName(entry.Name) ? new UploadProblem("upload.type_not_allowed", "") : UploadRules.Check(entry.Name, entry.Content, inside);
+            if (entryProblem is null)
+            {
+                accepted.Add((entry, UploadRules.Match(entry.Name, inside)!));
+            }
+            else if (target.SkipBadZipEntries)
+            {
+                skipped++;
+            }
+            else
+            {
+                var refused = new UploadProblem("zip.entry_refused", $"File {entry.Number} in the ZIP isn't accepted ({entryProblem.Code}); nothing in the ZIP was run.");
+                await RejectAsync(target.WorkflowId, workflowKey, refused.Code, ct);
+                return ToError(refused);
+            }
+        }
+
+        if (accepted.Count == 0)
+        {
+            var none = new UploadProblem("zip.no_entries", "No file in the ZIP is of a type this workflow accepts.");
+            await RejectAsync(target.WorkflowId, workflowKey, none.Code, ct);
+            return ToError(none);
+        }
+
+        var now = clock.GetUtcNow();
+        var zipName = StoredName(fileName, Ingestion.ZipPackage.Extension);
+        var staged = new List<(Upload Upload, byte[] Content, UploadType Type)>();
+        for (var i = 0; i < accepted.Count; i++)
+        {
+            var (entry, type) = accepted[i];
+            var upload = Upload.StageZipEntry(target.WorkflowId, StoredName(entry.Name, type.Extension), type.Extension, type.ContentType, entry.Content, entry.Sha256,
+                user.Id, now, zipSha256, i + 1);
+            staged.Add((upload, entry.Content, type));
+            db.Uploads.Add(upload);
+            db.AuditEntries.Add(AuditEntry.Record(Actions.FileUploaded, EntityType, upload.Id.ToString(), user.Id, user.Name, now,
+                JsonSerializer.Serialize(new { uploadId = upload.Id, workflowKey, fileName = upload.FileName, size = upload.Size, sha256 = upload.Sha256, zipSha256, zipNumber = i + 1 }),
+                Activity.Current?.TraceId.ToHexString()));
+        }
+
+        db.AuditEntries.Add(AuditEntry.Record(Ingestion.ZipInput.UnpackedAction, "Workflow", target.WorkflowId.ToString(), user.Id, user.Name, now,
+            JsonSerializer.Serialize(new
+            {
+                workflowKey, input = NodeCatalog.FileUpload, sha256 = zipSha256, size = content.LongLength, entries = accepted.Count, skipped,
+                unpackedBytes = entries.Sum(e => e.Content.LongLength),
+            }),
+            Activity.Current?.TraceId.ToHexString()));
+
+        // The first submission's SaveChanges commits every staged file and the audit entries together with the first run; the unique index on
+        // (workflow, ZIP hash, number) makes a second upload of the same ZIP at the same moment fail there, before any run of its own exists.
+        var submissions = new List<SubmissionDto>(staged.Count);
+        for (var i = 0; i < staged.Count; i++)
+        {
+            var (upload, bytes, type) = staged[i];
+            Result<Submission> submitted;
+            try
+            {
+                using var payload = Payload(upload, bytes, type, new JsonObject
+                {
+                    ["name"] = zipName,
+                    ["entry"] = upload.FileName,
+                    ["number"] = i + 1,
+                    ["of"] = staged.Count,
+                });
+                submitted = await executions.SubmitAsync(workflowKey, KeyPrefix + upload.Id.ToString("N"), correlationId ?? upload.Id.ToString("N"),
+                    new SubmitExecutionRequest(payload.RootElement), ct, startType: NodeCatalog.FileUpload);
+            }
+            catch (DbUpdateException) when (i == 0)
+            {
+                db.ChangeTracker.Clear();
+                if (await FindZipDuplicateAsync(target.WorkflowId, zipSha256, CancellationToken.None) is { } winner)
+                {
+                    return winner;
+                }
+
+                throw;
+            }
+
+            if (!submitted.IsSuccess)
+            {
+                if (i == 0)
+                {
+                    db.ChangeTracker.Clear(); // nothing was saved: the staged files and audit entries must not be picked up by a later save
+                }
+
+                return submitted.Error!;
+            }
+
+            upload.AttachExecution(submitted.Value!.Execution.ExecutionId);
+            submissions.Add(submitted.Value.Execution);
+        }
+
+        try
+        {
+            await db.SaveChangesAsync(CancellationToken.None);
+        }
+#pragma warning disable CA1031 // the runs are committed and queued; a failed link is recovered by the run key, as for one file
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            db.ChangeTracker.Clear();
+            LogAttachFailed(logger, staged[0].Upload.Id, submissions[0].ExecutionId, ex.GetType().Name);
+        }
+
+        return new ZipUploadDto(submissions, Created: true);
+    }
+
+    /// <summary>The runs of an earlier upload of the same ZIP to this workflow; files whose upload expired before a run took them are deleted first.</summary>
+    private async Task<Result<ZipUploadDto>?> FindZipDuplicateAsync(Guid workflowId, string zipSha256, CancellationToken ct)
+    {
+        var rows = await db.Uploads.AsNoTracking()
+            .Where(u => u.WorkflowId == workflowId && u.Kind == UploadKind.ZipEntry && u.ZipSha256 == zipSha256)
+            .OrderBy(u => u.ZipNumber)
+            .Select(u => new { u.Id, u.Status })
+            .ToListAsync(ct);
+        if (rows.Count == 0)
+        {
+            return null;
+        }
+
+        if (rows.All(r => r.Status == UploadStatus.Expired))
+        {
+            // As for one file: an upload no run took in time may be sent again; it starts new runs.
+            var expired = rows.Select(r => r.Id).ToList();
+            await db.Uploads.Where(u => expired.Contains(u.Id)).ExecuteDeleteAsync(ct);
+            return null;
+        }
+
+        var keys = rows.Select(r => KeyPrefix + r.Id.ToString("N")).ToList();
+        var runs = await db.Executions.AsNoTracking()
+            .Where(e => e.WorkflowId == workflowId && keys.Contains(e.IdempotencyKey))
+            .Select(e => new { e.Id, e.Status, e.WorkflowKey, e.WorkflowVersionNumber, e.CorrelationId, e.IdempotencyKey })
+            .ToListAsync(ct);
+        if (runs.Count > 0)
+        {
+            var byKey = runs.ToDictionary(r => r.IdempotencyKey, StringComparer.Ordinal);
+            return new ZipUploadDto(
+                [.. keys.Where(byKey.ContainsKey).Select(k => byKey[k]).Select(r => new SubmissionDto(r.Id, r.Status.ToString(), r.WorkflowKey, r.WorkflowVersionNumber, r.CorrelationId))],
+                Created: false);
+        }
+
+        // Rows without runs can't be written by this service (the first run commits with them); treat them like expired ones.
+        var ids = rows.Select(r => r.Id).ToList();
+        await db.Uploads.Where(u => ids.Contains(u.Id)).ExecuteDeleteAsync(ct);
+        return null;
+    }
+
     /// <summary>Ids and the exception type only: never the file name, content or the exception message (it may quote values).</summary>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Linking upload {UploadId} to execution {ExecutionId} failed ({ErrorType}); the run is queued and the link is recovered by its key")]
     private static partial void LogAttachFailed(ILogger logger, Guid uploadId, Guid executionId, string errorType);
 
-    private sealed record Target(Guid WorkflowId, IReadOnlyList<UploadType> Types, long MaxBytes, AppError? Error = null);
+    private sealed record Target(Guid WorkflowId, IReadOnlyList<UploadType> Types, long MaxBytes, AppError? Error = null, bool SkipBadZipEntries = false);
 
     /// <summary>The workflow and its File upload step's settings, or why it does not take uploads.</summary>
     private async Task<Target> FindTargetAsync(string workflowKey, CancellationToken ct)
@@ -206,7 +403,8 @@ public sealed partial class UploadService(
             return NotAvailable(workflowKey, step.Reason);
         }
 
-        return new(workflow.Id, step.Types, UploadRules.MaxBytes(Text(step.Config, "maxSize") ?? "", options.Value.CeilingBytes));
+        return new(workflow.Id, step.Types, UploadRules.MaxBytes(Text(step.Config, "maxSize") ?? "", options.Value.CeilingBytes),
+            SkipBadZipEntries: Text(step.Config, "zipBadEntries") == Ingestion.ZipSettings.BadEntriesSkip);
     }
 
     /// <summary>
@@ -302,7 +500,7 @@ public sealed partial class UploadService(
     /// A file of more than 3 bytes per allowed character cannot fit (a UTF-8 character is at most 3 bytes per UTF-16 character),
     /// so its text is never decoded: a 25 MB CSV costs no extra memory here.
     /// </summary>
-    internal static JsonDocument Payload(Upload upload, byte[] content, UploadType type)
+    internal static JsonDocument Payload(Upload upload, byte[] content, UploadType type, JsonObject? zip = null)
     {
         ArgumentNullException.ThrowIfNull(upload);
         ArgumentNullException.ThrowIfNull(content);
@@ -319,7 +517,7 @@ public sealed partial class UploadService(
         if (type.Extension == Ingestion.ExcelWorkbook.Extension && Ingestion.ExcelWorkbook.ToCsv(content).Csv is { } csv)
         {
             // ADR 0063: the first sheet as CSV text, for a Parse step, when it fits the data limit (as for a CSV file).
-            var withSheet = new JsonObject { ["upload"] = reference.DeepClone(), ["content"] = csv }.ToJsonString(PayloadJson);
+            var withSheet = WithZip(new JsonObject { ["upload"] = reference.DeepClone(), ["content"] = csv }, zip).ToJsonString(PayloadJson);
             if (withSheet.Length <= ExecutionService.MaxDataChars)
             {
                 return JsonDocument.Parse(withSheet);
@@ -331,7 +529,7 @@ public sealed partial class UploadService(
             if (Ingestion.FlatTextFile.Fields(content) is { } fields)
             {
                 fields["upload"] = reference.DeepClone();
-                var withFlat = fields.ToJsonString(PayloadJson);
+                var withFlat = WithZip(fields, zip).ToJsonString(PayloadJson);
                 if (withFlat.Length <= ExecutionService.MaxDataChars)
                 {
                     return JsonDocument.Parse(withFlat);
@@ -346,13 +544,24 @@ public sealed partial class UploadService(
                 bytes = bytes[3..];
             }
 
-            var withText = new JsonObject { ["upload"] = reference.DeepClone(), ["content"] = Utf8.GetString(bytes).Trim() }.ToJsonString(PayloadJson);
+            var withText = WithZip(new JsonObject { ["upload"] = reference.DeepClone(), ["content"] = Utf8.GetString(bytes).Trim() }, zip).ToJsonString(PayloadJson);
             if (withText.Length <= ExecutionService.MaxDataChars)
             {
                 return JsonDocument.Parse(withText);
             }
         }
 
-        return JsonDocument.Parse(new JsonObject { ["upload"] = reference }.ToJsonString(PayloadJson));
+        return JsonDocument.Parse(WithZip(new JsonObject { ["upload"] = reference }, zip).ToJsonString(PayloadJson));
+    }
+
+    /// <summary>Adds <c>zip: { name, entry, number, of }</c> for a file of an uploaded ZIP (ADR 0072).</summary>
+    private static JsonObject WithZip(JsonObject payload, JsonObject? zip)
+    {
+        if (zip is not null)
+        {
+            payload[Ingestion.ZipInput.ReservedKey] = zip.DeepClone();
+        }
+
+        return payload;
     }
 }

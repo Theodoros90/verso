@@ -1,12 +1,15 @@
 /** Upload endpoints of a workflow with a File upload start (docs/api.md, ADR 0023). */
 import { getAccessToken, UNAUTHORIZED_EVENT } from '../auth'
 import { ApiError, request, type Problem } from './client'
-import type { FormFileDto, SubmissionDto, UploadSettingsDto } from './generated'
+import type { FormFileDto, SubmissionDto, UploadSettingsDto, ZipUploadDto } from './generated'
 
 export interface UploadResult {
+  /** The run started (for a ZIP: the first of its runs). */
   submission: SubmissionDto
-  /** True when the same file was uploaded before (HTTP 200): the submission is the first run, not a new one. */
+  /** True when the same file was uploaded before (HTTP 200, or a ZIP answered as not created): the runs are the first upload's, not new ones. */
   alreadyUploaded: boolean
+  /** For a ZIP (HTTP 201, ADR 0072): one run per file inside it, in the ZIP's order. */
+  zipRuns?: SubmissionDto[]
 }
 
 const path = (key: string) => `/api/v1/workflows/${encodeURIComponent(key)}`
@@ -39,8 +42,15 @@ export const uploadsApi = {
       xhr.ontimeout = interrupted
       xhr.onload = () => {
         if (xhr.status === 401 && token) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
-        if (xhr.status === 200 || xhr.status === 202) {
+        if (xhr.status === 200 || xhr.status === 202 || xhr.status === 201) {
           try {
+            if (xhr.status === 201) {
+              const zip = JSON.parse(xhr.responseText) as ZipUploadDto
+              const first = Array.isArray(zip.executions) ? zip.executions[0] : undefined
+              if (!first) throw new Error('no runs')
+              resolve({ submission: first, alreadyUploaded: !zip.created, zipRuns: zip.executions })
+              return
+            }
             resolve({ submission: JSON.parse(xhr.responseText) as SubmissionDto, alreadyUploaded: xhr.status === 200 })
           } catch {
             reject(new ApiError(xhr.status, { title: 'The server sent an answer Verso could not read.' }))

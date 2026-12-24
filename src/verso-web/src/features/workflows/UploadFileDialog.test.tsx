@@ -145,6 +145,24 @@ describe('UploadFileDialog', () => {
     expect(screen.getByRole('link', { name: /Open the run/ })).toHaveAttribute('href', '/executions/e-123')
   })
 
+  it('links_to_each_run_of_an_unpacked_zip_on_201', async () => {
+    const { xhr } = await sendFile()
+    xhr.finish(201, { executions: [submission, { ...submission, executionId: 'e-456' }], created: true })
+    expect(await screen.findByText('The ZIP was unpacked: 2 runs have started, one per file inside.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open run 1' })).toHaveAttribute('href', '/executions/e-123')
+    expect(screen.getByRole('link', { name: 'Open run 2' })).toHaveAttribute('href', '/executions/e-456')
+    expect(screen.queryByRole('link', { name: 'See all runs' })).not.toBeInTheDocument()
+  })
+
+  it('says_a_zip_was_already_uploaded_and_links_to_all_runs_past_ten', async () => {
+    const { xhr } = await sendFile()
+    const runs = Array.from({ length: 12 }, (_, i) => ({ ...submission, executionId: `e-${i}` }))
+    xhr.finish(201, { executions: runs, created: false })
+    expect(await screen.findByText('This ZIP was already uploaded; its 12 runs are listed below.')).toBeInTheDocument()
+    expect(screen.getAllByRole('link', { name: /^Open run \d+$/ })).toHaveLength(10)
+    expect(screen.getByRole('link', { name: 'See all runs' })).toHaveAttribute('href', '/executions')
+  })
+
   it('shows_the_problem_detail_on_400', async () => {
     const { xhr } = await sendFile()
     xhr.finish(400, { title: 'Bad', status: 400, code: 'upload.content_mismatch', detail: 'The file content does not look like a PDF.' })

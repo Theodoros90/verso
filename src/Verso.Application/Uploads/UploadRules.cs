@@ -44,7 +44,19 @@ public static class UploadRules
         ["TIFF"] = new(TiffExtension, "image/tiff", false),
         // ADR 0063: checked by reading it as a workbook; the run gets its first sheet as CSV text.
         ["XLSX"] = new(Ingestion.ExcelWorkbook.Extension, Ingestion.ExcelWorkbook.ContentType, false),
+        // ADR 0072: a container, never a run's file: File upload and Email inbox unpack it, and each file inside is checked against the other listed types.
+        [ZipType] = new(Ingestion.ZipPackage.Extension, Ingestion.ZipPackage.ContentType, false),
     };
+
+    /// <summary>The ZIP type's name in "Accepted file types" (ADR 0072).</summary>
+    public const string ZipType = "ZIP";
+
+    /// <summary>The accepted types without ZIP: what the files inside a ZIP may be (ADR 0072).</summary>
+    public static IReadOnlyList<UploadType> InsideZip(IReadOnlyList<UploadType> accepted) =>
+        [.. (accepted ?? []).Where(t => t.Extension != Ingestion.ZipPackage.Extension)];
+
+    /// <summary>True when the accepted types include ZIP.</summary>
+    public static bool AcceptsZip(IReadOnlyList<UploadType> accepted) => (accepted ?? []).Any(t => t.Extension == Ingestion.ZipPackage.Extension);
 
     private static readonly Dictionary<string, long> Sizes = new(StringComparer.Ordinal)
     {
@@ -83,6 +95,11 @@ public static class UploadRules
             }
         }
 
+        if (seen.Count == 1 && seen.Contains(ZipType))
+        {
+            return "ZIP needs the types allowed inside it too, such as ZIP, PDF.";
+        }
+
         return null;
     }
 
@@ -118,6 +135,14 @@ public static class UploadRules
             // Reading it is the check: a workbook Verso can't read is refused here, not later in the run.
             var (_, problem) = Ingestion.ExcelWorkbook.ToCsv(content.ToArray());
             return problem is null ? null : new("upload." + problem.Code.Replace("workbook.", "workbook_", StringComparison.Ordinal), problem.Message);
+        }
+
+        if (type.Extension == Ingestion.ZipPackage.Extension)
+        {
+            // Only the start is checked here; the files inside are read and checked when it is unpacked.
+            return Ingestion.ZipPackage.IsEmptyZip(content) ? new("upload.empty", "The ZIP holds no files.")
+                : Ingestion.ZipPackage.LooksLikeZip(content) ? null
+                : new("upload.content_mismatch", "The content of the file does not match its file name extension.");
         }
 
         var ok = type.Extension switch

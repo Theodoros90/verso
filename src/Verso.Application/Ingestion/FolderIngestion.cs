@@ -134,9 +134,9 @@ public sealed partial class FolderIngestion(
             .OrderBy(f => f.ClaimedAt)
             .Take(BatchSize)
             .ToListAsync(ct);
-        var runAgain = stale.Count == 0
-            ? []
-            : (await FolderWorkflowsAsync(ct)).Where(w => w.Settings.RunAgain).Select(w => w.WorkflowId).ToHashSet();
+        var handling = stale.Count == 0
+            ? new Dictionary<Guid, Handling>()
+            : (await FolderWorkflowsAsync(ct)).GroupBy(w => w.WorkflowId).ToDictionary(g => g.Key, g => Handling.Of(g.First().Settings));
         foreach (var file in stale)
         {
             if (!await TryLockAsync(file, ct))
@@ -145,7 +145,7 @@ public sealed partial class FolderIngestion(
             }
 
             LogResuming(logger, file.Id, file.Status);
-            await ProcessClaimedAsync(file, runAgain.Contains(file.WorkflowId), counters, ct);
+            await ProcessClaimedAsync(file, handling.GetValueOrDefault(file.WorkflowId, Handling.Default), counters, ct);
         }
     }
 
@@ -307,12 +307,12 @@ public sealed partial class FolderIngestion(
 
             counters.Claimed++;
             LogClaimed(logger, file.Id, workflowKey);
-            await ProcessClaimedAsync(file, settings.RunAgain, counters, ct);
+            await ProcessClaimedAsync(file, Handling.Of(settings), counters, ct);
         }
     }
 
     /// <summary>Read the in-flight file, then submit it as a run or route it to the failed location.</summary>
-    private async Task ProcessClaimedAsync(FolderFile file, bool runAgain, Counters counters, CancellationToken ct)
+    private async Task ProcessClaimedAsync(FolderFile file, Handling handling, Counters counters, CancellationToken ct)
     {
         var source = Source(file);
         var working = Working(file);
@@ -348,9 +348,14 @@ public sealed partial class FolderIngestion(
         }
 
         file.Read(content.Sha256, content.SizeBytes);
+        var runAgain = handling.RunAgain;
         if (content.Content is null)
         {
             file.Route(FolderFileOutcome.Failed, "file.too_large", $"The file is larger than {options.MaxFileBytes:N0} bytes.");
+        }
+        else if (handling.Zip.Unpack && ZipPackage.IsZipName(file.FileName))
+        {
+            file = await SubmitZipAsync(file, content.Content, handling, counters, ct); // a lost race reloads it
         }
         else if (IsWorkbookName(file.FileName))
         {
@@ -396,6 +401,104 @@ public sealed partial class FolderIngestion(
         if (file.Status == FolderFileStatus.Delivering && await SaveOrSkipAsync(ct))
         {
             await DeliverAsync(file, counters, ct);
+        }
+    }
+
+    /// <summary>How a workflow's Folder input treats its files: "run again" (ADR 0001 addendum 5) and ZIPs (ADR 0072).</summary>
+    private sealed record Handling(bool RunAgain, ZipSettings Zip)
+    {
+        public static readonly Handling Default = new(false, ZipSettings.Off);
+
+        public static Handling Of(FolderInputSettings settings) => new(settings.RunAgain, settings.ZipOptions);
+    }
+
+    /// <summary>
+    /// A ZIP (ADR 0072): every file inside is checked before the first run starts, then each starts its own run, keyed by the ZIP's content and the
+    /// file's number (plus the pickup with "run again"), so a restart finds the same runs. The ZIP owns its first run and goes to the processed
+    /// location once all have started; a ZIP Verso refuses goes to the failed location with its <c>zip.*</c> code.
+    /// </summary>
+    private async Task<FolderFile> SubmitZipAsync(FolderFile file, byte[] content, Handling handling, Counters counters, CancellationToken ct)
+    {
+        var (zipRuns, problem) = ZipInput.Prepare(file.FileName, content, handling.Zip, options.MaxFileBytes, Sftp.SftpFolderPolling.DataOf);
+        if (zipRuns is null)
+        {
+            file.Route(FolderFileOutcome.Failed, problem!.Code, problem.Message);
+            return file;
+        }
+
+        string Key(int number) =>
+            "folder:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"zip:{file.Sha256}:{number}")))
+            + (handling.RunAgain ? ":" + file.Id.ToString("N")[^28..] : "");
+
+        // The same ZIP picked up before (under any name) owns the run of its first file: a duplicate, never run again. Checked before submitting,
+        // because the runs' data names the ZIP, so a copy under another name would otherwise conflict with the first runs' keys.
+        var firstKey = Key(1);
+        var earlier = await db.Executions.AsNoTracking()
+            .Where(e => e.WorkflowId == file.WorkflowId && e.IdempotencyKey == firstKey)
+            .Join(db.FolderFiles.AsNoTracking().Where(f => f.Id != file.Id), e => (Guid?)e.Id, f => f.ExecutionId, (e, f) => new { e.Id, f.FileName, f.ClaimedAt })
+            .FirstOrDefaultAsync(ct);
+        if (earlier is not null)
+        {
+            zipRuns.Dispose();
+            file.Route(FolderFileOutcome.Failed, "file.duplicate",
+                $"Same ZIP as '{earlier.FileName}' (picked up {earlier.ClaimedAt:yyyy-MM-dd HH:mm} UTC, run {earlier.Id}); not run again.");
+            return file;
+        }
+
+        using (zipRuns)
+        {
+            Guid? first = null;
+            foreach (var run in zipRuns.Runs)
+            {
+                var key = Key(run.Number);
+                var result = await executions.SubmitAsync(file.WorkflowKey, key, file.Id.ToString("N"), new SubmitExecutionRequest(run.Data.RootElement), ct, startType: NodeCatalog.FolderInput);
+                if (!result.IsSuccess)
+                {
+                    var error = result.Error!;
+                    file.Route(FolderFileOutcome.Failed, error.Code, run.Number == 1 ? error.Message : $"{error.Message} ({run.Number - 1} of the ZIP's runs had already started.)");
+                    return file;
+                }
+
+                if (run.Number == 1)
+                {
+                    first = result.Value!.Execution.ExecutionId;
+                    var owner = await db.FolderFiles.AsNoTracking()
+                        .Where(f => f.ExecutionId == first && f.Id != file.Id)
+                        .Select(f => new { f.FileName, f.ClaimedAt })
+                        .FirstOrDefaultAsync(ct);
+                    if (!result.Value.Created && owner is not null)
+                    {
+                        file.Route(FolderFileOutcome.Failed, "file.duplicate",
+                            $"Same ZIP as '{owner.FileName}' (picked up {owner.ClaimedAt:yyyy-MM-dd HH:mm} UTC, run {first}); not run again.");
+                        return file;
+                    }
+                }
+            }
+
+            file.Unpacked(first!.Value);
+            db.AuditEntries.Add(Domain.Audit.AuditEntry.Record(ZipInput.UnpackedAction, "Workflow", file.WorkflowId.ToString(), ActorId, ActorName, clock.GetUtcNow(),
+                JsonSerializer.Serialize(new
+                {
+                    workflowKey = file.WorkflowKey, input = NodeCatalog.FolderInput, sha256 = file.Sha256, size = content.LongLength,
+                    entries = zipRuns.Runs.Count, skipped = zipRuns.Skipped, unpackedBytes = zipRuns.UnpackedBytes,
+                }),
+                System.Diagnostics.Activity.Current?.TraceId.ToHexString()));
+            try
+            {
+                await db.SaveChangesAsync(ct);
+                counters.Submitted += zipRuns.Runs.Count;
+                LogSubmitted(logger, file.Id, first.Value);
+                return file;
+            }
+            catch (DbUpdateException)
+            {
+                // The same ZIP dropped twice at the same moment: the other file took the first run (unique index on ExecutionId).
+                // The caller saves and moves the reloaded row.
+                db.ChangeTracker.Clear();
+                var reloaded = await db.FolderFiles.SingleAsync(f => f.Id == file.Id, ct);
+                reloaded.Route(FolderFileOutcome.Failed, "file.duplicate", $"Same ZIP as another file picked up at the same time (run {first}); not run again.");
+                return reloaded;
+            }
         }
     }
 
