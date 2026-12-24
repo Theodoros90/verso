@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The 7z and RAR readers of the inputs that unpack archives (ADR 0072 addendum 1), on SharpCompress (MIT), approved 2026-12-24.
+    Referenced by Verso.Api (File upload unpacks in the API) and Verso.Worker (folder, SFTP, FTPS and mailbox inputs). Read API only: nothing is ever
+    extracted to disk, and every archive is read within Verso's limits (ArchiveRules). ZIP stays on System.IO.Compression in Verso.Application.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\Verso.Application\Verso.Application.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="SharpCompress" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Verso.UnitTests" />
+    <InternalsVisibleTo Include="Verso.Api.Tests" />
+  </ItemGroup>
+</Project>

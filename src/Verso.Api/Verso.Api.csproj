@@ -5,6 +5,8 @@
   <ItemGroup>
     <ProjectReference Include="..\Verso.Application\Verso.Application.csproj" />
     <ProjectReference Include="..\Verso.Infrastructure\Verso.Infrastructure.csproj" />
+    <!-- 7z and RAR readers (SharpCompress, ADR 0072 addendum 1): File upload unpacks archives in the API. -->
+    <ProjectReference Include="..\Verso.Archives\Verso.Archives.csproj" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Verso.Api.Tests" />

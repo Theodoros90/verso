@@ -47,7 +47,8 @@ public sealed record FolderPassResult(int Scanned, int Claimed, int Submitted, i
 /// second run (a duplicate goes to the failed location), and resubmitting after a crash finds the same run.
 /// </summary>
 public sealed partial class FolderIngestion(
-    IVersoDbContext db, IFolderAccess folders, ExecutionService executions, FolderIngestionOptions options, TimeProvider clock, ILogger<FolderIngestion> logger)
+    IVersoDbContext db, IFolderAccess folders, ExecutionService executions, FolderIngestionOptions options, TimeProvider clock, ILogger<FolderIngestion> logger,
+    IArchiveReader? archives = null)
 {
     /// <summary>The actor recorded on runs started from a folder.</summary>
     public const string ActorId = "verso.folder-input";
@@ -353,9 +354,9 @@ public sealed partial class FolderIngestion(
         {
             file.Route(FolderFileOutcome.Failed, "file.too_large", $"The file is larger than {options.MaxFileBytes:N0} bytes.");
         }
-        else if (handling.Zip.Unpack && ZipPackage.IsZipName(file.FileName))
+        else if (handling.Zip.Unpacks(file.FileName) is { } archiveFormat)
         {
-            file = await SubmitZipAsync(file, content.Content, handling, counters, ct); // a lost race reloads it
+            file = await SubmitZipAsync(file, content.Content, archiveFormat, handling, counters, ct); // a lost race reloads it
         }
         else if (IsWorkbookName(file.FileName))
         {
@@ -417,9 +418,9 @@ public sealed partial class FolderIngestion(
     /// file's number (plus the pickup with "run again"), so a restart finds the same runs. The ZIP owns its first run and goes to the processed
     /// location once all have started; a ZIP Verso refuses goes to the failed location with its <c>zip.*</c> code.
     /// </summary>
-    private async Task<FolderFile> SubmitZipAsync(FolderFile file, byte[] content, Handling handling, Counters counters, CancellationToken ct)
+    private async Task<FolderFile> SubmitZipAsync(FolderFile file, byte[] content, ArchiveFormat format, Handling handling, Counters counters, CancellationToken ct)
     {
-        var (zipRuns, problem) = ZipInput.Prepare(file.FileName, content, handling.Zip, options.MaxFileBytes, Sftp.SftpFolderPolling.DataOf);
+        var (zipRuns, problem) = ZipInput.Prepare(file.FileName, content, handling.Zip, options.MaxFileBytes, Sftp.SftpFolderPolling.DataOf, format, archives);
         if (zipRuns is null)
         {
             file.Route(FolderFileOutcome.Failed, problem!.Code, problem.Message);
@@ -479,7 +480,7 @@ public sealed partial class FolderIngestion(
             db.AuditEntries.Add(Domain.Audit.AuditEntry.Record(ZipInput.UnpackedAction, "Workflow", file.WorkflowId.ToString(), ActorId, ActorName, clock.GetUtcNow(),
                 JsonSerializer.Serialize(new
                 {
-                    workflowKey = file.WorkflowKey, input = NodeCatalog.FolderInput, sha256 = file.Sha256, size = content.LongLength,
+                    workflowKey = file.WorkflowKey, input = NodeCatalog.FolderInput, sha256 = file.Sha256, size = content.LongLength, format = ArchiveFormats.Code(format),
                     entries = zipRuns.Runs.Count, skipped = zipRuns.Skipped, unpackedBytes = zipRuns.UnpackedBytes,
                 }),
                 System.Diagnostics.Activity.Current?.TraceId.ToHexString()));

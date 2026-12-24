@@ -448,6 +448,35 @@ The `file-upload` step ([ADR 0023](adr/0023-file-upload-step.md)) lets a signed-
    **The copy in the document store is not cleaned up.** When a run takes the file, the Worker writes it to `Documents:RootPath/staging/<execution id>/<step id>.<ext>`; nothing deletes that copy yet (the staging cleanup after an Archive step only removes generated documents), so it stays until a cleanup is decided (open question 5 of ADR 0023). These files **are the uploaded data**: give the `staging` folder the same access protection and backup treatment as the archived documents, and delete old ones only by hand and only after their runs have finished.
 6. **Finding a stuck or expired upload.** Start from the run in Executions: a run that fails `upload.expired` waited longer than the retention (usually no Worker was running) and a run that fails `upload.missing` points at a file that is not its own (see C2). In the database, `SELECT Id, WorkflowId, ExecutionId, FileName, Size, Sha256, Status, UploadedBy, CreatedAt FROM ingestion.Uploads WHERE ExecutionId = '<run id>'` (or by `WorkflowId` and `CreatedAt`; the run's key is `upload:<Id without dashes>`) shows the row: `Staged` (waiting for its run), `Taken` (the Worker has it, bytes dropped) or `Expired`. Many `Staged` rows mean the Worker is not running or not picking runs up (C2, "Runs stay Queued"). Never read or copy the `Content` column outside a test system: it is the uploaded file.
 
+### B10b. Archives: ZIP, 7z and RAR files as input
+
+The Folder input, SFTP folder input, FTPS folder input, File upload and Email inbox can unpack archives ([ADR 0072](adr/0072-zip-input.md)). Each file inside is checked as if it had arrived alone and, except for Email inbox, starts its own run. Archives are read in memory and never written to disk.
+
+**Formats:**
+- ZIP is read by .NET itself.
+- 7z and RAR (addendum 1) are read by **SharpCompress 0.50.12** in `Verso.Archives`. Unlike the other format libraries, which only the Worker loads, `Verso.Archives` is loaded by **the API too**, because File upload unpacks in the API.
+
+**Turned on per step:**
+- Folder, SFTP and FTPS inputs: "ZIP files" set to unpack, and "Archive formats" set to "ZIP, 7z and RAR" for 7z / RAR.
+- File upload and Email inbox: `ZIP`, `7Z` or `RAR` in the accepted types, listed together with the types allowed inside.
+
+There is no server setting.
+
+1. **Limits:** up to 100 files per archive, each within the step's own file limit, and up to 100 MB (and 100 × the archive's size) unpacked in total, counted while reading. Unpacking one archive must finish within 30 seconds (`zip.timeout`). API memory for an uploaded archive is about the archive plus everything unpacked from it (at most 100 MB) while it is checked.
+2. **Refused:**
+   - password-protected archives and archives with encrypted names (`zip.encrypted`; Verso never asks for or keeps a password);
+   - RAR archives split into several files (`zip.multi_volume`);
+   - names with `..`, a root or a drive (`zip.entry_name`);
+   - archives inside archives;
+   - damaged files (`zip.unreadable`).
+
+   A refused archive goes to the input's failed folder, or the upload is answered 400, with the code in the audit (`FileRejected`, `SftpFileRejected`, `FtpsFileRejected`, `FileUploadRejected`). A successful one is audited `ZipUnpacked`: counts, format and the archive's SHA-256, never names.
+3. **Known advisory, guarded.** SharpCompress 0.50.12 has one unfixed advisory, **GHSA-7JCQ-G98G-83V5**: a 7z file can make it reserve the memory its header declares before the size is checked.
+   - **The guard:** Verso checks every 7z file's start header itself before the library sees it (`SevenZipGuard`: the next header must lie inside the file and be at most 1 MB).
+   - **CI won't warn you:** on 2026-12-24 `dotnet list package --vulnerable` did not report this advisory (it was found on cve.now), so the check in `tools/ci.ps1` passes.
+   - **To act:** when SharpCompress publishes a stable release that fixes it, update the pin in `Directory.Packages.props` (with the owner's approval, like any version change) and keep the guard.
+4. **Not tried:** compressed or solid RAR files and archives made by WinRAR (tests use hand-built stored RAR files), and 7z files from tools other than 7-Zip 22.01.
+
 ### B11. Forms: files on staff forms, and customer forms through personal links
 
 **Files on staff forms** ([ADR 0070](adr/0070-form-conditions-lists-files.md)) use the File upload staging (B10): the same `Limits:MaxUploadBytes`, `Limits:UploadsPerMinute` and `Uploads:Retention`, and the same IIS request filtering limit, now also for `POST /api/v1/workflows/*/form-files`. A file staged for a form that was never sent is expired by the hourly pass. Apply the migration `FormFileUploads` (it adds `Kind` and `Position` to `ingestion.Uploads` and creates `ingestion.FormRequests`) and run `tools/db/least-privilege.sql` again (the API gets UPDATE on `ingestion.FormRequests`).

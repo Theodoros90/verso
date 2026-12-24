@@ -1,4 +1,5 @@
 using Hangfire;
+using Verso.Archives;
 using Verso.Application;
 using Verso.Infrastructure;
 using Verso.Infrastructure.Documents;
@@ -70,6 +71,7 @@ builder.Services.AddVersoSftpClient(); // the SSH.NET client (Verso.Sftp)
 builder.Services.AddVersoFtpsConnections(builder.Configuration); // FtpsConnections:AllowedServers, Test connection and the FTPS folder input (ADR 0064)
 builder.Services.AddVersoFtpsClient(); // the FluentFTP client (Verso.Ftp)
 builder.Services.AddVersoScripting(); // the Jint engine of Transform data JavaScript rules (Verso.Scripting, ADR 0048)
+builder.Services.AddVersoArchives(); // the 7z and RAR reader of the inputs that unpack archives (Verso.Archives, ADR 0072 addendum 1)
 builder.Services.AddVersoSignatureConnections(builder.Configuration); // DocuSign: Test connection, Request e-signature and the envelope follow-up (ADR 0042)
 
 // Print queue: PDFs and job files go to the spool folders in Print:Queues (ADR 0007); authors only name a queue key.

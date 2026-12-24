@@ -23,7 +23,8 @@ namespace Verso.Application.Uploads;
 /// The API never writes the document store: the Worker copies the bytes there when the run starts.
 /// </summary>
 public sealed partial class UploadService(
-    IVersoDbContext db, ExecutionService executions, ICurrentUser user, TimeProvider clock, IOptions<UploadOptions> options, ILogger<UploadService> logger)
+    IVersoDbContext db, ExecutionService executions, ICurrentUser user, TimeProvider clock, IOptions<UploadOptions> options, ILogger<UploadService> logger,
+    Ingestion.IArchiveReader? archives = null)
 {
     public const string EntityType = "Upload";
 
@@ -110,10 +111,10 @@ public sealed partial class UploadService(
         }
 
         var type = UploadRules.Match(fileName, target.Types)!; // Check passed, so the extension matched
-        if (type.Extension == Ingestion.ZipPackage.Extension)
+        if (Ingestion.ArchiveFormats.IsArchiveName("x" + type.Extension))
         {
-            // A ZIP starts one run per file inside (ADR 0072); the endpoint sends it to AcceptZipAsync. Never staged as one file.
-            return AppError.Validation(new Dictionary<string, string[]> { ["file"] = ["A ZIP starts one run per file inside it; send it to AcceptZipAsync."] });
+            // An archive starts one run per file inside (ADR 0072 and addendum 1); the endpoint sends it to AcceptZipAsync. Never staged as one file.
+            return AppError.Validation(new Dictionary<string, string[]> { ["file"] = ["An archive starts one run per file inside it; send it to AcceptZipAsync."] });
         }
 
         var sha256 = DocumentKeys.Sha256Hex(content);
@@ -176,7 +177,8 @@ public sealed partial class UploadService(
                 entry.State = EntityState.Detached; // a later save in this scope must not retry it
             }
 
-            LogAttachFailed(logger, upload.Id, executionId, ex.GetType().Name);        }
+            LogAttachFailed(logger, upload.Id, executionId, ex.GetType().Name);
+        }
 
         return submitted;
     }
@@ -197,7 +199,8 @@ public sealed partial class UploadService(
         }
 
         var problem = content.LongLength > target.MaxBytes ? TooLarge(target.MaxBytes) : UploadRules.Check(fileName, content, target.Types);
-        if (problem is null && !Ingestion.ZipPackage.IsZipName(fileName))
+        var format = Ingestion.ArchiveFormats.Of(fileName);
+        if (problem is null && format is null)
         {
             problem = new("upload.type_not_allowed", "This kind of file is not accepted here.");
         }
@@ -214,7 +217,8 @@ public sealed partial class UploadService(
             return duplicate;
         }
 
-        var (entries, zipProblem) = Ingestion.ZipPackage.Unpack(content, new Ingestion.ZipLimits(target.MaxBytes));
+        var noun = Ingestion.ArchiveFormats.Noun(format!.Value);
+        var (entries, zipProblem) = Ingestion.ArchivePackage.Unpack(format.Value, content, new Ingestion.ZipLimits(target.MaxBytes), archives);
         if (entries is null)
         {
             await RejectAsync(target.WorkflowId, workflowKey, zipProblem!.Code, ct);
@@ -226,7 +230,7 @@ public sealed partial class UploadService(
         var skipped = 0;
         foreach (var entry in entries)
         {
-            var entryProblem = Ingestion.ZipPackage.IsZipName(entry.Name) ? new UploadProblem("upload.type_not_allowed", "") : UploadRules.Check(entry.Name, entry.Content, inside);
+            var entryProblem = Ingestion.ArchiveFormats.IsArchiveName(entry.Name) ? new UploadProblem("upload.type_not_allowed", "") : UploadRules.Check(entry.Name, entry.Content, inside);
             if (entryProblem is null)
             {
                 accepted.Add((entry, UploadRules.Match(entry.Name, inside)!));
@@ -237,7 +241,7 @@ public sealed partial class UploadService(
             }
             else
             {
-                var refused = new UploadProblem("zip.entry_refused", $"File {entry.Number} in the ZIP isn't accepted ({entryProblem.Code}); nothing in the ZIP was run.");
+                var refused = new UploadProblem("zip.entry_refused", $"File {entry.Number} in the {noun} isn't accepted ({entryProblem.Code}); nothing in the {noun} was run.");
                 await RejectAsync(target.WorkflowId, workflowKey, refused.Code, ct);
                 return ToError(refused);
             }
@@ -245,13 +249,13 @@ public sealed partial class UploadService(
 
         if (accepted.Count == 0)
         {
-            var none = new UploadProblem("zip.no_entries", "No file in the ZIP is of a type this workflow accepts.");
+            var none = new UploadProblem("zip.no_entries", $"No file in the {noun} is of a type this workflow accepts.");
             await RejectAsync(target.WorkflowId, workflowKey, none.Code, ct);
             return ToError(none);
         }
 
         var now = clock.GetUtcNow();
-        var zipName = StoredName(fileName, Ingestion.ZipPackage.Extension);
+        var zipName = StoredName(fileName, Ingestion.ArchiveFormats.Extension(format.Value));
         var staged = new List<(Upload Upload, byte[] Content, UploadType Type)>();
         for (var i = 0; i < accepted.Count; i++)
         {
@@ -268,7 +272,7 @@ public sealed partial class UploadService(
         db.AuditEntries.Add(AuditEntry.Record(Ingestion.ZipInput.UnpackedAction, "Workflow", target.WorkflowId.ToString(), user.Id, user.Name, now,
             JsonSerializer.Serialize(new
             {
-                workflowKey, input = NodeCatalog.FileUpload, sha256 = zipSha256, size = content.LongLength, entries = accepted.Count, skipped,
+                workflowKey, input = NodeCatalog.FileUpload, sha256 = zipSha256, size = content.LongLength, format = Ingestion.ArchiveFormats.Code(format.Value), entries = accepted.Count, skipped,
                 unpackedBytes = entries.Sum(e => e.Content.LongLength),
             }),
             Activity.Current?.TraceId.ToHexString()));
@@ -282,13 +286,7 @@ public sealed partial class UploadService(
             Result<Submission> submitted;
             try
             {
-                using var payload = Payload(upload, bytes, type, new JsonObject
-                {
-                    ["name"] = zipName,
-                    ["entry"] = upload.FileName,
-                    ["number"] = i + 1,
-                    ["of"] = staged.Count,
-                });
+                using var payload = Payload(upload, bytes, type, Ingestion.ZipInput.ZipField(zipName, upload.FileName, i + 1, staged.Count, format.Value));
                 submitted = await executions.SubmitAsync(workflowKey, KeyPrefix + upload.Id.ToString("N"), correlationId ?? upload.Id.ToString("N"),
                     new SubmitExecutionRequest(payload.RootElement), ct, startType: NodeCatalog.FileUpload);
             }

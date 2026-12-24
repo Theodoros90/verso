@@ -22,6 +22,8 @@
   </ItemGroup>
   <ItemGroup>
     <!-- Shared synthetic fixtures, copied next to the test assembly. -->
+    <None Include="..\fixtures\archives\*.7z" LinkBase="fixtures\archives" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="..\fixtures\archives\RarBuilder.cs" Link="Fixtures\RarBuilder.cs" />
     <None Include="..\fixtures\**\*.json" LinkBase="fixtures" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\fixtures\**\*.xml" LinkBase="fixtures" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

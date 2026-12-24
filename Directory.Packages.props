@@ -48,6 +48,8 @@
     <PackageVersion Include="FluentFTP" Version="55.1.0" />
     <!-- JavaScript rules of the Transform data step (Worker only, in Verso.Scripting), approved 2026-12-15, ADR 0048. Jint: BSD-2-Clause; Acornima (BSD-3-Clause) comes with it. 4.18.2 is the latest stable on nuget.org. -->
     <PackageVersion Include="Jint" Version="4.18.2" />
+    <!-- 7z and RAR archives unpacked by the inputs (in Verso.Archives, used by the API and the Worker), approved 2026-12-24, ADR 0072 addendum 1. SharpCompress (MIT), no dependencies on net10.0. 0.50.12 was published 2026-11-25. Read API only (never WriteToDirectory). GHSA-7JCQ-G98G-83V5 (7z next-header size allocated before it is checked) is unfixed in 0.50.12: Verso checks the 7z start header itself first (SevenZipGuard). -->
+    <PackageVersion Include="SharpCompress" Version="0.50.12" />
     <!-- OCR of scanned PDFs and images for Extract fields / Classify document (Worker only, in Verso.Ocr), approved 2026-12-24, ADR 0068. TesseractOCR (Apache-2.0) bundles native Tesseract 5.5.5 and Leptonica 1.87.0; it brings Microsoft.Extensions.Logging.Abstractions and ObjectPool 11.0.1 (approved with it). Needs the Visual C++ redistributable on Worker servers. Never TesseractOCR.CheckBoxes (AGPL-3.0). -->
     <PackageVersion Include="TesseractOCR" Version="5.5.11" />
     <!-- Tests -->

@@ -1,6 +1,6 @@
 # ADR 0072: ZIP files as input (unpacked by the input, never written to disk)
 
-- Status: accepted (2026-12-24), implemented the same day, awaiting acceptance. Built with the defaults below on the owner's "proceed"; the deviations made while building are listed under "Implementation notes".
+- Status: accepted (2026-12-24), implemented the same day, awaiting acceptance. Built with the defaults below on the owner's "proceed"; the deviations made while building are listed under "Implementation notes". Addendum 1 (7z and RAR archives, SharpCompress) accepted and implemented 2026-12-24, awaiting acceptance.
 - Requested by the product owner on 2026-12-24. The owner asked whether the app supports ZIP: extract and process compressed files. Claude answered that it doesn't: Verso only makes ZIPs (Assemble document pack, ADR 0035), and no input accepts one. The owner then asked for this ADR. The defaults below were Claude's proposal; the owner answered "proceed" the same day, so they stand, and the open questions stay open.
 
 ## Context
@@ -177,3 +177,203 @@ All on synthetic ZIPs made with .NET's `ZipArchive` in the tests (with hand-set 
 - `UploadFileDialog.test.tsx`: the `201` answer, new and already uploaded, with more than ten runs.
 - OpenAPI snapshot regenerated (only the `201` response and `ZipUploadDto` added) and `npm run gen:api`.
 - Not run: Extract fields on an entry of an uploaded ZIP end to end (the entry reaches the step exactly as an uploaded file does, which the existing Extract fields tests cover).
+
+## Addendum 1: 7z and RAR archives (accepted 2026-12-24, implemented the same day)
+
+- Status: accepted (2026-12-24), implemented the same day, awaiting acceptance. The owner answered "proceed with the recommended defaults and build it": SharpCompress 0.50.12 approved, `Verso.Archives` referenced by the API and the Worker (section 4). Open questions 3 to 5 had no recommendation; how they were handled is under "Addendum 1: implementation notes".
+- The owner asked the same day whether the app supports 7z and RAR files. Claude answered that it doesn't: only `.zip` is unpacked, and .NET has no 7z or RAR reader. The owner then asked for this addendum.
+
+### Context
+
+- A `.7z` or `.rar` file is refused today as any unknown type: `file.unsupported_type` on the folder inputs, `upload.type_not_allowed` on File upload, a rejected attachment on Email inbox.
+- Reading them needs a library. The usual one for .NET is **SharpCompress** (MIT, by Adam Hathcock). It reads RAR (RAR4 and RAR5) and 7z (LZMA, LZMA2, PPMd, BZip2, BCJ, BCJ2, Deflate). Checked on 2026-12-24:
+  - **Latest stable 0.50.12** (25 Nov 2026). 0.51.0 is in beta only.
+  - **No dependencies** for net8.0 / net10.0.
+  - Writes 7z (LZMA / LZMA2, not solid) but **never RAR**; RAR is read only.
+  - **Twelve published advisories.** Eleven are fixed at or below 0.50.12. They include path traversal when extracting to a folder, infinite loops on truncated LZMA2 / BZip2 / Zip64 data, and oversized allocations from RAR5 window sizes and 7z headers.
+  - **One is unfixed in 0.50.12: GHSA-7JCQ-G98G-83V5** (medium, 4.3). A 7z file's start header declares the size of its next header, and SharpCompress allocates that size before checking it against the file's length. It affects 0.50.4 onwards.
+- Two properties of these formats matter here:
+  - **Solid archives.** Many 7z and RAR files are "solid": their files are compressed together. Reading the n-th file means decompressing every file before it. Verso reads every file anyway (ADR 0072 section 1), so this only matters for the limits.
+  - **Split archives.** A RAR can be split across several files (`.part1.rar`, `.part2.rar`, or `.rar` / `.r00`), which Verso receives one at a time.
+
+### Decision (proposed)
+
+#### 1. Same rules as ZIP, two more formats
+
+Everything in ADR 0072 applies unchanged to `.7z` and `.rar`:
+
+- unpacked by the input, in memory, never written to disk;
+- each file inside checked as if it had arrived alone;
+- one run per file on the folder inputs and File upload, files in place of the attachment on Email inbox;
+- the same name rules, junk list, flattening, numbering of repeated names, nested archives not opened;
+- the same `zipBadEntries`;
+- the same limits (100 files, the input's per-file limit, 100 MB and 100:1 unpacked), counted while reading.
+
+**What is checked on arrival:**
+
+| Format | Extension | Leading bytes |
+|---|---|---|
+| 7z | `.7z` | `37 7A BC AF 27 1C` |
+| RAR4 | `.rar` | `52 61 72 21 1A 07 00` |
+| RAR5 | `.rar` | `52 61 72 21 1A 07 01 00` |
+
+- Self-extracting archives (`.exe`) are not accepted.
+- A nested `.7z` or `.rar` inside any archive is refused as an unsupported type, as a nested ZIP is.
+
+**Opt-in:**
+
+- **Folder, SFTP folder and FTPS folder inputs** get a new setting **Archive formats** (`archiveFormats`), shown when `zip` is `unpack`. It is a list of `ZIP`, `7Z` and `RAR`, and the default is `ZIP`. Every step saved before therefore keeps unpacking only ZIP, and an author adds the others on purpose.
+- **File upload and Email inbox** get the accepted types `7Z` and `RAR`. As with `ZIP`, they are valid only together with the types allowed inside.
+- **Form file fields** take none of them.
+
+**Run data and codes:**
+
+- The reserved `zip` field keeps its name for every format and adds `format` (`zip`, `7z` or `rar`). One shape means a Parse or Extract step never has to know which format the batch came in.
+- The `zip.*` codes keep their names for every format.
+
+#### 2. Extra refusals for 7z and RAR
+
+- **Encrypted** (`zip.encrypted`): any encrypted file, or encrypted file names (RAR5 header encryption, a 7z header encoded with AES), refuses the whole archive. Verso never passes a password to SharpCompress, so it can't open such an archive by mistake.
+  - Which property or exception reports encryption for each format will be confirmed while building, with a test for each.
+  - Any exception SharpCompress throws for a protected archive becomes `zip.encrypted` or, if it can't be told apart, `zip.unreadable`.
+- **Split RAR archives** (`zip.multi_volume`, new): a RAR marked as one volume of several, or a file that continues into a next volume, refuses the whole archive.
+  - Verso never looks for or opens a companion file.
+  - Partners must send one-volume archives.
+- **Links:** symbolic and hard links inside a RAR are ignored like folder entries. Nothing is ever written to disk, so a link can't point anywhere.
+- **Time limit** (`zip.timeout`, new): unpacking one archive must finish within **30 seconds**, checked between reads.
+  - PPMd and solid archives can be slow to decompress.
+  - Three of the fixed advisories were infinite loops.
+  - The limit also applies to ZIP, which can't take that long within its size limits.
+
+#### 3. Guarding against the unfixed advisory
+
+Before any 7z file is handed to SharpCompress, Verso reads the 32-byte signature header itself. It refuses the file as `zip.unreadable` unless both of these hold:
+
+- the next header's declared offset plus its size lie inside the file's actual length;
+- the declared size is at most 1 MB.
+
+That is exactly the check GHSA-7JCQ-G98G-83V5 says SharpCompress makes too late. With it, a 7z file can only make SharpCompress allocate memory in proportion to the file's real size, which the input's own size limit already bounds.
+
+**Further protections:**
+
+- The **package version is pinned** (0.50.12, or the first later stable release that fixes GHSA-7JCQ-G98G-83V5, once the owner approves it).
+- `tools/ci.ps1`'s vulnerable-package check keeps reporting the advisory until it is fixed. It is recorded as a known, guarded exception in `docs/runbook.md`, not silenced.
+- Verso uses **only SharpCompress's reading API** (`SevenZipArchive` / `RarArchive` from an in-memory stream). It never uses `WriteToDirectory` or any extraction-to-folder call, which is where every path-traversal advisory was.
+
+#### 4. Where the package lives (an architecture decision)
+
+The File upload checks and unpacks in the **API** (ADR 0072), and the folder and mailbox inputs run in the **Worker**. Today only Worker-only projects hold third-party format libraries.
+
+**Proposed:** a new project **`Verso.Archives`** (→ Application + SharpCompress), referenced by **both** `Verso.Api` and `Verso.Worker`.
+
+- An `IArchiveReader` in Application reads 7z and RAR. Its implementation sits in `Verso.Archives`.
+- ZIP stays on `System.IO.Compression` in Application, as built.
+- This is the first package the API runs on untrusted bytes. The guard in section 3, the limits and the time limit apply in both processes.
+
+**Alternative:** the API stages a 7z / RAR upload whole, and the Worker unpacks it and starts the runs.
+
+- The API then never runs SharpCompress.
+- But the upload can no longer answer with the runs (`201 { executions }`). It would answer `202` with one "unpacking" record, and the dialog would have to wait for the runs.
+- It would need a new upload state, a migration and Worker code. It is more work and a worse answer for the person uploading.
+- Claude recommends the new project. The owner decides.
+
+#### 5. What doesn't change
+
+- **No migration:** upload rows of entries keep kind `ZipEntry` with `ZipSha256` / `ZipNumber`.
+- **No endpoint change:** the `201 ZipUploadDto` covers all three formats.
+- **No step changes.**
+- Audit `ZipUnpacked` adds `format`, and the publish audit `zipInputs` adds `formats`.
+
+### Consequences
+
+- Partners who send 7z or RAR batches are handled the same way as ZIP, without asking them to change.
+- **A third-party decompressor reads untrusted files in the API process.** That is a larger attack surface than ZIP through the BCL. It is mitigated by:
+  - the 7z header guard;
+  - the size, ratio, count and time limits;
+  - reading only, never extracting to disk;
+  - the pinned version.
+- A future SharpCompress advisory means a package update, approved like any version change.
+- **One unfixed advisory is accepted, with a guard**, until a fixed stable release exists.
+- RAR files can only be **read**: Verso never makes one. Test archives have to be made with WinRAR or the `rar` command-line tool (see Open questions).
+
+### Alternatives considered
+
+- **7-Zip's own program (`7z.exe`) run by the Worker.** It would mean running an external program on untrusted input, with temporary files on disk ("zip slip" again) and its own updates to track. Rejected.
+- **Only 7z, not RAR.** It is possible with the same package and lowers the risk a little. But RAR is the format the owner asked about.
+- **Waiting for a fixed SharpCompress release.** This is possible if the owner prefers. The guard in section 3 is small and has to be tested either way.
+
+### Open questions for the owner
+
+1. **Approve SharpCompress 0.50.12** (MIT, no dependencies on .NET 10), knowing one unfixed medium advisory is guarded by Verso's own check? Or wait for a fixed release?
+2. **`Verso.Archives` referenced by the API too** (recommended), or the Worker-only alternative with a slower upload answer?
+3. **RAR test files:** may synthetic RAR fixtures be made once with WinRAR or `rar` (a licensed tool) on a developer's machine and committed under `tests/fixtures`? SharpCompress can't write RAR.
+4. **Split archives:** is refusing them acceptable, or does any partner send split RARs?
+5. **Licence review:** SharpCompress is MIT. Should the bank's licence review also look at its RAR decoder, which implements RAR's published decompression algorithm?
+
+### Verification (planned at the proposal; what was run is under "Addendum 1: implementation notes")
+
+- **Archive reader tests**, on synthetic 7z and RAR files:
+  - each compression method SharpCompress lists, and solid and non-solid archives;
+  - encrypted files and encrypted names refused;
+  - a split RAR refused;
+  - a 7z whose header declares a size beyond the file or over 1 MB refused before SharpCompress is called;
+  - truncated files refused;
+  - the bombs and attack names of the ZIP tests;
+  - the time limit, with a slow fake reader.
+- **Input tests:** the folder inputs with `archiveFormats`, File upload `7Z` / `RAR` with the `201` answer, and Email inbox, as for ZIP.
+- The vulnerable-package check in CI, run and its output recorded.
+
+### Addendum 1: implementation notes (2026-12-24)
+
+Built as proposed, with these deviations and decisions:
+
+- **`archiveFormats` is a choice of two values, not a list:** `zip` ("ZIP only", the default and every step saved before) or `zip-7z-rar` ("ZIP, 7z and RAR"). It is shown when `zip` is `unpack`. A list would have needed its own check; the schema's enum does it, and nobody has asked for 7z without RAR.
+- **Open question 3 (RAR test files):** no RAR tool was used. `tests/fixtures/archives/RarBuilder.cs` writes small **stored** RAR 4 and RAR 5 archives byte by byte from RARLAB's published format, with flags for an encrypted file, encrypted headers, a volume and a file split across volumes. The 7z fixtures were made once with 7-Zip 22.01 (`tests/fixtures/archives/README.md`).
+  - **Not verified:** compressed RAR files, solid RAR files, and any archive written by WinRAR. Reading them is SharpCompress's own code, the same calls as for a stored RAR.
+- **Open question 4 (split archives):** refused, as proposed (`zip.multi_volume`). A RAR volume is refused even when its files are whole.
+- **Open question 5 (licence review):** not done here. It is left to the bank's review, as for the Oracle driver.
+- **The vulnerable-package check does not report GHSA-7JCQ-G98G-83V5.** `dotnet list package --vulnerable` (nuget.org's data, run 2026-12-24) lists no advisory for SharpCompress 0.50.12; the advisory was found on cve.now. The proposal said CI would keep reporting it, which is wrong. The guard (`SevenZipGuard`) is in place either way, and the advisory is recorded in `Directory.Packages.props` next to the pinned version and in `docs/runbook.md`.
+- **Where the code is:**
+  - `Verso.Application/Ingestion/Archives.cs` holds `ArchiveFormat`, `ArchiveFormats` (extensions, leading bytes, wording), `IArchiveReader`, `ArchivePackage` (ZIP through the BCL, the others through the reader) and `ArchiveRules`. `ArchiveRules` is the name, junk, numbering, counting and time rules, moved out of `ZipPackage` so ZIP and the new formats share them. ZIP messages are unchanged.
+  - `Verso.Archives` (`SharpCompressArchiveReader`, `SevenZipGuard`) is referenced by `Verso.Api` and `Verso.Worker`, each registering it with `AddVersoArchives()`.
+  - The services that unpack take the reader as an optional constructor argument. Without one, a 7z or RAR is `zip.unreadable`, never read.
+- **How 7z and RAR are read:**
+  - **7z, and a solid RAR,** are read in order through SharpCompress's sequential reader, so a solid block is decompressed once. A non-solid RAR is read entry by entry.
+  - **Before any byte is decompressed,** a first pass over the headers checks names, split files, encryption and the file count.
+  - **Junk** in a 7z or RAR is read and counted against the total before it is dropped.
+  - **Links** in a RAR (`LinkTarget`, redirections) are passed over like folders.
+- **Exceptions:** SharpCompress reports a protected archive with `CryptographicException` when the names are encrypted, and with `IsEncrypted` on the entries otherwise. Both are `zip.encrypted`. Any other exception it throws is `zip.unreadable`, except out-of-memory and cancellation.
+- **Time limit:** `ZipLimits.MaxSeconds` (30), checked between reads for every format, ZIP included (`zip.timeout`). A value of 0 means "already over", which lets the tests reach it.
+- **Shapes and wording:**
+  - The run data's `zip` field gains `format` (`zip`, `7z`, `rar`) for every archive, ZIP included.
+  - `ZipUnpacked` and the publish audit `zipInputs` gain `format` / `formats`.
+  - Messages name the archive: "the ZIP", "the 7z archive", "the RAR archive".
+  - The upload dialog says "The 7z archive was unpacked: …".
+- **Unchanged:** no migration, no endpoint or OpenAPI change, and the File upload answer is the same `201 ZipUploadDto`.
+
+#### Verification (run)
+
+- **`ArchiveReaderTests` (unit):**
+  - 7z with stored, PPMd, BZip2 and Deflate entries, and a solid LZMA2 archive;
+  - encrypted files and encrypted names;
+  - folders only;
+  - a 7z bomb stopped by the entry limit, by the ratio and by the absolute cap;
+  - junk in a solid block counted;
+  - the start-header guard, with a size over 1 MB, an offset outside the file and a short file;
+  - truncated and mislabelled files;
+  - RAR 4 and RAR 5 read with folders flattened, junk skipped and names numbered;
+  - attack names, encrypted files and headers, volumes, too many files, the size limits, a damaged RAR, a RAR of junk only;
+  - the time limit for RAR, 7z and ZIP;
+  - no reader;
+  - formats by extension and leading bytes;
+  - the `archiveFormats` setting;
+  - `ZipInput.Prepare` with a RAR (the `format` field, an archive inside refused);
+  - the upload rules for `7Z` and `RAR`.
+- **Inputs (API tests):**
+  - File upload over HTTP: a 7z and a RAR each start one run per file with `zip.format`, and an encrypted 7z gets 400 `zip.encrypted`. This proves the API's registration.
+  - SFTP folder: a RAR refused when only ZIP is chosen, and a RAR and a 7z unpacked with `zip-7z-rar`.
+  - Folder input: a solid 7z unpacked, and an encrypted one refused.
+  - Email inbox: a 7z attachment replaced by its files when `7Z` is accepted, and a RAR rejected when it isn't.
+  - Wiring: the API host resolves `SharpCompressArchiveReader`, and both hosts reference and register `Verso.Archives`.
+- **Upload dialog:** a 7z named in the result, and `7Z, RAR` listed as types.
+- **Not tested:** the FTPS folder input with a 7z or RAR. It runs the same code as the SFTP folder input.

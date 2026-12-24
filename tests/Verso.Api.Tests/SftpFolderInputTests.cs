@@ -37,7 +37,7 @@ public sealed class SftpFolderInputTests(MigratedDatabaseFixture fixture) : IDis
         return key;
     }
 
-    private static JsonObject Trigger(string connection, string pattern = "", string? zip = null, string? zipBadEntries = null)
+    private static JsonObject Trigger(string connection, string pattern = "", string? zip = null, string? zipBadEntries = null, string? archiveFormats = null)
     {
         var config = new JsonObject
         {
@@ -52,6 +52,11 @@ public sealed class SftpFolderInputTests(MigratedDatabaseFixture fixture) : IDis
         if (zipBadEntries is not null)
         {
             config["zipBadEntries"] = zipBadEntries;
+        }
+
+        if (archiveFormats is not null)
+        {
+            config["archiveFormats"] = archiveFormats;
         }
 
         return new JsonObject
@@ -80,7 +85,8 @@ public sealed class SftpFolderInputTests(MigratedDatabaseFixture fixture) : IDis
         await using var scope = fixture.Factory.Services.CreateAsyncScope();
         var polling = new SftpFolderPolling(
             scope.ServiceProvider.GetRequiredService<VersoDbContext>(), fixture.Factory.Services.GetRequiredService<ISecretProtector>(), server,
-            new SftpConnectionOptions(), new SftpInputOptions(), _jobs, TimeProvider.System, NullLoggerFactory.Instance);
+            new SftpConnectionOptions(), new SftpInputOptions(), _jobs, TimeProvider.System, NullLoggerFactory.Instance,
+            fixture.Factory.Services.GetRequiredService<Application.Ingestion.IArchiveReader>()); // the API's registration (ADR 0072 addendum 1)
         return await polling.RunOnceAsync(CancellationToken.None);
     }
 
@@ -194,6 +200,39 @@ public sealed class SftpFolderInputTests(MigratedDatabaseFixture fixture) : IDis
         Assert.Empty(await RunsAsync(unpackKey)); // all or nothing
         Assert.True(server2.Files.ContainsKey("/inbound/failed/batch.zip"));
         Assert.Contains("zip.entry_refused", Assert.Single(await AuditAsync(SftpFolderPolling.Actions.FileRejected, unpackKey)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_rar_or_7z_is_unpacked_only_when_the_step_chooses_those_formats()
+    {
+        // ADR 0072 addendum 1.
+        var second = ExecutionTestKit.Sample.DeepClone().AsObject();
+        second["invoice"]!["number"] = "INV-RAR-2";
+        var rar = Verso.TestFixtures.RarBuilder.Rar4(("in/one.json", Utf8(ExecutionTestKit.Sample.ToJsonString())), ("two.json", Utf8(second.ToJsonString())));
+        var sevenZip = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fixtures", "archives", "stored.7z")); // a.csv and in/b.json
+
+        var zipOnly = await Kit.PublishInvoiceWorkflowAsync(trigger: Trigger(await CreateConnectionAsync(), zip: "unpack"));
+        var server = new RecordingSftpClient();
+        server.Files["/inbound/batch.rar"] = (rar, Old);
+        await PollAsync(server);
+        Assert.Empty(await RunsAsync(zipOnly));
+        Assert.True(server.Files.ContainsKey("/inbound/failed/batch.rar"));
+        Assert.Contains("file.unsupported_type", Assert.Single(await AuditAsync(SftpFolderPolling.Actions.FileRejected, zipOnly)), StringComparison.Ordinal);
+
+        var all = await Kit.PublishInvoiceWorkflowAsync(trigger: Trigger(await CreateConnectionAsync(), zip: "unpack", archiveFormats: "zip-7z-rar"));
+        var server2 = new RecordingSftpClient();
+        server2.Files["/inbound/batch.rar"] = (rar, Old);
+        server2.Files["/inbound/more.7z"] = (sevenZip, Old.AddMinutes(1));
+        await PollAsync(server2);
+
+        var fields = (await RunsAsync(all)).Select(r => JsonNode.Parse(r.InputPayload)!["zip"]!)
+            .Select(z => $"{(string)z["format"]!}:{(string)z["entry"]!}").Order(StringComparer.Ordinal).ToList();
+        Assert.Equal(["7z:a.csv", "7z:b.json", "rar:one.json", "rar:two.json"], fields);
+        Assert.True(server2.Files.ContainsKey("/inbound/processed/batch.rar"));
+        Assert.True(server2.Files.ContainsKey("/inbound/processed/more.7z"));
+        var unpacked = await AuditAsync(Application.Ingestion.ZipInput.UnpackedAction, all);
+        Assert.Contains(unpacked, d => d.Contains("\"format\":\"rar\"", StringComparison.Ordinal));
+        Assert.Contains(unpacked, d => d.Contains("\"format\":\"7z\"", StringComparison.Ordinal));
     }
 
     [Fact]

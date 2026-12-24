@@ -1,23 +1,22 @@
 using System.IO.Compression;
-using System.Security.Cryptography;
 
 namespace Verso.Application.Ingestion;
 
-/// <summary>One file read from a ZIP (ADR 0072): its number among the accepted files (1, 2, …), its name without folders, and its bytes.</summary>
+/// <summary>One file read from an archive (ADR 0072): its number among the accepted files (1, 2, …), its name without folders, and its bytes.</summary>
 public sealed record ZipEntryFile(int Number, string Name, byte[] Content, string Sha256);
 
-/// <summary>Why a ZIP was refused: a stable <c>zip.*</c> code and a message that never quotes a name or content.</summary>
+/// <summary>Why an archive was refused: a stable <c>zip.*</c> code and a message that never quotes a name or content.</summary>
 public sealed record ZipProblem(string Code, string Message);
 
-/// <summary>The limits a ZIP is read within (ADR 0072, section 4).</summary>
+/// <summary>The limits an archive is read within (ADR 0072, section 4; the time limit from addendum 1).</summary>
 public sealed record ZipLimits(long MaxEntryBytes, int MaxEntries = ZipPackage.DefaultMaxEntries, long MaxTotalBytes = ZipPackage.DefaultMaxTotalBytes,
-    int MaxRatio = ZipPackage.DefaultMaxRatio);
+    int MaxRatio = ZipPackage.DefaultMaxRatio, int MaxSeconds = ZipPackage.DefaultMaxSeconds);
 
 /// <summary>
 /// Reads a <c>.zip</c> in memory (ADR 0072) with <see cref="ZipArchive"/>, no package. Nothing is ever written to disk, so an entry name can't reach a path;
 /// names that are made to attack (<c>..</c>, absolute, a drive, control characters) refuse the whole ZIP anyway. Folders inside are flattened, junk
 /// files (<c>__MACOSX</c>, <c>.DS_Store</c>, <c>Thumbs.db</c>, <c>desktop.ini</c>) skipped, encrypted ZIPs refused, and the sizes the ZIP declares are
-/// never trusted: every entry is read through a counting loop that stops at the limits.
+/// never trusted: every entry is read through a counting loop that stops at the limits (<see cref="ArchiveRules"/>).
 /// </summary>
 public static class ZipPackage
 {
@@ -30,12 +29,15 @@ public static class ZipPackage
     /// <summary>All entries together may be at most this many times the ZIP's own size.</summary>
     public const int DefaultMaxRatio = 100;
 
-    public const int MaxNameLength = 260;
+    /// <summary>Unpacking one archive must finish within this many seconds (ADR 0072 addendum 1), checked between reads.</summary>
+    public const int DefaultMaxSeconds = 30;
+
+    public const int MaxNameLength = ArchiveRules.MaxNameLength;
+
+    private const string Noun = "ZIP";
 
     private static readonly byte[] LocalHeader = [0x50, 0x4B, 0x03, 0x04];
     private static readonly byte[] EmptyHeader = [0x50, 0x4B, 0x05, 0x06];
-
-    private static readonly HashSet<string> JunkNames = new(StringComparer.OrdinalIgnoreCase) { ".DS_Store", "Thumbs.db", "desktop.ini" };
 
     public static bool IsZipName(string? fileName) => (fileName ?? "").EndsWith(Extension, StringComparison.OrdinalIgnoreCase);
 
@@ -55,7 +57,7 @@ public static class ZipPackage
         ArgumentNullException.ThrowIfNull(limits);
         if (IsEmptyZip(content))
         {
-            return (null, new("zip.no_entries", "The ZIP holds no files."));
+            return (null, ArchiveRules.NoEntries(Noun));
         }
 
         if (!LooksLikeZip(content))
@@ -63,19 +65,20 @@ public static class ZipPackage
             return (null, Unreadable);
         }
 
-        var totalLimit = Math.Min(limits.MaxTotalBytes, Math.Max(1, content.LongLength) * limits.MaxRatio);
+        var deadline = ArchiveRules.Deadline(limits);
+        var totalLimit = ArchiveRules.TotalLimit(limits, content.LongLength);
         try
         {
             using var archive = new ZipArchive(new MemoryStream(content, writable: false), ZipArchiveMode.Read);
             var files = new List<ZipArchiveEntry>();
             foreach (var entry in archive.Entries)
             {
-                if (NameProblem(entry.FullName) is { } problem)
+                if (ArchiveRules.NameProblem(entry.FullName, Noun) is { } problem)
                 {
                     return (null, problem);
                 }
 
-                if (IsDirectory(entry) || IsJunk(entry.FullName))
+                if (IsDirectory(entry) || ArchiveRules.IsJunk(entry.FullName))
                 {
                     continue;
                 }
@@ -88,13 +91,13 @@ public static class ZipPackage
                 files.Add(entry);
                 if (files.Count > limits.MaxEntries)
                 {
-                    return (null, new("zip.too_many_entries", $"The ZIP holds more than {limits.MaxEntries} files."));
+                    return (null, ArchiveRules.TooManyEntries(Noun, limits));
                 }
             }
 
             if (files.Count == 0)
             {
-                return (null, new("zip.no_entries", "The ZIP holds no files."));
+                return (null, ArchiveRules.NoEntries(Noun));
             }
 
             var result = new List<ZipEntryFile>(files.Count);
@@ -103,16 +106,20 @@ public static class ZipPackage
             foreach (var entry in files)
             {
                 var number = result.Count + 1;
-                var (bytes, over) = Read(entry, limits.MaxEntryBytes, totalLimit - total);
+                byte[]? bytes;
+                ArchiveRules.Over over;
+                using (var stream = entry.Open())
+                {
+                    (bytes, over) = ArchiveRules.Read(stream, limits.MaxEntryBytes, totalLimit - total, deadline);
+                }
+
                 if (bytes is null)
                 {
-                    return (null, over == Over.Entry
-                        ? new("zip.entry_too_large", $"File {number} in the ZIP is larger than {limits.MaxEntryBytes:N0} bytes once unpacked.")
-                        : new("zip.too_large", $"The files in the ZIP are larger than {totalLimit:N0} bytes together once unpacked."));
+                    return (null, ArchiveRules.OverProblem(over, Noun, number, limits, totalLimit));
                 }
 
                 total += bytes.LongLength;
-                result.Add(new ZipEntryFile(number, UniqueName(FinalName(entry.FullName), names), bytes, Convert.ToHexStringLower(SHA256.HashData(bytes))));
+                result.Add(ArchiveRules.Entry(number, entry.FullName, bytes, names));
             }
 
             return (result, null);
@@ -130,75 +137,9 @@ public static class ZipPackage
     private static readonly ZipProblem Unreadable =
         new("zip.unreadable", "The ZIP can't be read: it is damaged, or a file in it is compressed in a way Verso can't read (stored, Deflate and Deflate64 only).");
 
-    private enum Over
-    {
-        None,
-        Entry,
-        Total,
-    }
-
-    /// <summary>The entry's bytes, read until its end or one byte past a limit; the size it declares is never used.</summary>
-    private static (byte[]? Bytes, Over Over) Read(ZipArchiveEntry entry, long maxEntry, long remainingTotal)
-    {
-        var limit = Math.Min(maxEntry, remainingTotal);
-        using var stream = entry.Open();
-        using var buffer = new MemoryStream();
-        var chunk = new byte[81_920];
-        long read = 0;
-        int n;
-        while ((n = stream.Read(chunk, 0, (int)Math.Min(chunk.Length, limit + 1 - read))) > 0)
-        {
-            buffer.Write(chunk, 0, n);
-            read += n;
-            if (read > limit)
-            {
-                return (null, read > maxEntry ? Over.Entry : Over.Total);
-            }
-        }
-
-        return (buffer.ToArray(), Over.None);
-    }
-
     /// <summary>Names that are made to attack refuse the whole ZIP; the message gives no name.</summary>
-    internal static ZipProblem? NameProblem(string fullName)
-    {
-        var bad = fullName.Length > MaxNameLength
-            || fullName.Any(c => char.IsControl(c))
-            || fullName.StartsWith('/') || fullName.StartsWith('\\')
-            || fullName.Contains(':', StringComparison.Ordinal)
-            || fullName.Split('/', '\\').Any(part => part == "..");
-        return bad
-            ? new("zip.entry_name", "A file in the ZIP has a name Verso refuses: a path going up (..), starting at the root or a drive, or with control characters.")
-            : null;
-    }
+    internal static ZipProblem? NameProblem(string fullName) => ArchiveRules.NameProblem(fullName, Noun);
 
     private static bool IsDirectory(ZipArchiveEntry entry) =>
         entry.FullName.EndsWith('/') || entry.FullName.EndsWith('\\') || (entry.Name.Length == 0);
-
-    private static bool IsJunk(string fullName)
-    {
-        var parts = fullName.Split('/', '\\');
-        return parts.Any(p => p.Equals("__MACOSX", StringComparison.OrdinalIgnoreCase)) || JunkNames.Contains(parts[^1]);
-    }
-
-    private static string FinalName(string fullName) => fullName.Split('/', '\\')[^1];
-
-    private static string UniqueName(string name, HashSet<string> taken)
-    {
-        if (taken.Add(name))
-        {
-            return name;
-        }
-
-        var extension = Path.GetExtension(name);
-        var stem = name[..^extension.Length];
-        for (var i = 2; ; i++)
-        {
-            var candidate = $"{stem} ({i}){extension}";
-            if (taken.Add(candidate))
-            {
-                return candidate;
-            }
-        }
-    }
 }

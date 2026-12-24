@@ -19,9 +19,13 @@
     <ProjectReference Include="..\..\src\Verso.Scripting\Verso.Scripting.csproj" />
     <!-- OCR (Tesseract, ADR 0068): the real engine, with the language data tools/ocr/install-tessdata.ps1 puts in tools/ocr/tessdata. -->
     <ProjectReference Include="..\..\src\Verso.Ocr\Verso.Ocr.csproj" />
+    <!-- 7z and RAR readers (SharpCompress, ADR 0072 addendum 1). -->
+    <ProjectReference Include="..\..\src\Verso.Archives\Verso.Archives.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- Shared synthetic fixtures, copied next to the test assembly. -->
+    <None Include="..\fixtures\archives\*.7z" LinkBase="fixtures\archives" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="..\fixtures\archives\RarBuilder.cs" Link="Fixtures\RarBuilder.cs" />
     <None Include="..\fixtures\**\*.json" LinkBase="fixtures" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\fixtures\uploads\*.dat" LinkBase="fixtures\uploads" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\fixtures\ocr\*.png;..\fixtures\ocr\*.jpg;..\fixtures\ocr\*.tif" LinkBase="fixtures\ocr" CopyToOutputDirectory="PreserveNewest" />

@@ -2,6 +2,7 @@ using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.HttpLogging;
 using Microsoft.AspNetCore.Server.IIS;
 using Verso.Api.Assistant;
+using Verso.Archives;
 using Verso.Api.Audit;
 using Verso.Api.Auth;
 using Verso.Api.Common;
@@ -108,6 +109,7 @@ builder.Services.AddOpenApi();
 // The Assistant's model server (ADR 0045): an API connection key and a model name, set by administrators; without both the page says it is not set up.
 builder.Services.AddSingleton(builder.Configuration.GetSection(AssistantOptions.Section).Get<AssistantOptions>() ?? new AssistantOptions());
 builder.Services.AddVersoApplication();
+builder.Services.AddVersoArchives(); // the 7z and RAR reader File upload unpacks with (Verso.Archives, ADR 0072 addendum 1)
 builder.Services.AddVersoPersistence(builder.Configuration);
 builder.Services.AddHealthChecks().AddVersoDatabaseCheck();
 

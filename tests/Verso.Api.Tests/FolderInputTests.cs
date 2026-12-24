@@ -81,7 +81,8 @@ public sealed class FolderInputTests : IDisposable
 
     private FolderIngestion Ingestion(VersoDbContext db, TimeSpan? clockOffset = null, FolderIngestionOptions? options = null) =>
         new(db, _folders, new ExecutionService(db, _jobs, new WorkerUser(), TimeProvider.System, NullLogger<ExecutionService>.Instance),
-            options ?? new FolderIngestionOptions { SettleTime = TimeSpan.Zero }, new ShiftedClock(clockOffset ?? TimeSpan.Zero), NullLogger<FolderIngestion>.Instance);
+            options ?? new FolderIngestionOptions { SettleTime = TimeSpan.Zero }, new ShiftedClock(clockOffset ?? TimeSpan.Zero), NullLogger<FolderIngestion>.Instance,
+            new Verso.Archives.SharpCompressArchiveReader()); // the Worker's 7z and RAR reader (ADR 0072 addendum 1)
 
     /// <summary>One pass of the Worker's folder-input loop.</summary>
     private Task<FolderPassResult> PassAsync(TimeSpan? clockOffset = null, FolderIngestionOptions? options = null) =>
@@ -404,6 +405,29 @@ public sealed class FolderInputTests : IDisposable
         await PassAsync(TimeSpan.FromMinutes(2));
         Assert.Empty(_jobs.Enqueued);
         Assert.Equal("zip.entry_name", (await RowsAsync(unpackKey)).Single(r => r.FileName == "bad.zip").ErrorCode);
+    }
+
+    [Fact]
+    public async Task SevenZip_WithArchiveFormatsChosen_StartsOneRunPerFileInside_AndAnEncryptedOneIsRefused()
+    {
+        // ADR 0072 addendum 1.
+        Directory.CreateDirectory(Path.Combine(_in, "sevenzips"));
+        var trigger = Trigger(sourceSubfolder: "sevenzips", pattern: "*.7z");
+        trigger["config"]!["zip"] = "unpack";
+        trigger["config"]!["archiveFormats"] = "zip-7z-rar";
+        var key = await PublishAsync(trigger);
+        var fixtures = Path.Combine(AppContext.BaseDirectory, "fixtures", "archives");
+        DropBytes("sevenzips/batch.7z", File.ReadAllBytes(Path.Combine(fixtures, "lzma2-solid.7z"))); // a.csv, c.txt, in/b.json
+        DropBytes("sevenzips/locked.7z", File.ReadAllBytes(Path.Combine(fixtures, "encrypted-names.7z")));
+
+        await PassAsync();
+
+        var rows = await RowsAsync(key);
+        Assert.Equal(FolderFileOutcome.Processed, rows.Single(r => r.FileName == "batch.7z").Outcome);
+        Assert.Equal("zip.encrypted", rows.Single(r => r.FileName == "locked.7z").ErrorCode);
+        var runs = await WithDb(db => db.Executions.AsNoTracking().Where(e => e.WorkflowKey == key).ToListAsync());
+        Assert.Equal(["7z:a.csv", "7z:b.json", "7z:c.txt"],
+            runs.Select(r => JsonNode.Parse(r.InputPayload)!["zip"]!).Select(z => $"{(string)z["format"]!}:{(string)z["entry"]!}").Order(StringComparer.Ordinal));
     }
 
     [Fact]

@@ -146,7 +146,7 @@ public sealed class EmailInboxTests : IDisposable
         var polling = new MailboxPolling(
             scope.ServiceProvider.GetRequiredService<VersoDbContext>(), _fixture.Factory.Services.GetRequiredService<ISecretProtector>(),
             new MailboxReaders([new FakeMailboxReader(box)]), new MailboxConnectionOptions(), new MailboxPollingOptions(), _jobs,
-            new ShiftedClock(offset ?? TimeSpan.Zero), NullLoggerFactory.Instance);
+            new ShiftedClock(offset ?? TimeSpan.Zero), NullLoggerFactory.Instance, new Verso.Archives.SharpCompressArchiveReader());
         return await polling.RunOnceAsync(CancellationToken.None);
     }
 
@@ -233,6 +233,30 @@ public sealed class EmailInboxTests : IDisposable
         Assert.Equal(pdf.Length, file.GetProperty("size").GetInt64());
         Assert.Empty(trigger.GetProperty("result").GetProperty("rejected").EnumerateArray());
         Assert.DoesNotContain("Invoice", trigger.GetProperty("result").GetRawText(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_7z_attachment_is_unpacked_only_when_7Z_is_accepted()
+    {
+        // ADR 0072 addendum 1.
+        var address = UniqueAddress();
+        var connection = await CreateConnectionAsync(address);
+        var workflowKey = await _kit.PublishInvoiceWorkflowAsync(trigger: InboxTrigger(connection, new JsonObject { ["accept"] = "7Z, PDF" }));
+        var box = new FakeMailbox(address);
+        var invoices = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fixtures", "archives", "invoices.7z")); // a.pdf, in/b.pdf
+        var rar = Verso.TestFixtures.RarBuilder.Rar5(("c.pdf", SyntheticPdf()));
+        box.Add("1:40", "customer@bank.example", "Invoices", Mail("Invoices", new MailFile("invoices.7z", invoices), new MailFile("more.rar", rar)));
+
+        await PollAsync(box);
+
+        var run = Assert.Single(await RunsAsync(workflowKey));
+        using var input = JsonDocument.Parse(run.InputPayload);
+        Assert.Equal(["a.pdf", "b.pdf"], input.RootElement.GetProperty("attachments").EnumerateArray().Select(a => a.GetProperty("fileName").GetString()));
+        var rejected = Assert.Single(input.RootElement.GetProperty("rejectedAttachments").EnumerateArray()); // RAR isn't accepted here
+        Assert.Equal("more.rar", rejected.GetProperty("name").GetString());
+        Assert.Equal("upload.type_not_allowed", rejected.GetProperty("reason").GetString());
+        var unpacked = Assert.Single(await AuditAsync(ZipInput.UnpackedAction), d => d.Contains(workflowKey, StringComparison.Ordinal));
+        Assert.Contains("\"format\":\"7z\"", unpacked, StringComparison.Ordinal);
     }
 
     [Fact]

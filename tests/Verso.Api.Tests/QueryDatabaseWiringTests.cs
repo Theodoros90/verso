@@ -304,6 +304,23 @@ public sealed class QueryDatabaseWiringTests
     }
 
     [Fact]
+    public async Task TheApi_and_the_Worker_both_register_the_archive_reader()
+    {
+        // ADR 0072 addendum 1: File upload unpacks 7z and RAR in the API, the folder, SFTP, FTPS and mailbox inputs in the Worker; both use Verso.Archives.
+        await using var factory = new VersoApiFactory(new TestDatabase("archives").ConnectionString); // no DB access needed
+        using var scope = factory.Services.CreateScope();
+        Assert.IsType<Verso.Archives.SharpCompressArchiveReader>(scope.ServiceProvider.GetRequiredService<Verso.Application.Ingestion.IArchiveReader>());
+
+        foreach (var host in new[] { "Verso.Api", "Verso.Worker" })
+        {
+            Assert.Contains("Verso.Archives", File.ReadAllText(Path.Combine(RepositoryRoot(), "src", host, host + ".csproj")), StringComparison.Ordinal);
+            Assert.Contains("AddVersoArchives()", File.ReadAllText(Path.Combine(RepositoryRoot(), "src", host, "Program.cs")), StringComparison.Ordinal);
+        }
+
+        Assert.DoesNotContain("SharpCompress", File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "Verso.Application", "Verso.Application.csproj")), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task TheApi_DoesNotReference_OrResolve_AScriptEngine()
     {
         // ADR 0048: only the Worker runs JavaScript. The API assembly references neither Verso.Scripting nor Jint, and its host has no IScriptRunner.

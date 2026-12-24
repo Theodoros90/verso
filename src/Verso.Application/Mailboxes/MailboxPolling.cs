@@ -38,7 +38,7 @@ public sealed record MailboxPassResult(int Polled, int Started, int Rejected, in
 /// </summary>
 public sealed partial class MailboxPolling(
     IVersoDbContext db, ISecretProtector secrets, MailboxReaders readers, MailboxConnectionOptions connectionOptions, MailboxPollingOptions options,
-    IExecutionJobs jobs, TimeProvider clock, ILoggerFactory loggers)
+    IExecutionJobs jobs, TimeProvider clock, ILoggerFactory loggers, Ingestion.IArchiveReader? archives = null)
 {
     public const string RunKeyPrefix = "mail:";
 
@@ -312,11 +312,11 @@ public sealed partial class MailboxPolling(
             {
                 var attachmentLabel = Label(attachment.Name);
                 if (counted < options.MaxAttachmentsPerEmail && attachment.Content.LongLength <= settings.MaxAttachmentBytes
-                    && Ingestion.ZipPackage.IsZipName(attachment.Name) && UploadRules.AcceptsZip(settings.Accept)
+                    && Ingestion.ArchiveFormats.Of(attachment.Name) is { } archiveFormat && UploadRules.AcceptsArchive(settings.Accept, archiveFormat)
                     && UploadRules.Check(attachment.Name ?? "", attachment.Content, settings.Accept) is null)
                 {
-                    // ADR 0072: an accepted ZIP is replaced, in place, by the files inside it; each is checked like an attachment of its own.
-                    var (entries, zipProblem) = Ingestion.ZipPackage.Unpack(attachment.Content, new Ingestion.ZipLimits(settings.MaxAttachmentBytes));
+                    // ADR 0072 (and addendum 1 for 7z and RAR): an accepted archive is replaced, in place, by the files inside it; each is checked like an attachment of its own.
+                    var (entries, zipProblem) = Ingestion.ArchivePackage.Unpack(archiveFormat, attachment.Content, new Ingestion.ZipLimits(settings.MaxAttachmentBytes), archives);
                     if (entries is null)
                     {
                         counted++;
@@ -326,7 +326,7 @@ public sealed partial class MailboxPolling(
 
                     Audit(Ingestion.ZipInput.UnpackedAction, "Workflow", workflowId, new
                     {
-                        workflowKey, input = NodeCatalog.EmailInbox, connection = connectionKey, sha256 = DocumentKeys.Sha256Hex(attachment.Content),
+                        workflowKey, input = NodeCatalog.EmailInbox, connection = connectionKey, sha256 = DocumentKeys.Sha256Hex(attachment.Content), format = Ingestion.ArchiveFormats.Code(archiveFormat),
                         size = attachment.Content.LongLength, entries = entries.Count, unpackedBytes = entries.Sum(e => e.Content.LongLength),
                     });
                     foreach (var entry in entries)

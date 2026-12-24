@@ -15,6 +15,8 @@ const extensionOf = (name: string) => {
   const dot = name.lastIndexOf('.')
   return dot < 0 ? '' : name.slice(dot).toLowerCase()
 }
+/** How the result names an archive (ADR 0072 and addendum 1): "ZIP", "7z archive" or "RAR archive". */
+const archiveNoun = (name: string): string => ({ '.7z': '7z archive', '.rar': 'RAR archive' } as Record<string, string>)[extensionOf(name)] ?? 'ZIP'
 /** `.jpeg` is listed next to `.jpg`; show one entry per kind of file. */
 const typesText = (accept: string[]) => accept.filter((e) => e !== '.jpeg' && e !== '.tiff').map((e) => (e === '.tif' ? 'TIFF' : e.slice(1).toUpperCase())).join(', ')
 
@@ -195,8 +197,8 @@ export function UploadFileDialog({
                 <>
                   <p>
                     {result.alreadyUploaded
-                      ? `This ZIP was already uploaded; its ${result.zipRuns.length === 1 ? 'run is' : `${result.zipRuns.length} runs are`} listed below.`
-                      : `The ZIP was unpacked: ${result.zipRuns.length === 1 ? 'one run has' : `${result.zipRuns.length} runs have`} started, one per file inside.`}
+                      ? `This ${archiveNoun(file?.name ?? '')} was already uploaded; its ${result.zipRuns.length === 1 ? 'run is' : `${result.zipRuns.length} runs are`} listed below.`
+                      : `The ${archiveNoun(file?.name ?? '')} was unpacked: ${result.zipRuns.length === 1 ? 'one run has' : `${result.zipRuns.length} runs have`} started, one per file inside.`}
                   </p>
                   <ul className="mt-1 flex flex-col gap-0.5">
                     {result.zipRuns.slice(0, 10).map((run, i) => (

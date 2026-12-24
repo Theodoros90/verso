@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/Verso.Api/Verso.Api.csproj" />
     <Project Path="src/Verso.Application/Verso.Application.csproj" />
+    <Project Path="src/Verso.Archives/Verso.Archives.csproj" />
     <Project Path="src/Verso.Databases/Verso.Databases.csproj" />
     <Project Path="src/Verso.Mailboxes/Verso.Mailboxes.csproj" />
     <Project Path="src/Verso.Domain/Verso.Domain.csproj" />

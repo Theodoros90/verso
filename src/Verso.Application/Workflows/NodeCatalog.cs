@@ -309,6 +309,9 @@ public static class NodeCatalog
                   "description": "Unpack: each file inside a .zip starts its own run, as if it had arrived alone (the same types and size limit; folders inside are ignored, ZIPs inside a ZIP and password-protected ZIPs refused; at most 100 files and 100 MB unpacked). The ZIP is moved once all its runs have started. The file pattern must match .zip files." },
                 "zipBadEntries": { "type": "string", "title": "Files in a ZIP Verso can't take", "enum": ["refuse-zip", "skip"], "x-enumLabels": ["Refuse the whole ZIP (nothing runs)", "Skip them and run the rest"], "default": "refuse-zip",
                   "x-showWhen": { "field": "zip", "equals": "unpack" } },
+                "archiveFormats": { "type": "string", "title": "Archive formats", "enum": ["zip", "zip-7z-rar"], "x-enumLabels": ["ZIP only", "ZIP, 7z and RAR"], "default": "zip",
+                  "description": "7z and RAR archives are unpacked by the same rules as a ZIP; password-protected archives and RAR archives split into several files are refused. The file pattern must match them too.",
+                  "x-showWhen": { "field": "zip", "equals": "unpack" } },
     """;
 
     public static readonly IReadOnlyDictionary<string, string> RemotePolls = new Dictionary<string, string>
@@ -472,17 +475,17 @@ public static class NodeCatalog
             """{ "system": "dynamics-365", "entity": "Invoices", "mode": "on-post" }"""),
 
         Node(FileUpload, "File upload", "input",
-            "A signed-in operator uploads one file in Verso. Checked, then a run starts with a reference to the file. With ZIP accepted, each file inside a ZIP starts its own run.",
+            "A signed-in operator uploads one file in Verso. Checked, then a run starts with a reference to the file. With ZIP, 7Z or RAR accepted, each file inside an archive starts its own run.",
             [], [new PortDto("out", "Out", true)],
             $$"""
             { "type": "object",
               "properties": {
                 "accept": { "type": "string", "title": "Accepted file types", "minLength": 1, "maxLength": 200,
-                  "description": "Comma-separated: PDF, XML, CSV, JSON, TXT, DAT, PNG, JPG, TIFF, XLSX, ZIP. With ZIP, also list the types allowed inside it (such as ZIP, PDF): each file inside starts its own run, as if uploaded alone." },
+                  "description": "Comma-separated: PDF, XML, CSV, JSON, TXT, DAT, PNG, JPG, TIFF, XLSX, ZIP, 7Z, RAR. With ZIP, 7Z or RAR, also list the types allowed inside (such as ZIP, PDF): each file inside starts its own run, as if uploaded alone. Password-protected archives are refused." },
                 "maxSize": { "type": "string", "title": "Largest file", "enum": {{JsonSerializer.Serialize(UploadSizes.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(UploadSizes.Values)}} },
                 "who": { "type": "string", "title": "Who can upload", "enum": {{JsonSerializer.Serialize(Uploaders.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Uploaders.Values)}} },
                 "zipBadEntries": { "type": "string", "title": "Files in a ZIP Verso can't take", "enum": ["refuse-zip", "skip"], "x-enumLabels": ["Refuse the whole ZIP (nothing runs)", "Skip them and run the rest"], "default": "refuse-zip",
-                  "description": "Only for an uploaded ZIP: a file inside of a type not listed, or whose content doesn't match its name." } },
+                  "description": "Only for an uploaded ZIP, 7z or RAR archive: a file inside of a type not listed, or whose content doesn't match its name." } },
               "required": ["accept", "maxSize", "who"] }
             """,
             """{ "accept": "PDF, XML, CSV", "maxSize": "25mb", "who": "staff" }"""),
@@ -553,7 +556,7 @@ public static class NodeCatalog
                   "description": "The folder (Gmail: the label) to read, such as Inbox. POP3 always reads the inbox." },
                 "attachments": { "type": "boolean", "title": "Include attachments" },
                 "accept": { "type": "string", "title": "Accepted attachment types", "maxLength": 200,
-                  "description": "Comma-separated: PDF, XML, CSV, JSON, TXT, DAT, PNG, JPG, TIFF, XLSX, ZIP. Other attachments are listed as rejected and not kept. With ZIP, also list the types allowed inside it: a ZIP is replaced by the files inside it, each checked as an attachment." },
+                  "description": "Comma-separated: PDF, XML, CSV, JSON, TXT, DAT, PNG, JPG, TIFF, XLSX, ZIP, 7Z, RAR. Other attachments are listed as rejected and not kept. With ZIP, 7Z or RAR, also list the types allowed inside: an archive is replaced by the files inside it, each checked as an attachment." },
                 "maxSize": { "type": "string", "title": "Largest attachment", "enum": {{JsonSerializer.Serialize(UploadSizes.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(UploadSizes.Values)}} },
                 "requireAttachment": { "type": "boolean", "title": "Require an attachment",
                   "description": "An email without an accepted attachment ends its run as Rejected (or takes the Failed path)." },

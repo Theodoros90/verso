@@ -270,9 +270,9 @@ public static class FormSubmissionStep
                     {
                         yield return ($"{at}.accept", acceptProblem);
                     }
-                    else if (Setting(row, "accept") is { Length: > 0 } zipAccept && Uploads.UploadRules.AcceptsZip(Uploads.UploadRules.ParseAccept(zipAccept)))
+                    else if (Setting(row, "accept") is { Length: > 0 } zipAccept && Enum.GetValues<Ingestion.ArchiveFormat>().Any(a => Uploads.UploadRules.AcceptsArchive(Uploads.UploadRules.ParseAccept(zipAccept), a)))
                     {
-                        yield return ($"{at}.accept", "A form's file field can't take a ZIP: list the types of the files themselves."); // ADR 0072
+                        yield return ($"{at}.accept", "A form's file field can't take an archive (ZIP, 7Z, RAR): list the types of the files themselves."); // ADR 0072 and addendum 1
                     }
 
                     if (Setting(row, "maxSize") is { Length: > 0 } size && size is not ("1mb" or "10mb" or "25mb"))

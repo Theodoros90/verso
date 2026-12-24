@@ -46,17 +46,30 @@ public static class UploadRules
         ["XLSX"] = new(Ingestion.ExcelWorkbook.Extension, Ingestion.ExcelWorkbook.ContentType, false),
         // ADR 0072: a container, never a run's file: File upload and Email inbox unpack it, and each file inside is checked against the other listed types.
         [ZipType] = new(Ingestion.ZipPackage.Extension, Ingestion.ZipPackage.ContentType, false),
+        // ADR 0072 addendum 1: 7z and RAR archives, unpacked like a ZIP through the IArchiveReader (SharpCompress).
+        [SevenZipType] = new(Ingestion.ArchiveFormats.SevenZipExtension, Ingestion.ArchiveFormats.SevenZipContentType, false),
+        [RarType] = new(Ingestion.ArchiveFormats.RarExtension, Ingestion.ArchiveFormats.RarContentType, false),
     };
 
     /// <summary>The ZIP type's name in "Accepted file types" (ADR 0072).</summary>
     public const string ZipType = "ZIP";
 
-    /// <summary>The accepted types without ZIP: what the files inside a ZIP may be (ADR 0072).</summary>
+    /// <summary>The 7z type's name in "Accepted file types" (ADR 0072 addendum 1).</summary>
+    public const string SevenZipType = "7Z";
+
+    /// <summary>The RAR type's name in "Accepted file types" (ADR 0072 addendum 1).</summary>
+    public const string RarType = "RAR";
+
+    /// <summary>The accepted types without the archive types: what the files inside an archive may be (ADR 0072).</summary>
     public static IReadOnlyList<UploadType> InsideZip(IReadOnlyList<UploadType> accepted) =>
-        [.. (accepted ?? []).Where(t => t.Extension != Ingestion.ZipPackage.Extension)];
+        [.. (accepted ?? []).Where(t => !Ingestion.ArchiveFormats.IsArchiveName("x" + t.Extension))];
 
     /// <summary>True when the accepted types include ZIP.</summary>
-    public static bool AcceptsZip(IReadOnlyList<UploadType> accepted) => (accepted ?? []).Any(t => t.Extension == Ingestion.ZipPackage.Extension);
+    public static bool AcceptsZip(IReadOnlyList<UploadType> accepted) => AcceptsArchive(accepted, Ingestion.ArchiveFormat.Zip);
+
+    /// <summary>True when the accepted types include the archive format (ADR 0072 and addendum 1).</summary>
+    public static bool AcceptsArchive(IReadOnlyList<UploadType> accepted, Ingestion.ArchiveFormat format) =>
+        (accepted ?? []).Any(t => t.Extension == Ingestion.ArchiveFormats.Extension(format));
 
     private static readonly Dictionary<string, long> Sizes = new(StringComparer.Ordinal)
     {
@@ -95,9 +108,12 @@ public static class UploadRules
             }
         }
 
-        if (seen.Count == 1 && seen.Contains(ZipType))
+        if (seen.All(t => t is ZipType or SevenZipType or RarType))
         {
-            return "ZIP needs the types allowed inside it too, such as ZIP, PDF.";
+            var archives = string.Join(", ", seen);
+            return seen.Count == 1
+                ? $"{archives} needs the types allowed inside it too, such as {archives}, PDF."
+                : $"{archives} need the types allowed inside them too, such as {archives}, PDF.";
         }
 
         return null;
@@ -137,11 +153,11 @@ public static class UploadRules
             return problem is null ? null : new("upload." + problem.Code.Replace("workbook.", "workbook_", StringComparison.Ordinal), problem.Message);
         }
 
-        if (type.Extension == Ingestion.ZipPackage.Extension)
+        if (Ingestion.ArchiveFormats.Of("x" + type.Extension) is { } archive)
         {
             // Only the start is checked here; the files inside are read and checked when it is unpacked.
-            return Ingestion.ZipPackage.IsEmptyZip(content) ? new("upload.empty", "The ZIP holds no files.")
-                : Ingestion.ZipPackage.LooksLikeZip(content) ? null
+            return archive == Ingestion.ArchiveFormat.Zip && Ingestion.ZipPackage.IsEmptyZip(content) ? new("upload.empty", "The ZIP holds no files.")
+                : Ingestion.ArchiveFormats.LooksLike(archive, content) ? null
                 : new("upload.content_mismatch", "The content of the file does not match its file name extension.");
         }
 

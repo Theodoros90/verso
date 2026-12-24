@@ -122,6 +122,36 @@ public sealed class UploadApiTests : IDisposable
     }
 
     [Fact]
+    public async Task A_7z_or_rar_upload_is_unpacked_by_the_api_with_the_format_in_each_run()
+    {
+        // ADR 0072 addendum 1: the API process registers the SharpCompress reader; File upload unpacks 7z and RAR like a ZIP.
+        var key = await PublishAsync("7Z, RAR, PDF");
+        var sevenZip = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fixtures", "archives", "invoices.7z"));
+        var rar = Verso.TestFixtures.RarBuilder.Rar5(("scans/c.pdf", Pdf("c")), ("d.pdf", Pdf("d")));
+
+        using var first = await UploadAsync(_operator, key, "invoices.7z", sevenZip);
+        using var second = await UploadAsync(_operator, key, "scans.rar", rar);
+
+        Assert.True(first.StatusCode == HttpStatusCode.Created, await first.Content.ReadAsStringAsync());
+        Assert.True(second.StatusCode == HttpStatusCode.Created, await second.Content.ReadAsStringAsync());
+        Assert.Equal(2, (await ReadAsync(first)).GetProperty("executions").GetArrayLength());
+        Assert.Equal(2, (await ReadAsync(second)).GetProperty("executions").GetArrayLength());
+        var formats = await _kit.WithDbAsync(async db => (await db.Executions.AsNoTracking().Where(e => e.WorkflowKey == key).Select(e => e.InputPayload).ToListAsync())
+            .Select(p => JsonDocument.Parse(p).RootElement.GetProperty("zip"))
+            .Select(z => $"{z.GetProperty("format").GetString()}:{z.GetProperty("entry").GetString()}")
+            .Order()
+            .ToList());
+        Assert.Equal(["7z:a.pdf", "7z:b.pdf", "rar:c.pdf", "rar:d.pdf"], formats);
+        Assert.Equal(4, await UploadRowsAsync(key));
+
+        var encrypted = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fixtures", "archives", "encrypted-files.7z"));
+        using var refused = await UploadAsync(_operator, key, "locked.7z", encrypted);
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Contains("zip.encrypted", await refused.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Equal(4, await UploadRowsAsync(key));
+    }
+
+    [Fact]
     public async Task Operator_uploads_pdf_and_gets_202_with_location()
     {
         var key = await PublishAsync();

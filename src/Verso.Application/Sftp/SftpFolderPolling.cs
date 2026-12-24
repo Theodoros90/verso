@@ -43,7 +43,7 @@ public sealed class SftpInputUser : ICurrentUser
 /// </summary>
 public sealed partial class SftpFolderPolling(
     IVersoDbContext db, ISecretProtector secrets, ISftpClient client, SftpConnectionOptions connectionOptions, SftpInputOptions options,
-    IExecutionJobs jobs, TimeProvider clock, ILoggerFactory loggers)
+    IExecutionJobs jobs, TimeProvider clock, ILoggerFactory loggers, Ingestion.IArchiveReader? archives = null)
 {
     public const string RunKeyPrefix = "sftp:";
 
@@ -220,10 +220,10 @@ public sealed partial class SftpFolderPolling(
 
             handled++;
             var content = file.Size > options.MaxFileBytes ? null : await session.ReadAsync(settings.Folder, file.Name, options.MaxFileBytes, ct);
-            if (content is not null && settings.ZipOptions.Unpack && Ingestion.ZipPackage.IsZipName(file.Name))
+            if (content is not null && settings.ZipOptions.Unpacks(file.Name) is { } archiveFormat)
             {
-                // ADR 0072: one run per file inside; the ZIP moves once, as one file. A second poll finds the same runs by their keys.
-                var (zipRuns, zipProblem) = Ingestion.ZipInput.Prepare(file.Name, content, settings.ZipOptions, options.MaxFileBytes, DataOf);
+                // ADR 0072 (and addendum 1 for 7z and RAR): one run per file inside; the archive moves once, as one file. A second poll finds the same runs by their keys.
+                var (zipRuns, zipProblem) = Ingestion.ZipInput.Prepare(file.Name, content, settings.ZipOptions, options.MaxFileBytes, DataOf, archiveFormat, archives);
                 if (zipRuns is null)
                 {
                     counters.Rejected++;
@@ -252,7 +252,7 @@ public sealed partial class SftpFolderPolling(
                             counters.Started += zipRuns.Runs.Count;
                             Audit(Ingestion.ZipInput.UnpackedAction, "Workflow", workflowId, new
                             {
-                                workflowKey, input = Workflows.NodeCatalog.SftpFolder, connection = connection!.Key, sha256 = Documents.DocumentKeys.Sha256Hex(content),
+                                workflowKey, input = Workflows.NodeCatalog.SftpFolder, connection = connection!.Key, sha256 = Documents.DocumentKeys.Sha256Hex(content), format = Ingestion.ArchiveFormats.Code(archiveFormat),
                                 size = content.LongLength, entries = zipRuns.Runs.Count, skipped = zipRuns.Skipped, unpackedBytes = zipRuns.UnpackedBytes,
                             });
                             await db.SaveChangesAsync(ct);

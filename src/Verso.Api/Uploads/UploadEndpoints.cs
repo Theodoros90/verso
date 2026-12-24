@@ -182,9 +182,9 @@ public static class UploadEndpoints
         }
 
         var (fileName, content) = (file.FileName!, file.Content!);
-        if (Application.Ingestion.ZipPackage.IsZipName(fileName))
+        if (Application.Ingestion.ArchiveFormats.IsArchiveName(fileName))
         {
-            // ADR 0072: one run per file inside; always 201 with the list, Created false when the same ZIP was uploaded before.
+            // ADR 0072 (ZIP) and addendum 1 (7z, RAR): one run per file inside; always 201 with the list, Created false when the same archive was uploaded before.
             var zip = await service.AcceptZipAsync(key, fileName, content, http.Request.Headers[CorrelationId.Header].FirstOrDefault() ?? CorrelationId.Get(http), ct);
             if (!zip.IsSuccess)
             {

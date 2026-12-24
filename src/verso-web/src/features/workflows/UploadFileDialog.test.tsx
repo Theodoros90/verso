@@ -154,6 +154,24 @@ describe('UploadFileDialog', () => {
     expect(screen.queryByRole('link', { name: 'See all runs' })).not.toBeInTheDocument()
   })
 
+  it('names_a_7z_archive_in_the_result_and_lists_7z_and_rar_as_types', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        url === '/api/v1/workflows/invoice-standard/upload-settings' ? json({ accept: ['.7z', '.rar', '.pdf'], maxBytes: 1_048_576 }) : json({ title: 'Not found' }, 404),
+      ),
+    )
+    openDialog()
+    const user = setup()
+    expect(await screen.findByText(/Allowed file types: 7Z, RAR, PDF, up to/)).toBeInTheDocument()
+    await user.upload(screen.getByLabelText('Choose a file'), file('batch.7z'))
+    await user.click(screen.getByRole('button', { name: 'Upload' }))
+    await waitFor(() => expect(FakeXhr.last).not.toBeNull())
+    FakeXhr.last!.finish(201, { executions: [submission], created: true })
+    expect(await screen.findByText('The 7z archive was unpacked: one run has started, one per file inside.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open run 1' })).toHaveAttribute('href', '/executions/e-123')
+  })
+
   it('says_a_zip_was_already_uploaded_and_links_to_all_runs_past_ten', async () => {
     const { xhr } = await sendFile()
     const runs = Array.from({ length: 12 }, (_, i) => ({ ...submission, executionId: `e-${i}` }))

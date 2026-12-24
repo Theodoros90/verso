@@ -688,16 +688,17 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 : null)
             .OfType<object>()
             .ToList();
-        // Inputs that unpack ZIPs (ADR 0072): Folder / SFTP / FTPS inputs set to unpack, File upload and Email inbox steps that accept ZIP.
+        // Inputs that unpack archives (ADR 0072 and addendum 1): Folder / SFTP / FTPS inputs set to unpack, with their formats; File upload and Email inbox steps
+        // that accept ZIP, 7Z or RAR, with the archive types they accept.
         var zipInputs = parsed.Nodes
             .Select(n => n.Type switch
             {
                 NodeCatalog.FolderInput or NodeCatalog.SftpFolder or NodeCatalog.FtpsFolder when Ingestion.ZipSettings.Parse(n.Config) is { Unpack: true } z =>
-                    (object)new { nodeId = n.Id, type = n.Type, badEntries = z.SkipBadEntries ? Ingestion.ZipSettings.BadEntriesSkip : Ingestion.ZipSettings.BadEntriesRefuse },
-                NodeCatalog.FileUpload when Uploads.UploadRules.AcceptsZip(Uploads.UploadRules.ParseAccept(ConfigText(n.Config, "accept"))) =>
-                    new { nodeId = n.Id, type = n.Type, badEntries = Ingestion.ZipSettings.Parse(n.Config).SkipBadEntries ? Ingestion.ZipSettings.BadEntriesSkip : Ingestion.ZipSettings.BadEntriesRefuse },
-                NodeCatalog.EmailInbox when Uploads.UploadRules.AcceptsZip(Uploads.UploadRules.ParseAccept(ConfigText(n.Config, "accept"))) =>
-                    new { nodeId = n.Id, type = n.Type, badEntries = Ingestion.ZipSettings.BadEntriesSkip },
+                    (object)new { nodeId = n.Id, type = n.Type, badEntries = z.SkipBadEntries ? Ingestion.ZipSettings.BadEntriesSkip : Ingestion.ZipSettings.BadEntriesRefuse, formats = z.FormatCodes },
+                NodeCatalog.FileUpload when ArchiveCodes(ConfigText(n.Config, "accept")) is { Length: > 0 } uploadFormats =>
+                    new { nodeId = n.Id, type = n.Type, badEntries = Ingestion.ZipSettings.Parse(n.Config).SkipBadEntries ? Ingestion.ZipSettings.BadEntriesSkip : Ingestion.ZipSettings.BadEntriesRefuse, formats = uploadFormats },
+                NodeCatalog.EmailInbox when ArchiveCodes(ConfigText(n.Config, "accept")) is { Length: > 0 } mailFormats =>
+                    new { nodeId = n.Id, type = n.Type, badEntries = Ingestion.ZipSettings.BadEntriesSkip, formats = mailFormats },
                 _ => null,
             })
             .OfType<object>()
@@ -970,4 +971,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
 
     private static string ConfigText(JsonElement config, string name) =>
         config.ValueKind == JsonValueKind.Object && config.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
+
+    /// <summary>The archive formats an accepted-types list names, as <c>zip</c> / <c>7z</c> / <c>rar</c> codes (ADR 0072 and addendum 1); empty when none.</summary>
+    private static string[] ArchiveCodes(string accept)
+    {
+        var types = Uploads.UploadRules.ParseAccept(accept);
+        return [.. Enum.GetValues<Ingestion.ArchiveFormat>().Where(f => Uploads.UploadRules.AcceptsArchive(types, f)).Select(Ingestion.ArchiveFormats.Code)];
+    }
 }
