@@ -2249,8 +2249,8 @@ public sealed partial class ExecutionEngine(
     private static string ExtractTextMessage(string code) => code switch
     {
         "extract.no_text" => "The document has no text to read, and OCR found none on its scanned pages.",
-        "extract.unsupported_type" => "The document's type can't be read: use a PDF, a PNG or JPG image, or a TXT, CSV, XML or JSON file.",
-        "extract.image_unreadable" => "The image can't be read: it is damaged or not a PNG or JPEG picture.",
+        "extract.unsupported_type" => "The document's type can't be read: use a PDF, a PNG, JPG or TIFF image, or a TXT, CSV, XML or JSON file.",
+        "extract.image_unreadable" => "The image can't be read: it is damaged or not a PNG, JPEG or TIFF picture.",
         "extract.image_too_large" => $"The image is too large to read (more than {Rendering.ImageHeader.MaxSide} pixels on a side or {Rendering.ImageHeader.MaxPixels / 1_000_000} megapixels).",
         _ => "The document can't be read (it is damaged, encrypted, or not valid text).",
     };

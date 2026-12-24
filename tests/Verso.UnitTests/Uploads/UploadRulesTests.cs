@@ -156,6 +156,24 @@ public sealed class UploadRulesTests
     }
 
     [Fact]
+    public void Check_accepts_tiff_in_either_byte_order_as_tif_or_tiff()
+    {
+        var tiff = UploadRules.ParseAccept("TIFF");
+        byte[] little = [0x49, 0x49, 0x2A, 0x00, 8, 0, 0, 0];
+        byte[] big = [0x4D, 0x4D, 0x00, 0x2A, 0, 0, 0, 8];
+        byte[] png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2];
+
+        Assert.Null(UploadRules.Check("scan.tif", little, tiff));
+        Assert.Null(UploadRules.Check("SCAN.TIFF", big, tiff));
+        Assert.Equal("upload.content_mismatch", UploadRules.Check("scan.tif", png, tiff)!.Code);
+        Assert.Equal("upload.content_mismatch", UploadRules.Check("scan.tif", [0x49, 0x49, 0x2B, 0x00, 8, 0, 0, 0], tiff)!.Code); // BigTIFF
+        Assert.Equal("upload.type_not_allowed", UploadRules.Check("scan.tif", little, All)!.Code); // not accepted unless listed
+        Assert.Equal(".tif", UploadRules.Match("a.tiff", tiff)!.Extension);
+        Assert.Equal("image/tiff", UploadRules.Types["TIFF"].ContentType);
+        Assert.Null(UploadRules.ValidateAccept("PDF, TIFF"));
+    }
+
+    [Fact]
     public void MaxBytes_clamps_to_ceiling()
     {
         var ceiling = UploadRules.DefaultCeilingBytes;

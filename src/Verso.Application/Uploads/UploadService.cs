@@ -60,6 +60,11 @@ public sealed partial class UploadService(
             {
                 accept.Add(".jpeg"); // accepted as JPG too, so the dialog refuses exactly what the server refuses
             }
+
+            if (type.Extension == UploadRules.TiffExtension)
+            {
+                accept.Add(".tiff"); // the same for TIFF
+            }
         }
 
         return new UploadSettingsDto(accept, target.MaxBytes);

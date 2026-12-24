@@ -252,7 +252,7 @@ The Write metadata file step ([ADR 0046](adr/0046-write-metadata-file.md)) needs
 
 ## 14. OCR for scanned documents (optional)
 
-Extract fields and Classify document read scanned PDF pages and PNG / JPG images through OCR in the Worker ([ADR 0068](adr/0068-ocr-scanned-documents.md); Tesseract through the TesseractOCR package). The engine comes with the package; the **language data** does not:
+Extract fields and Classify document read scanned PDF pages and PNG / JPG / TIFF images (every page of a TIFF) through OCR in the Worker ([ADR 0068](adr/0068-ocr-scanned-documents.md); Tesseract through the TesseractOCR package). The engine comes with the package; the **language data** does not:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools/ocr/install-tessdata.ps1                      # eng + osd into tools/ocr/tessdata (git-ignored), SHA-256 checked

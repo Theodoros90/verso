@@ -49,15 +49,22 @@ public sealed class AiExtractServiceTests(MigratedDatabaseFixture fixture)
 
         public List<byte[]> Images { get; } = [];
 
-        public async Task<OcrPage> ReadAsync(byte[] image, CancellationToken ct)
+        /// <summary>The page asked for with each image (a TIFF's page, from 0; ADR 0068 addendum 1).</summary>
+        public List<int> PageNumbers { get; } = [];
+
+        /// <summary>What each page reads as, when the pages differ; otherwise every page reads as the constructor's page.</summary>
+        public Func<int, OcrPage>? PerPage { get; init; }
+
+        public async Task<OcrPage> ReadAsync(byte[] image, int pageNumber, CancellationToken ct)
         {
             Images.Add(image);
+            PageNumbers.Add(pageNumber);
             if (Delay > TimeSpan.Zero)
             {
                 await Task.Delay(Delay, ct);
             }
 
-            return page;
+            return PerPage?.Invoke(pageNumber) ?? page;
         }
     }
 
@@ -375,6 +382,71 @@ public sealed class AiExtractServiceTests(MigratedDatabaseFixture fixture)
         Assert.Equal("extract.image_too_large", (await Service(scope, handler, ocr: new FakeOcr(OcrPage.Unread(OcrPage.TooLarge))).ReadTextAsync(Png, ".jpg", CancellationToken.None)).Problem);
         Assert.Equal("extract.image_unreadable", (await Service(scope, handler, ocr: new FakeOcr(OcrPage.Unread(OcrPage.Unsupported))).ReadTextAsync(Png, ".png", CancellationToken.None)).Problem);
         Assert.Equal("extract.no_text", (await Service(scope, handler, ocr: new FakeOcr(new OcrPage([], 0, 0, null))).ReadTextAsync(Png, ".png", CancellationToken.None)).Problem);
+    }
+
+    /// <summary>A little-endian TIFF of <paramref name="pages"/> page directories (100 x 100 each, no picture data): enough for the service to count pages.</summary>
+    private static byte[] Tiff(int pages)
+    {
+        const int Directory = 2 + (2 * 12) + 4;
+        var bytes = new byte[8 + (pages * Directory)];
+        var span = bytes.AsSpan();
+        "II"u8.CopyTo(span);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(span[2..], 42);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(span[4..], 8);
+        for (var p = 0; p < pages; p++)
+        {
+            var at = 8 + (p * Directory);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(span[at..], 2);
+            foreach (var (i, tag) in new[] { (0, 256), (1, 257) })
+            {
+                var entry = at + 2 + (i * 12);
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(span[entry..], (ushort)tag);
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(span[(entry + 2)..], 3);
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(span[(entry + 4)..], 1);
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(span[(entry + 8)..], 100);
+            }
+
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(span[(at + 2 + 24)..], p < pages - 1 ? (uint)(at + Directory) : 0);
+        }
+
+        return bytes;
+    }
+
+    [Fact]
+    public async Task A_tiff_is_read_page_by_page_within_the_page_limit_and_unreadable_pages_are_skipped()
+    {
+        using var scope = fixture.Factory.Services.CreateScope();
+        var handler = new ApiFetchTests.FakeHandler((_, _) => throw new InvalidOperationException("never called"));
+
+        // Three of five pages read (Ocr:MaxPages 3); page 2 can't be decoded and is skipped; the pages come back in order.
+        var ocr = new FakeOcr(OcrPage.Unread(OcrPage.Failed), new OcrOptions { TessdataPath = "x", MaxPages = 3 })
+        {
+            PerPage = p => p == 1 ? OcrPage.Unread(OcrPage.Unsupported) : Words(p == 0 ? 0.91 : 0.72, $"Scan-page-{p + 1}"),
+        };
+        var read = await Service(scope, handler, ocr: ocr).ReadTextAsync(Tiff(5), ".tif", CancellationToken.None);
+
+        Assert.Null(read.Problem);
+        Assert.Equal([0, 1, 2], ocr.PageNumbers);
+        Assert.Equal(5, read.Pages);
+        Assert.True(read.Text!.IndexOf("Scan-page-1", StringComparison.Ordinal) is >= 0 and var one && one < read.Text.IndexOf("Scan-page-3", StringComparison.Ordinal));
+        Assert.DoesNotContain("Scan-page-2", read.Text, StringComparison.Ordinal);
+        Assert.Equal(2, read.Ocr!.Pages);
+        Assert.Equal([new OcrSkippedPage(2, PdfPageImage.Unsupported)], read.Ocr.Skipped);
+        Assert.Equal(2, read.Ocr.LeftOut);
+        Assert.Equal((0.82, 0.72, true), (read.Ocr.MeanConfidence, read.Ocr.LowestConfidence, read.Ocr.LowConfidence));
+
+        // No page readable: the file is the data's fault, as for a PNG or JPEG. Not a TIFF at all: unreadable. Set-up and engine failures are technical.
+        Assert.Equal("extract.image_too_large", (await Service(scope, handler, ocr: new FakeOcr(OcrPage.Unread(OcrPage.TooLarge))).ReadTextAsync(Tiff(2), ".tif", CancellationToken.None)).Problem);
+        Assert.Equal("extract.image_unreadable", (await Service(scope, handler, ocr: new FakeOcr(OcrPage.Unread(OcrPage.Unsupported))).ReadTextAsync(Tiff(1), ".tif", CancellationToken.None)).Problem);
+        Assert.Equal("extract.image_unreadable", (await Service(scope, handler, ocr: new FakeOcr(Words(0.9, "x"))).ReadTextAsync(Png, ".tif", CancellationToken.None)).Problem);
+        Assert.Equal("ocr.not_configured", (await Service(scope, handler, ocr: new FakeOcr(OcrPage.Unread(OcrPage.NotConfigured))).ReadTextAsync(Tiff(1), ".tif", CancellationToken.None)).Problem);
+        Assert.Equal("ocr.failed", (await Service(scope, handler, ocr: new FakeOcr(OcrPage.Unread(OcrPage.Failed))).ReadTextAsync(Tiff(1), ".tif", CancellationToken.None)).Problem);
+        Assert.Equal("ocr.not_configured", (await Service(scope, handler).ReadTextAsync(Tiff(1), ".tif", CancellationToken.None)).Problem); // no reader
+
+        // The deadline is checked between pages.
+        var slow = new FakeOcr(Words(0.9, "slow page"), new OcrOptions { TessdataPath = "x", TimeoutSeconds = 1 }) { Delay = TimeSpan.FromMilliseconds(1100) };
+        Assert.Equal("ocr.timeout", (await Service(scope, handler, ocr: slow).ReadTextAsync(Tiff(3), ".tif", CancellationToken.None)).Problem);
+        Assert.Single(slow.PageNumbers);
     }
 
     [Fact]

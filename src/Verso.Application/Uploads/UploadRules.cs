@@ -19,9 +19,14 @@ public static class UploadRules
     /// <summary>The largest upload the server takes, 25 MB. A step's "Largest file" can only be lower.</summary>
     public const long DefaultCeilingBytes = 26_214_400;
 
+    /// <summary>A TIFF's canonical extension; <c>.tiff</c> counts as TIFF too.</summary>
+    public const string TiffExtension = ".tif";
+
     private static readonly byte[] PdfHeader = "%PDF-"u8.ToArray();
     private static readonly byte[] PngHeader = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
     private static readonly byte[] JpgHeader = [0xFF, 0xD8, 0xFF];
+    private static readonly byte[] TiffLittleHeader = [0x49, 0x49, 0x2A, 0x00];
+    private static readonly byte[] TiffBigHeader = [0x4D, 0x4D, 0x00, 0x2A];
     private static readonly byte[] CompoundFileHeader = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 
     public static IReadOnlyDictionary<string, UploadType> Types { get; } = new Dictionary<string, UploadType>(StringComparer.Ordinal)
@@ -33,6 +38,8 @@ public static class UploadRules
         ["TXT"] = new(".txt", "text/plain", true),
         ["PNG"] = new(".png", "image/png", false),
         ["JPG"] = new(".jpg", "image/jpeg", false),
+        // ADR 0068 addendum 1: a scanned TIFF (one page or several) for Extract fields and Classify document, read through OCR.
+        ["TIFF"] = new(TiffExtension, "image/tiff", false),
         // ADR 0063: checked by reading it as a workbook; the run gets its first sheet as CSV text.
         ["XLSX"] = new(Ingestion.ExcelWorkbook.Extension, Ingestion.ExcelWorkbook.ContentType, false),
     };
@@ -116,12 +123,13 @@ public static class UploadRules
             ".pdf" => content.StartsWith(PdfHeader),
             ".png" => content.StartsWith(PngHeader),
             ".jpg" => content.StartsWith(JpgHeader),
+            TiffExtension => content.StartsWith(TiffLittleHeader) || content.StartsWith(TiffBigHeader),
             _ => IsPlainText(content, type.Extension == ".json"),
         };
         return ok ? null : new("upload.content_mismatch", "The content of the file does not match its file name extension.");
     }
 
-    /// <summary>The accepted type a file name's extension names (case-insensitive; <c>.jpeg</c> counts as JPG), or null.</summary>
+    /// <summary>The accepted type a file name's extension names (case-insensitive; <c>.jpeg</c> counts as JPG, <c>.tiff</c> as TIFF), or null.</summary>
     public static UploadType? Match(string fileName, IReadOnlyList<UploadType> accepted)
     {
         ArgumentNullException.ThrowIfNull(accepted);
@@ -129,7 +137,9 @@ public static class UploadRules
         var extension = dot >= 0 ? fileName![dot..] : "";
         return accepted.FirstOrDefault(t => string.Equals(t.Extension, extension, StringComparison.OrdinalIgnoreCase)
             // .jpeg is the same format as .jpg
-            || (t.Extension == ".jpg" && string.Equals(extension, ".jpeg", StringComparison.OrdinalIgnoreCase)));
+            || (t.Extension == ".jpg" && string.Equals(extension, ".jpeg", StringComparison.OrdinalIgnoreCase))
+            // .tiff is the same format as .tif
+            || (t.Extension == TiffExtension && string.Equals(extension, ".tiff", StringComparison.OrdinalIgnoreCase)));
     }
 
     /// <summary>

@@ -316,9 +316,9 @@ function ReviewRows({ list, rows, texts, flags, errors, onText, onFlag }: {
   )
 }
 
-type DocState = { kind: 'loading' } | { kind: 'ready'; url: string; image: boolean } | { kind: 'error'; message: string }
+type DocState = { kind: 'loading' } | { kind: 'ready'; url: string; show: 'frame' | 'image' | 'download' } | { kind: 'error'; message: string }
 
-/** The run's document in a dialog, fetched with the user's token and shown from a blob URL (the API checks the SHA-256 and audits the opening). A scanned PNG or JPG (ADR 0068) is scaled to fit. */
+/** The run's document in a dialog, fetched with the user's token and shown from a blob URL (the API checks the SHA-256 and audits the opening). A scanned PNG or JPG (ADR 0068) is scaled to fit; a TIFF, which browsers can't show, is offered as a download (ADR 0068 addendum 1). */
 function ReviewDocumentDialog({ executionId, step, onClose }: { executionId: string; step: ExecutionStepDto; onClose: () => void }) {
   const [state, setState] = useState<DocState>({ kind: 'loading' })
 
@@ -328,7 +328,7 @@ function ReviewDocumentDialog({ executionId, step, onClose }: { executionId: str
     requestBlob(executionsApi.reviewDocumentUrl(executionId, step.nodeId, step.iteration), controller.signal)
       .then((blob) => {
         objectUrl = URL.createObjectURL(blob)
-        setState({ kind: 'ready', url: objectUrl, image: blob.type.startsWith('image/') })
+        setState({ kind: 'ready', url: objectUrl, show: blob.type === 'image/tiff' ? 'download' : blob.type.startsWith('image/') ? 'image' : 'frame' })
       })
       .catch((e: unknown) => {
         if (e instanceof DOMException && e.name === 'AbortError') return
@@ -349,7 +349,15 @@ function ReviewDocumentDialog({ executionId, step, onClose }: { executionId: str
         </p>
       )}
       {state.kind === 'ready' &&
-        (state.image ? (
+        (state.show === 'download' ? (
+          <p className="text-[13px] text-ink-2">
+            The document is a TIFF scan, which browsers can&rsquo;t show.{' '}
+            <a href={state.url} download="document.tif" className="font-medium text-cyan underline">
+              Download the scan
+            </a>{' '}
+            to compare the values with it.
+          </p>
+        ) : state.show === 'image' ? (
           <img alt="The run's document" src={state.url} className="max-h-[70vh] w-full object-contain" />
         ) : (
           <iframe title="The run's document" src={state.url} className="h-[70vh] w-full border-0" />

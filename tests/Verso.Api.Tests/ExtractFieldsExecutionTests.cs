@@ -251,6 +251,24 @@ public sealed class ExtractFieldsExecutionTests(MigratedDatabaseFixture fixture)
     }
 
     [Fact]
+    public async Task An_uploaded_tiff_scan_is_read_through_ocr_and_goes_to_review()
+    {
+        _model.Ocr = Scanned(0.9) with { Pages = 2, Skipped = [] };
+        var trigger = UploadTrigger();
+        trigger["config"]!["accept"] = "PDF, TIFF";
+        var key = await Kit.PublishDefinitionAsync(Definition(trigger, Extract()));
+        byte[] tiff = [0x49, 0x49, 0x2A, 0x00, .. Encoding.ASCII.GetBytes("synthetic scan " + Guid.NewGuid())]; // the upload checks the header; the fake model reader reads it as its PdfText
+
+        var id = await UploadAsync(key, "scan.tiff", tiff);
+        await RunEngineAsync(id);
+
+        var done = await Kit.GetExecutionAsync(id);
+        Assert.Equal("needs-review", Step(done, "extract").GetProperty("outputPort").GetString());
+        Assert.Equal(2, Step(done, "extract").GetProperty("result").GetProperty("ocr").GetProperty("pages").GetInt32());
+        Assert.Equal(1, _model.CallCount);
+    }
+
+    [Fact]
     public async Task With_review_only_when_unsure_a_confident_scan_is_extracted_and_an_unsure_one_reviewed()
     {
         var extract = Extract(fields: "invoiceNumber: text required");

@@ -1,6 +1,6 @@
 # ADR 0068: OCR for scanned PDFs and images in Extract fields and Classify document (Tesseract in the Worker)
 
-- Status: **accepted 2026-12-24 with the proposed defaults for every open question** (owner: "proceed with the proposed defaults and build it"); implemented 2026-12-24, awaiting acceptance. What the implementation changed or added: [Implementation notes](#implementation-notes-2026-12-24).
+- Status: **accepted 2026-12-24 with the proposed defaults for every open question** (owner: "proceed with the proposed defaults and build it"); implemented 2026-12-24, awaiting acceptance. What the implementation changed or added: [Implementation notes](#implementation-notes-2026-12-24). TIFF uploads added the same day: [Addendum 1](#addendum-1-2026-12-24-tiff-uploads).
 - Requested by the product owner on 2026-12-24 ("the app can do: OCR, extract data from scanned documents and images?", then "yes, write the ADR for Tesseract OCR"), after three options were compared: a local OCR engine (this ADR), a vision model on the bank's model server, and Windows' built-in OCR.
 - Builds on [ADR 0027](0027-extract-fields-step.md) (Extract fields, which put scans and images out of scope: "no OCR in this version"), [ADR 0028](0028-classify-document-step.md) (Classify document, same reader), [ADR 0066](0066-pdf-form-fields.md) (form fields) and [ADR 0067](0067-pdf-tables-layout-and-list-fields.md) (page text from word positions, list fields).
 
@@ -126,3 +126,17 @@ The open questions were decided with the proposed defaults: TesseractOCR 5.5.11 
 11. **Human review shows a scanned image as a picture.** The review dialog showed the run's document in a frame, where a browser shows a picture at its full size, so a large scan didn't fit. A PNG or JPG is now shown as a picture scaled to fit; PDFs and text stay in the frame. The document endpoint is unchanged.
 12. **Classify document has no `ocrReview`.** Classify always answers `unsure` without the model on a low-confidence scan (§6), so the `aiClassifications` publish audit adds nothing. Only `aiExtractions` adds `ocrReview`.
 13. **Not verified:** CCITT fax pictures (none could be produced for the tests), PDFs from real scanners, speed on a server, and accuracy on real bank documents.
+
+## Addendum 1 (2026-12-24): TIFF uploads
+
+Requested by the product owner the same day ("add TIFF uploads for OCR"), which question 6 had left for later. Many scanners and fax gateways save a multi-page TIFF.
+
+**Decision**
+
+- **New upload type `TIFF`** for File upload (ADR 0023) and, through the same rules, Email inbox attachments (ADR 0024): file name `.tif` or `.tiff` (stored as `.tif`, content type `image/tiff`), leading bytes `II*\0` or `MM\0*`. BigTIFF (`II+\0`) is refused (`upload.content_mismatch`). The upload dialog lists it as TIFF and its file picker takes both endings.
+- **Read through OCR page by page** by Extract fields and Classify document. Before decoding, Verso reads every page's width and height from the TIFF's page directories (`ImageHeader.TiffPages`: classic TIFF, either byte order, at most 1,000 pages counted, a directory outside the file or seen twice ends the list). Each page is then decoded alone by the Leptonica already bundled with TesseractOCR (`Image.LoadTiffFromMemory`, with libtiff inside). **No new package.**
+- Same limits as scanned PDF pages: at most `Ocr:MaxPages` pages (the rest add `ocr_pages_left_out`), one deadline per document checked between pages, each page within 10,000 pixels a side and 40 MP. A page too large or that can't be decoded is skipped (`ocr_image_too_large` / `ocr_page_unsupported`). When **no** page could be read, the file is the data's fault, as for a PNG or JPG: `extract.image_too_large` or `extract.image_unreadable` (port `failed`). `ocrReview`, low confidence, the `ocr` result and the run page note work exactly as for other scans.
+- **Human review**: browsers can't show TIFF, so the review dialog offers the scan as a download ("Download the scan") instead of showing it. The document endpoint is unchanged apart from listing `image/tiff` among its content types (the OpenAPI snapshot doesn't record these, so it is unchanged).
+- Folder input, the SFTP / FTPS inputs and every other step are unchanged.
+
+**Verified**: a CCITT Group 4 (fax-style) single-page TIFF and a two-page LZW TIFF, made from the synthetic invoice with Windows' GDI+ encoder (`tests/fixtures/ocr`), are read by the real engine (G4 at 0.95 mean confidence). **Not verified**: JPEG-, Deflate- or PackBits-compressed TIFFs (GDI+ can't write them), TIFFs from real scanners or fax servers, and pages with thumbnails or sub-images (each top-level directory counts as a page, as Leptonica counts them).

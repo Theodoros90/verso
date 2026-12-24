@@ -152,7 +152,7 @@ public static class ExecutionEndpoints
                 return Results.File(result.Value!.Bytes, result.Value.ContentType, result.Value.FileName);
             })
             .WithName("GetReviewDocument")
-            .Produces(StatusCodes.Status200OK, contentType: "application/pdf", additionalContentTypes: ["text/plain", "text/csv", "application/xml", "application/json", "image/png", "image/jpeg"])
+            .Produces(StatusCodes.Status200OK, contentType: "application/pdf", additionalContentTypes: ["text/plain", "text/csv", "application/xml", "application/json", "image/png", "image/jpeg", "image/tiff"])
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);

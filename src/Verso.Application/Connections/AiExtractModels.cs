@@ -90,7 +90,7 @@ public sealed record OcrSkippedPage(int Page, string Code);
 public interface IAiExtract
 {
     /// <summary>
-    /// The text of a staged file by its canonical extension (.pdf, .txt, .csv, .xml, .json, .png, .jpg). Scanned PDF pages and images are read through OCR
+    /// The text of a staged file by its canonical extension (.pdf, .txt, .csv, .xml, .json, .png, .jpg, .tif). Scanned PDF pages and images are read through OCR
     /// when the Worker has it (ADR 0068); anything else is unsupported.
     /// </summary>
     Task<DocumentText> ReadTextAsync(byte[] content, string extension, CancellationToken ct);

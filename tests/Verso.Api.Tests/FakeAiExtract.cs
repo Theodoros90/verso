@@ -45,7 +45,7 @@ internal sealed class FakeAiExtract : IAiExtract
         return AiExtractResult.Success(document.RootElement.Clone(), 12);
     }
 
-    /// <summary>What OCR did for a .pdf, .png or .jpg (ADR 0068); null: a digital document (images then read as <see cref="PdfText"/> too).</summary>
+    /// <summary>What OCR did for a .pdf, .png, .jpg or .tif (ADR 0068); null: a digital document (images then read as <see cref="PdfText"/> too).</summary>
     public OcrSummary? Ocr { get; set; }
 
     /// <summary>A problem every read returns instead of text, such as ocr.not_configured (ADR 0068).</summary>
@@ -64,7 +64,7 @@ internal sealed class FakeAiExtract : IAiExtract
 
         switch (extension)
         {
-            case ".pdf" or ".png" or ".jpg" when extension == ".pdf" || Ocr is not null:
+            case ".pdf" or ".png" or ".jpg" or ".tif" when extension == ".pdf" || Ocr is not null:
                 return Task.FromResult(PdfText is null
                     ? new DocumentText(null, 1, 0, false, "extract.no_text")
                     : Limited(PdfText, 1) with { Ocr = Ocr });

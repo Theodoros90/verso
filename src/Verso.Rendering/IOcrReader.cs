@@ -10,8 +10,14 @@ public interface IOcrReader
     /// <summary>The settings the reader runs with (the caller uses the page limit, the time limit and the confidence threshold).</summary>
     OcrOptions Options { get; }
 
-    /// <summary>Recognises one PNG or JPEG image. Never throws for a bad image or a missing set-up: the result says why there are no words.</summary>
-    Task<OcrPage> ReadAsync(byte[] image, CancellationToken ct);
+    /// <summary>Recognises one PNG or JPEG image, or a TIFF's first page. Never throws for a bad image or a missing set-up: the result says why there are no words.</summary>
+    Task<OcrPage> ReadAsync(byte[] image, CancellationToken ct) => ReadAsync(image, 0, ct);
+
+    /// <summary>
+    /// Recognises page <paramref name="page"/> (from 0) of a TIFF (ADR 0068 addendum 1); a PNG or JPEG has only page 0. A page the file doesn't have is
+    /// <see cref="OcrPage.Unsupported"/>. Never throws for a bad image or a missing set-up.
+    /// </summary>
+    Task<OcrPage> ReadAsync(byte[] image, int page, CancellationToken ct);
 }
 
 /// <summary>
@@ -26,7 +32,7 @@ public sealed record OcrPage(IReadOnlyList<LayoutWord> Words, double MeanConfide
     /// <summary>The image is larger than <see cref="ImageHeader.MaxSide"/> on a side or <see cref="ImageHeader.MaxPixels"/> in all.</summary>
     public const string TooLarge = "too_large";
 
-    /// <summary>The bytes are not a PNG or JPEG image the reader can decode.</summary>
+    /// <summary>The bytes are not a PNG, JPEG or TIFF image (or TIFF page) the reader can decode.</summary>
     public const string Unsupported = "unsupported";
 
     /// <summary>The OCR engine reported an error while reading a decodable image.</summary>

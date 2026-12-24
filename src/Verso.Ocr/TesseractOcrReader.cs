@@ -7,7 +7,7 @@ using OcrImage = TesseractOCR.Pix.Image;
 namespace Verso.Ocr;
 
 /// <summary>
-/// OCR of one page image with Tesseract (TesseractOCR 5.5.11, native Tesseract 5.5.5 / Leptonica 1.87.0; ADR 0068). The language data comes from
+/// OCR of one page image (PNG, JPEG, or one page of a TIFF) with Tesseract (TesseractOCR 5.5.11, native Tesseract 5.5.5 / Leptonica 1.87.0; ADR 0068). The language data comes from
 /// <see cref="OcrOptions.TessdataPath"/> (tessdata_best files, pinned by SHA-256 in the offline bundle) and is checked before any engine starts.
 /// <para>
 /// Each page: the size is read from the image's header and checked (<see cref="ImageHeader"/>) before Leptonica decodes it; Tesseract's orientation detection
@@ -69,7 +69,9 @@ public sealed class TesseractOcrReader : IOcrReader, IDisposable
         return missing.Count == 0 ? null : $"OCR is not set up: {string.Join(", ", missing.Select(l => l + ".traineddata"))} missing from the {OcrOptions.Section}:TessdataPath folder.";
     }
 
-    public async Task<OcrPage> ReadAsync(byte[] image, CancellationToken ct)
+    public Task<OcrPage> ReadAsync(byte[] image, CancellationToken ct) => ReadAsync(image, 0, ct);
+
+    public async Task<OcrPage> ReadAsync(byte[] image, int page, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(image);
         if (_setupProblem is not null)
@@ -77,7 +79,23 @@ public sealed class TesseractOcrReader : IOcrReader, IDisposable
             return OcrPage.Unread(OcrPage.NotConfigured);
         }
 
-        if (!ImageHeader.TryRead(image, out _, out var width, out var height))
+        // A TIFF page's size comes from its own directory (ADR 0068 addendum 1); a PNG or JPEG has one page.
+        var tiff = ImageHeader.TiffPages(image);
+        int width, height;
+        if (tiff is not null)
+        {
+            if (page < 0 || page >= tiff.Count)
+            {
+                return OcrPage.Unread(OcrPage.Unsupported);
+            }
+
+            (width, height) = (tiff[page].Width, tiff[page].Height);
+            if (width == 0 || height == 0)
+            {
+                return OcrPage.Unread(OcrPage.Unsupported);
+            }
+        }
+        else if (page != 0 || !ImageHeader.TryRead(image, out _, out width, out height))
         {
             return OcrPage.Unread(OcrPage.Unsupported);
         }
@@ -104,7 +122,7 @@ public sealed class TesseractOcrReader : IOcrReader, IDisposable
             OcrImage? decoded;
             try
             {
-                decoded = OcrImage.LoadFromMemory(image);
+                decoded = tiff is null ? OcrImage.LoadFromMemory(image) : OcrImage.LoadTiffFromMemory(image, page);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -116,9 +134,9 @@ public sealed class TesseractOcrReader : IOcrReader, IDisposable
             {
                 try
                 {
-                    var page = Recognise(engines, decoded);
+                    var read = Recognise(engines, decoded);
                     _idle.Add(engines);
-                    return page;
+                    return read;
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {

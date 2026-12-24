@@ -68,6 +68,17 @@ public sealed class AiExtractService(IVersoDbContext db, ISecretProtector secret
                 pages = 1;
                 summary = image.Summary;
                 break;
+            case ".tif":
+                var (tiff, tiffPages) = await ReadTiffAsync(content, ct);
+                if (tiff.Problem is not null)
+                {
+                    return new DocumentText(null, tiffPages, 0, false, tiff.Problem);
+                }
+
+                text = tiff.Text ?? "";
+                pages = tiffPages;
+                summary = tiff.Summary;
+                break;
             case ".txt" or ".csv" or ".xml" or ".json":
                 try
                 {
@@ -121,6 +132,71 @@ public sealed class AiExtractService(IVersoDbContext db, ISecretProtector secret
             OcrPage.NotConfigured => new OcrText(null, null, "ocr.not_configured"),
             _ => new OcrText(null, null, "ocr.failed"),
         };
+    }
+
+    /// <summary>
+    /// A TIFF read through OCR page by page (ADR 0068 addendum 1), at most <see cref="OcrOptions.MaxPages"/> pages (the rest counted as left out), within the
+    /// document's deadline (checked between pages). A page that is too large or can't be decoded is skipped and reported; when no page could be read the
+    /// file is the data's fault, as for a PNG or JPEG (<c>extract.image_too_large</c> / <c>extract.image_unreadable</c>). Also returns the file's page count.
+    /// </summary>
+    private async Task<(OcrText Read, int Pages)> ReadTiffAsync(byte[] content, CancellationToken ct)
+    {
+        var sizes = ImageHeader.TiffPages(content);
+        if (sizes is null)
+        {
+            return (new OcrText(null, null, "extract.image_unreadable"), 0);
+        }
+
+        if (ocr is null)
+        {
+            return (new OcrText(null, null, "ocr.not_configured"), sizes.Count);
+        }
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var deadline = TimeSpan.FromSeconds(Math.Max(1, ocr.Options.TimeoutSeconds));
+        var read = Math.Min(sizes.Count, Math.Clamp(ocr.Options.MaxPages, 1, ExtractFieldsStep.MaxPdfPages));
+        var texts = new List<string>();
+        var confidences = new List<double>();
+        var skipped = new List<OcrSkippedPage>();
+        for (var i = 0; i < read; i++)
+        {
+            if (watch.Elapsed > deadline)
+            {
+                return (new OcrText(null, null, "ocr.timeout"), sizes.Count);
+            }
+
+            var page = await ocr.ReadAsync(content, i, ct);
+            switch (page.Problem)
+            {
+                case null:
+                    confidences.Add(page.MeanConfidence);
+                    texts.Add(LayoutText.Write(page.Words).Trim('\n'));
+                    break;
+                case OcrPage.TooLarge:
+                    skipped.Add(new OcrSkippedPage(i + 1, PdfPageImage.TooLarge));
+                    break;
+                case OcrPage.Unsupported:
+                    skipped.Add(new OcrSkippedPage(i + 1, PdfPageImage.Unsupported));
+                    break;
+                case OcrPage.NotConfigured:
+                    return (new OcrText(null, null, "ocr.not_configured"), sizes.Count);
+                default:
+                    return (new OcrText(null, null, "ocr.failed"), sizes.Count);
+            }
+        }
+
+        if (watch.Elapsed > deadline)
+        {
+            return (new OcrText(null, null, "ocr.timeout"), sizes.Count);
+        }
+
+        if (confidences.Count == 0)
+        {
+            return (new OcrText(null, null, skipped[0].Code == PdfPageImage.TooLarge ? "extract.image_too_large" : "extract.image_unreadable"), sizes.Count);
+        }
+
+        var joined = string.Join("\n\n", texts.Where(t => t.Length > 0));
+        return (new OcrText(joined.Length == 0 ? null : joined, Summary(confidences, skipped, sizes.Count - read, watch.ElapsedMilliseconds), null), sizes.Count);
     }
 
     /// <summary>

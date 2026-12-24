@@ -89,6 +89,23 @@ describe('UploadFileDialog', () => {
     expect(screen.getByText(/up to 1 MB/)).toBeInTheDocument()
   })
 
+  it('names_tiff_once_and_takes_a_tiff_file_as_tif_or_tiff', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        url === '/api/v1/workflows/invoice-standard/upload-settings' ? json({ accept: ['.pdf', '.tif', '.tiff'], maxBytes: 1_048_576 }) : json({ title: 'Not found' }, 404),
+      ),
+    )
+    openDialog()
+    const user = setup()
+
+    expect(await screen.findByText(/Allowed file types: PDF, TIFF, up to/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Choose a file')).toHaveAttribute('accept', '.pdf,.tif,.tiff')
+    await user.upload(screen.getByLabelText('Choose a file'), file('scan.TIFF'))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Upload' })).toBeEnabled()
+  })
+
   it('refuses_wrong_extension_without_calling_the_api', async () => {
     openDialog()
     const user = setup()

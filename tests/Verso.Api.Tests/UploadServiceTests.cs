@@ -498,6 +498,26 @@ public sealed class UploadServiceTests : IDisposable
         Assert.Equal("image/jpeg", row.ContentType);
     }
 
+    [Theory]
+    [InlineData("scan.tiff", "scan.tif")]
+    [InlineData("SCAN.TIF", "SCAN.tif")]
+    public async Task A_tiff_is_accepted_and_stored_with_the_canonical_extension(string fileName, string stored)
+    {
+        var key = await PublishAsync(accept: "PDF, TIFF");
+        byte[] tiff = [0x49, 0x49, 0x2A, 0x00, .. Encoding.ASCII.GetBytes("synthetic tiff " + Guid.NewGuid())];
+
+        var result = await AcceptAsync(key, fileName, tiff);
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        var row = Assert.Single(await RowsAsync(key));
+        Assert.Equal(stored, row.FileName);
+        Assert.Equal(".tif", row.Extension);
+        Assert.Equal("image/tiff", row.ContentType);
+
+        var settings = await WithDb(db => Service(db).SettingsAsync(key, CancellationToken.None));
+        Assert.Equal([".pdf", ".tif", ".tiff"], settings.Value!.Accept);
+    }
+
     [Fact]
     public async Task Settings_returns_accept_list_and_clamped_max()
     {

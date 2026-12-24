@@ -16,7 +16,7 @@ const extensionOf = (name: string) => {
   return dot < 0 ? '' : name.slice(dot).toLowerCase()
 }
 /** `.jpeg` is listed next to `.jpg`; show one entry per kind of file. */
-const typesText = (accept: string[]) => accept.filter((e) => e !== '.jpeg').map((e) => e.slice(1).toUpperCase()).join(', ')
+const typesText = (accept: string[]) => accept.filter((e) => e !== '.jpeg' && e !== '.tiff').map((e) => (e === '.tif' ? 'TIFF' : e.slice(1).toUpperCase())).join(', ')
 
 /** Uploads one file to a workflow that starts with a File upload step; the API checks it again (ADR 0023). */
 export function UploadFileDialog({

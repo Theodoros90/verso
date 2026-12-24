@@ -471,7 +471,7 @@ describe('Execution detail', () => {
     expect(api.decisions[0]!.body).toEqual({ decision: 'approved', values: { invoiceNumber: 'INV-1001', total: '1300.50', amount: 15 }, iteration: 0 })
   })
 
-  it('shows a scanned image under review as a picture scaled to fit, a PDF in a frame (ADR 0068)', async () => {
+  it('shows a scanned image under review as a picture scaled to fit, a PDF in a frame and a TIFF as a download (ADR 0068)', async () => {
     stubApi(
       execution('AwaitingApproval', [
         step('trigger', 'file-upload', 'Succeeded', { outputPort: 'out' }),
@@ -505,6 +505,17 @@ describe('Execution detail', () => {
     await user.click(screen.getByRole('button', { name: /Open the document/ }))
     expect(await screen.findByTitle("The run's document")).toHaveAttribute('src', 'blob:scan')
     expect(screen.queryByRole('img', { name: "The run's document" })).not.toBeInTheDocument()
+
+    // A TIFF (ADR 0068 addendum 1): browsers can't show it, so it is offered as a download.
+    await user.click(screen.getAllByRole('button', { name: 'Close' })[0]!)
+    type = 'image/tiff'
+    await user.click(screen.getByRole('button', { name: /Open the document/ }))
+    const download = await screen.findByRole('link', { name: 'Download the scan' })
+    expect(download).toHaveAttribute('href', 'blob:scan')
+    expect(download).toHaveAttribute('download', 'document.tif')
+    expect(screen.getByText(/TIFF scan, which browsers can’t show/)).toBeInTheDocument()
+    expect(screen.queryByRole('img', { name: "The run's document" })).not.toBeInTheDocument()
+    expect(screen.queryByTitle("The run's document")).not.toBeInTheDocument()
   })
 
   it('reviews a list of rows as a table whose cells are corrected one by one (ADR 0067)', async () => {

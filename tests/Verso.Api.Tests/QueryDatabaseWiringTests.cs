@@ -330,7 +330,7 @@ public sealed class QueryDatabaseWiringTests
     {
         public Verso.Rendering.OcrOptions Options { get; } = new();
 
-        public Task<Verso.Rendering.OcrPage> ReadAsync(byte[] image, CancellationToken ct) => Task.FromResult(Verso.Rendering.OcrPage.Unread(Verso.Rendering.OcrPage.NotConfigured));
+        public Task<Verso.Rendering.OcrPage> ReadAsync(byte[] image, int page, CancellationToken ct) => Task.FromResult(Verso.Rendering.OcrPage.Unread(Verso.Rendering.OcrPage.NotConfigured));
     }
 
     /// <summary>The Worker's registrations (src/Verso.Worker/Program.cs) relevant to the engine, with fakes for what needs Chromium, files or Hangfire. Nothing connects.</summary>
