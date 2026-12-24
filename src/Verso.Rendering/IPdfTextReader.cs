@@ -8,11 +8,36 @@ public interface IPdfTextReader
 {
     /// <summary>The text of at most <paramref name="maxPages"/> pages. Never throws for a bad PDF: the result says why there is no text.</summary>
     PdfText Read(byte[] pdf, int maxPages);
+
+    /// <summary>
+    /// As <see cref="Read(byte[], int)"/>, and for at most <paramref name="maxImagePages"/> pages without text the page's scanned picture for OCR (ADR 0068):
+    /// <see cref="PdfText.ImagePages"/>, and <see cref="PdfText.PageTexts"/> so the caller can put the recognised text back in page order. A reader that
+    /// can't take pictures out of a PDF returns no image pages.
+    /// </summary>
+    PdfText Read(byte[] pdf, int maxPages, int maxImagePages) => Read(pdf, maxPages);
+}
+
+/// <summary>
+/// The scanned picture of one PDF page without text (ADR 0068): its 1-based page number and the image as PNG or JPEG bytes, or why it can't be read through OCR
+/// (<see cref="PdfPageImage.Unsupported"/>: JBIG2, JPEG 2000 or a picture PdfPig can't decode; <see cref="PdfPageImage.TooLarge"/>: over the
+/// <see cref="ImageHeader"/> limits, refused before decoding).
+/// </summary>
+public sealed record PdfPageImage(int Page, byte[]? Image, string? Problem)
+{
+    public const string Unsupported = "ocr_page_unsupported";
+    public const string TooLarge = "ocr_image_too_large";
+
+    /// <summary>The picture is document content: ToString shows only its size.</summary>
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append(System.Globalization.CultureInfo.InvariantCulture, $"Page = {Page}, Image = [{Image?.Length ?? 0} bytes redacted], Problem = {Problem}");
+        return true;
+    }
 }
 
 /// <param name="Text">The pages' text, joined by a blank line; null when <paramref name="Problem"/> is set or when the pages hold no text but the form has fields.</param>
 /// <param name="Pages">Pages read (at most the limit).</param>
-/// <param name="Problem">Null, <see cref="PdfText.NoText"/> (no text layer and no filled-in form field, such as a scan) or <see cref="PdfText.Unreadable"/> (encrypted or not a PDF).</param>
+/// <param name="Problem">Null, <see cref="PdfText.NoText"/> (no text layer, no filled-in form field and, when asked for, no scanned page picture) or <see cref="PdfText.Unreadable"/> (encrypted or not a PDF).</param>
 public sealed record PdfText(string? Text, int Pages, string? Problem)
 {
     public const string NoText = "no_text";
@@ -32,10 +57,19 @@ public sealed record PdfText(string? Text, int Pages, string? Problem)
     /// </summary>
     public IReadOnlyList<PdfFormField> FormFields { get; init; } = [];
 
+    /// <summary>Each read page's text in page order ("" for a page without text); empty when the reader was not asked for image pages (ADR 0068).</summary>
+    public IReadOnlyList<string> PageTexts { get; init; } = [];
+
+    /// <summary>The pages without text whose largest picture covers at least half the page, in page order (ADR 0068). Empty unless asked for.</summary>
+    public IReadOnlyList<PdfPageImage> ImagePages { get; init; } = [];
+
+    /// <summary>Pages without text that have such a picture but were beyond the image page limit, so were not taken out (ADR 0068).</summary>
+    public int ImagePagesLeftOut { get; init; }
+
     /// <summary>The text and the form values are document content: ToString shows only their sizes.</summary>
     private bool PrintMembers(System.Text.StringBuilder builder)
     {
-        builder.Append(System.Globalization.CultureInfo.InvariantCulture, $"Text = [{Text?.Length ?? 0} characters redacted], Pages = {Pages}, Problem = {Problem}, FormFields = [{FormFields.Count} redacted]");
+        builder.Append(System.Globalization.CultureInfo.InvariantCulture, $"Text = [{Text?.Length ?? 0} characters redacted], Pages = {Pages}, Problem = {Problem}, FormFields = [{FormFields.Count} redacted], ImagePages = {ImagePages.Count}");
         return true;
     }
 }

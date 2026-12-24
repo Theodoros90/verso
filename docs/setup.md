@@ -250,6 +250,17 @@ The Assistant page ([ADR 0045](adr/0045-assistant.md)) asks a language model on 
 
 The Write metadata file step ([ADR 0046](adr/0046-write-metadata-file.md)) needs nothing for an SFTP target beyond an SFTP connection that allows uploads. For a **local folder** target the Worker needs `FileOutput:Locations` (key, `Name`, `Path`): in Development add, for example, `"FileOutput": { "Locations": { "dms-inbox": { "Name": "Local inbox", "Path": "C:\\Temp\\verso-meta" } } }` to the Worker's `appsettings.Development.json` and create the folder first (Verso never creates it). Details for servers: runbook B8i. The same `FileOutput:Locations` serve Folder output and the Add rows to Excel step ([ADR 0065](adr/0065-excel-output.md), runbook B8j), which also reads the workbook it updates.
 
+## 14. OCR for scanned documents (optional)
+
+Extract fields and Classify document read scanned PDF pages and PNG / JPG images through OCR in the Worker ([ADR 0068](adr/0068-ocr-scanned-documents.md); Tesseract through the TesseractOCR package). The engine comes with the package; the **language data** does not:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/ocr/install-tessdata.ps1                      # eng + osd into tools/ocr/tessdata (git-ignored), SHA-256 checked
+powershell -ExecutionPolicy Bypass -File tools/ocr/install-tessdata.ps1 -Languages eng,ell    # add Greek
+```
+
+The Worker's `appsettings.Development.json` points `Ocr:TessdataPath` at that folder (relative to `src/Verso.Worker`); set `Ocr:Languages` to `eng+ell` after adding Greek. Without the files the Worker logs a warning at startup and scanned documents fail `ocr.not_configured` (digital ones are unaffected). The unit tests (`tests/Verso.UnitTests/Ocr`) run the real engine on the synthetic pictures in `tests/fixtures/ocr` and **fail** when the language data is missing; `tools/ci.ps1` installs it first. The native DLLs need the Visual C++ redistributable (Visual Studio 2026 build, x64), which Visual Studio installs; on a machine without it, install `https://aka.ms/vs/18/release/vc_redist.x64.exe`.
+
 ## Troubleshooting
 
 | Symptom | Cause / fix |

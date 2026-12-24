@@ -5,6 +5,7 @@
 
 .DESCRIPTION
   1. Prerequisites: .NET SDK 10, Node >= 22.22, SQL Server (LocalDB or VERSO_TEST_SQL_SERVER), Chromium for Playwright.
+  1b. OCR language data for the unit tests (tools/ocr/install-tessdata.ps1: eng and osd from tessdata_best, each checked against its pinned SHA-256; ADR 0068).
   2. Restore tools and packages; build the solution in Release with warnings as errors.
   3. Frontend: npm ci, typecheck, unit tests, production build.
   4. Backend tests, one test project at a time: unit, API integration (LocalDB), PDF (real Chromium), and the
@@ -52,6 +53,7 @@ try {
         }
         $global:LASTEXITCODE = 0
     }
+    Step 'OCR language data (tessdata_best, pinned SHA-256)' { & (Join-Path $root 'tools\ocr\install-tessdata.ps1') }
     Step 'Restore and build (Release)' {
         dotnet tool restore
         if ($LASTEXITCODE -eq 0) { dotnet build Verso.slnx -c Release -nr:false }

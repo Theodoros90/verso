@@ -29,8 +29,40 @@ public sealed class AiExtractServiceTests(MigratedDatabaseFixture fixture)
 
     private sealed class StubPdf(PdfText result) : IPdfTextReader
     {
+        public int? MaxImagePages { get; private set; }
+
         public PdfText Read(byte[] pdf, int maxPages) => result;
+
+        public PdfText Read(byte[] pdf, int maxPages, int maxImagePages)
+        {
+            MaxImagePages = maxImagePages;
+            return result;
+        }
     }
+
+    /// <summary>Stands in for Tesseract (ADR 0068): every image reads as <see cref="Page"/>, after <see cref="Delay"/>; records the images it was given.</summary>
+    private sealed class FakeOcr(OcrPage page, OcrOptions? options = null) : IOcrReader
+    {
+        public OcrOptions Options { get; } = options ?? new OcrOptions { TessdataPath = "x" };
+
+        public TimeSpan Delay { get; init; }
+
+        public List<byte[]> Images { get; } = [];
+
+        public async Task<OcrPage> ReadAsync(byte[] image, CancellationToken ct)
+        {
+            Images.Add(image);
+            if (Delay > TimeSpan.Zero)
+            {
+                await Task.Delay(Delay, ct);
+            }
+
+            return page;
+        }
+    }
+
+    private static OcrPage Words(double confidence, params string[] lines) =>
+        new([.. lines.SelectMany((line, row) => line.Split(' ').Select((word, column) => new LayoutWord(word, column * 100, column * 100 + word.Length * 10, 40 + row * 40, 20)))], confidence, 0, null);
 
     private static string Completion(string content, string finish = "stop") =>
         JsonSerializer.Serialize(new { id = "chatcmpl-1", choices = new[] { new { index = 0, finish_reason = finish, message = new { role = "assistant", content } } } });
@@ -60,8 +92,8 @@ public sealed class AiExtractServiceTests(MigratedDatabaseFixture fixture)
         return key;
     }
 
-    private static AiExtractService Service(IServiceScope scope, HttpMessageHandler handler, ApiConnectionOptions? options = null, IPdfTextReader? pdf = null) =>
-        new(scope.ServiceProvider.GetRequiredService<IVersoDbContext>(), Protector, new HttpAiChatSender(() => handler), pdf ?? new StubPdf(new PdfText("pdf text", 1, null)), options ?? new ApiConnectionOptions());
+    private static AiExtractService Service(IServiceScope scope, HttpMessageHandler handler, ApiConnectionOptions? options = null, IPdfTextReader? pdf = null, IOcrReader? ocr = null) =>
+        new(scope.ServiceProvider.GetRequiredService<IVersoDbContext>(), Protector, new HttpAiChatSender(() => handler), pdf ?? new StubPdf(new PdfText("pdf text", 1, null)), options ?? new ApiConnectionOptions(), ocr: ocr);
 
     private async Task<(AiExtractResult Result, ApiFetchTests.FakeHandler Handler)> RunAsync(
         string key, Func<HttpResponseMessage> respond, ApiConnectionOptions? options = null, string text = "Invoice number: INV-1001. Total 12.50")
@@ -214,32 +246,33 @@ public sealed class AiExtractServiceTests(MigratedDatabaseFixture fixture)
     }
 
     [Fact]
-    public void ReadText_reads_text_files_strictly_and_reports_why_others_have_no_text()
+    public async Task ReadText_reads_text_files_strictly_and_reports_why_others_have_no_text()
     {
         using var scope = fixture.Factory.Services.CreateScope();
         var handler = new ApiFetchTests.FakeHandler((_, _) => throw new InvalidOperationException("never called"));
 
         var service = Service(scope, handler);
-        var bom = service.ReadText([0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes("Total 12.50")], ".txt");
+        var bom = (await service.ReadTextAsync([0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes("Total 12.50")], ".txt", CancellationToken.None));
         Assert.Equal("Total 12.50", bom.Text);
         Assert.Null(bom.Problem);
-        Assert.Equal("extract.unreadable", service.ReadText([0xC3, 0x28], ".csv").Problem); // invalid UTF-8
-        Assert.Equal("extract.unsupported_type", service.ReadText([0x89, 0x50, 0x4E, 0x47], ".png").Problem);
-        Assert.Equal("extract.no_text", service.ReadText(Encoding.UTF8.GetBytes("   \n "), ".txt").Problem);
+        Assert.Equal("extract.unreadable", (await service.ReadTextAsync([0xC3, 0x28], ".csv", CancellationToken.None)).Problem); // invalid UTF-8
+        Assert.Equal("ocr.not_configured", (await service.ReadTextAsync([0x89, 0x50, 0x4E, 0x47], ".png", CancellationToken.None)).Problem); // no OCR reader (ADR 0068)
+        Assert.Equal("extract.unsupported_type", (await service.ReadTextAsync([1, 2, 3], ".docx", CancellationToken.None)).Problem);
+        Assert.Equal("extract.no_text", (await service.ReadTextAsync(Encoding.UTF8.GetBytes("   \n "), ".txt", CancellationToken.None)).Problem);
 
-        var longText = service.ReadText(Encoding.UTF8.GetBytes(new string('x', ExtractFieldsStep.MaxDocumentChars + 10)), ".txt");
+        var longText = (await service.ReadTextAsync(Encoding.UTF8.GetBytes(new string('x', ExtractFieldsStep.MaxDocumentChars + 10)), ".txt", CancellationToken.None));
         Assert.True(longText.Truncated);
         Assert.Equal(ExtractFieldsStep.MaxDocumentChars, longText.Text!.Length);
         Assert.Equal(ExtractFieldsStep.MaxDocumentChars + 10, longText.Characters);
 
-        Assert.Equal("extract.no_text", Service(scope, handler, pdf: new StubPdf(new PdfText(null, 2, PdfText.NoText))).ReadText([1], ".pdf").Problem);
-        Assert.Equal("extract.unreadable", Service(scope, handler, pdf: new StubPdf(new PdfText(null, 0, PdfText.Unreadable))).ReadText([1], ".pdf").Problem);
-        var pdf = Service(scope, handler, pdf: new StubPdf(new PdfText("Page one", 3, null))).ReadText([1], ".pdf");
+        Assert.Equal("extract.no_text", (await Service(scope, handler, pdf: new StubPdf(new PdfText(null, 2, PdfText.NoText))).ReadTextAsync([1], ".pdf", CancellationToken.None)).Problem);
+        Assert.Equal("extract.unreadable", (await Service(scope, handler, pdf: new StubPdf(new PdfText(null, 0, PdfText.Unreadable))).ReadTextAsync([1], ".pdf", CancellationToken.None)).Problem);
+        var pdf = (await Service(scope, handler, pdf: new StubPdf(new PdfText("Page one", 3, null))).ReadTextAsync([1], ".pdf", CancellationToken.None));
         Assert.Equal(("Page one", 3), (pdf.Text, pdf.Pages));
     }
 
     [Fact]
-    public void ReadText_puts_a_pdfs_form_field_values_before_its_page_text_so_the_check_accepts_them()
+    public async Task ReadText_puts_a_pdfs_form_field_values_before_its_page_text_so_the_check_accepts_them()
     {
         using var scope = fixture.Factory.Services.CreateScope();
         var handler = new ApiFetchTests.FakeHandler((_, _) => throw new InvalidOperationException("never called"));
@@ -248,7 +281,7 @@ public sealed class AiExtractServiceTests(MigratedDatabaseFixture fixture)
             FormFields = [new PdfFormField("customerName", "Maria Georgiou"), new PdfFormField("agreesToTerms", "Yes")],
         };
 
-        var document = Service(scope, handler, pdf: new StubPdf(read)).ReadText([1], ".pdf");
+        var document = (await Service(scope, handler, pdf: new StubPdf(read)).ReadTextAsync([1], ".pdf", CancellationToken.None));
 
         Assert.Null(document.Problem);
         Assert.Equal("Form fields:\ncustomerName: Maria Georgiou\nagreesToTerms: Yes\n\nAccount opening form", document.Text);
@@ -260,8 +293,88 @@ public sealed class AiExtractServiceTests(MigratedDatabaseFixture fixture)
         Assert.Equal("Maria Georgiou", values["name"]!.GetValue<string>());
 
         // Form fields only (no page text): the block alone.
-        var formOnly = Service(scope, handler, pdf: new StubPdf(new PdfText(null, 1, null) { FormFields = [new PdfFormField("total", "1250.50")] })).ReadText([1], ".pdf");
+        var formOnly = await Service(scope, handler, pdf: new StubPdf(new PdfText(null, 1, null) { FormFields = [new PdfFormField("total", "1250.50")] })).ReadTextAsync([1], ".pdf", CancellationToken.None);
         Assert.Equal("Form fields:\ntotal: 1250.50", formOnly.Text);
+    }
+
+    private static readonly byte[] Png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 10, 0, 0, 0, 10];
+
+    [Fact]
+    public async Task A_scanned_pdf_page_is_read_through_ocr_and_put_back_in_page_order()
+    {
+        using var scope = fixture.Factory.Services.CreateScope();
+        var handler = new ApiFetchTests.FakeHandler((_, _) => throw new InvalidOperationException("never called"));
+        var read = new PdfText("Cover letter", 4, null)
+        {
+            PageTexts = ["Cover letter", "", "", "Signature page"],
+            ImagePages = [new PdfPageImage(2, Png, null), new PdfPageImage(3, null, PdfPageImage.Unsupported)],
+            ImagePagesLeftOut = 1,
+        };
+        var pdf = new StubPdf(read);
+        var ocr = new FakeOcr(Words(0.92, "Invoice INV-2001", "Total 1250.50"));
+
+        var document = await Service(scope, handler, pdf: pdf, ocr: ocr).ReadTextAsync([1], ".pdf", CancellationToken.None);
+
+        Assert.Null(document.Problem);
+        Assert.Equal(OcrOptions.DefaultMaxPages, pdf.MaxImagePages);
+        Assert.Single(ocr.Images);
+        Assert.StartsWith("Cover letter\n\nInvoice", document.Text, StringComparison.Ordinal);
+        Assert.Contains("INV-2001", document.Text, StringComparison.Ordinal);
+        Assert.EndsWith("1250.50\n\nSignature page", document.Text, StringComparison.Ordinal);
+        Assert.NotNull(document.Ocr);
+        Assert.Equal(1, document.Ocr!.Pages);
+        Assert.Equal([new OcrSkippedPage(3, PdfPageImage.Unsupported)], document.Ocr.Skipped);
+        Assert.Equal(1, document.Ocr.LeftOut);
+        Assert.Equal(0.92, document.Ocr.MeanConfidence);
+        Assert.False(document.Ocr.LowConfidence);
+        Assert.Equal("eng", document.Ocr.Languages);
+        Assert.DoesNotContain("INV-2001", document.ToString(), StringComparison.Ordinal);
+
+        // Without an OCR reader the PDF reader isn't asked for pictures: a digital PDF reads exactly as before.
+        var plain = new StubPdf(new PdfText("Page one", 1, null));
+        Assert.Null((await Service(scope, handler, pdf: plain).ReadTextAsync([1], ".pdf", CancellationToken.None)).Ocr);
+        Assert.Equal(0, plain.MaxImagePages);
+    }
+
+    [Fact]
+    public async Task Ocr_reports_low_confidence_set_up_failures_and_the_time_limit()
+    {
+        using var scope = fixture.Factory.Services.CreateScope();
+        var handler = new ApiFetchTests.FakeHandler((_, _) => throw new InvalidOperationException("never called"));
+        var scan = new PdfText(null, 2, null) { PageTexts = ["", ""], ImagePages = [new PdfPageImage(1, Png, null), new PdfPageImage(2, Png, null)] };
+
+        var unsure = await Service(scope, handler, pdf: new StubPdf(scan), ocr: new FakeOcr(Words(0.55, "Blurry text"))).ReadTextAsync([1], ".pdf", CancellationToken.None);
+        Assert.True(unsure.Ocr!.LowConfidence);
+        Assert.Equal(0.55, unsure.Ocr.LowestConfidence);
+
+        Assert.Equal("ocr.not_configured", (await Service(scope, handler, pdf: new StubPdf(scan), ocr: new FakeOcr(OcrPage.Unread(OcrPage.NotConfigured))).ReadTextAsync([1], ".pdf", CancellationToken.None)).Problem);
+        Assert.Equal("ocr.failed", (await Service(scope, handler, pdf: new StubPdf(scan), ocr: new FakeOcr(OcrPage.Unread(OcrPage.Failed))).ReadTextAsync([1], ".pdf", CancellationToken.None)).Problem);
+
+        // Every page unreadable: no text at all, the data's fault; the skipped pages are still reported.
+        var unreadable = await Service(scope, handler, pdf: new StubPdf(scan), ocr: new FakeOcr(OcrPage.Unread(OcrPage.Unsupported))).ReadTextAsync([1], ".pdf", CancellationToken.None);
+        Assert.Equal("extract.no_text", unreadable.Problem);
+        Assert.Equal(2, unreadable.Ocr!.Skipped.Count);
+
+        // One deadline per document, checked between pages: the second page is not started after the first used it up.
+        var slow = new FakeOcr(Words(0.9, "Page"), new OcrOptions { TessdataPath = "x", TimeoutSeconds = 1 }) { Delay = TimeSpan.FromMilliseconds(1100) };
+        Assert.Equal("ocr.timeout", (await Service(scope, handler, pdf: new StubPdf(scan), ocr: slow).ReadTextAsync([1], ".pdf", CancellationToken.None)).Problem);
+        Assert.Single(slow.Images);
+    }
+
+    [Fact]
+    public async Task A_png_or_jpg_is_read_through_ocr_as_one_page_and_a_bad_image_is_the_datas_fault()
+    {
+        using var scope = fixture.Factory.Services.CreateScope();
+        var handler = new ApiFetchTests.FakeHandler((_, _) => throw new InvalidOperationException("never called"));
+
+        var photo = await Service(scope, handler, ocr: new FakeOcr(Words(0.88, "Receipt R-77"))).ReadTextAsync(Png, ".png", CancellationToken.None);
+        Assert.Null(photo.Problem);
+        Assert.Contains("R-77", photo.Text, StringComparison.Ordinal);
+        Assert.Equal((1, 1), (photo.Pages, photo.Ocr!.Pages));
+
+        Assert.Equal("extract.image_too_large", (await Service(scope, handler, ocr: new FakeOcr(OcrPage.Unread(OcrPage.TooLarge))).ReadTextAsync(Png, ".jpg", CancellationToken.None)).Problem);
+        Assert.Equal("extract.image_unreadable", (await Service(scope, handler, ocr: new FakeOcr(OcrPage.Unread(OcrPage.Unsupported))).ReadTextAsync(Png, ".png", CancellationToken.None)).Problem);
+        Assert.Equal("extract.no_text", (await Service(scope, handler, ocr: new FakeOcr(new OcrPage([], 0, 0, null))).ReadTextAsync(Png, ".png", CancellationToken.None)).Problem);
     }
 
     [Fact]

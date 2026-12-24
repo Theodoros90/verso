@@ -13,7 +13,12 @@ namespace Verso.Rendering.PdfCombine;
 /// </summary>
 public sealed class PdfPigTextReader : IPdfTextReader
 {
-    public PdfText Read(byte[] pdf, int maxPages)
+    /// <summary>A page's largest picture must cover at least this share of the page to be read through OCR (ADR 0068).</summary>
+    internal const double MinImageCoverage = 0.5;
+
+    public PdfText Read(byte[] pdf, int maxPages) => Read(pdf, maxPages, 0);
+
+    public PdfText Read(byte[] pdf, int maxPages, int maxImagePages)
     {
         ArgumentNullException.ThrowIfNull(pdf);
         try
@@ -21,11 +26,28 @@ public sealed class PdfPigTextReader : IPdfTextReader
             using var document = PdfDocument.Open(pdf, new ParsingOptions { UseLenientParsing = true });
             var pages = Math.Min(document.NumberOfPages, Math.Max(1, maxPages));
             var text = new StringBuilder();
+            var pageTexts = new List<string>(pages);
+            var images = new List<PdfPageImage>();
+            var leftOut = 0;
             for (var number = 1; number <= pages; number++)
             {
-                var page = PdfLayoutText.Page(document.GetPage(number)).Trim('\n'); // columns kept lined up (ADR 0067)
+                var pdfPage = document.GetPage(number);
+                var page = PdfLayoutText.Page(pdfPage).Trim('\n'); // columns kept lined up (ADR 0067)
+                pageTexts.Add(page);
                 if (page.Length == 0)
                 {
+                    if (maxImagePages > 0 && LargestImage(pdfPage) is { } picture)
+                    {
+                        if (images.Count < maxImagePages)
+                        {
+                            images.Add(ScannedImage(picture, number));
+                        }
+                        else
+                        {
+                            leftOut++;
+                        }
+                    }
+
                     continue;
                 }
 
@@ -38,17 +60,83 @@ public sealed class PdfPigTextReader : IPdfTextReader
             }
 
             var fields = FormFields(document);
-            if (text.Length == 0 && fields.Count == 0)
+            if (text.Length == 0 && fields.Count == 0 && images.Count == 0)
             {
                 return new PdfText(null, pages, PdfText.NoText);
             }
 
-            return new PdfText(text.Length == 0 ? null : text.ToString(), pages, null) { FormFields = fields };
+            return new PdfText(text.Length == 0 ? null : text.ToString(), pages, null)
+            {
+                FormFields = fields,
+                PageTexts = maxImagePages > 0 ? pageTexts : [],
+                ImagePages = images,
+                ImagePagesLeftOut = leftOut,
+            };
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             return new PdfText(null, 0, PdfText.Unreadable); // the exception's text may quote the file: not kept
         }
+    }
+
+    /// <summary>
+    /// The picture of a page without text (ADR 0068): its largest image, when it covers at least <see cref="MinImageCoverage"/> of the page; null for a page
+    /// without such a picture (blank, or vector drawing only: not read). The size is checked from the PDF's image dictionary before anything is decoded. A
+    /// JPEG (DCTDecode alone) is handed over as stored; JBIG2 and JPEG 2000 are not supported; anything else is decoded to PNG by PdfPig (Flate, LZW, CCITT
+    /// fax, run length), or is unsupported when PdfPig can't.
+    /// </summary>
+    private static UglyToad.PdfPig.Content.IPdfImage? LargestImage(UglyToad.PdfPig.Content.Page page)
+    {
+        var pageArea = Math.Abs(page.Width * page.Height);
+        var image = page.GetImages().OrderByDescending(i => Math.Abs(i.BoundingBox.Width * i.BoundingBox.Height)).FirstOrDefault();
+        return image is null || pageArea <= 0 || Math.Abs(image.BoundingBox.Width * image.BoundingBox.Height) < MinImageCoverage * pageArea ? null : image;
+    }
+
+    private static PdfPageImage ScannedImage(UglyToad.PdfPig.Content.IPdfImage image, int number)
+    {
+
+        if (!ImageHeader.WithinLimits(image.WidthInSamples, image.HeightInSamples))
+        {
+            return new PdfPageImage(number, null, PdfPageImage.TooLarge);
+        }
+
+        var filters = Filters(image.ImageDictionary);
+        if (filters.Any(f => f is "JBIG2Decode" or "JPXDecode"))
+        {
+            return new PdfPageImage(number, null, PdfPageImage.Unsupported);
+        }
+
+        if (filters is ["DCTDecode" or "DCT"])
+        {
+            var jpeg = image.RawMemory.ToArray();
+            return ImageHeader.TryRead(jpeg, out _, out var w, out var h) && ImageHeader.WithinLimits(w, h)
+                ? new PdfPageImage(number, jpeg, null)
+                : new PdfPageImage(number, null, ImageHeader.TryRead(jpeg, out _, out _, out _) ? PdfPageImage.TooLarge : PdfPageImage.Unsupported);
+        }
+
+        try
+        {
+            return image.TryGetPng(out var png) && png is { Length: > 0 } ? new PdfPageImage(number, png, null) : new PdfPageImage(number, null, PdfPageImage.Unsupported);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return new PdfPageImage(number, null, PdfPageImage.Unsupported); // a filter PdfPig can't decode; the text may quote the file: not kept
+        }
+    }
+
+    private static List<string> Filters(UglyToad.PdfPig.Tokens.DictionaryToken dictionary)
+    {
+        if (!dictionary.TryGet(UglyToad.PdfPig.Tokens.NameToken.Filter, out var token) && !dictionary.TryGet(UglyToad.PdfPig.Tokens.NameToken.F, out token))
+        {
+            return [];
+        }
+
+        return token switch
+        {
+            UglyToad.PdfPig.Tokens.NameToken name => [name.Data],
+            UglyToad.PdfPig.Tokens.ArrayToken array => [.. array.Data.OfType<UglyToad.PdfPig.Tokens.NameToken>().Select(n => n.Data)],
+            _ => [],
+        };
     }
 
     /// <summary>The filled-in fields of the document's form, in its order, at most <see cref="PdfText.MaxFormFields"/>.</summary>

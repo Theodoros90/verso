@@ -17,10 +17,13 @@
     <ProjectReference Include="..\..\src\Verso.Rendering.Docx\Verso.Rendering.Docx.csproj" />
     <ProjectReference Include="..\..\src\Verso.Rendering.PdfCombine\Verso.Rendering.PdfCombine.csproj" />
     <ProjectReference Include="..\..\src\Verso.Scripting\Verso.Scripting.csproj" />
+    <!-- OCR (Tesseract, ADR 0068): the real engine, with the language data tools/ocr/install-tessdata.ps1 puts in tools/ocr/tessdata. -->
+    <ProjectReference Include="..\..\src\Verso.Ocr\Verso.Ocr.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- Shared synthetic fixtures, copied next to the test assembly. -->
     <None Include="..\fixtures\**\*.json" LinkBase="fixtures" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\fixtures\ocr\*.png;..\fixtures\ocr\*.jpg" LinkBase="fixtures\ocr" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />

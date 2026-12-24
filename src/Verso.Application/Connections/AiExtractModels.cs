@@ -59,21 +59,41 @@ public sealed record AiExtractResult(string? Code, string? Message, bool Retryab
     }
 }
 
-/// <summary>The text of the run's document, or why there is none (a data fault: the step leaves by 'failed').</summary>
+/// <summary>
+/// The text of the run's document, or why there is none. A <c>extract.*</c> problem is a data fault (the step leaves by 'failed'); an <c>ocr.*</c> problem
+/// is technical (OCR is not set up, ran out of time or failed: the run fails, ADR 0068). <see cref="Ocr"/> is set when any page was read through OCR.
+/// </summary>
 public sealed record DocumentText(string? Text, int Pages, int Characters, bool Truncated, string? Problem)
 {
+    /// <summary>What OCR did, when the text (or part of it) comes from OCR (ADR 0068); null for a digital document.</summary>
+    public OcrSummary? Ocr { get; init; }
+
     private bool PrintMembers(StringBuilder builder)
     {
-        builder.Append(CultureInfo.InvariantCulture, $"Text = [{Text?.Length ?? 0} characters redacted], Pages = {Pages}, Characters = {Characters}, Truncated = {Truncated}, Problem = {Problem}");
+        builder.Append(CultureInfo.InvariantCulture, $"Text = [{Text?.Length ?? 0} characters redacted], Pages = {Pages}, Characters = {Characters}, Truncated = {Truncated}, Problem = {Problem}, Ocr = {Ocr}");
         return true;
     }
 }
 
+/// <summary>
+/// What OCR did for one document (ADR 0068); counts and numbers only, never text. <paramref name="Pages"/> were read, <paramref name="Skipped"/> lists the
+/// pages that could not be (page number and <c>ocr_page_unsupported</c> / <c>ocr_image_too_large</c>), <paramref name="LeftOut"/> pages were beyond
+/// <see cref="Rendering.OcrOptions.MaxPages"/>. <paramref name="MeanConfidence"/> is over the pages read, <paramref name="LowestConfidence"/> the lowest page;
+/// <paramref name="LowConfidence"/> is true when that page is under <see cref="Rendering.OcrOptions.MinConfidence"/>.
+/// </summary>
+public sealed record OcrSummary(int Pages, IReadOnlyList<OcrSkippedPage> Skipped, int LeftOut, double MeanConfidence, double LowestConfidence, bool LowConfidence, string Languages, long DurationMs);
+
+/// <summary>A page OCR could not read (ADR 0068): its 1-based number and why.</summary>
+public sealed record OcrSkippedPage(int Page, string Code);
+
 /// <summary>Worker side of the AI steps (Extract fields, ADR 0027; Classify document, ADR 0028): reads the document's text and asks the model (Worker only).</summary>
 public interface IAiExtract
 {
-    /// <summary>The text of a staged file by its canonical extension (.pdf, .txt, .csv, .xml, .json); images and anything else are unsupported.</summary>
-    DocumentText ReadText(byte[] content, string extension);
+    /// <summary>
+    /// The text of a staged file by its canonical extension (.pdf, .txt, .csv, .xml, .json, .png, .jpg). Scanned PDF pages and images are read through OCR
+    /// when the Worker has it (ADR 0068); anything else is unsupported.
+    /// </summary>
+    Task<DocumentText> ReadTextAsync(byte[] content, string extension, CancellationToken ct);
 
     Task<AiExtractResult> RunAsync(AiExtractRequest request, CancellationToken ct);
 

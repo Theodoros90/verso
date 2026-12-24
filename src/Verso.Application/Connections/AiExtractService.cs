@@ -7,33 +7,66 @@ using Verso.Rendering;
 namespace Verso.Application.Connections;
 
 /// <summary>
-/// Worker side of the Extract fields step (ADR 0027). <see cref="ReadText"/> turns a staged file into text (PDF through <see cref="IPdfTextReader"/>, its form
-/// field values first (ADR 0066), text
-/// files as strict UTF-8; images are not supported). <see cref="RunAsync"/> resolves the API connection exactly as Fetch from API does (active, stored addresses
+/// Worker side of the Extract fields step (ADR 0027). <see cref="ReadTextAsync"/> turns a staged file into text (PDF through <see cref="IPdfTextReader"/>, its
+/// form field values first (ADR 0066), its scanned pages and PNG / JPEG images through <see cref="IOcrReader"/> (ADR 0068), text files as strict UTF-8).
+/// <see cref="RunAsync"/> resolves the API connection exactly as Fetch from API does (active, stored addresses
 /// valid, hosts allowed, secret decrypted last), posts one chat-completions request and returns the model's JSON object. Failures are results with a code, never
 /// exceptions (except cancellation); nothing here logs the text, the answer or the secret.
 /// </summary>
-/// <remarks>With <paramref name="devModel"/> (Development only, ADR 0027 addendum 1) the step's connection is not used: the request goes to the developer's local server.</remarks>
-public sealed class AiExtractService(IVersoDbContext db, ISecretProtector secrets, IAiChatSender sender, IPdfTextReader pdf, ApiConnectionOptions options, AiExtractDevModel? devModel = null) : IAiExtract
+/// <remarks>
+/// With <paramref name="devModel"/> (Development only, ADR 0027 addendum 1) the step's connection is not used: the request goes to the developer's local server.
+/// Without <paramref name="ocr"/> (the API, tests) scanned pages are not read: a PDF that is only a scan is <c>extract.no_text</c> and an image is
+/// <c>ocr.not_configured</c>.
+/// </remarks>
+public sealed class AiExtractService(IVersoDbContext db, ISecretProtector secrets, IAiChatSender sender, IPdfTextReader pdf, ApiConnectionOptions options, AiExtractDevModel? devModel = null, IOcrReader? ocr = null) : IAiExtract
 {
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
-    public DocumentText ReadText(byte[] content, string extension)
+    public async Task<DocumentText> ReadTextAsync(byte[] content, string extension, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(content);
         string text;
         var pages = 0;
+        OcrSummary? summary = null;
         switch (extension.ToLowerInvariant())
         {
             case ".pdf":
-                var read = pdf.Read(content, ExtractFieldsStep.MaxPdfPages);
-                if (read.Problem is not null || (read.Text is null && read.FormFields.Count == 0))
+                var read = pdf.Read(content, ExtractFieldsStep.MaxPdfPages, ocr is null ? 0 : Math.Clamp(ocr.Options.MaxPages, 1, ExtractFieldsStep.MaxPdfPages));
+                if (read.Problem is not null || (read.Text is null && read.FormFields.Count == 0 && read.ImagePages.Count == 0))
                 {
                     return new DocumentText(null, read.Pages, 0, false, read.Problem == PdfText.NoText || read.Problem is null ? "extract.no_text" : "extract.unreadable");
                 }
 
+                if (read.ImagePages.Count > 0)
+                {
+                    var scanned = await ReadScannedPagesAsync(read, ct);
+                    if (scanned.Problem is not null)
+                    {
+                        return new DocumentText(null, read.Pages, 0, false, scanned.Problem);
+                    }
+
+                    read = read with { Text = scanned.Text };
+                    summary = scanned.Summary;
+                }
+
+                if (read.Text is null && read.FormFields.Count == 0)
+                {
+                    return new DocumentText(null, read.Pages, 0, false, "extract.no_text") { Ocr = summary };
+                }
+
                 text = WithFormFields(read);
                 pages = read.Pages;
+                break;
+            case ".png" or ".jpg":
+                var image = await ReadImageAsync(content, ct);
+                if (image.Problem is not null)
+                {
+                    return new DocumentText(null, 1, 0, false, image.Problem);
+                }
+
+                text = image.Text ?? "";
+                pages = 1;
+                summary = image.Summary;
                 break;
             case ".txt" or ".csv" or ".xml" or ".json":
                 try
@@ -58,11 +91,101 @@ public sealed class AiExtractService(IVersoDbContext db, ISecretProtector secret
 
         if (text.Trim().Length == 0)
         {
-            return new DocumentText(null, pages, 0, false, "extract.no_text");
+            return new DocumentText(null, pages, 0, false, "extract.no_text") { Ocr = summary };
         }
 
         var (limited, truncated) = ExtractFieldsStep.Limit(text);
-        return new DocumentText(limited, pages, text.Length, truncated, null);
+        return new DocumentText(limited, pages, text.Length, truncated, null) { Ocr = summary };
+    }
+
+    private sealed record OcrText(string? Text, OcrSummary? Summary, string? Problem);
+
+    /// <summary>
+    /// A PNG or JPEG image read through OCR as one page (ADR 0068). An image the reader can't decode or that is too large is the data's fault
+    /// (<c>extract.image_unreadable</c> / <c>extract.image_too_large</c>); OCR not set up or failing is technical (<c>ocr.*</c>).
+    /// </summary>
+    private async Task<OcrText> ReadImageAsync(byte[] content, CancellationToken ct)
+    {
+        if (ocr is null)
+        {
+            return new OcrText(null, null, "ocr.not_configured");
+        }
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var page = await ocr.ReadAsync(content, ct);
+        return page.Problem switch
+        {
+            null => new OcrText(LayoutText.Write(page.Words), Summary([page.MeanConfidence], [], 0, watch.ElapsedMilliseconds), null),
+            OcrPage.TooLarge => new OcrText(null, null, "extract.image_too_large"),
+            OcrPage.Unsupported => new OcrText(null, null, "extract.image_unreadable"),
+            OcrPage.NotConfigured => new OcrText(null, null, "ocr.not_configured"),
+            _ => new OcrText(null, null, "ocr.failed"),
+        };
+    }
+
+    /// <summary>
+    /// The page text of a PDF with its scanned pages read through OCR and put back in page order (ADR 0068). A page OCR can't read (unsupported or too large
+    /// picture) is skipped and reported; OCR not set up, failing, or past the document's deadline (checked between pages) is technical (<c>ocr.*</c>).
+    /// </summary>
+    private async Task<OcrText> ReadScannedPagesAsync(PdfText read, CancellationToken ct)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var deadline = TimeSpan.FromSeconds(Math.Max(1, ocr!.Options.TimeoutSeconds));
+        var texts = read.PageTexts.ToArray();
+        var confidences = new List<double>();
+        var skipped = new List<OcrSkippedPage>();
+        foreach (var image in read.ImagePages)
+        {
+            if (image.Problem is not null || image.Image is null)
+            {
+                skipped.Add(new OcrSkippedPage(image.Page, image.Problem ?? PdfPageImage.Unsupported));
+                continue;
+            }
+
+            if (watch.Elapsed > deadline)
+            {
+                return new OcrText(null, null, "ocr.timeout");
+            }
+
+            var page = await ocr.ReadAsync(image.Image, ct);
+            switch (page.Problem)
+            {
+                case null:
+                    confidences.Add(page.MeanConfidence);
+                    if (image.Page - 1 < texts.Length)
+                    {
+                        texts[image.Page - 1] = LayoutText.Write(page.Words).Trim('\n');
+                    }
+
+                    break;
+                case OcrPage.TooLarge:
+                    skipped.Add(new OcrSkippedPage(image.Page, PdfPageImage.TooLarge));
+                    break;
+                case OcrPage.Unsupported:
+                    skipped.Add(new OcrSkippedPage(image.Page, PdfPageImage.Unsupported));
+                    break;
+                case OcrPage.NotConfigured:
+                    return new OcrText(null, null, "ocr.not_configured");
+                default:
+                    return new OcrText(null, null, "ocr.failed");
+            }
+        }
+
+        if (watch.Elapsed > deadline)
+        {
+            return new OcrText(null, null, "ocr.timeout");
+        }
+
+        var joined = string.Join("\n\n", texts.Where(t => t.Length > 0));
+        return new OcrText(joined.Length == 0 ? null : joined, Summary(confidences, skipped, read.ImagePagesLeftOut, watch.ElapsedMilliseconds), null);
+    }
+
+    private OcrSummary Summary(List<double> confidences, List<OcrSkippedPage> skipped, int leftOut, long durationMs)
+    {
+        var lowest = confidences.Count == 0 ? 0 : confidences.Min();
+        return new OcrSummary(
+            confidences.Count, skipped, leftOut, confidences.Count == 0 ? 0 : Math.Round(confidences.Average(), 2), Math.Round(lowest, 2),
+            confidences.Count > 0 && lowest < ocr!.Options.MinConfidence, ocr!.Options.Languages, durationMs);
     }
 
     /// <summary>

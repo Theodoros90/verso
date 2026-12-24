@@ -192,6 +192,27 @@ public sealed class ClassifyDocumentExecutionTests(MigratedDatabaseFixture fixtu
     }
 
     [Fact]
+    public async Task A_scan_ocr_was_unsure_of_is_unsure_without_asking_the_model_and_a_clear_one_is_classified()
+    {
+        _model.Ocr = new OcrSummary(1, [], 0, 0.42, 0.42, true, "eng", 500);
+
+        var (_, unsure) = await UploadAndRunAsync("Some blurry document.");
+
+        Assert.Equal("Rejected", unsure.GetProperty("status").GetString());
+        Assert.Equal("data.classify_unsure", unsure.GetProperty("failureCode").GetString());
+        var result = Step(unsure, "classify")!.Value.GetProperty("result");
+        Assert.Equal("ocr_low_confidence", Assert.Single(result.GetProperty("issues").EnumerateArray()).GetProperty("code").GetString());
+        Assert.Equal(0.42, result.GetProperty("ocr").GetProperty("lowestConfidence").GetDouble());
+        Assert.Empty(_model.ClassifyRequests);
+
+        _model.Ocr = new OcrSummary(1, [], 0, 0.95, 0.95, false, "eng", 500);
+        _model.ClassifyResult = FakeAiExtract.Answer("""{ "category": "invoice" }""");
+        var (_, clear) = await UploadAndRunAsync("Invoice INV-1001");
+        Assert.Equal("invoice", Step(clear, "classify")!.Value.GetProperty("outputPort").GetString());
+        Assert.Equal(1, Step(clear, "classify")!.Value.GetProperty("result").GetProperty("ocr").GetProperty("pages").GetInt32());
+    }
+
+    [Fact]
     public async Task A_scanned_pdf_fails_the_step_without_calling_the_model()
     {
         _model.PdfText = null;

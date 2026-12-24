@@ -227,6 +227,106 @@ public sealed class ExtractFieldsExecutionTests(MigratedDatabaseFixture fixture)
         Assert.Equal(0, _model.CallCount);
     }
 
+    private static OcrSummary Scanned(double confidence, bool low = false) =>
+        new(1, [new OcrSkippedPage(2, Verso.Rendering.PdfPageImage.Unsupported)], 0, confidence, confidence, low, "eng", 700);
+
+    [Fact]
+    public async Task A_document_read_through_ocr_goes_to_review_by_default_even_when_every_value_passes()
+    {
+        _model.Ocr = Scanned(0.93);
+
+        var (_, done) = await UploadAndRunAsync(Invoice());
+
+        Assert.Equal("Rejected", done.GetProperty("status").GetString());
+        Assert.Equal("needs-review", Step(done, "extract").GetProperty("outputPort").GetString());
+        var result = Step(done, "extract").GetProperty("result");
+        Assert.Equal("INV-1001", result.GetProperty("fields").GetProperty("invoiceNumber").GetString()); // the values are kept for the reviewer
+        var codes = result.GetProperty("issues").EnumerateArray().Select(i => i.GetProperty("code").GetString()).ToList();
+        Assert.Equal(["ocr_page_unsupported", "ocr_used"], codes);
+        var ocr = result.GetProperty("ocr");
+        Assert.Equal(1, ocr.GetProperty("pages").GetInt32());
+        Assert.Equal(1, ocr.GetProperty("skipped").GetInt32());
+        Assert.Equal(0.93, ocr.GetProperty("meanConfidence").GetDouble());
+        Assert.Equal("eng", ocr.GetProperty("languages").GetString());
+    }
+
+    [Fact]
+    public async Task With_review_only_when_unsure_a_confident_scan_is_extracted_and_an_unsure_one_reviewed()
+    {
+        var extract = Extract(fields: "invoiceNumber: text required");
+        extract["ocrReview"] = ExtractFieldsStep.OcrReviewLowConfidence;
+        _model.Ocr = Scanned(0.93) with { Skipped = [] };
+
+        var (_, confident) = await UploadAndRunAsync(Invoice(), extract: (JsonObject)extract.DeepClone());
+        Assert.Equal("extracted", Step(confident, "extract").GetProperty("outputPort").GetString());
+        Assert.Equal("Succeeded", confident.GetProperty("status").GetString());
+
+        _model.Ocr = Scanned(0.41, low: true) with { Skipped = [] };
+        var (_, unsure) = await UploadAndRunAsync(Invoice(), extract: (JsonObject)extract.DeepClone());
+        Assert.Equal("needs-review", Step(unsure, "extract").GetProperty("outputPort").GetString());
+        Assert.Equal("ocr_low_confidence", Assert.Single(Step(unsure, "extract").GetProperty("result").GetProperty("issues").EnumerateArray()).GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task Ocr_not_set_up_fails_the_run_once_without_calling_the_model()
+    {
+        _model.ReadProblem = "ocr.not_configured";
+
+        var (_, failed) = await UploadAndRunAsync(Invoice());
+
+        Assert.Equal("Failed", failed.GetProperty("status").GetString());
+        Assert.Equal("ocr.not_configured", failed.GetProperty("failureCode").GetString());
+        Assert.Contains("Ocr:TessdataPath", failed.GetRawText(), StringComparison.Ordinal);
+        Assert.Equal(0, _model.CallCount);
+    }
+
+    /// <summary>
+    /// ADR 0068 §7: a crash in Tesseract's native code kills the Worker mid-step and leaves the step Running. The next Worker reads it again (a crash counts as
+    /// an attempt), and the third interruption ends the run Failed (step.attempts_exhausted) without reading or asking the model again, so a hostile image
+    /// can't make the run loop.
+    /// </summary>
+    [Theory]
+    [InlineData(1, "needs-review")]
+    [InlineData(ExecutionEngine.MaxStepAttempts, null)]
+    public async Task A_worker_killed_while_ocr_reads_is_read_again_and_the_third_interruption_fails_the_run(int interruptions, string? port)
+    {
+        _model.Ocr = Scanned(0.93) with { Skipped = [] };
+        var key = await Kit.PublishDefinitionAsync(Definition(UploadTrigger(), Extract()));
+        var id = await UploadAsync(key, "invoice.txt", Encoding.UTF8.GetBytes(Invoice()));
+
+        // The Worker stops while the document is being read…
+        using var shutdown = new CancellationTokenSource();
+        _model.OnRead = () =>
+        {
+            shutdown.Cancel();
+            throw new OperationCanceledException(shutdown.Token);
+        };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Kit.RunEngineAsync(id, _printer, _store, _jobs, aiExtract: _model, ct: shutdown.Token));
+        _model.OnRead = null;
+        Assert.Equal("Succeeded", Step(await Kit.GetExecutionAsync(id), "trigger").GetProperty("status").GetString());
+
+        // …and, as a killed process does, leaves the step Running after the given number of interrupted attempts.
+        await WithDb(db => db.Database.ExecuteSqlAsync(
+            $"UPDATE [executions].[ExecutionSteps] SET [Status] = 'Running', [Attempt] = {interruptions} WHERE [ExecutionId] = {id} AND [NodeId] = 'extract'"));
+        await WithDb(db => db.Executions.Where(e => e.Id == id).ExecuteUpdateAsync(s => s.SetProperty(e => e.LockedUntil, DateTimeOffset.UtcNow.AddSeconds(-1))));
+
+        await RunEngineAsync(id);
+
+        var done = await Kit.GetExecutionAsync(id);
+        if (port is null)
+        {
+            Assert.Equal("Failed", done.GetProperty("status").GetString());
+            Assert.Equal("step.attempts_exhausted", done.GetProperty("failureCode").GetString());
+            Assert.Equal(0, _model.CallCount);
+        }
+        else
+        {
+            Assert.Equal(port, Step(done, "extract").GetProperty("outputPort").GetString());
+            Assert.Equal(interruptions + 1, Step(done, "extract").GetProperty("attempt").GetInt32());
+            Assert.Equal(1, _model.CallCount);
+        }
+    }
+
     [Fact]
     public async Task A_bad_answer_fails_the_run_at_once_and_a_timeout_is_retried()
     {

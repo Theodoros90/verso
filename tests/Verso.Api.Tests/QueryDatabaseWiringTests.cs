@@ -48,6 +48,7 @@ public sealed class QueryDatabaseWiringTests
         services.AddSingleton<IPdfCombiner, FakePdfCombiner>();
         services.AddSingleton<Verso.Rendering.IPdfProtector, FakePdfProtector>(); // Protect PDF (ADR 0056): PDFsharp in the Worker; IPdfPasswords comes from AddVersoPersistence
         services.AddSingleton<IPdfTextReader, FakePdfTextReader>(); // Extract fields (ADR 0027): PdfPig in the Worker
+        services.AddSingleton<Verso.Rendering.IOcrReader, FakeOcrReader>(); // OCR of scanned documents (ADR 0068): Tesseract in the Worker
         services.AddSingleton<IEmailSender, FakeEmailSender>();
         services.AddSingleton<IPrintSpooler, FakePrintSpooler>();
         services.AddVersoFileOutput(configuration); // Write metadata file, local location (ADR 0046)
@@ -176,6 +177,7 @@ public sealed class QueryDatabaseWiringTests
         {
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<ExecutionEngine>());
             Assert.IsType<AiExtractService>(scope.ServiceProvider.GetRequiredService<IAiExtract>());
+            Assert.NotNull(scope.ServiceProvider.GetRequiredService<Verso.Rendering.IOcrReader>()); // ADR 0068: the Worker's OCR reader reaches the service
         }
 
         var withoutExtract = WorkerServices();
@@ -283,6 +285,25 @@ public sealed class QueryDatabaseWiringTests
     }
 
     [Fact]
+    public async Task TheApi_DoesNotReference_OrResolve_Ocr()
+    {
+        // ADR 0068: only the Worker runs OCR. The API assembly references neither Verso.Ocr nor TesseractOCR, and its host has no IOcrReader.
+        using (var stream = File.OpenRead(typeof(Program).Assembly.Location))
+        using (var pe = new PEReader(stream))
+        {
+            var md = pe.GetMetadataReader();
+            var assemblies = md.AssemblyReferences.Select(h => md.GetString(md.GetAssemblyReference(h).Name)).ToList();
+            Assert.DoesNotContain(assemblies, a => a is "Verso.Ocr" or "TesseractOCR");
+        }
+
+        Assert.DoesNotContain("Verso.Ocr", File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "Verso.Api", "Verso.Api.csproj")), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("TesseractOCR", File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "Verso.Application", "Verso.Application.csproj")), StringComparison.OrdinalIgnoreCase);
+        await using var factory = new VersoApiFactory(new TestDatabase("noocr").ConnectionString); // no DB access needed
+        using var scope = factory.Services.CreateScope();
+        Assert.Null(scope.ServiceProvider.GetService<Verso.Rendering.IOcrReader>());
+    }
+
+    [Fact]
     public async Task TheApi_DoesNotReference_OrResolve_AScriptEngine()
     {
         // ADR 0048: only the Worker runs JavaScript. The API assembly references neither Verso.Scripting nor Jint, and its host has no IScriptRunner.
@@ -303,6 +324,13 @@ public sealed class QueryDatabaseWiringTests
     private sealed class FakePdfTextReader : IPdfTextReader
     {
         public PdfText Read(byte[] pdf, int maxPages) => new("text", 1, null);
+    }
+
+    private sealed class FakeOcrReader : Verso.Rendering.IOcrReader
+    {
+        public Verso.Rendering.OcrOptions Options { get; } = new();
+
+        public Task<Verso.Rendering.OcrPage> ReadAsync(byte[] image, CancellationToken ct) => Task.FromResult(Verso.Rendering.OcrPage.Unread(Verso.Rendering.OcrPage.NotConfigured));
     }
 
     /// <summary>The Worker's registrations (src/Verso.Worker/Program.cs) relevant to the engine, with fakes for what needs Chromium, files or Hangfire. Nothing connects.</summary>
@@ -329,6 +357,7 @@ public sealed class QueryDatabaseWiringTests
         services.AddSingleton<IPdfCombiner, FakePdfCombiner>();
         services.AddSingleton<Verso.Rendering.IPdfProtector, FakePdfProtector>(); // Protect PDF (ADR 0056): PDFsharp in the Worker; IPdfPasswords comes from AddVersoPersistence
         services.AddSingleton<IPdfTextReader, FakePdfTextReader>(); // Extract fields (ADR 0027): PdfPig in the Worker
+        services.AddSingleton<Verso.Rendering.IOcrReader, FakeOcrReader>(); // OCR of scanned documents (ADR 0068): Tesseract in the Worker
         services.AddSingleton<IEmailSender, FakeEmailSender>();
         services.AddSingleton<IPrintSpooler, FakePrintSpooler>();
         services.AddVersoFileOutput(configuration); // Write metadata file, local location (ADR 0046)

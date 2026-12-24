@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    OCR of scanned PDF pages and images for the Extract fields and Classify document steps (ADR 0068), on TesseractOCR (Apache-2.0; native Tesseract 5.5.5 and
+    Leptonica 1.87.0), approved 2026-12-24. Referenced only by Verso.Worker, like Verso.Sftp: the API never runs OCR. Language data (tessdata_best) is not
+    in this package: the Worker reads it from Ocr:TessdataPath.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\Verso.Rendering\Verso.Rendering.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="TesseractOCR" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Verso.UnitTests" />
+  </ItemGroup>
+</Project>

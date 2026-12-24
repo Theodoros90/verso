@@ -75,6 +75,54 @@ public static partial class ExtractFieldsStep
         [SourceAttachment] = "An email attachment",
     };
 
+    public const string OcrReviewAlways = "always";
+    public const string OcrReviewLowConfidence = "low-confidence";
+
+    /// <summary>When a document read through OCR goes to review (ADR 0068): stored keys and labels. A step without the setting is <see cref="OcrReviewAlways"/>.</summary>
+    public static readonly IReadOnlyDictionary<string, string> OcrReviews = new Dictionary<string, string>
+    {
+        [OcrReviewAlways] = "Always send it to review",
+        [OcrReviewLowConfidence] = "Only when OCR was unsure",
+    };
+
+    /// <summary>
+    /// The issues a document read through OCR adds (ADR 0068): each page OCR could not read, pages left out past the page limit, and, by the step's
+    /// <c>ocrReview</c>, always <c>ocr_used</c> (the default: Verso's check compares values with what OCR read, not with the paper) or only
+    /// <c>ocr_low_confidence</c>. Any issue sends the step to 'needs-review'. None for a digital document.
+    /// </summary>
+    public static List<ExtractIssue> OcrIssues(Connections.OcrSummary? ocr, string? ocrReview)
+    {
+        var issues = new List<ExtractIssue>();
+        if (ocr is null)
+        {
+            return issues;
+        }
+
+        foreach (var page in ocr.Skipped)
+        {
+            issues.Add(new ExtractIssue(null, page.Code, page.Code == Rendering.PdfPageImage.TooLarge
+                ? $"Page {page.Page} is a scanned picture too large to read through OCR; it was left out."
+                : $"Page {page.Page} is a scanned picture OCR can't read (such as JBIG2 or JPEG 2000); it was left out."));
+        }
+
+        if (ocr.LeftOut > 0)
+        {
+            issues.Add(new ExtractIssue(null, "ocr_pages_left_out", $"{ocr.LeftOut} more scanned page(s) were beyond the OCR page limit and were not read."));
+        }
+
+        if (ocrReview != OcrReviewLowConfidence && ocr.Pages > 0)
+        {
+            issues.Add(new ExtractIssue(null, "ocr_used", MessageFor(null, "ocr_used")));
+        }
+
+        if (ocr.LowConfidence)
+        {
+            issues.Add(new ExtractIssue(null, "ocr_low_confidence", MessageFor(null, "ocr_low_confidence")));
+        }
+
+        return issues;
+    }
+
     [GeneratedRegex(@"^\s*([^\s:]+)\s*:\s*([A-Za-z]+)(?:\s+(required))?\s*$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex FieldLine();
 
@@ -469,6 +517,8 @@ public static partial class ExtractFieldsStep
         "too_long" => $"The value found for '{field}' is longer than {MaxTextValueLength} characters.",
         "not_text" => $"The value found for '{field}' is not text.",
         "truncated" => $"The document is longer than {MaxDocumentChars} characters; only the start was read.",
+        "ocr_used" => "The document was scanned: its text was read through OCR, so check the values against the document.",
+        "ocr_low_confidence" => "OCR was unsure of the scanned text (low confidence): check the values against the document.",
         _ => $"The value found for '{field}' was not accepted.",
     };
 

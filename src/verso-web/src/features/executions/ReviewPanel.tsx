@@ -316,9 +316,9 @@ function ReviewRows({ list, rows, texts, flags, errors, onText, onFlag }: {
   )
 }
 
-type DocState ={ kind: 'loading' } | { kind: 'ready'; url: string } | { kind: 'error'; message: string }
+type DocState = { kind: 'loading' } | { kind: 'ready'; url: string; image: boolean } | { kind: 'error'; message: string }
 
-/** The run's document in a dialog, fetched with the user's token and shown from a blob URL (the API checks the SHA-256 and audits the opening). */
+/** The run's document in a dialog, fetched with the user's token and shown from a blob URL (the API checks the SHA-256 and audits the opening). A scanned PNG or JPG (ADR 0068) is scaled to fit. */
 function ReviewDocumentDialog({ executionId, step, onClose }: { executionId: string; step: ExecutionStepDto; onClose: () => void }) {
   const [state, setState] = useState<DocState>({ kind: 'loading' })
 
@@ -328,7 +328,7 @@ function ReviewDocumentDialog({ executionId, step, onClose }: { executionId: str
     requestBlob(executionsApi.reviewDocumentUrl(executionId, step.nodeId, step.iteration), controller.signal)
       .then((blob) => {
         objectUrl = URL.createObjectURL(blob)
-        setState({ kind: 'ready', url: objectUrl })
+        setState({ kind: 'ready', url: objectUrl, image: blob.type.startsWith('image/') })
       })
       .catch((e: unknown) => {
         if (e instanceof DOMException && e.name === 'AbortError') return
@@ -348,7 +348,12 @@ function ReviewDocumentDialog({ executionId, step, onClose }: { executionId: str
           {state.message}
         </p>
       )}
-      {state.kind === 'ready' && <iframe title="The run's document" src={state.url} className="h-[70vh] w-full border-0" />}
+      {state.kind === 'ready' &&
+        (state.image ? (
+          <img alt="The run's document" src={state.url} className="max-h-[70vh] w-full object-contain" />
+        ) : (
+          <iframe title="The run's document" src={state.url} className="h-[70vh] w-full border-0" />
+        ))}
     </Dialog>
   )
 }

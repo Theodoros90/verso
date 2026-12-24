@@ -20,6 +20,8 @@
     <ProjectReference Include="..\Verso.Ftp\Verso.Ftp.csproj" />
     <!-- JavaScript rules of Transform data (Jint, ADR 0048): referenced by the Worker only. -->
     <ProjectReference Include="..\Verso.Scripting\Verso.Scripting.csproj" />
+    <!-- OCR of scanned PDFs and images for Extract fields / Classify document (TesseractOCR, ADR 0068): referenced by the Worker only. -->
+    <ProjectReference Include="..\Verso.Ocr\Verso.Ocr.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Hosting" />

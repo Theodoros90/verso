@@ -1,0 +1,242 @@
+using System.Collections.Concurrent;
+using TesseractOCR;
+using TesseractOCR.Enums;
+using Verso.Rendering;
+using OcrImage = TesseractOCR.Pix.Image;
+
+namespace Verso.Ocr;
+
+/// <summary>
+/// OCR of one page image with Tesseract (TesseractOCR 5.5.11, native Tesseract 5.5.5 / Leptonica 1.87.0; ADR 0068). The language data comes from
+/// <see cref="OcrOptions.TessdataPath"/> (tessdata_best files, pinned by SHA-256 in the offline bundle) and is checked before any engine starts.
+/// <para>
+/// Each page: the size is read from the image's header and checked (<see cref="ImageHeader"/>) before Leptonica decodes it; Tesseract's orientation detection
+/// (<c>osd</c>, legacy engine) runs first, and a page it finds turned is read both as it is and turned upright, the reading with the higher mean confidence
+/// kept; the recognition itself uses the LSTM engine. At most <see cref="OcrOptions.MaxConcurrent"/> pages are read at once, each with its own engines (an
+/// <see cref="Engine"/> is never shared between threads); an engine that reported an error is thrown away.
+/// </para>
+/// Nothing here logs or keeps the image or its words. A native crash in Leptonica or Tesseract can't be caught: it stops the Worker (ADR 0068, point 7).
+/// </summary>
+public sealed class TesseractOcrReader : IOcrReader, IDisposable
+{
+    /// <summary>Orientation detection's own language file (legacy engine data).</summary>
+    public const string OsdLanguage = "osd";
+
+    private readonly ConcurrentBag<Engines> _idle = [];
+    private readonly SemaphoreSlim _slots;
+    private readonly string? _setupProblem;
+
+    public TesseractOcrReader(OcrOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        Options = options with
+        {
+            MaxPages = Math.Clamp(options.MaxPages, 1, 50),
+            TimeoutSeconds = Math.Clamp(options.TimeoutSeconds, 5, OcrOptions.MaxTimeoutSeconds),
+            MaxConcurrent = Math.Clamp(options.MaxConcurrent, 1, 16),
+            MinConfidence = Math.Clamp(options.MinConfidence, 0, 1),
+        };
+        _slots = new SemaphoreSlim(Options.MaxConcurrent, Options.MaxConcurrent);
+        _setupProblem = SetupProblem(Options);
+    }
+
+    public OcrOptions Options { get; }
+
+    /// <summary>
+    /// Why OCR can't run with these settings (for the Worker's startup log and for every page), or null: the folder must exist and hold a
+    /// <c>.traineddata</c> file for each language and for <c>osd</c>. The message names files, never document content.
+    /// </summary>
+    public static string? SetupProblem(OcrOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        if (string.IsNullOrWhiteSpace(options.TessdataPath))
+        {
+            return $"OCR is not set up: {OcrOptions.Section}:TessdataPath is empty.";
+        }
+
+        if (!OcrOptions.ValidLanguages(options.Languages))
+        {
+            return $"OCR is not set up: {OcrOptions.Section}:Languages must be Tesseract language codes joined by +, such as eng or eng+ell.";
+        }
+
+        if (!Directory.Exists(options.TessdataPath))
+        {
+            return $"OCR is not set up: the folder {OcrOptions.Section}:TessdataPath names does not exist.";
+        }
+
+        var missing = options.Languages.Split('+').Append(OsdLanguage)
+            .Where(l => !File.Exists(Path.Combine(options.TessdataPath, l + ".traineddata"))).ToList();
+        return missing.Count == 0 ? null : $"OCR is not set up: {string.Join(", ", missing.Select(l => l + ".traineddata"))} missing from the {OcrOptions.Section}:TessdataPath folder.";
+    }
+
+    public async Task<OcrPage> ReadAsync(byte[] image, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        if (_setupProblem is not null)
+        {
+            return OcrPage.Unread(OcrPage.NotConfigured);
+        }
+
+        if (!ImageHeader.TryRead(image, out _, out var width, out var height))
+        {
+            return OcrPage.Unread(OcrPage.Unsupported);
+        }
+
+        if (!ImageHeader.WithinLimits(width, height))
+        {
+            return OcrPage.Unread(OcrPage.TooLarge);
+        }
+
+        await _slots.WaitAsync(ct);
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            Engines? engines;
+            try
+            {
+                engines = _idle.TryTake(out var idle) ? idle : new Engines(Options);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                return OcrPage.Unread(OcrPage.NotConfigured); // the language data could not be loaded; the text is not kept
+            }
+
+            OcrImage? decoded;
+            try
+            {
+                decoded = OcrImage.LoadFromMemory(image);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                _idle.Add(engines);
+                return OcrPage.Unread(OcrPage.Unsupported);
+            }
+
+            using (decoded)
+            {
+                try
+                {
+                    var page = Recognise(engines, decoded);
+                    _idle.Add(engines);
+                    return page;
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    engines.Dispose(); // an engine that failed is not reused
+                    return OcrPage.Unread(OcrPage.Failed);
+                }
+            }
+        }
+        finally
+        {
+            _slots.Release();
+        }
+    }
+
+    private static OcrPage Recognise(Engines engines, OcrImage image)
+    {
+        var upright = Read(engines.Text, image, 0);
+        var turned = Orientation(engines.Osd, image);
+        if (turned == 0)
+        {
+            return upright;
+        }
+
+        // The detected clockwise turn is undone; the reading that Tesseract is surer of is kept (orientation detection can be wrong on sparse pages).
+        using var corrected = turned switch
+        {
+            90 => image.Rotate90(RotationDirection.CounterClockwise),
+            270 => image.Rotate90(RotationDirection.Clockwise),
+            _ => Half(image),
+        };
+        var rotated = Read(engines.Text, corrected, turned);
+        return rotated.MeanConfidence >= upright.MeanConfidence ? rotated : upright;
+    }
+
+    private static OcrImage Half(OcrImage image)
+    {
+        using var quarter = image.Rotate90(RotationDirection.Clockwise);
+        return quarter.Rotate90(RotationDirection.Clockwise);
+    }
+
+    /// <summary>The clockwise turn (0, 90, 180, 270) orientation detection reports; 0 when it can't tell (too little text).</summary>
+    private static int Orientation(Engine osd, OcrImage image)
+    {
+        try
+        {
+            using var page = osd.Process(image, PageSegMode.OsdOnly);
+            page.DetectOrientation(out var degrees, out _);
+            return degrees is 90 or 180 or 270 ? degrees : 0;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return 0;
+        }
+    }
+
+    private static OcrPage Read(Engine engine, OcrImage image, int rotation)
+    {
+        using var page = engine.Process(image);
+        var words = new List<LayoutWord>();
+        foreach (var block in page.Layout)
+        {
+            foreach (var paragraph in block.Paragraphs)
+            {
+                foreach (var line in paragraph.TextLines)
+                {
+                    foreach (var word in line.Words)
+                    {
+                        var text = word.Text?.Trim();
+                        if (string.IsNullOrEmpty(text) || word.BoundingBox is not { } box)
+                        {
+                            continue;
+                        }
+
+                        var baseline = word.Baseline is { } b ? Math.Max(b.Y1, b.Y2) : box.Y2;
+                        words.Add(new LayoutWord(text, box.X1, box.X2, baseline, box.Y2 - box.Y1));
+                    }
+                }
+            }
+        }
+
+        return new OcrPage(words, words.Count == 0 ? 0 : Math.Clamp(page.MeanConfidence, 0, 1), rotation, null);
+    }
+
+    public void Dispose()
+    {
+        while (_idle.TryTake(out var engines))
+        {
+            engines.Dispose();
+        }
+
+        _slots.Dispose();
+    }
+
+    /// <summary>One slot's engines: recognition (LSTM, the configured languages) and orientation detection (legacy engine, <c>osd</c>).</summary>
+    private sealed class Engines : IDisposable
+    {
+        public Engines(OcrOptions options)
+        {
+            Text = new Engine(options.TessdataPath, options.Languages, EngineMode.LstmOnly);
+            try
+            {
+                Osd = new Engine(options.TessdataPath, OsdLanguage, EngineMode.TesseractOnly);
+            }
+            catch
+            {
+                Text.Dispose();
+                throw;
+            }
+        }
+
+        public Engine Text { get; }
+
+        public Engine Osd { get; }
+
+        public void Dispose()
+        {
+            Text.Dispose();
+            Osd.Dispose();
+        }
+    }
+}

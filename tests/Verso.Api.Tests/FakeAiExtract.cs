@@ -45,18 +45,33 @@ internal sealed class FakeAiExtract : IAiExtract
         return AiExtractResult.Success(document.RootElement.Clone(), 12);
     }
 
-    public DocumentText ReadText(byte[] content, string extension)
+    /// <summary>What OCR did for a .pdf, .png or .jpg (ADR 0068); null: a digital document (images then read as <see cref="PdfText"/> too).</summary>
+    public OcrSummary? Ocr { get; set; }
+
+    /// <summary>A problem every read returns instead of text, such as ocr.not_configured (ADR 0068).</summary>
+    public string? ReadProblem { get; set; }
+
+    /// <summary>Runs before every read, such as a test stopping the Worker while OCR reads the document (ADR 0068).</summary>
+    public Action? OnRead { get; set; }
+
+    public Task<DocumentText> ReadTextAsync(byte[] content, string extension, CancellationToken ct)
     {
+        OnRead?.Invoke();
+        if (ReadProblem is not null)
+        {
+            return Task.FromResult(new DocumentText(null, 1, 0, false, ReadProblem));
+        }
+
         switch (extension)
         {
-            case ".pdf":
-                return PdfText is null
+            case ".pdf" or ".png" or ".jpg" when extension == ".pdf" || Ocr is not null:
+                return Task.FromResult(PdfText is null
                     ? new DocumentText(null, 1, 0, false, "extract.no_text")
-                    : Limited(PdfText, 1);
+                    : Limited(PdfText, 1) with { Ocr = Ocr });
             case ".txt" or ".csv" or ".xml" or ".json":
-                return Limited(Encoding.UTF8.GetString(content), 0);
+                return Task.FromResult(Limited(Encoding.UTF8.GetString(content), 0) with { Ocr = Ocr }); // with Ocr set: as if the text came from a scan
             default:
-                return new DocumentText(null, 0, 0, false, "extract.unsupported_type");
+                return Task.FromResult(new DocumentText(null, 0, 0, false, "extract.unsupported_type"));
         }
 
         static DocumentText Limited(string text, int pages)

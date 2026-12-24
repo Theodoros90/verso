@@ -471,6 +471,42 @@ describe('Execution detail', () => {
     expect(api.decisions[0]!.body).toEqual({ decision: 'approved', values: { invoiceNumber: 'INV-1001', total: '1300.50', amount: 15 }, iteration: 0 })
   })
 
+  it('shows a scanned image under review as a picture scaled to fit, a PDF in a frame (ADR 0068)', async () => {
+    stubApi(
+      execution('AwaitingApproval', [
+        step('trigger', 'file-upload', 'Succeeded', { outputPort: 'out' }),
+        step('review', 'human-review', 'Waiting', {
+          title: 'Check the scan',
+          result: { reviewer: 'operator', dueAt: '2099-01-01T00:00:00Z', field: 'extracted', document: true, values: { total: 3100 } } as never,
+        }),
+      ]),
+      [],
+    )
+    const fetchMock = vi.mocked(fetch)
+    const base = fetchMock.getMockImplementation()!
+    let type = 'image/png'
+    fetchMock.mockImplementation(async (input, init) =>
+      String(input) === '/api/v1/executions/x1/reviews/review/document'
+        ? new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), { status: 200, headers: { 'Content-Type': type } })
+        : base(input, init),
+    )
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:scan', revokeObjectURL: () => undefined }))
+    open()
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: /Open the document/ }))
+    const picture = await screen.findByRole('img', { name: "The run's document" })
+    expect(picture).toHaveAttribute('src', 'blob:scan')
+    expect(picture).toHaveClass('object-contain')
+    expect(screen.queryByTitle("The run's document")).not.toBeInTheDocument()
+
+    await user.click(screen.getAllByRole('button', { name: 'Close' })[0]!)
+    type = 'application/pdf'
+    await user.click(screen.getByRole('button', { name: /Open the document/ }))
+    expect(await screen.findByTitle("The run's document")).toHaveAttribute('src', 'blob:scan')
+    expect(screen.queryByRole('img', { name: "The run's document" })).not.toBeInTheDocument()
+  })
+
   it('reviews a list of rows as a table whose cells are corrected one by one (ADR 0067)', async () => {
     const api = stubApi(
       execution('AwaitingApproval', [
@@ -522,6 +558,30 @@ describe('Execution detail', () => {
 
     const table = await screen.findByRole('table', { name: 'lines' })
     expect(within(table).getAllByRole('row').map((r) => r.textContent)).toEqual(['descriptionamount', 'Account fee12.5', 'Wire transfer—'])
+  })
+
+  it('says when an AI step read a scanned document through OCR, and how sure OCR was (ADR 0068)', async () => {
+    stubApi(
+      execution('Rejected', [
+        step('extract', 'ai-extract', 'Succeeded', {
+          title: 'Extract fields',
+          outputPort: 'needs-review',
+          result: { model: 'm1', fields: { iban: 'CY17' }, issues: [], ocr: { pages: 2, skipped: 1, leftOut: 0, meanConfidence: 0.912, lowestConfidence: 0.8 } } as never,
+        }),
+        step('classify', 'ai-classify', 'Succeeded', {
+          title: 'Classify document',
+          outputPort: 'unsure',
+          result: { category: 'unsure', pages: 1, ocr: { pages: 1, skipped: 0, leftOut: 0, meanConfidence: 0.42, lowestConfidence: 0.42 } } as never,
+        }),
+        step('plain', 'ai-classify', 'Succeeded', { title: 'Classify digital', outputPort: 'invoice', result: { category: 'invoice', model: 'm1' } as never }),
+      ]),
+      [],
+    )
+    open()
+
+    expect(await screen.findByText('Scanned document: 2 pages read through OCR, confidence 91% (lowest 80%), 1 skipped')).toBeInTheDocument()
+    expect(screen.getByText('Scanned document: 1 page read through OCR, confidence 42%')).toBeInTheDocument()
+    expect(screen.getAllByText(/Scanned document:/)).toHaveLength(2) // nothing for the digital document
   })
 
   it("shows a Draft text step's draft and gives a long draft a multi-line box in the review", async () => {

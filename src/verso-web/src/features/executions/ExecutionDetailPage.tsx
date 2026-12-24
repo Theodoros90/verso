@@ -402,8 +402,21 @@ function ExtractFieldsResult({ result }: { result: unknown }) {
         ))}
       </dl>
       {r?.model && <p className="m-0 mt-0.5 text-ink-3">Read by {r.model}{r.truncated ? ' (only the start of a long document)' : ''}</p>}
+      <OcrNote result={result} />
     </div>
   )
+}
+
+/** What OCR did for a scanned document (ADR 0068): pages read, confidence, pages skipped or left out. Nothing for a digital document. */
+function OcrNote({ result }: { result: unknown }) {
+  const ocr = (result as { ocr?: { pages?: number; skipped?: number; leftOut?: number; meanConfidence?: number; lowestConfidence?: number } | null } | null)?.ocr
+  if (!ocr || typeof ocr.pages !== 'number') return null
+  const percent = (v: number | undefined) => `${Math.round((v ?? 0) * 100)}%`
+  const parts = [`${ocr.pages} ${ocr.pages === 1 ? 'page' : 'pages'} read through OCR`]
+  if (ocr.pages > 0) parts.push(`confidence ${percent(ocr.meanConfidence)}` + (ocr.pages > 1 ? ` (lowest ${percent(ocr.lowestConfidence)})` : ''))
+  if (ocr.skipped) parts.push(`${ocr.skipped} skipped`)
+  if (ocr.leftOut) parts.push(`${ocr.leftOut} beyond the page limit`)
+  return <p className="m-0 mt-0.5 text-ink-3">Scanned document: {parts.join(', ')}</p>
 }
 
 const MAX_SHOWN_ROWS = 50
@@ -521,6 +534,7 @@ function Step({ step: s, executionId, onChanged }: { step: ExecutionStepDto; exe
             {typeof (s.result as { model?: unknown }).model === 'string' && <span className="text-ink-3"> · read by {(s.result as { model: string }).model}</span>}
           </p>
         )}
+        {s.type === 'ai-classify' && <OcrNote result={s.result} />}
         {s.type === 'wait-branches' && <JoinResult result={s.result} />}
         {issues.length > 0 && (
           <ul aria-label={`Problems found in ${s.title}`} className="mt-1.5 flex flex-col gap-0.5 rounded-md bg-warn-soft px-2.5 py-1.5 text-xs text-ink">

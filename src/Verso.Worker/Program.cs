@@ -12,6 +12,7 @@ using Verso.Mailboxes;
 using Verso.Scripting;
 using Verso.Sftp;
 using Verso.Ftp;
+using Verso.Ocr;
 using Verso.Worker;
 
 var builder = Host.CreateApplicationBuilder(args);
@@ -43,6 +44,16 @@ builder.Services.AddSingleton<IPdfProtector, PdfSharpProtector>();
 
 // Extract fields: reads the text layer and form field values of uploaded or emailed PDFs (PdfPig; nothing in the PDF runs; ADR 0027, ADR 0066).
 builder.Services.AddSingleton<IPdfTextReader, PdfPigTextReader>();
+
+// OCR of scanned PDF pages and PNG / JPEG images for Extract fields and Classify document (Tesseract; ADR 0068). Language data from Ocr:TessdataPath (a
+// relative path is under the content root); without it scanned documents fail ocr.not_configured, digital ones are unaffected.
+var ocrOptions = builder.Configuration.GetSection(OcrOptions.Section).Get<OcrOptions>() ?? new OcrOptions();
+if (ocrOptions.TessdataPath.Length > 0 && !Path.IsPathRooted(ocrOptions.TessdataPath))
+{
+    ocrOptions = ocrOptions with { TessdataPath = Path.GetFullPath(Path.Combine(builder.Environment.ContentRootPath, ocrOptions.TessdataPath)) };
+}
+
+builder.Services.AddSingleton<IOcrReader>(new TesseractOcrReader(ocrOptions));
 
 // Send email: the bank's SMTP relay from the Email section (ADR 0006); credentials only from the environment or a secret store.
 builder.Services.AddVersoEmail(builder.Configuration);
@@ -91,6 +102,11 @@ builder.Services.AddHostedService<ScheduledTriggerService>(); // Scheduled trigg
 builder.Services.AddHostedService<DatabasePollingService>(); // Database query input: runs the scheduled SELECT of Database query inputs (ADR 0025)
 
 var host = builder.Build();
+if (TesseractOcrReader.SetupProblem(ocrOptions) is { } ocrProblem)
+{
+    OcrLog.NotSetUp(host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Verso.Worker.Ocr"), ocrProblem);
+}
+
 if (devModelUrl is not null)
 {
     AiExtractDevModelLog.UsingLocalModel(host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Verso.Worker.AiExtract"), devModelUrl);

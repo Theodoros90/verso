@@ -10,6 +10,7 @@
     <Project Path="src/Verso.Sftp/Verso.Sftp.csproj" />
     <Project Path="src/Verso.Ftp/Verso.Ftp.csproj" />
     <Project Path="src/Verso.Scripting/Verso.Scripting.csproj" />
+    <Project Path="src/Verso.Ocr/Verso.Ocr.csproj" />
     <Project Path="src/Verso.Rendering.Docx/Verso.Rendering.Docx.csproj" />
     <Project Path="src/Verso.Rendering.Pdf/Verso.Rendering.Pdf.csproj" />
     <Project Path="src/Verso.Rendering.PdfCombine/Verso.Rendering.PdfCombine.csproj" />

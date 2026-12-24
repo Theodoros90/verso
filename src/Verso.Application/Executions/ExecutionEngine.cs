@@ -2053,7 +2053,7 @@ public sealed partial class ExecutionEngine(
             return new Outcome("failed", new { issues = new[] { missing } });
         }
 
-        var document = aiExtract.ReadText(source.Content!, source.Extension!);
+        var document = await ReadDocumentAsync(source, ct);
         if (document.Problem is { } unreadable)
         {
             return new Outcome("failed", new { issues = new[] { new ExtractIssue(null, unreadable, ExtractTextMessage(unreadable)) } });
@@ -2083,11 +2083,13 @@ public sealed partial class ExecutionEngine(
             issues.Add(new ExtractIssue(null, "truncated", ExtractFieldsStep.MessageFor(null, "truncated")));
         }
 
+        issues.AddRange(ExtractFieldsStep.OcrIssues(document.Ocr, QuerySetting(node, "ocrReview")));
+
         run.Data = WithResult(run.Data, QuerySetting(node, "resultName"), values.DeepClone(), "extract.data_not_object");
         return new Outcome(issues.Count == 0 ? "extracted" : "needs-review", new
         {
             connection, model, durationMs = answered.DurationMs, characters = document.Characters, pages = document.Pages, truncated = document.Truncated,
-            fields = values, issues,
+            ocr = OcrResult(document.Ocr), fields = values, issues,
         });
     }
 
@@ -2112,10 +2114,21 @@ public sealed partial class ExecutionEngine(
             return new Outcome(ClassifyDocumentStep.Failed, new { issues = new[] { missing } });
         }
 
-        var document = aiExtract.ReadText(source.Content!, source.Extension!);
+        var document = await ReadDocumentAsync(source, ct);
         if (document.Problem is { } unreadable)
         {
             return new Outcome(ClassifyDocumentStep.Failed, new { issues = new[] { new ExtractIssue(null, unreadable, ExtractTextMessage(unreadable)) } });
+        }
+
+        if (document.Ocr is { LowConfidence: true })
+        {
+            // ADR 0068: a scan OCR read poorly is not classified on a guess; the model is not asked.
+            run.Data = WithResult(run.Data, QuerySetting(node, "resultName"), new JsonObject { ["category"] = ClassifyDocumentStep.Unsure }, "classify.data_not_object");
+            return new Outcome(ClassifyDocumentStep.Unsure, new
+            {
+                category = ClassifyDocumentStep.Unsure, pages = document.Pages, ocr = OcrResult(document.Ocr),
+                issues = new[] { new ExtractIssue(null, "ocr_low_confidence", ExtractFieldsStep.MessageFor(null, "ocr_low_confidence")) },
+            });
         }
 
         var connection = QuerySetting(node, "connection");
@@ -2141,6 +2154,7 @@ public sealed partial class ExecutionEngine(
         return new Outcome(category, new
         {
             connection, model, category, durationMs = answered.DurationMs, characters = document.Characters, pages = document.Pages, truncated = document.Truncated,
+            ocr = OcrResult(document.Ocr),
         });
     }
 
@@ -2194,10 +2208,50 @@ public sealed partial class ExecutionEngine(
         return new Outcome(DraftTextStep.Drafted, new { connection, model, words, truncated, durationMs = answered.DurationMs, facts = facts.Select(f => f.Label), text });
     }
 
+    /// <summary>
+    /// The document's text (ADR 0027), its scanned pages and images read through OCR (ADR 0068). An <c>ocr.*</c> problem is technical (OCR not set up, out
+    /// of time, failing): the run fails, not retried (the same document takes the same work). Any other problem is returned for the step's 'failed' port.
+    /// </summary>
+    private async Task<DocumentText> ReadDocumentAsync(ExtractSource source, CancellationToken ct)
+    {
+        DocumentText document;
+        try
+        {
+            document = await aiExtract.ReadTextAsync(source.Content!, source.Extension!, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new StepException("ocr.failed", OcrMessage("ocr.failed"), retryable: false); // unexpected; its text could quote the document: not kept
+        }
+
+        if (document.Problem is { } problem && problem.StartsWith("ocr.", StringComparison.Ordinal))
+        {
+            throw new StepException(problem, OcrMessage(problem), retryable: false);
+        }
+
+        return document;
+    }
+
+    private static string OcrMessage(string code) => code switch
+    {
+        "ocr.not_configured" => "The document is scanned (or an image) and OCR is not set up on the Worker: an administrator must install the language data (Ocr:TessdataPath).",
+        "ocr.timeout" => "Reading the scanned pages took longer than the OCR time limit (Ocr:TimeoutSeconds). Send fewer pages, or ask an administrator to raise the limit.",
+        _ => "OCR failed while reading the scanned document.",
+    };
+
+    /// <summary>What OCR did, for the step result (ADR 0068): counts and numbers, never text; null for a digital document.</summary>
+    private static object? OcrResult(OcrSummary? ocr) => ocr is null ? null : new
+    {
+        pages = ocr.Pages, skipped = ocr.Skipped.Count, leftOut = ocr.LeftOut, meanConfidence = ocr.MeanConfidence, lowestConfidence = ocr.LowestConfidence,
+        languages = ocr.Languages, durationMs = ocr.DurationMs,
+    };
+
     private static string ExtractTextMessage(string code) => code switch
     {
-        "extract.no_text" => "The document has no text to read (a scanned page or an image). Scanned documents are not supported.",
-        "extract.unsupported_type" => "The document's type can't be read: use a PDF with text, or a TXT, CSV, XML or JSON file.",
+        "extract.no_text" => "The document has no text to read, and OCR found none on its scanned pages.",
+        "extract.unsupported_type" => "The document's type can't be read: use a PDF, a PNG or JPG image, or a TXT, CSV, XML or JSON file.",
+        "extract.image_unreadable" => "The image can't be read: it is damaged or not a PNG or JPEG picture.",
+        "extract.image_too_large" => $"The image is too large to read (more than {Rendering.ImageHeader.MaxSide} pixels on a side or {Rendering.ImageHeader.MaxPixels / 1_000_000} megapixels).",
         _ => "The document can't be read (it is damaged, encrypted, or not valid text).",
     };
 

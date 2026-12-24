@@ -31,3 +31,6 @@ secrets.json
 .idea/
 Thumbs.db
 .DS_Store
+
+# OCR language data (ADR 0068): installed by tools/ocr/install-tessdata.ps1, never committed
+tools/ocr/tessdata/
