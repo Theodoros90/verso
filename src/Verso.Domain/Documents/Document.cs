@@ -22,6 +22,8 @@ public sealed class Document
     public const string ZipContentType = "application/zip";
     /// <summary>A Generate Excel step's workbook (ADR 0065).</summary>
     public const string XlsxContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    /// <summary>A Generate XML step's document (ADR 0073).</summary>
+    public const string XmlContentType = "application/xml";
 
     private Document() { } // EF Core
 

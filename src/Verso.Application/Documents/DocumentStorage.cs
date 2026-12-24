@@ -73,6 +73,7 @@ public static partial class DocumentNames
     public const string Html = ".html";
     public const string Zip = ".zip";
     public const string Xlsx = ".xlsx";
+    public const string Xml = ".xml";
 
     /// <summary>The file extension for a document's content type (storage keys are generated from it, never from input).</summary>
     public static string ExtensionFor(string contentType) => contentType switch
@@ -81,6 +82,7 @@ public static partial class DocumentNames
         Verso.Domain.Documents.Document.HtmlContentType => Html,
         Verso.Domain.Documents.Document.ZipContentType => Zip,
         Verso.Domain.Documents.Document.XlsxContentType => Xlsx,
+        Verso.Domain.Documents.Document.XmlContentType => Xml,
         _ => Pdf,
     };
 

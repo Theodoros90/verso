@@ -68,6 +68,7 @@ public static class NodeCatalog
     public const string CombinePdfs = "combine-pdfs";
     public const string ProtectPdf = "protect-pdf";
     public const string GenerateExcel = "generate-excel";
+    public const string GenerateXml = "generate-xml";
     public const string AppendExcel = "append-excel";
     public const string AssemblePack = "assemble-pack";
     public const string SendEmail = "send-email";
@@ -105,7 +106,7 @@ public static class NodeCatalog
         || (type == RequestSignature && Executions.RequestSignatureStep.IsReal(config));
 
     /// <summary>Every step that leaves a document for a later Archive step: the template steps and the HTML email (which needs no template).</summary>
-    public static bool ProducesDocument(string type) => IsDocumentStep(type) || type is GenerateEmail or GenerateExcel or CombinePdfs or ProtectPdf;
+    public static bool ProducesDocument(string type) => IsDocumentStep(type) || type is GenerateEmail or GenerateExcel or GenerateXml or CombinePdfs or ProtectPdf;
 
     /// <summary>What a Send email step attaches: nothing, or the run's current document.</summary>
     public static readonly IReadOnlyDictionary<string, string> EmailAttach = new Dictionary<string, string>
@@ -1202,6 +1203,24 @@ public static class NodeCatalog
               "required": ["list", "columns", "fileName"] }
             """,
             """{ "list": "rows", "columns": "Name = name\nAmount = amount | number", "sheetName": "Data", "fileName": "report.xlsx" }"""),
+
+        Node(GenerateXml, "Generate XML", "doc",
+            "Makes an XML file of your own design from the run's data (ADR 0073), such as a payment, statement or import file. An element with v:each=\"payments\" is repeated for each item of the list, one with v:if=\"field\" is left out when the field is empty; declare xmlns:v=\"urn:verso:xml-template\" on the root. The file becomes the run's document, so Folder output, Upload to SFTP, Send email, Deliver via API and Archive take it. With a schema (XSD) the file is checked before it is stored.",
+            [In], [new PortDto(Executions.GenerateXmlStep.Success, "Success", true), new PortDto(Executions.GenerateXmlStep.Failed, "Failed", false)],
+            $$$"""
+            { "type": "object",
+              "properties": {
+                "xml": { "type": "string", "title": "XML template", "minLength": 1, "maxLength": {{{Executions.GenerateXmlStep.MaxTemplateLength}}}, "x-widget": "multiline",
+                  "description": "The whole XML document, with fields such as {{invoice.number}} in text and attribute values only; values are encoded for XML and a missing value stops the step. v:each=\"list\" repeats an element per item (v:as=\"p\" names the item, read as {{p.amount}}; nested up to {{{Executions.XmlDocumentTemplate.MaxNesting}}} deep), v:if=\"field\" keeps it only when the field has a value. Values Verso fills in: {{{string.Join(", ", Executions.XmlDocumentTemplate.ReservedNames)}}} (the item's number, inside v:each). UTF-8 only." },
+                "fileName": { "type": "string", "title": "Output filename pattern", "maxLength": 200, "x-widget": "pattern",
+                  "description": "Use fields such as {{batch.id}}-payments.xml. Empty gives document.xml." },
+                "indent": { "type": "boolean", "title": "Indent the file", "default": true,
+                  "description": "Writes one element per line, indented. Off writes no space between elements." },
+                "schema": { "type": "string", "title": "Schema (XSD, optional)", "maxLength": {{{Executions.GenerateXmlStep.MaxSchemaLength}}}, "x-widget": "multiline",
+                  "description": "Paste one self-contained XSD (no xs:include or xs:import of another file). The file is checked against it before it is stored; a file that doesn't match takes the Failed output." } },
+              "required": ["xml"] }
+            """,
+            """{ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Payments xmlns:v=\"urn:verso:xml-template\">\n  <Batch>{{batch.id}}</Batch>\n  <Payment v:each=\"payments\" v:as=\"p\">\n    <Number>{{verso.position}}</Number>\n    <Reference>{{p.reference}}</Reference>\n    <Amount currency=\"{{p.currency}}\">{{p.amount}}</Amount>\n  </Payment>\n</Payments>", "fileName": "{{batch.id}}-payments.xml", "indent": true, "schema": "" }"""),
 
         Node(CombinePdfs, "Combine PDFs", "doc",
             "Joins the PDFs this run has already generated into one PDF, with optional bookmarks. Documents made by Generate PDF steps earlier on the path (and, in a For each loop, for the same item) are used.",

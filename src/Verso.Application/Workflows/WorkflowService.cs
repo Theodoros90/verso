@@ -658,6 +658,21 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 columns = Executions.GenerateExcelStep.Columns(n.Config),
             })
             .ToList();
+        // Generate XML steps (ADR 0073): the template (structure and data paths, no values) and, when a schema is set, its SHA-256 and size (not its text).
+        var xmlDocuments = parsed.Nodes.Where(n => n.Type == NodeCatalog.GenerateXml)
+            .Select(n =>
+            {
+                var schema = Executions.GenerateXmlStep.Schema(n.Config).Trim();
+                return new
+                {
+                    nodeId = n.Id,
+                    template = Executions.GenerateXmlStep.Template(n.Config),
+                    fileName = Executions.GenerateXmlStep.Text(n.Config, "fileName"),
+                    schemaSha256 = schema.Length > 0 ? Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(schema))) : null,
+                    schemaLength = schema.Length > 0 ? schema.Length : (int?)null,
+                };
+            })
+            .ToList();
         // Protect PDF steps (ADR 0056): how each password is made. Only the TEMPLATE of a data password, never a value or a generated password.
         var pdfProtections = parsed.Nodes.Where(n => n.Type == NodeCatalog.ProtectPdf)
             .Select(n =>
@@ -854,6 +869,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (excelSheets.Count > 0)
         {
             details["excelSheets"] = excelSheets;
+        }
+
+        if (xmlDocuments.Count > 0)
+        {
+            details["xmlDocuments"] = xmlDocuments;
         }
 
         if (pdfProtections.Count > 0)

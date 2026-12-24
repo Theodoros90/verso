@@ -61,6 +61,7 @@ export const NODE_ICONS: Record<string, LucideIcon> = {
   'generate-docx': FilePenLine,
   'generate-email': LayoutTemplate,
   'generate-excel': FileSpreadsheet,
+  'generate-xml': FileCode,
   'append-excel': Sheet,
   'combine-pdfs': Files,
   'assemble-pack': Folders,

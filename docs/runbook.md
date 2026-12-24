@@ -405,6 +405,15 @@ The `write-metadata` step ([ADR 0046](adr/0046-write-metadata-file.md)) writes *
 - **A Worker that restarts while reading a scan:** OCR runs native code on files from outside. A malformed picture that crashes it stops the Worker process; the Windows service restarts it and the run is tried again, at most three times, then ends Failed. If that happens, keep the file and report it.
 - **Accuracy:** 300 DPI office scans read well; phone photos, low resolution, stamps over text and handwriting read poorly (handwriting is not supported). Leave Extract fields' "When the document was scanned" on **Always send it to review** unless tests on the bank's own documents show otherwise.
 
+### B8l. Generate XML (an XML document of the author's design)
+
+[ADR 0073](adr/0073-generate-xml.md). The `generate-xml` step needs nothing set up: it fills the author's XML template from the run's data and the file becomes the run's document (`application/xml`), so Folder output, Upload to SFTP, Send email, Deliver via API and Archive take it. Print queue, Request e-signature, Protect PDF and Combine PDFs don't (PDF or Word only).
+
+- **What the template can do.** Fields such as `{{invoice.number}}` in text and attribute values (encoded for XML), `v:each="list"` to repeat an element per item, `v:if="field"` to leave an element out when the field is empty (declare `xmlns:v="urn:verso:xml-template"`; Verso removes it from the file). Totals and formats (two decimals, dates) come from an earlier Transform data step: Verso writes values as they are in the data.
+- **A run ended Rejected `document.data_incomplete`** at this step: the step result lists the issues with the data path, the element path and the template line, never a value. `xml.value_missing` (a field the data doesn't have; use `v:if` for an optional element), `xml.value_not_scalar` (a group or a list in a field; repeat it with `v:each`), `xml.list_invalid`, `xml.character_invalid`, `xml.too_many_items` (over 100,000 repeated elements), `xml.too_large` (over 25 MB), `xml.schema_invalid` (the file doesn't match the step's XSD at the element named).
+- **Schema.** An optional XSD pasted into the step (one self-contained file, at most 200,000 characters, no `xs:include` / `xs:import` of another file; nothing is ever fetched). It is compiled at publish. Checking a file stops after 60 seconds (`xml.schema_timeout`, the run fails): a schema whose patterns are very slow is the cause.
+- **Check:** run a workflow with the step and download the document from the run page or the Archive. The step result shows the file name, size, SHA-256, the number of repeated elements and whether the schema was checked; the publish audit records each step's template and the schema's SHA-256 and size under `xmlDocuments`.
+
 ### B9. Print queue
 
 The `print-queue` step ([ADR 0007](adr/0007-print-queue.md)) makes the **Worker** write a PDF and a small job file into a spool folder that the print system (or the print house's import job) picks up. Workflow authors type only a queue **key**; the folder behind it is yours to set. Without a matching queue, a run reaching the step fails with `print.queue_unknown`.
