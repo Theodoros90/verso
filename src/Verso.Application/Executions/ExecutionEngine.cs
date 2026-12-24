@@ -795,6 +795,7 @@ public sealed partial class ExecutionEngine(
         or (NodeCatalog.GenerateExcel, GenerateExcelStep.Failed)
         or (NodeCatalog.GenerateXml, GenerateXmlStep.Failed)
         or (NodeCatalog.GenerateJson, GenerateJsonStep.Failed)
+        or (NodeCatalog.GenerateCsv, GenerateCsvStep.Failed)
         or (NodeCatalog.AppendExcel, AppendExcelStep.Failed)
         or (NodeCatalog.DeliverApi, DeliverApiStep.Failed)
         or (NodeCatalog.RequestSignature, RequestSignatureStep.Failed or RequestSignatureStep.NotSigned)
@@ -1032,6 +1033,7 @@ public sealed partial class ExecutionEngine(
         NodeCatalog.GenerateExcel => GenerateExcelAsync(run, node, ct),
         NodeCatalog.GenerateXml => GenerateXmlAsync(run, node, ct),
         NodeCatalog.GenerateJson => GenerateJsonAsync(run, node, ct),
+        NodeCatalog.GenerateCsv => GenerateCsvAsync(run, node, ct),
         NodeCatalog.AppendExcel => AppendExcelAsync(run, node, ct),
         NodeCatalog.CombinePdfs => CombinePdfsAsync(run, node, ct),
         NodeCatalog.ProtectPdf => ProtectPdfAsync(run, node, ct),
@@ -3196,6 +3198,51 @@ public sealed partial class ExecutionEngine(
     }
 
     /// <summary>
+    /// Generate CSV (ADR 0075): one row per item of the step's list, the columns from its <c>Header = path | type</c> lines, written in the separator,
+    /// decimal mark, date form, quoting, line ends and encoding the step names, and stored like any generated document. A list the data doesn't have or a
+    /// value that doesn't fit its column is the data's fault: port 'failed' (the run ends Rejected unless handled). The result holds counts and the file's
+    /// name, never a value.
+    /// </summary>
+    private async Task<Outcome> GenerateCsvAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        var execution = run.Execution;
+        if (await FindDocumentAsync(execution.Id, node.Id, run.Iteration, ct) is { } existing)
+        {
+            run.Document = existing;
+            return new Outcome(GenerateCsvStep.Success, DocumentResult(existing, []));
+        }
+
+        // Both are checked when the workflow is published: only a definition changed outside Verso gets past them here.
+        var (columns, columnProblem) = ExcelRows.ParseColumns(GenerateCsvStep.Columns(node.Config));
+        var (options, _, _) = GenerateCsvStep.Options(node.Config);
+        if (columnProblem is not null || options is null)
+        {
+            throw new StepException("csv.bad_settings", $"Step '{node.Title}' has settings that can't be used.", retryable: false);
+        }
+
+        var rendered = CsvWriter.Write(run.Data, GenerateCsvStep.List(node.Config), columns, options, ct);
+        if (rendered.Bytes is not { } content)
+        {
+            return new Outcome(GenerateCsvStep.Failed, new { issues = rendered.Issues });
+        }
+
+        var key = DocumentKeys.Staging(execution.Id, node.Id, run.Iteration, DocumentNames.Csv);
+        await store.WriteAsync(key, content, ct);
+
+        var pattern = PatternText.Resolve(GenerateCsvStep.Text(node.Config, "fileName") is { Length: > 0 } name ? name : GenerateCsvStep.DefaultFileName, run.Data, run.Formats);
+        var document = Document.Generate(
+            execution.Id, node.Id, templateVersionId: null, DocumentNames.FileName(pattern.Text, DocumentNames.Csv), content.LongLength,
+            DocumentKeys.Sha256Hex(content), store.Provider, key, clock.GetUtcNow(), iteration: run.Iteration, contentType: Document.CsvContentType);
+        db.Documents.Add(document);
+        run.Document = document;
+        return new Outcome(GenerateCsvStep.Success, new
+        {
+            documentId = document.Id, document.FileName, document.SizeBytes, document.Sha256, rows = rendered.Rows, columns = columns.Count,
+            encoding = options.Encoding, warnings = pattern.Missing.Select(p => $"fileName: no value for '{p}'"),
+        });
+    }
+
+    /// <summary>
     /// Add rows to Excel (ADR 0065): reads the workbook from a configured location, adds the list's rows below the first sheet's last row (or builds a new
     /// workbook when the file isn't there and the step says to create it) and puts it back under a temporary name, then renames it over the old one after
     /// checking that the file is still the one that was read. Data the step can't turn into rows is port 'failed'. Trouble before the rename is retried when
@@ -4288,7 +4335,7 @@ public sealed partial class ExecutionEngine(
                 execution.Reject("data.excel_invalid", $"The data can't be added to the workbook in step '{last.Title}' (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
-            case (NodeCatalog.GeneratePdf or NodeCatalog.GenerateDocx or NodeCatalog.GenerateEmail or NodeCatalog.GenerateExcel or NodeCatalog.GenerateXml or NodeCatalog.GenerateJson, "failed"):
+            case (NodeCatalog.GeneratePdf or NodeCatalog.GenerateDocx or NodeCatalog.GenerateEmail or NodeCatalog.GenerateExcel or NodeCatalog.GenerateXml or NodeCatalog.GenerateJson or NodeCatalog.GenerateCsv, "failed"):
                 execution.Reject("document.data_incomplete", $"The data can't produce a complete document in step '{last.Title}' (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;

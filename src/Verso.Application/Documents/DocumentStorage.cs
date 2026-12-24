@@ -75,6 +75,7 @@ public static partial class DocumentNames
     public const string Xlsx = ".xlsx";
     public const string Xml = ".xml";
     public const string Json = ".json";
+    public const string Csv = ".csv";
 
     /// <summary>The file extension for a document's content type (storage keys are generated from it, never from input).</summary>
     public static string ExtensionFor(string contentType) => contentType switch
@@ -85,6 +86,7 @@ public static partial class DocumentNames
         Verso.Domain.Documents.Document.XlsxContentType => Xlsx,
         Verso.Domain.Documents.Document.XmlContentType => Xml,
         Verso.Domain.Documents.Document.JsonContentType => Json,
+        Verso.Domain.Documents.Document.CsvContentType => Csv,
         _ => Pdf,
     };
 

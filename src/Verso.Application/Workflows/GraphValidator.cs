@@ -547,6 +547,7 @@ public static class GraphValidator
         (NodeCatalog.GeneratePdf or NodeCatalog.GenerateDocx or NodeCatalog.GenerateEmail, "failed") => "Data that can't make a complete document will end the run as Rejected.",
         (NodeCatalog.GenerateXml, "failed") => "A value the data doesn't have, or a file the schema refuses, will end the run as Rejected.",
         (NodeCatalog.GenerateJson, "failed") => "A value the data doesn't have, or a file the schema refuses, will end the run as Rejected.",
+        (NodeCatalog.GenerateCsv, "failed") => "A list the data doesn't have, or a value that doesn't fit its column, will end the run as Rejected.",
         (NodeCatalog.GenerateExcel, "failed") => "A list the data doesn't have, or a value that doesn't fit its column, will end the run as Rejected.",
         (NodeCatalog.AppendExcel, "failed") => "A file name or a list the data can't make, or a value that doesn't fit its column, will end the run as Rejected.",
         (NodeCatalog.SendEmail, "failed") => "Data that can't make a complete email will end the run as Rejected.",
@@ -1031,6 +1032,15 @@ public static class GraphValidator
                 foreach (var (field, code, message) in Executions.GenerateXmlStep.Check(c))
                 {
                     yield return new(Error, code, message, NodeId: node.Id, Field: field);
+                }
+
+                break;
+
+            case NodeCatalog.GenerateCsv:
+                // ADR 0075. The shapes and lengths are checked by the schema; the list, the columns and the combination of settings here.
+                foreach (var (field, message) in Executions.GenerateCsvStep.Check(c))
+                {
+                    yield return new(Error, "config.invalid", message, NodeId: node.Id, Field: field);
                 }
 
                 break;

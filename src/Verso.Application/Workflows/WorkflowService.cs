@@ -673,6 +673,20 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 };
             })
             .ToList();
+        // Generate CSV steps (ADR 0075): the list and the column lines (data paths, no values), the form of the file and whether formulas are neutralised.
+        var csvFiles = parsed.Nodes.Where(n => n.Type == NodeCatalog.GenerateCsv)
+            .Select(n => new
+            {
+                nodeId = n.Id,
+                list = Executions.GenerateCsvStep.List(n.Config),
+                columns = Executions.GenerateCsvStep.Columns(n.Config),
+                separator = Executions.GenerateCsvStep.SeparatorKey(n.Config),
+                @decimal = Executions.GenerateCsvStep.DecimalKey(n.Config),
+                encoding = Executions.GenerateCsvStep.EncodingKey(n.Config),
+                formulas = Executions.GenerateCsvStep.FormulasKey(n.Config),
+                fileName = Executions.GenerateCsvStep.Text(n.Config, "fileName"),
+            })
+            .ToList();
         // Generate JSON steps (ADR 0074): the mode, the template or data path (structure and data paths, no values) and, when a schema is set, its SHA-256 and size.
         var jsonDocuments = parsed.Nodes.Where(n => n.Type == NodeCatalog.GenerateJson)
             .Select(n =>
@@ -897,6 +911,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (jsonDocuments.Count > 0)
         {
             details["jsonDocuments"] = jsonDocuments;
+        }
+
+        if (csvFiles.Count > 0)
+        {
+            details["csvFiles"] = csvFiles;
         }
 
         if (pdfProtections.Count > 0)

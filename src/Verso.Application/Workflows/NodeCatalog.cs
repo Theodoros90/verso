@@ -70,6 +70,7 @@ public static class NodeCatalog
     public const string GenerateExcel = "generate-excel";
     public const string GenerateXml = "generate-xml";
     public const string GenerateJson = "generate-json";
+    public const string GenerateCsv = "generate-csv";
     public const string AppendExcel = "append-excel";
     public const string AssemblePack = "assemble-pack";
     public const string SendEmail = "send-email";
@@ -107,7 +108,7 @@ public static class NodeCatalog
         || (type == RequestSignature && Executions.RequestSignatureStep.IsReal(config));
 
     /// <summary>Every step that leaves a document for a later Archive step: the template steps and the HTML email (which needs no template).</summary>
-    public static bool ProducesDocument(string type) => IsDocumentStep(type) || type is GenerateEmail or GenerateExcel or GenerateXml or GenerateJson or CombinePdfs or ProtectPdf;
+    public static bool ProducesDocument(string type) => IsDocumentStep(type) || type is GenerateEmail or GenerateExcel or GenerateXml or GenerateJson or GenerateCsv or CombinePdfs or ProtectPdf;
 
     /// <summary>What a Send email step attaches: nothing, or the run's current document.</summary>
     public static readonly IReadOnlyDictionary<string, string> EmailAttach = new Dictionary<string, string>
@@ -1222,6 +1223,36 @@ public static class NodeCatalog
               "required": ["xml"] }
             """,
             """{ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Payments xmlns:v=\"urn:verso:xml-template\">\n  <Batch>{{batch.id}}</Batch>\n  <Payment v:each=\"payments\" v:as=\"p\">\n    <Number>{{verso.position}}</Number>\n    <Reference>{{p.reference}}</Reference>\n    <Amount currency=\"{{p.currency}}\">{{p.amount}}</Amount>\n  </Payment>\n</Payments>", "fileName": "{{batch.id}}-payments.xml", "indent": true, "schema": "" }"""),
+
+        Node(GenerateCsv, "Generate CSV", "doc",
+            "Makes a CSV file from a list in the run's data (ADR 0075): one row per item, one column per line of 'Columns' (the same lines as Generate Excel), in the separator, decimal mark, date form and encoding the receiver needs. The file becomes the run's document, so Folder output, Upload to SFTP, Send email, Deliver via API and Archive take it. Put it after the step that fetches the list (Query database, Fetch from API, Parse to a list of rows).",
+            [In], [new PortDto(Executions.GenerateCsvStep.Success, "Success", true), new PortDto(Executions.GenerateCsvStep.Failed, "Failed", false)],
+            $$$"""
+            { "type": "object",
+              "properties": {
+                "list": { "type": "string", "title": "List in the data", "minLength": 1, "maxLength": 200, "x-widget": "mono",
+                  "description": "The data path of the list, such as rows or account.entries. Each item must be an object with fields." },
+                "columns": { "type": "string", "title": "Columns (one per line)", "minLength": 1, "maxLength": 4000, "x-widget": "multiline",
+                  "description": "Header = field in each item, such as 'Customer = name' or 'Amount = amount | number'. A type after | makes the field text, a number or a date (read as yyyy-mm-dd, written in the date form below); without one the value is written as it is in the data. Numbers keep their own digits. An empty or missing value gives an empty field. Up to 50 columns." },
+                "header": { "type": "boolean", "title": "Header row", "default": true,
+                  "description": "Writes the column headers as the first row." },
+                "separator": { "type": "string", "title": "Separator", "enum": {{{JsonSerializer.Serialize(Executions.GenerateCsvStep.Separators.Keys)}}}, "x-enumLabels": {{{JsonSerializer.Serialize(Executions.GenerateCsvStep.Separators.Values)}}}, "default": "," },
+                "decimal": { "type": "string", "title": "Decimal mark", "enum": {{{JsonSerializer.Serialize(Executions.GenerateCsvStep.Decimals.Keys)}}}, "x-enumLabels": {{{JsonSerializer.Serialize(Executions.GenerateCsvStep.Decimals.Values)}}}, "default": ".",
+                  "description": "A comma needs a separator other than a comma." },
+                "dateFormat": { "type": "string", "title": "Date form", "enum": {{{JsonSerializer.Serialize(Executions.GenerateCsvStep.DateFormats.Keys)}}}, "default": "{{{Executions.GenerateCsvStep.DefaultDateFormat}}}",
+                  "description": "For date columns. A value with a time adds it as HH:mm or HH:mm:ss, as it was given." },
+                "quote": { "type": "string", "title": "Quote fields", "enum": {{{JsonSerializer.Serialize(Executions.GenerateCsvStep.Quotes.Keys)}}}, "x-enumLabels": {{{JsonSerializer.Serialize(Executions.GenerateCsvStep.Quotes.Values)}}}, "default": "{{{Executions.GenerateCsvStep.QuoteNeeded}}}",
+                  "description": "Only when needed quotes a field that holds the separator, a quote or a line break (RFC 4180); quotes inside are doubled." },
+                "lineEnd": { "type": "string", "title": "Line ends", "enum": {{{JsonSerializer.Serialize(Executions.GenerateCsvStep.LineEnds.Keys)}}}, "x-enumLabels": {{{JsonSerializer.Serialize(Executions.GenerateCsvStep.LineEnds.Values)}}}, "default": "{{{Executions.GenerateCsvStep.LineEndCrlf}}}" },
+                "encoding": { "type": "string", "title": "Encoding", "enum": {{{JsonSerializer.Serialize(Executions.GenerateCsvStep.Encodings.Keys)}}}, "x-enumLabels": {{{JsonSerializer.Serialize(Executions.GenerateCsvStep.Encodings.Values)}}}, "default": "{{{Executions.GenerateCsvStep.EncodingUtf8}}}",
+                  "description": "Excel shows Greek letters in a UTF-8 file only with the byte-order mark. A character the encoding can't hold stops the step; it is never replaced." },
+                "formulas": { "type": "string", "title": "Values that look like formulas", "enum": {{{JsonSerializer.Serialize(Executions.GenerateCsvStep.FormulaOptions.Keys)}}}, "x-enumLabels": {{{JsonSerializer.Serialize(Executions.GenerateCsvStep.FormulaOptions.Values)}}}, "default": "{{{Executions.GenerateCsvStep.FormulasKeep}}}",
+                  "description": "A spreadsheet runs a field starting with = + - or @ as a formula. Keep writes the data exactly (for files a system reads); Neutralise puts ' before such text (for files people open). Numbers are never changed." },
+                "fileName": { "type": "string", "title": "Output filename pattern", "maxLength": 200, "x-widget": "pattern",
+                  "description": "Use fields such as {{batch.id}}-payments.csv. Empty gives document.csv." } },
+              "required": ["list", "columns"] }
+            """,
+            """{ "list": "rows", "columns": "Name = name\nAmount = amount | number", "header": true, "separator": ",", "decimal": ".", "dateFormat": "yyyy-mm-dd", "quote": "needed", "lineEnd": "crlf", "encoding": "utf-8", "formulas": "keep", "fileName": "export.csv" }"""),
 
         Node(GenerateJson, "Generate JSON", "doc",
             "Makes a JSON file from the run's data (ADR 0074): a template of your own, or the data at a path as it is. In a template, { \"v:each\": \"payments\", \"v:as\": \"p\", \"v:item\": { … } } inside [ ] repeats the item for each element of the list, and { \"v:if\": \"field\", \"v:value\": … } leaves a value out when the field is empty. The file becomes the run's document, so Folder output, Upload to SFTP, Send email, Deliver via API and Archive take it. With a JSON Schema the file is checked before it is stored.",
