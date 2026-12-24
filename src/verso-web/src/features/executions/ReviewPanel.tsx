@@ -11,6 +11,9 @@ import { cn } from '@/lib/utils'
 import { formatDateTime } from './format'
 
 type Value = string | number | boolean | null
+/** A row of a list (ADR 0067): plain values by column name. */
+type Row = Record<string, Value>
+type Shown = Value | Row[]
 
 interface ReviewResult {
   reviewer?: string
@@ -18,8 +21,8 @@ interface ReviewResult {
   field?: string
   instructions?: string
   document?: boolean
-  values?: Record<string, Value>
-  original?: Record<string, Value>
+  values?: Record<string, Shown>
+  original?: Record<string, Shown>
   changed?: string[]
   decision?: string
   decidedByName?: string
@@ -49,6 +52,40 @@ function show(value: Value | undefined): string {
   return String(value)
 }
 
+/** The key of one cell of a list in the panel's state and errors: lines[1].amount (rows from 0, as the API names them). */
+const cellKey = (list: string, row: number, column: string) => `${list}[${row}].${column}`
+
+/** A list's columns, in the order they first appear. */
+function columnsOf(rows: Row[]): string[] {
+  const columns: string[] = []
+  for (const row of rows) for (const c of Object.keys(row)) if (!columns.includes(c)) columns.push(c)
+  return columns
+}
+
+/** What a cell shown empty should be typed as: the first filled-in value of its column (so an empty amount is still a number). */
+function columnSample(rows: Row[], column: string): Value {
+  for (const row of rows) {
+    const v = row[column]
+    if (v !== null && v !== undefined) return v
+  }
+  return null
+}
+
+/** Every editable box of the review: plain values by field name, list cells by cellKey. */
+function initialBoxes(shown: Record<string, Shown>): { texts: Record<string, string>; flags: Record<string, boolean> } {
+  const texts: Record<string, string> = {}
+  const flags: Record<string, boolean> = {}
+  const put = (key: string, v: Value) => {
+    if (typeof v === 'boolean') flags[key] = v
+    else texts[key] = show(v)
+  }
+  for (const [key, v] of Object.entries(shown)) {
+    if (Array.isArray(v)) v.forEach((row, i) => Object.entries(row).forEach(([c, cell]) => put(cellKey(key, i, c), cell)))
+    else put(key, v)
+  }
+  return { texts, flags }
+}
+
 /**
  * Human review (ADR 0029): while the run waits, the values to check (editable), the reviewer's instructions, the run's document in a dialog, and Approve /
  * Decline; once decided, who decided, and which fields were changed from what the earlier step found.
@@ -56,10 +93,8 @@ function show(value: Value | undefined): string {
 export function ReviewPanel({ step: s, executionId, onChanged }: { step: ExecutionStepDto; executionId: string; onChanged: () => void }) {
   const result = (s.result ?? {}) as ReviewResult
   const shown = result.values ?? {}
-  const [texts, setTexts] = useState<Record<string, string>>(() => Object.fromEntries(Object.entries(shown).map(([k, v]) => [k, show(v)])))
-  const [flags, setFlags] = useState<Record<string, boolean>>(() =>
-    Object.fromEntries(Object.entries(shown).filter(([, v]) => typeof v === 'boolean').map(([k, v]) => [k, v as boolean])),
-  )
+  const [texts, setTexts] = useState<Record<string, string>>(() => initialBoxes(shown).texts)
+  const [flags, setFlags] = useState<Record<string, boolean>>(() => initialBoxes(shown).flags)
   const [comment, setComment] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -85,15 +120,23 @@ export function ReviewPanel({ step: s, executionId, onChanged }: { step: Executi
   }
 
   const errors: Record<string, string> = {}
-  const values: Record<string, Value> = {}
+  const values: Record<string, Value | Row[]> = {}
+  // One box's value: a check box keeps yes / no; a text box is parsed as the type of `sample` (the value shown, or for an empty list cell its column's).
+  const read = (key: string, original: Value, sample: Value): Value => {
+    if (typeof original === 'boolean') return flags[key] ?? original
+    const parsed = parseValue(sample, texts[key] ?? '')
+    if (parsed.error) errors[key] = parsed.error
+    return parsed.value ?? null
+  }
   for (const [key, original] of Object.entries(shown)) {
-    if (typeof original === 'boolean') {
-      values[key] = flags[key] ?? original
+    if (Array.isArray(original)) {
+      // A list (ADR 0067): the same rows, each with the cells it was shown with.
+      values[key] = original.map((row, i) =>
+        Object.fromEntries(Object.entries(row).map(([c, cell]) => [c, read(cellKey(key, i, c), cell, cell ?? columnSample(original, c))])),
+      )
       continue
     }
-    const parsed = parseValue(original, texts[key] ?? '')
-    if (parsed.error) errors[key] = parsed.error
-    else values[key] = parsed.value ?? null
+    values[key] = read(key, original, original)
   }
 
   const overdue = result.dueAt != null && new Date(result.dueAt).getTime() < Date.now()
@@ -128,7 +171,23 @@ export function ReviewPanel({ step: s, executionId, onChanged }: { step: Executi
         </Button>
       )}
       <div className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5">
-        {Object.entries(shown).map(([key, original]) => (
+        {Object.entries(shown).map(([key, original]) =>
+          Array.isArray(original) ? (
+            <div key={key} className="col-span-2">
+              <span className="font-mono text-ink-2" aria-hidden="true">
+                {key}
+              </span>
+              <ReviewRows
+                list={key}
+                rows={original}
+                texts={texts}
+                flags={flags}
+                errors={errors}
+                onText={(k, v) => setTexts((t) => ({ ...t, [k]: v }))}
+                onFlag={(k, v) => setFlags((f) => ({ ...f, [k]: v }))}
+              />
+            </div>
+          ) : (
           <div key={key} className="contents">
             <span className="font-mono text-ink-2" aria-hidden="true">
               {key}
@@ -167,7 +226,8 @@ export function ReviewPanel({ step: s, executionId, onChanged }: { step: Executi
               </span>
             )}
           </div>
-        ))}
+          ),
+        )}
       </div>
       <label className="mt-2 block">
         <span className="text-ink-3">Comment (optional)</span>
@@ -191,7 +251,72 @@ export function ReviewPanel({ step: s, executionId, onChanged }: { step: Executi
   )
 }
 
-type DocState = { kind: 'loading' } | { kind: 'ready'; url: string } | { kind: 'error'; message: string }
+/**
+ * A list of rows under review (ADR 0067): a table with a box per cell, labelled "<list> row <n> <column>". Rows can't be added or removed; a cell a row
+ * doesn't have is left blank and not editable.
+ */
+function ReviewRows({ list, rows, texts, flags, errors, onText, onFlag }: {
+  list: string
+  rows: Row[]
+  texts: Record<string, string>
+  flags: Record<string, boolean>
+  errors: Record<string, string>
+  onText: (key: string, value: string) => void
+  onFlag: (key: string, value: boolean) => void
+}) {
+  const columns = columnsOf(rows)
+  if (rows.length === 0) return <p className="m-0 mt-0.5 text-ink-3 italic">No rows.</p>
+  return (
+    <div className="mt-1 max-h-96 overflow-auto rounded-md border border-line bg-surface">
+      <table aria-label={list} className="w-full border-collapse text-[13px]">
+        <thead>
+          <tr>
+            <th className="px-1.5 py-1 text-left font-normal text-ink-3"></th>
+            {columns.map((c) => (
+              <th key={c} className="px-1.5 py-1 text-left font-mono font-normal text-ink-2">
+                {c}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, i) => (
+            <tr key={i} className="border-t border-line">
+              <td className="px-1.5 py-1 text-ink-3">{i + 1}</td>
+              {columns.map((c) => {
+                const k = cellKey(list, i, c)
+                const label = `${list} row ${i + 1} ${c}`
+                if (!(c in row)) return <td key={c} />
+                const cell = row[c]
+                return (
+                  <td key={c} className="px-1 py-0.5 align-top">
+                    {typeof cell === 'boolean' ? (
+                      <input type="checkbox" aria-label={label} checked={flags[k] ?? cell} onChange={(ev) => onFlag(k, ev.target.checked)} className="size-4" />
+                    ) : (
+                      <>
+                        <input
+                          aria-label={label}
+                          value={texts[k] ?? ''}
+                          inputMode={typeof (cell ?? columnSample(rows, c)) === 'number' ? 'decimal' : undefined}
+                          aria-invalid={errors[k] ? true : undefined}
+                          onChange={(ev) => onText(k, ev.target.value)}
+                          className={cn('block w-full min-w-20 rounded border bg-surface px-1.5 py-0.5', errors[k] ? 'border-err' : 'border-line')}
+                        />
+                        {errors[k] && <span className="text-err">{errors[k]}</span>}
+                      </>
+                    )}
+                  </td>
+                )
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+type DocState ={ kind: 'loading' } | { kind: 'ready'; url: string } | { kind: 'error'; message: string }
 
 /** The run's document in a dialog, fetched with the user's token and shown from a blob URL (the API checks the SHA-256 and audits the opening). */
 function ReviewDocumentDialog({ executionId, step, onClose }: { executionId: string; step: ExecutionStepDto; onClose: () => void }) {

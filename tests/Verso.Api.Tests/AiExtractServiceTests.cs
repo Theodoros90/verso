@@ -239,6 +239,32 @@ public sealed class AiExtractServiceTests(MigratedDatabaseFixture fixture)
     }
 
     [Fact]
+    public void ReadText_puts_a_pdfs_form_field_values_before_its_page_text_so_the_check_accepts_them()
+    {
+        using var scope = fixture.Factory.Services.CreateScope();
+        var handler = new ApiFetchTests.FakeHandler((_, _) => throw new InvalidOperationException("never called"));
+        var read = new PdfText("Account opening form", 1, null)
+        {
+            FormFields = [new PdfFormField("customerName", "Maria Georgiou"), new PdfFormField("agreesToTerms", "Yes")],
+        };
+
+        var document = Service(scope, handler, pdf: new StubPdf(read)).ReadText([1], ".pdf");
+
+        Assert.Null(document.Problem);
+        Assert.Equal("Form fields:\ncustomerName: Maria Georgiou\nagreesToTerms: Yes\n\nAccount opening form", document.Text);
+
+        // Verso's own check (ADR 0027) reads the same text the model got: a value typed into the form counts as in the document.
+        using var answer = JsonDocument.Parse("""{ "name": "Maria Georgiou" }""");
+        var (values, issues) = ExtractFieldsStep.Check([new ExtractField("name", ExtractFieldsStep.Text, true)], answer.RootElement, document.Text!);
+        Assert.Empty(issues);
+        Assert.Equal("Maria Georgiou", values["name"]!.GetValue<string>());
+
+        // Form fields only (no page text): the block alone.
+        var formOnly = Service(scope, handler, pdf: new StubPdf(new PdfText(null, 1, null) { FormFields = [new PdfFormField("total", "1250.50")] })).ReadText([1], ".pdf");
+        Assert.Equal("Form fields:\ntotal: 1250.50", formOnly.Text);
+    }
+
+    [Fact]
     public async Task With_a_dev_model_the_request_goes_to_the_local_server_without_any_connection()
     {
         var (model, _) = AiExtractDevModel.Create("http://localhost:11434/v1", isDevelopment: true);

@@ -46,7 +46,7 @@ public sealed class HumanReviewExecutionTests(MigratedDatabaseFixture fixture) :
     private static JsonObject Position(int x, int y) => new() { ["x"] = x, ["y"] = y };
 
     /// <summary>File upload → extract (extracted → big; needs-review → review) → review (approved → big); big is an If / else on extracted.total > 1000.</summary>
-    private static JsonObject Definition(string field = "extracted", string reviewer = "operator") => new()
+    private static JsonObject Definition(string field = "extracted", string reviewer = "operator", string fields = "invoiceNumber: text required\ntotal: number required") => new()
     {
         ["nodes"] = new JsonArray(
             new JsonObject { ["id"] = "trigger", ["type"] = "file-upload", ["title"] = "File upload", ["position"] = Position(0, 80), ["config"] = new JsonObject { ["accept"] = "PDF", ["maxSize"] = "1mb", ["who"] = "staff" } },
@@ -56,7 +56,7 @@ public sealed class HumanReviewExecutionTests(MigratedDatabaseFixture fixture) :
                 ["config"] = new JsonObject
                 {
                     ["connection"] = "model-server", ["model"] = "qwen2.5:1.5b", ["source"] = "upload", ["attachment"] = 1,
-                    ["fields"] = "invoiceNumber: text required\ntotal: number required", ["resultName"] = "extracted", ["timeoutSeconds"] = 30,
+                    ["fields"] = fields, ["resultName"] = "extracted", ["timeoutSeconds"] = 30,
                 },
             },
             new JsonObject
@@ -94,9 +94,9 @@ public sealed class HumanReviewExecutionTests(MigratedDatabaseFixture fixture) :
     private Task RunEngineAsync(Guid id) =>
         Kit.RunEngineAsync(id, _printer, fixture.Factory.Services.GetRequiredService<Verso.Application.Documents.IDocumentStore>(), _jobs, aiExtract: _model);
 
-    private async Task<(Guid Id, byte[] Pdf)> WaitingReviewAsync(string field = "extracted", string reviewer = "operator")
+    private async Task<(Guid Id, byte[] Pdf)> WaitingReviewAsync(string field = "extracted", string reviewer = "operator", string? fields = null)
     {
-        var key = await Kit.PublishDefinitionAsync(Definition(field, reviewer));
+        var key = await Kit.PublishDefinitionAsync(fields is null ? Definition(field, reviewer) : Definition(field, reviewer, fields));
         var pdf = SyntheticPdf();
         var id = await UploadAsync(key, pdf);
         await RunEngineAsync(id);
@@ -150,6 +150,54 @@ public sealed class HumanReviewExecutionTests(MigratedDatabaseFixture fixture) :
         Assert.Equal(["total"], details.RootElement.GetProperty("changedFields").EnumerateArray().Select(c => c.GetString()));
         Assert.DoesNotContain("1300", audit, StringComparison.Ordinal); // names, never values
         Assert.DoesNotContain("INV-1001", audit, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_list_with_a_cell_that_failed_its_check_is_reviewed_as_a_table_and_the_corrected_rows_continue()
+    {
+        // ADR 0067: the model returns the statement's rows; one amount isn't a number, so the run goes to review with the list shown as rows.
+        _model.PdfText = "Invoice number: INV-1001\nTotal due 1300\nDescription      Amount\nAccount fee       12.50\nWire transfer     24.00";
+        _model.Result = FakeAiExtract.Answer("""
+            { "invoiceNumber": "INV-1001", "total": 1300,
+              "lines": [ { "description": "Account fee", "amount": 12.5 }, { "description": "Wire transfer", "amount": "24,00" } ] }
+            """);
+        var (id, _) = await WaitingReviewAsync(fields: "invoiceNumber: text required\ntotal: number required\nlines: list(description: text required, amount: number required) required");
+
+        var waiting = await Kit.GetExecutionAsync(id);
+        Assert.Equal("AwaitingApproval", waiting.GetProperty("status").GetString());
+        var issues = Step(waiting, "extract").GetProperty("result").GetProperty("issues");
+        Assert.Equal("lines[1].amount", Assert.Single(issues.EnumerateArray()).GetProperty("field").GetString());
+        var shown = Step(waiting, "review").GetProperty("result").GetProperty("values").GetProperty("lines");
+        Assert.Equal(2, shown.GetArrayLength());
+        Assert.Equal(JsonValueKind.Null, shown[1].GetProperty("amount").ValueKind);
+
+        using (var decided = await DecideAsync(id, new { decision = "approved", values = new { lines = new object[] { new { }, new { amount = 24.0 } } } }))
+        {
+            Assert.Equal(HttpStatusCode.Accepted, decided.StatusCode);
+        }
+
+        await RunEngineAsync(id);
+
+        var done = await Kit.GetExecutionAsync(id);
+        Assert.Equal("Succeeded", done.GetProperty("status").GetString());
+        var review = Step(done, "review").GetProperty("result");
+        Assert.Equal(["lines[1].amount"], review.GetProperty("changed").EnumerateArray().Select(c => c.GetString()));
+        Assert.Equal(24, review.GetProperty("values").GetProperty("lines")[1].GetProperty("amount").GetDecimal());
+        Assert.Equal("Account fee", review.GetProperty("values").GetProperty("lines")[0].GetProperty("description").GetString());
+    }
+
+    [Fact]
+    public async Task A_list_corrected_with_a_different_number_of_rows_is_refused_and_the_run_keeps_waiting()
+    {
+        _model.PdfText = "Total due 1300\nAccount fee 12.50";
+        _model.Result = FakeAiExtract.Answer("""{ "invoiceNumber": null, "total": 1300, "lines": [ { "description": "Account fee", "amount": 12.5 } ] }""");
+        var (id, _) = await WaitingReviewAsync(fields: "invoiceNumber: text required\ntotal: number required\nlines: list(description: text, amount: number)");
+
+        using var refused = await DecideAsync(id, new { decision = "approved", values = new { lines = Array.Empty<object>() } });
+
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Contains("values.lines", await refused.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Equal("AwaitingApproval", (await Kit.GetExecutionAsync(id)).GetProperty("status").GetString());
     }
 
     [Fact]

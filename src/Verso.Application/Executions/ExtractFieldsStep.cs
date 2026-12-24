@@ -6,8 +6,11 @@ using System.Text.RegularExpressions;
 
 namespace Verso.Application.Executions;
 
-/// <summary>One field the Extract fields step asks for (ADR 0027).</summary>
-public sealed record ExtractField(string Name, string Type, bool Required);
+/// <summary>
+/// One field the Extract fields step asks for (ADR 0027). A <c>list</c> field (ADR 0067) has <paramref name="Columns"/>: the cells of each row, each a text,
+/// number or date field whose <c>Required</c> means "filled in every row"; the list's own <c>Required</c> means "at least one row".
+/// </summary>
+public sealed record ExtractField(string Name, string Type, bool Required, IReadOnlyList<ExtractField>? Columns = null);
 
 /// <summary>A value Verso did not accept: the field and a code; the message names the field, never a value.</summary>
 public sealed record ExtractIssue(string? Field, string Code, string Message);
@@ -25,6 +28,16 @@ public static partial class ExtractFieldsStep
     public const int MaxTextValueLength = 1000;
     public const int MaxPdfPages = 50;
     public const int MaxTokens = 2048;
+
+    /// <summary>The answer's token budget when a list is asked for: rows take room (ADR 0067).</summary>
+    public const int MaxTokensWithLists = 8192;
+
+    /// <summary>List fields (ADR 0067): lists per step, columns per list, rows kept, and issues reported per list before the rest are only counted.</summary>
+    public const int MaxLists = 5;
+
+    public const int MaxColumns = 20;
+    public const int MaxListRows = 200;
+    public const int MaxListIssues = 20;
     public const int MaxResponseBytes = 256 * 1024;
     public const int MinTimeoutSeconds = 5;
     public const int MaxTimeoutSeconds = 120;
@@ -40,6 +53,9 @@ public static partial class ExtractFieldsStep
     public const string Text = "text";
     public const string Number = "number";
     public const string Date = "date";
+
+    /// <summary>A list of rows (ADR 0067), written <c>name: list(column: type, ...)</c>; not in <see cref="Types"/>, which are the cell types.</summary>
+    public const string List = "list";
 
     /// <summary>Field types: stored keys and labels.</summary>
     public static readonly IReadOnlyDictionary<string, string> Types = new Dictionary<string, string>
@@ -61,6 +77,9 @@ public static partial class ExtractFieldsStep
 
     [GeneratedRegex(@"^\s*([^\s:]+)\s*:\s*([A-Za-z]+)(?:\s+(required))?\s*$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex FieldLine();
+
+    [GeneratedRegex(@"^\s*([^\s:]+)\s*:\s*list\s*\((.*)\)(?:\s+(required))?\s*$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex ListLine();
 
     [GeneratedRegex(NamePattern, RegexOptions.CultureInvariant)]
     private static partial Regex Name();
@@ -100,7 +119,8 @@ public static partial class ExtractFieldsStep
                 continue;
             }
 
-            var match = FieldLine().Match(line);
+            var list = ListLine().Match(line);
+            var match = list.Success ? list : FieldLine().Match(line);
             if (!match.Success)
             {
                 return (items, $"Line {i + 1}: write a field as name: type, such as total: number required.");
@@ -112,10 +132,10 @@ public static partial class ExtractFieldsStep
                 return (items, $"Line {i + 1}: a field name starts with a letter and has only letters, digits and _ (at most 40 characters).");
             }
 
-            var type = match.Groups[2].Value.ToLowerInvariant();
-            if (!Types.ContainsKey(type))
+            var type = list.Success ? List : match.Groups[2].Value.ToLowerInvariant();
+            if (!list.Success && !Types.ContainsKey(type))
             {
-                return (items, $"Line {i + 1}: the type of '{name}' must be text, number or date.");
+                return (items, $"Line {i + 1}: the type of '{name}' must be text, number or date, or a list such as list(description: text, amount: number).");
             }
 
             if (items.Any(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)))
@@ -128,10 +148,71 @@ public static partial class ExtractFieldsStep
                 return (items, $"At most {MaxFields} fields.");
             }
 
-            items.Add(new ExtractField(name, type, match.Groups[3].Success));
+            List<ExtractField>? columns = null;
+            if (list.Success)
+            {
+                if (items.Count(f => f.Type == List) == MaxLists)
+                {
+                    return (items, $"At most {MaxLists} lists.");
+                }
+
+                string? columnProblem;
+                (columns, columnProblem) = ParseColumns(match.Groups[2].Value, name, i + 1);
+                if (columnProblem is not null)
+                {
+                    return (items, columnProblem);
+                }
+            }
+
+            items.Add(new ExtractField(name, type, match.Groups[3].Success, columns));
         }
 
         return items.Count == 0 ? (items, "List at least one field, one per line, such as invoiceNumber: text required.") : (items, null);
+    }
+
+    /// <summary>The columns of a list field (ADR 0067): <c>name: type</c> with an optional <c> required</c>, separated by commas; text, number or date only.</summary>
+    private static (List<ExtractField> Columns, string? Problem) ParseColumns(string text, string list, int line)
+    {
+        var columns = new List<ExtractField>();
+        if (text.Trim().Length == 0)
+        {
+            return (columns, $"Line {line}: list at least one column in '{list}', such as {list}: list(description: text, amount: number).");
+        }
+
+        foreach (var part in text.Split(','))
+        {
+            var match = FieldLine().Match(part);
+            if (!match.Success)
+            {
+                return (columns, $"Line {line}: write a column as name: type, such as amount: number required.");
+            }
+
+            var name = match.Groups[1].Value;
+            if (!Name().IsMatch(name))
+            {
+                return (columns, $"Line {line}: a column name starts with a letter and has only letters, digits and _ (at most 40 characters).");
+            }
+
+            var type = match.Groups[2].Value.ToLowerInvariant();
+            if (!Types.ContainsKey(type))
+            {
+                return (columns, $"Line {line}: the type of column '{name}' must be text, number or date.");
+            }
+
+            if (columns.Any(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)))
+            {
+                return (columns, $"Line {line}: '{name}' is listed twice in '{list}'.");
+            }
+
+            if (columns.Count == MaxColumns)
+            {
+                return (columns, $"Line {line}: a list has at most {MaxColumns} columns.");
+            }
+
+            columns.Add(new ExtractField(name, type, match.Groups[3].Success));
+        }
+
+        return (columns, null);
     }
 
     /// <summary>The system message: Verso's fixed instructions plus the field list. The document never goes here.</summary>
@@ -143,22 +224,35 @@ public static partial class ExtractFieldsStep
         prompt.AppendLine("Answer with one JSON object that has exactly the fields below and nothing else.");
         prompt.AppendLine("Copy text values exactly as they are written in the document. Use null when a field is not in the document; never guess or invent a value.");
         prompt.AppendLine("Write dates as YYYY-MM-DD. Write numbers as plain numbers with a dot for decimals and no currency symbols or thousands separators.");
+        if (fields.Any(f => f.Type == List))
+        {
+            prompt.AppendLine("For a list, give one object per row of the table, in the document's order, with exactly its columns; use an empty list when there are no rows.");
+        }
+
         prompt.AppendLine("Fields:");
         foreach (var field in fields)
         {
-            prompt.Append(CultureInfo.InvariantCulture, $"- {field.Name}: {Types[field.Type].ToLowerInvariant()}{(field.Required ? " (required)" : "")}\n");
+            var type = field.Type == List
+                ? "list of rows, each with " + string.Join(", ", field.Columns!.Select(c => $"{c.Name} ({Types[c.Type].ToLowerInvariant()}{(c.Required ? ", required" : "")})"))
+                : Types[field.Type].ToLowerInvariant();
+            prompt.Append(CultureInfo.InvariantCulture, $"- {field.Name}: {type}{(field.Required ? " (required)" : "")}\n");
         }
 
         return prompt.ToString();
     }
 
-    /// <summary>The JSON schema of the answer: exactly the declared fields, each a string or a number, or null; nothing else allowed.</summary>
+    /// <summary>
+    /// The JSON schema of the answer: exactly the declared fields, each a string or a number, or null; a list (ADR 0067) an array or null of objects with
+    /// exactly its columns. Nothing else allowed.
+    /// </summary>
     public static JsonObject Schema(IReadOnlyList<ExtractField> fields)
     {
         var properties = new JsonObject();
         foreach (var field in fields)
         {
-            properties[field.Name] = new JsonObject { ["type"] = new JsonArray(field.Type == Number ? "number" : "string", "null") };
+            properties[field.Name] = field.Type == List
+                ? new JsonObject { ["type"] = new JsonArray("array", "null"), ["items"] = Schema(field.Columns!) }
+                : new JsonObject { ["type"] = new JsonArray(field.Type == Number ? "number" : "string", "null") };
         }
 
         return new JsonObject
@@ -177,7 +271,7 @@ public static partial class ExtractFieldsStep
         {
             ["model"] = model,
             ["temperature"] = 0,
-            ["max_tokens"] = MaxTokens,
+            ["max_tokens"] = fields.Any(f => f.Type == List) ? MaxTokensWithLists : MaxTokens,
             ["stream"] = false,
             ["messages"] = new JsonArray(
                 new JsonObject { ["role"] = "system", ["content"] = SystemPrompt(fields) },
@@ -239,13 +333,13 @@ public static partial class ExtractFieldsStep
         foreach (var field in fields)
         {
             var raw = answer.ValueKind == JsonValueKind.Object && answer.TryGetProperty(field.Name, out var v) ? v : default;
-            var (value, code) = field.Type switch
+            if (field.Type == List)
             {
-                Number => CheckNumber(raw),
-                Date => CheckDate(raw),
-                _ => CheckText(raw, haystack),
-            };
+                values[field.Name] = CheckList(field, raw, haystack, issues);
+                continue;
+            }
 
+            var (value, code) = CheckCell(field, raw, haystack);
             if (value is null && code is null && field.Required)
             {
                 code = "missing";
@@ -261,8 +355,113 @@ public static partial class ExtractFieldsStep
         return (values, issues);
     }
 
+    private static (JsonNode? Value, string? Code) CheckCell(ExtractField field, JsonElement raw, string haystack) => field.Type switch
+    {
+        Number => CheckNumber(raw),
+        Date => CheckDate(raw),
+        _ => CheckText(raw, haystack),
+    };
+
+    /// <summary>
+    /// A list field (ADR 0067): null when absent (<c>missing</c> if required), not a list (<c>not_a_list</c>) or longer than <see cref="MaxListRows"/>
+    /// (<c>too_many_rows</c>); otherwise every row with exactly its columns, each cell checked like a single value. A cell that fails is null with an issue
+    /// named <c>list[row].column</c>; a row that is not an object has every cell null (<c>not_a_row</c>). At most <see cref="MaxListIssues"/> issues per
+    /// list, then one <c>more_issues</c> with the count. A required list with no rows is <c>missing</c>.
+    /// </summary>
+    private static JsonArray? CheckList(ExtractField field, JsonElement raw, string haystack, List<ExtractIssue> issues)
+    {
+        void Report(string name, string code, string message) => issues.Add(new ExtractIssue(name, code, message));
+
+        if (raw.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
+        {
+            if (field.Required)
+            {
+                Report(field.Name, "missing", MessageFor(field.Name, "missing"));
+            }
+
+            return null;
+        }
+
+        if (raw.ValueKind != JsonValueKind.Array)
+        {
+            Report(field.Name, "not_a_list", MessageFor(field.Name, "not_a_list"));
+            return null;
+        }
+
+        if (raw.GetArrayLength() > MaxListRows)
+        {
+            Report(field.Name, "too_many_rows", MessageFor(field.Name, "too_many_rows"));
+            return null;
+        }
+
+        var rows = new JsonArray();
+        var reported = 0;
+        var more = 0;
+        void Cell(string name, string code, string message)
+        {
+            if (reported < MaxListIssues)
+            {
+                Report(name, code, message);
+                reported++;
+            }
+            else
+            {
+                more++;
+            }
+        }
+
+        var index = 0;
+        foreach (var element in raw.EnumerateArray())
+        {
+            var row = new JsonObject();
+            if (element.ValueKind != JsonValueKind.Object)
+            {
+                Cell($"{field.Name}[{index}]", "not_a_row", $"Row {index + 1} of '{field.Name}' is not a row of values.");
+                foreach (var column in field.Columns!)
+                {
+                    row[column.Name] = null;
+                }
+            }
+            else
+            {
+                foreach (var column in field.Columns!)
+                {
+                    var cell = element.TryGetProperty(column.Name, out var c) ? c : default;
+                    var (value, code) = CheckCell(column, cell, haystack);
+                    if (value is null && code is null && column.Required)
+                    {
+                        code = "missing";
+                    }
+
+                    row[column.Name] = value;
+                    if (code is not null)
+                    {
+                        Cell($"{field.Name}[{index}].{column.Name}", code, $"Row {index + 1} of '{field.Name}': {MessageFor(column.Name, code)}");
+                    }
+                }
+            }
+
+            rows.Add(row);
+            index++;
+        }
+
+        if (more > 0)
+        {
+            Report(field.Name, "more_issues", $"{more} more values in '{field.Name}' were not accepted.");
+        }
+
+        if (rows.Count == 0 && field.Required)
+        {
+            Report(field.Name, "missing", MessageFor(field.Name, "missing"));
+        }
+
+        return rows;
+    }
+
     public static string MessageFor(string? field, string code) => code switch
     {
+        "not_a_list" => $"The value found for '{field}' is not a list of rows.",
+        "too_many_rows" => $"'{field}' has more than {MaxListRows} rows; the list was not kept.",
         "missing" => $"'{field}' is required but was not found in the document.",
         "not_in_document" => $"The value found for '{field}' does not appear in the document's text.",
         "not_a_number" => $"The value found for '{field}' is not a number.",

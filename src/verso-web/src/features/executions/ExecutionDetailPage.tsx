@@ -396,13 +396,51 @@ function ExtractFieldsResult({ result }: { result: unknown }) {
           <div key={name} className="contents">
             <dt className="font-mono text-ink-3">{name}</dt>
             <dd className={cn('m-0', value === null || value === undefined ? 'text-ink-3 italic' : 'font-medium text-ink')}>
-              {value === null || value === undefined ? 'not found' : String(value)}
+              {value === null || value === undefined ? 'not found' : Array.isArray(value) ? <ExtractedRows name={name} rows={value} /> : String(value)}
             </dd>
           </div>
         ))}
       </dl>
       {r?.model && <p className="m-0 mt-0.5 text-ink-3">Read by {r.model}{r.truncated ? ' (only the start of a long document)' : ''}</p>}
     </div>
+  )
+}
+
+const MAX_SHOWN_ROWS = 50
+
+/** A list an Extract fields step kept (ADR 0067), as a table: at most 50 rows, an empty cell shown as a dash. */
+function ExtractedRows({ name, rows }: { name: string; rows: unknown[] }) {
+  if (rows.length === 0) return <span className="font-normal text-ink-3 italic">no rows</span>
+  const records = rows.map((r) => (r && typeof r === 'object' && !Array.isArray(r) ? (r as Record<string, unknown>) : {}))
+  const columns: string[] = []
+  for (const r of records) for (const c of Object.keys(r)) if (!columns.includes(c)) columns.push(c)
+  const cell = (v: unknown) => (v === null || v === undefined ? '—' : String(v))
+  return (
+    <>
+      <table aria-label={name} className="border-collapse font-normal">
+        <thead>
+          <tr>
+            {columns.map((c) => (
+              <th key={c} className="pr-3 text-left font-mono font-normal text-ink-3">
+                {c}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {records.slice(0, MAX_SHOWN_ROWS).map((r, i) => (
+            <tr key={i}>
+              {columns.map((c) => (
+                <td key={c} className="pr-3 text-ink">
+                  {cell(r[c])}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {records.length > MAX_SHOWN_ROWS && <span className="text-ink-3">and {records.length - MAX_SHOWN_ROWS} more rows</span>}
+    </>
   )
 }
 

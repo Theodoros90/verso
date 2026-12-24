@@ -18,9 +18,15 @@ public static class HumanReview
     public const int MaxTextLength = 1000;
     public const int MaxInstructionsLength = 500;
 
+    /// <summary>A list of rows (ADR 0067) is shown as a table of at most this many rows, each of at most <see cref="MaxColumns"/> plain values.</summary>
+    public const int MaxRows = 200;
+
+    public const int MaxColumns = 20;
+
     /// <summary>
     /// The values a person reviews: <paramref name="data"/>[<paramref name="field"/>] must be an object of at most <see cref="MaxValues"/> plain values
-    /// (text, numbers, true / false or null). Anything else (missing, a list, nested objects) can't be reviewed: a problem in the author's words.
+    /// (text, numbers, true / false or null) or lists of rows (ADR 0067: at most <see cref="MaxRows"/> objects of at most <see cref="MaxColumns"/> plain
+    /// values each; a list counts as one value). Anything else (missing, nested objects, other lists) can't be reviewed: a problem in the author's words.
     /// </summary>
     public static (JsonObject? Values, string? Problem) Reviewable(JsonElement data, string field)
     {
@@ -37,9 +43,29 @@ public static class HumanReview
                 return (null, $"'{field}' holds more than {MaxValues} values; a review shows at most {MaxValues}.");
             }
 
-            if (property.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+            if (property.Value.ValueKind == JsonValueKind.Array)
             {
-                return (null, $"'{field}.{property.Name}' is a list or a group; a review shows only plain values (text, numbers, yes / no).");
+                if (property.Value.GetArrayLength() > MaxRows)
+                {
+                    return (null, $"'{field}.{property.Name}' has more than {MaxRows} rows; a review shows at most {MaxRows}.");
+                }
+
+                foreach (var row in property.Value.EnumerateArray())
+                {
+                    if (row.ValueKind != JsonValueKind.Object || row.EnumerateObject().Any(c => c.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array))
+                    {
+                        return (null, $"'{field}.{property.Name}' is a list or a group that isn't rows of plain values; a review shows plain values (text, numbers, yes / no) and lists of rows of them.");
+                    }
+
+                    if (row.EnumerateObject().Count() > MaxColumns)
+                    {
+                        return (null, $"A row of '{field}.{property.Name}' has more than {MaxColumns} values; a review shows at most {MaxColumns} per row.");
+                    }
+                }
+            }
+            else if (property.Value.ValueKind == JsonValueKind.Object)
+            {
+                return (null, $"'{field}.{property.Name}' is a list or a group; a review shows only plain values (text, numbers, yes / no) and lists of rows of them.");
             }
 
             values[property.Name] = JsonNode.Parse(property.Value.GetRawText());
@@ -79,6 +105,16 @@ public static class HumanReview
                 continue;
             }
 
+            if (before is JsonArray rows)
+            {
+                if (CorrectRows(property.Name, rows, property.Value, changed, problems) is { } correctedRows)
+                {
+                    corrected[property.Name] = correctedRows;
+                }
+
+                continue;
+            }
+
             var (after, problem) = Accept(before, property.Value);
             if (problem is not null)
             {
@@ -95,6 +131,73 @@ public static class HumanReview
         }
 
         return problems.Count > 0 ? (null, changed, problems) : (corrected, changed, null);
+    }
+
+    /// <summary>
+    /// A corrected list of rows (ADR 0067): the same number of rows as shown, each an object whose cells were shown, each cell checked like a single value
+    /// (a cell not sent keeps its value). Changed cells are added to <paramref name="changed"/> as <c>list[row].column</c>; problems are keyed
+    /// <c>values.list</c>, <c>values.list[row]</c> or <c>values.list[row].column</c> and never quote a value. Null when there is a problem.
+    /// </summary>
+    private static JsonArray? CorrectRows(string name, JsonArray shown, JsonElement submitted, List<string> changed, Dictionary<string, string[]> problems)
+    {
+        if (submitted.ValueKind != JsonValueKind.Array || submitted.GetArrayLength() != shown.Count)
+        {
+            problems[$"values.{name}"] = [$"Send the same {shown.Count} rows that were shown."];
+            return null;
+        }
+
+        var corrected = (JsonArray)shown.DeepClone();
+        var cellsChanged = new List<string>();
+        var failed = false;
+        var index = 0;
+        foreach (var row in submitted.EnumerateArray())
+        {
+            var rowKey = $"{name}[{index}]";
+            var before = shown[index] as JsonObject;
+            if (row.ValueKind != JsonValueKind.Object || before is null)
+            {
+                problems[$"values.{rowKey}"] = ["Send a row as an object of column names and values."];
+                failed = true;
+                index++;
+                continue;
+            }
+
+            foreach (var cell in row.EnumerateObject())
+            {
+                var cellKey = $"{rowKey}.{cell.Name}";
+                if (!before.TryGetPropertyValue(cell.Name, out var shownCell))
+                {
+                    problems[$"values.{cellKey}"] = ["This column was not part of the review."];
+                    failed = true;
+                    continue;
+                }
+
+                var (after, problem) = Accept(shownCell, cell.Value);
+                if (problem is not null)
+                {
+                    problems[$"values.{cellKey}"] = [problem];
+                    failed = true;
+                    continue;
+                }
+
+                if (!JsonNode.DeepEquals(shownCell, after))
+                {
+                    cellsChanged.Add(cellKey);
+                }
+
+                corrected[index]![cell.Name] = after;
+            }
+
+            index++;
+        }
+
+        if (failed)
+        {
+            return null;
+        }
+
+        changed.AddRange(cellsChanged);
+        return corrected;
     }
 
     private static (JsonNode? Value, string? Problem) Accept(JsonNode? before, JsonElement value)

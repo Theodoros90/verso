@@ -1432,7 +1432,7 @@ public static class NodeCatalog
                 "attachment": { "type": "integer", "title": "Which attachment", "minimum": 1, "maximum": {{Executions.ExtractFieldsStep.MaxAttachment}}, "x-showWhen": { "field": "source", "equals": "attachment" },
                   "description": "1 is the email's first accepted attachment." },
                 "fields": { "type": "string", "title": "Fields (one per line)", "minLength": 1, "maxLength": {{Executions.ExtractFieldsStep.MaxFieldsText}}, "x-widget": "multiline",
-                  "description": "One line per field, as name: type, adding required when the run can't go on without it, such as invoiceNumber: text required. Types: text, number, date. Up to {{Executions.ExtractFieldsStep.MaxFields}}." },
+                  "description": "One line per field, as name: type, adding required when the run can't go on without it, such as invoiceNumber: text required. Types: text, number, date. Up to {{Executions.ExtractFieldsStep.MaxFields}}. For a table's rows, a list: lines: list(description: text required, amount: number) (up to {{Executions.ExtractFieldsStep.MaxColumns}} columns, {{Executions.ExtractFieldsStep.MaxListRows}} rows kept)." },
                 "resultName": { "type": "string", "title": "Result name", "minLength": 1, "maxLength": 30, "pattern": "{{Escape(Executions.DatabaseQueryStep.ResultNamePattern)}}", "x-widget": "mono",
                   "description": "The field of the data the values are stored in, such as extracted." },
                 "timeoutSeconds": { "type": "integer", "title": "Time limit (seconds)", "minimum": {{Executions.ExtractFieldsStep.MinTimeoutSeconds}}, "maximum": {{Executions.ExtractFieldsStep.MaxTimeoutSeconds}} } },

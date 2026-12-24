@@ -7,7 +7,8 @@ using Verso.Rendering;
 namespace Verso.Application.Connections;
 
 /// <summary>
-/// Worker side of the Extract fields step (ADR 0027). <see cref="ReadText"/> turns a staged file into text (PDF through <see cref="IPdfTextReader"/>, text
+/// Worker side of the Extract fields step (ADR 0027). <see cref="ReadText"/> turns a staged file into text (PDF through <see cref="IPdfTextReader"/>, its form
+/// field values first (ADR 0066), text
 /// files as strict UTF-8; images are not supported). <see cref="RunAsync"/> resolves the API connection exactly as Fetch from API does (active, stored addresses
 /// valid, hosts allowed, secret decrypted last), posts one chat-completions request and returns the model's JSON object. Failures are results with a code, never
 /// exceptions (except cancellation); nothing here logs the text, the answer or the secret.
@@ -26,12 +27,12 @@ public sealed class AiExtractService(IVersoDbContext db, ISecretProtector secret
         {
             case ".pdf":
                 var read = pdf.Read(content, ExtractFieldsStep.MaxPdfPages);
-                if (read.Problem is not null || read.Text is null)
+                if (read.Problem is not null || (read.Text is null && read.FormFields.Count == 0))
                 {
-                    return new DocumentText(null, read.Pages, 0, false, read.Problem == PdfText.NoText ? "extract.no_text" : "extract.unreadable");
+                    return new DocumentText(null, read.Pages, 0, false, read.Problem == PdfText.NoText || read.Problem is null ? "extract.no_text" : "extract.unreadable");
                 }
 
-                text = read.Text;
+                text = WithFormFields(read);
                 pages = read.Pages;
                 break;
             case ".txt" or ".csv" or ".xml" or ".json":
@@ -62,6 +63,32 @@ public sealed class AiExtractService(IVersoDbContext db, ISecretProtector secret
 
         var (limited, truncated) = ExtractFieldsStep.Limit(text);
         return new DocumentText(limited, pages, text.Length, truncated, null);
+    }
+
+    /// <summary>
+    /// The document text of a PDF (ADR 0066): a fillable PDF's form values first, one <c>name: value</c> line each under "Form fields:", then a blank line and
+    /// the page text. They go first because they are short and exact, and so survive when a long document is cut at <see cref="ExtractFieldsStep.MaxDocumentChars"/>.
+    /// The step's check reads this same text, so a value typed into the form counts as in the document.
+    /// </summary>
+    internal static string WithFormFields(PdfText read)
+    {
+        if (read.FormFields.Count == 0)
+        {
+            return read.Text ?? "";
+        }
+
+        var text = new StringBuilder("Form fields:");
+        foreach (var field in read.FormFields)
+        {
+            text.Append('\n').Append(field.Name).Append(": ").Append(field.Value);
+        }
+
+        if (!string.IsNullOrEmpty(read.Text))
+        {
+            text.Append("\n\n").Append(read.Text);
+        }
+
+        return text.ToString();
     }
 
     public async Task<AiExtractResult> RunAsync(AiExtractRequest request, CancellationToken ct)

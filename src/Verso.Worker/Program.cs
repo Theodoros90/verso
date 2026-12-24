@@ -41,7 +41,7 @@ builder.Services.AddSingleton<IPdfCombiner, PdfSharpCombiner>();
 // Protect PDF: AES-256 encryption of a PDF the run made (PDFsharp; ADR 0056). Its passwords come from IPdfPasswords (Infrastructure).
 builder.Services.AddSingleton<IPdfProtector, PdfSharpProtector>();
 
-// Extract fields: reads the text layer of uploaded or emailed PDFs (PdfPig; nothing in the PDF runs; ADR 0027).
+// Extract fields: reads the text layer and form field values of uploaded or emailed PDFs (PdfPig; nothing in the PDF runs; ADR 0027, ADR 0066).
 builder.Services.AddSingleton<IPdfTextReader, PdfPigTextReader>();
 
 // Send email: the bank's SMTP relay from the Email section (ADR 0006); credentials only from the environment or a secret store.

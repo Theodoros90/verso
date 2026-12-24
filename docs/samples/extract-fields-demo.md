@@ -72,7 +72,7 @@ Publish, then on the workflow list choose **Upload file…** on the card and upl
 
 ## What happens
 
-1. The Worker reads the PDF's text (no OCR: a scanned PDF fails with "no text to read").
+1. The Worker reads the PDF's text, and, for a fillable PDF, the values typed into its form fields, which go first as `name: value` lines (ADR 0066). No OCR: a scanned PDF without filled-in form fields fails with "no text to read".
 2. It sends the text and the three field names to the model, once, and asks for exactly those fields as JSON.
 3. Verso checks the answer: `INV-2026-0042` must appear in the text (it does), `2026-11-30` must be a date, `1250` a number. All pass, so the run leaves by **Extracted** and the data now holds:
 

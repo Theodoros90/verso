@@ -471,6 +471,59 @@ describe('Execution detail', () => {
     expect(api.decisions[0]!.body).toEqual({ decision: 'approved', values: { invoiceNumber: 'INV-1001', total: '1300.50', amount: 15 }, iteration: 0 })
   })
 
+  it('reviews a list of rows as a table whose cells are corrected one by one (ADR 0067)', async () => {
+    const api = stubApi(
+      execution('AwaitingApproval', [
+        step('review', 'human-review', 'Waiting', {
+          title: 'Check the statement',
+          result: {
+            reviewer: 'operator', field: 'extracted',
+            values: { iban: 'CY17', lines: [{ description: 'Account fee', amount: 12.5 }, { description: 'Wire transfer', amount: null }] },
+          } as never,
+        }),
+      ]),
+      [],
+    )
+    open()
+    const user = userEvent.setup()
+
+    const panel = await screen.findByTestId('review-panel')
+    const table = within(panel).getByRole('table', { name: 'lines' })
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['', 'description', 'amount'])
+    expect(within(table).getByLabelText('lines row 1 description')).toHaveValue('Account fee')
+
+    await user.type(within(table).getByLabelText('lines row 2 amount'), 'x')
+    expect(within(panel).getByText('A number, such as 1250.50')).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: /Approve values/ })).toBeDisabled()
+    await user.clear(within(table).getByLabelText('lines row 2 amount'))
+    await user.type(within(table).getByLabelText('lines row 2 amount'), '24')
+    await user.click(within(panel).getByRole('button', { name: /Approve values/ }))
+
+    await waitFor(() => expect(api.decisions).toHaveLength(1))
+    expect(api.decisions[0]!.body).toEqual({
+      decision: 'approved',
+      values: { iban: 'CY17', lines: [{ description: 'Account fee', amount: 12.5 }, { description: 'Wire transfer', amount: 24 }] },
+      iteration: 0,
+    })
+  })
+
+  it('shows a list an Extract fields step kept as a table of rows (ADR 0067)', async () => {
+    stubApi(
+      execution('Succeeded', [
+        step('extract', 'ai-extract', 'Succeeded', {
+          title: 'Extract fields',
+          outputPort: 'extracted',
+          result: { model: 'm1', fields: { iban: 'CY17', lines: [{ description: 'Account fee', amount: 12.5 }, { description: 'Wire transfer', amount: null }] }, issues: [] } as never,
+        }),
+      ]),
+      [],
+    )
+    open()
+
+    const table = await screen.findByRole('table', { name: 'lines' })
+    expect(within(table).getAllByRole('row').map((r) => r.textContent)).toEqual(['descriptionamount', 'Account fee12.5', 'Wire transfer—'])
+  })
+
   it("shows a Draft text step's draft and gives a long draft a multi-line box in the review", async () => {
     const draft = 'Dear Kestrel Logistics Ltd, invoice INV-1001 for EUR 1,250.00 is attached and is due on 30 December 2026.'
     stubApi(

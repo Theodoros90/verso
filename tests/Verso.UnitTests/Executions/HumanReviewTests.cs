@@ -85,6 +85,67 @@ public sealed class HumanReviewTests
         Assert.DoesNotContain(problems.Values.SelectMany(v => v), m => m.Contains("SECRET", StringComparison.Ordinal) || m.Contains("a lot", StringComparison.Ordinal));
     }
 
+    // ---- Lists of rows (ADR 0067) ----
+
+    private static JsonObject ShownWithList() => JsonNode.Parse("""
+        { "iban": "CY17002001280000001200527600",
+          "lines": [ { "description": "Account fee", "amount": 12.5 }, { "description": "Wire transfer", "amount": null } ] }
+        """)!.AsObject();
+
+    [Fact]
+    public void Reviewable_takes_a_list_of_rows_of_plain_values_as_one_value()
+    {
+        var (values, problem) = HumanReview.Reviewable(Json("""{ "extracted": { "iban": "x", "lines": [ { "description": "Account fee", "amount": 12.5 }, { "description": null, "amount": 3 } ], "empty": [] } }"""), "extracted");
+
+        Assert.Null(problem);
+        Assert.Equal(["iban", "lines", "empty"], values!.Select(p => p.Key));
+        Assert.Equal(2, values!["lines"]!.AsArray().Count);
+    }
+
+    [Theory]
+    [InlineData("""{ "extracted": { "lines": [ { "a": [1] } ] } }""", "'extracted.lines' is a list or a group")]
+    [InlineData("""{ "extracted": { "lines": [ { "a": 1 }, 2 ] } }""", "'extracted.lines' is a list or a group")]
+    public void Reviewable_refuses_a_list_whose_rows_are_not_plain(string data, string expected) =>
+        Assert.Contains(expected, HumanReview.Reviewable(Json(data), "extracted").Problem, StringComparison.Ordinal);
+
+    [Fact]
+    public void Reviewable_limits_rows_and_cells_per_row()
+    {
+        var rows = string.Join(',', Enumerable.Range(0, HumanReview.MaxRows + 1).Select(_ => """{ "a": 1 }"""));
+        Assert.Contains($"more than {HumanReview.MaxRows} rows", HumanReview.Reviewable(Json($$"""{ "x": { "lines": [{{rows}}] } }"""), "x").Problem, StringComparison.Ordinal);
+
+        var cells = string.Join(", ", Enumerable.Range(0, HumanReview.MaxColumns + 1).Select(i => $"\"c{i}\": 1"));
+        Assert.Contains($"more than {HumanReview.MaxColumns} values", HumanReview.Reviewable(Json($$"""{ "x": { "lines": [ { {{cells}} } ] } }"""), "x").Problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Correct_applies_cell_corrections_to_a_list_and_names_the_changed_cells()
+    {
+        var (corrected, changed, problems) = HumanReview.Correct(ShownWithList(), Json("""
+            { "lines": [ { "amount": 12.5 }, { "description": "Wire transfer", "amount": 24 } ] }
+            """));
+
+        Assert.Null(problems);
+        Assert.Equal("""[{"description":"Account fee","amount":12.5},{"description":"Wire transfer","amount":24}]""", corrected!["lines"]!.ToJsonString());
+        Assert.Equal(["lines[1].amount"], changed);
+    }
+
+    [Fact]
+    public void Correct_refuses_a_list_with_other_rows_unknown_cells_or_wrong_types()
+    {
+        Assert.Equal("Send the same 2 rows that were shown.", HumanReview.Correct(ShownWithList(), Json("""{ "lines": [ { "amount": 1 } ] }""")).Problems!["values.lines"][0]);
+        Assert.Equal("Send the same 2 rows that were shown.", HumanReview.Correct(ShownWithList(), Json("""{ "lines": "x" }""")).Problems!["values.lines"][0]);
+
+        var (corrected, _, problems) = HumanReview.Correct(ShownWithList(), Json("""
+            { "lines": [ { "amount": "a lot", "secret": "CY00" }, 7 ] }
+            """));
+        Assert.Null(corrected);
+        Assert.Equal(["values.lines[0].amount", "values.lines[0].secret", "values.lines[1]"], problems!.Keys);
+        Assert.Equal("A number, or empty.", problems["values.lines[0].amount"][0]);
+        Assert.Equal("This column was not part of the review.", problems["values.lines[0].secret"][0]);
+        Assert.Equal("Send a row as an object of column names and values.", problems["values.lines[1]"][0]);
+    }
+
     [Fact]
     public void Correct_limits_text_and_refuses_a_non_object()
     {
