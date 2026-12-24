@@ -219,7 +219,7 @@ public sealed class FolderInputTests : IDisposable
         var rows = await RowsAsync(key);
         Assert.Equal(3, rows.Count);
         Assert.All(rows, r => Assert.Equal((FolderFileStatus.Completed, FolderFileOutcome.Failed, "file.invalid_json", (Guid?)null), (r.Status, r.Outcome, r.ErrorCode, r.ExecutionId)));
-        Assert.Contains("JSON, XML, CSV and Excel", rows.Single(r => r.FileName == "invoice.docx").ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("JSON, XML, CSV, Excel and text files", rows.Single(r => r.FileName == "invoice.docx").ErrorMessage, StringComparison.Ordinal);
         Assert.Empty(_jobs.Enqueued);
         Assert.Equal(6, FilesIn("out/failed").Length); // three files and three error files
     }
@@ -245,6 +245,31 @@ public sealed class FolderInputTests : IDisposable
         var inputs = await db.Executions.AsNoTracking().Where(e => rows.Select(r => r.ExecutionId).Contains(e.Id)).Select(e => e.InputPayload).ToListAsync();
         Assert.Contains(inputs, i => JsonNode.Parse(i)!["content"]!.GetValue<string>() == "<?xml version=\"1.0\"?><A><B>1</B></A>");
         Assert.Contains(inputs, i => JsonNode.Parse(i)!["content"]!.GetValue<string>() == "id,name\n1,Ann");
+    }
+
+    [Fact]
+    public async Task TextAndDatFiles_AreSubmittedUntrimmed_WithHowTheyWereSent_AndBlankOnesFail()
+    {
+        // ADR 0069: a fixed-width line may start with spaces, and a legacy file may be in a single-byte code page.
+        var key = await PublishAsync(Trigger(pattern: "*"));
+        Drop("accounts.txt", "   ACC001 Maria   \r\n");
+        byte[] greek = [0x44, 0xC1, 0xEB, 0xF6, 0xE1, 0x0D, 0x0A]; // "DΑλφα" in Windows-1253: not UTF-8
+        File.WriteAllBytes(Path.Combine(_root, "in", "LEGACY.DAT"), greek);
+        File.SetLastWriteTimeUtc(Path.Combine(_root, "in", "LEGACY.DAT"), DateTime.UtcNow.AddSeconds(-5));
+        Drop("blank.txt", " \r\n \r\n");
+
+        await PassAsync();
+
+        var rows = await RowsAsync(key);
+        Assert.Equal(3, rows.Count);
+        Assert.Equal((FolderFileOutcome.Failed, "file.empty"), (rows.Single(r => r.FileName == "blank.txt").Outcome, rows.Single(r => r.FileName == "blank.txt").ErrorCode));
+        await using var scope = _fixture.Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<VersoDbContext>();
+        var ids = rows.Where(r => r.ExecutionId is not null).Select(r => r.ExecutionId).ToList();
+        Assert.Equal(2, ids.Count);
+        var inputs = await db.Executions.AsNoTracking().Where(e => ids.Contains(e.Id)).Select(e => e.InputPayload).ToListAsync();
+        Assert.Contains(inputs, i => JsonNode.Parse(i)!["content"]!.GetValue<string>() == "   ACC001 Maria   \r\n" && JsonNode.Parse(i)!["contentEncoding"]!.GetValue<string>() == "utf-8");
+        Assert.Contains(inputs, i => JsonNode.Parse(i)!["content"]!.GetValue<string>() == Convert.ToBase64String(greek) && JsonNode.Parse(i)!["contentEncoding"]!.GetValue<string>() == "base64");
     }
 
     [Fact]

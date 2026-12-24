@@ -13,7 +13,8 @@ namespace Verso.Application.Executions;
 public sealed record ParseIssue(string Code, string Message);
 
 /// <summary>The parsed record (or, with Records "all", the data holding the list of records), or the reason there is none.</summary>
-public sealed record ParseResult(JsonElement? Data, string? Format, ParseIssue? Issue, int? Records = null);
+/// <param name="Sections">A fixed-width file with record types (ADR 0069): how many records each section had.</param>
+public sealed record ParseResult(JsonElement? Data, string? Format, ParseIssue? Issue, int? Records = null, IReadOnlyDictionary<string, int>? Sections = null);
 
 /// <summary>
 /// The Parse step (prototype: "Parse JSON / XML / CSV"). Reads raw file content from a field of the submitted data and
@@ -24,6 +25,7 @@ public sealed record ParseResult(JsonElement? Data, string? Format, ParseIssue? 
 /// <item>XML: the root element's name is kept as the top-level property. Child elements become properties (repeated names become
 /// an array), attributes become "@name", and text next to attributes becomes "#text". Namespaces are dropped; DTDs are refused.</item>
 /// <item>CSV: the first row names the columns; the delimiter (comma, semicolon, tab or pipe) is detected; each row is an object.</item>
+/// <item>Fixed-width (ADR 0069, never auto-detected): fields at the positions of the author's layout, optionally in record-type sections with control totals.</item>
 /// </list>
 /// XML and CSV carry only text, so values that are plain decimal numbers can be read as numbers (setting "numbers").
 /// With Records "one" (the default and every step saved before) the record must be a single object, so a list is accepted only when
@@ -59,14 +61,27 @@ public static partial class RecordParser
         [Json] = "JSON",
         [Xml] = "XML",
         [Csv] = "CSV",
+        [Fixed] = "Fixed-width",
     };
 
-    /// <summary>UTF-8 content is the field's text itself. The others are single-byte code pages: the field then holds the file's bytes as base64.</summary>
+    /// <summary>
+    /// UTF-8 content is the field's text itself. The others are single-byte code pages: the field then holds the file's bytes as base64,
+    /// unless an input says otherwise in <see cref="Ingestion.FlatTextFile.EncodingField"/> (ADR 0069).
+    /// </summary>
     public static readonly IReadOnlyDictionary<string, string> Encodings = new Dictionary<string, string>
     {
         ["utf-8"] = "UTF-8",
         ["windows-1253"] = "Windows-1253 (Greek)",
         ["iso-8859-1"] = "ISO-8859-1",
+        ["ibm037"] = "IBM037 (EBCDIC, US / international)",
+        ["ibm875"] = "IBM875 (EBCDIC, Greek)",
+    };
+
+    private static readonly Dictionary<string, int> CodePages = new()
+    {
+        ["windows-1253"] = 1253,
+        ["ibm037"] = 37,
+        ["ibm875"] = 875,
     };
 
     private static readonly char[] Delimiters = [',', ';', '\t', '|'];
@@ -84,14 +99,26 @@ public static partial class RecordParser
             return Fail("parse.no_content", $"There is no text at '{source}' in the submitted data.");
         }
 
-        var text = Decode(field.GetString()!, encoding);
+        // ADR 0069: a .txt / .dat file from one of Verso's inputs says how its content was sent: as text (it was valid UTF-8) or as base64.
+        var sentAs = source == DefaultSource && DataPath.TryResolve(data, Ingestion.FlatTextFile.EncodingField, out var marker) && marker.ValueKind == JsonValueKind.String
+            ? marker.GetString()
+            : null;
+        if (sentAs == Ingestion.FlatTextFile.Base64 && encoding == "utf-8")
+        {
+            return Fail("parse.encoding", "The file isn't UTF-8 text; choose its code page in Encoding.");
+        }
+
+        var text = sentAs == Ingestion.FlatTextFile.Utf8 && encoding != "utf-8"
+            ? Decode(Convert.ToBase64String(Encoding.UTF8.GetBytes(field.GetString()!)), encoding) // the text was the file's bytes read as UTF-8: read them in the chosen code page
+            : Decode(field.GetString()!, encoding);
         if (text is null)
         {
             return Fail("parse.encoding", $"The value at '{source}' isn't valid base64, which is how {Encodings.GetValueOrDefault(encoding, encoding)} content is sent.");
         }
 
-        text = text.TrimStart('﻿').Trim();
-        if (text.Length == 0)
+        // A fixed-width file keeps its spaces: a first field may be blank, a last one padded (only blank lines are dropped, later).
+        text = format == Fixed ? text.TrimStart('﻿') : text.TrimStart('﻿').Trim();
+        if (text.Trim().Length == 0)
         {
             return Fail("parse.no_content", $"The content at '{source}' is empty.");
         }
@@ -102,6 +129,7 @@ public static partial class RecordParser
         }
 
         JsonNode? root;
+        Dictionary<string, int>? sections = null;
         try
         {
             root = format switch
@@ -109,6 +137,7 @@ public static partial class RecordParser
                 Json => JsonNode.Parse(text, documentOptions: new JsonDocumentOptions { MaxDepth = MaxDepth }),
                 Xml => FromXml(text, numbers),
                 Csv => FromCsv(text, numbers),
+                Fixed => FromFixed(text, config, out sections),
                 _ => throw new ParseException("parse.format", $"Unknown format '{format}'."),
             };
         }
@@ -155,7 +184,7 @@ public static partial class RecordParser
             return Fail("parse.not_record", "The content isn't a record (an object with named fields).");
         }
 
-        return new ParseResult(JsonSerializer.SerializeToElement(record), format, null);
+        return new ParseResult(JsonSerializer.SerializeToElement(record), format, null, Sections: sections);
     }
 
     private static ParseResult Fail(string code, string message) => new(null, null, new ParseIssue(code, message));
@@ -215,8 +244,8 @@ public static partial class RecordParser
             return encoding switch
             {
                 "iso-8859-1" => Encoding.Latin1.GetString(bytes),
-                // The code page provider ships with the shared framework; it only needs asking for by name.
-                _ => (CodePagesEncodingProvider.Instance.GetEncoding(encoding) ?? Encoding.UTF8).GetString(bytes),
+                // The code page provider ships with the shared framework; it only needs asking for.
+                _ => ((CodePages.TryGetValue(encoding, out var page) ? CodePagesEncodingProvider.Instance.GetEncoding(page) : CodePagesEncodingProvider.Instance.GetEncoding(encoding)) ?? Encoding.UTF8).GetString(bytes),
             };
         }
         catch (FormatException)

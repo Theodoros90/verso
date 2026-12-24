@@ -366,11 +366,24 @@ public sealed partial class FolderIngestion(
                 await SubmitAsync(file, data.RootElement, runAgain, counters, ct);
             }
         }
+        else if (FlatTextFile.IsFlatName(file.FileName))
+        {
+            // A .txt / .dat file, such as a fixed-width file, untrimmed and with how it was sent (ADR 0069).
+            using var flat = FlatTextFile.Data(content.Content);
+            if (flat is null)
+            {
+                file.Route(FolderFileOutcome.Failed, "file.empty", "The file holds nothing but blank space.");
+            }
+            else
+            {
+                await SubmitAsync(file, flat.RootElement, runAgain, counters, ct);
+            }
+        }
         else if ((IsTextName(file.FileName) ? WrapText(content.Content) : ParseObject(content.Content)) is not { } data)
         {
             file.Route(FolderFileOutcome.Failed, "file.invalid_json", IsJsonName(file.FileName)
                 ? "The file isn't a JSON object (synthetic invoice data is expected)."
-                : "Only JSON, XML, CSV and Excel files can be read (.json, .xml, .csv, .xlsx).");
+                : "Only JSON, XML, CSV, Excel and text files can be read (.json, .xml, .csv, .xlsx, .txt, .dat).");
         }
         else
         {

@@ -23,6 +23,7 @@
   <ItemGroup>
     <!-- Shared synthetic fixtures, copied next to the test assembly. -->
     <None Include="..\fixtures\**\*.json" LinkBase="fixtures" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\fixtures\uploads\*.dat" LinkBase="fixtures\uploads" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\fixtures\ocr\*.png;..\fixtures\ocr\*.jpg;..\fixtures\ocr\*.tif" LinkBase="fixtures\ocr" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>

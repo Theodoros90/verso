@@ -39,6 +39,21 @@ public sealed class UploadRulesTests
     }
 
     [Fact]
+    public void Txt_and_dat_files_may_be_in_a_single_byte_code_page_but_never_another_kind_of_file()
+    {
+        // ADR 0069: "DΑλφα" in Windows-1253 isn't UTF-8 but is a legacy text file.
+        var accepted = UploadRules.ParseAccept("TXT, DAT");
+        byte[] greek = [0x44, 0xC1, 0xEB, 0xF6, 0xE1, 0x0D, 0x0A];
+        Assert.Null(UploadRules.Check("legacy.txt", greek, accepted));
+        Assert.Null(UploadRules.Check("LEGACY.DAT", greek, accepted));
+        Assert.Equal("upload.content_mismatch", UploadRules.Check("a.dat", [0x61, 0x00, 0x62], accepted)!.Code);
+        Assert.Equal("upload.content_mismatch", UploadRules.Check("a.dat", Utf8("%PDF-1.7 body"), accepted)!.Code);
+        Assert.Equal("upload.content_mismatch", UploadRules.Check("a.dat", [0x50, 0x4B, 0x03, 0x04, 0x14, 0x00], accepted)!.Code);
+        Assert.Equal("upload.content_mismatch", UploadRules.Check("a.txt", [0x49, 0x49, 0x2A, 0x00, 0x08], accepted)!.Code);
+        Assert.Equal("upload.type_not_allowed", UploadRules.Check("a.dat", Utf8("x"), All)!.Code); // DAT only when the step accepts it
+    }
+
+    [Fact]
     public void Check_accepts_text_types_and_rejects_malformed_json()
     {
         Assert.Null(UploadRules.Check("a.json", Utf8("""{"a":1}"""), All));

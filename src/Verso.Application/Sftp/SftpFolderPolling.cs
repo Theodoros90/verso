@@ -298,6 +298,13 @@ public sealed partial class SftpFolderPolling(
                 : (JsonDocument.Parse(JsonSerializer.Serialize(new Dictionary<string, string> { ["content"] = csv })), null);
         }
 
+        if (Ingestion.FlatTextFile.IsFlatName(fileName))
+        {
+            // ADR 0069: untrimmed, with how it was sent (text or base64).
+            var flat = Ingestion.FlatTextFile.Data(content);
+            return flat is null ? (null, "file.empty") : (flat, null);
+        }
+
         if (extension is ".xml" or ".csv")
         {
             var bytes = content.AsSpan();

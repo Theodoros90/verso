@@ -691,6 +691,15 @@ public static class GraphValidator
 
                 break;
 
+            case NodeCatalog.ParseContent when Setting(c, "format") == Executions.RecordParser.Fixed:
+                // ADR 0069: the layout, record code position, record length and checks, read by the same code as at run time.
+                foreach (var problem in Executions.RecordParser.CheckFixedLayout(c))
+                {
+                    yield return new(Error, "config.invalid", problem.Message, NodeId: node.Id, Field: problem.Field);
+                }
+
+                break;
+
             case NodeCatalog.MapFields:
                 if (Count(c, "rows") == 0)
                 {

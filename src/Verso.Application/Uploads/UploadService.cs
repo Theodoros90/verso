@@ -325,6 +325,19 @@ public sealed partial class UploadService(
                 return JsonDocument.Parse(withSheet);
             }
         }
+        else if (Ingestion.FlatTextFile.IsFlatName(type.Extension) && content.LongLength <= 3L * ExecutionService.MaxDataChars)
+        {
+            // ADR 0069: a .txt / .dat file untrimmed, as text when it is UTF-8, else as base64, with a marker saying which.
+            if (Ingestion.FlatTextFile.Fields(content) is { } fields)
+            {
+                fields["upload"] = reference.DeepClone();
+                var withFlat = fields.ToJsonString(PayloadJson);
+                if (withFlat.Length <= ExecutionService.MaxDataChars)
+                {
+                    return JsonDocument.Parse(withFlat);
+                }
+            }
+        }
         else if (type.IsText && content.LongLength <= 3L * ExecutionService.MaxDataChars)
         {
             var bytes = content.AsSpan();

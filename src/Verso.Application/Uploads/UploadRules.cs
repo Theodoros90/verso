@@ -36,6 +36,8 @@ public static class UploadRules
         ["CSV"] = new(".csv", "text/csv", true),
         ["JSON"] = new(".json", "application/json", true),
         ["TXT"] = new(".txt", "text/plain", true),
+        // ADR 0069: a flat file from a legacy or banking system, such as a fixed-width file; it may be in a single-byte code page.
+        ["DAT"] = new(".dat", "text/plain", true),
         ["PNG"] = new(".png", "image/png", false),
         ["JPG"] = new(".jpg", "image/jpeg", false),
         // ADR 0068 addendum 1: a scanned TIFF (one page or several) for Extract fields and Classify document, read through OCR.
@@ -124,6 +126,7 @@ public static class UploadRules
             ".png" => content.StartsWith(PngHeader),
             ".jpg" => content.StartsWith(JpgHeader),
             TiffExtension => content.StartsWith(TiffLittleHeader) || content.StartsWith(TiffBigHeader),
+            ".txt" or ".dat" => IsFlatText(content),
             _ => IsPlainText(content, type.Extension == ".json"),
         };
         return ok ? null : new("upload.content_mismatch", "The content of the file does not match its file name extension.");
@@ -162,6 +165,14 @@ public static class UploadRules
 
         return !json || IsSingleJsonValue(content.StartsWith(Utf8Bom) ? content[Utf8Bom.Length..] : content);
     }
+
+    /// <summary>
+    /// A .txt or .dat file (ADR 0069): text in any code page, so it need not be UTF-8, but no NUL byte and not another known kind of file.
+    /// </summary>
+    private static bool IsFlatText(ReadOnlySpan<byte> content) =>
+        !content.Contains((byte)0) && !content.StartsWith(PdfHeader) && !content.StartsWith(PngHeader) && !content.StartsWith(JpgHeader)
+        && !content.StartsWith(TiffLittleHeader) && !content.StartsWith(TiffBigHeader) && !content.StartsWith(CompoundFileHeader)
+        && !Ingestion.ExcelWorkbook.LooksLikeZip(content);
 
     private static ReadOnlySpan<byte> Utf8Bom => [0xEF, 0xBB, 0xBF];
 
