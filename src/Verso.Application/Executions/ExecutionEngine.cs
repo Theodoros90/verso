@@ -794,6 +794,7 @@ public sealed partial class ExecutionEngine(
         or (NodeCatalog.FolderOutput, FolderOutputStep.Failed)
         or (NodeCatalog.GenerateExcel, GenerateExcelStep.Failed)
         or (NodeCatalog.GenerateXml, GenerateXmlStep.Failed)
+        or (NodeCatalog.GenerateJson, GenerateJsonStep.Failed)
         or (NodeCatalog.AppendExcel, AppendExcelStep.Failed)
         or (NodeCatalog.DeliverApi, DeliverApiStep.Failed)
         or (NodeCatalog.RequestSignature, RequestSignatureStep.Failed or RequestSignatureStep.NotSigned)
@@ -1030,6 +1031,7 @@ public sealed partial class ExecutionEngine(
         NodeCatalog.GenerateEmail => GenerateEmailAsync(run, node, ct),
         NodeCatalog.GenerateExcel => GenerateExcelAsync(run, node, ct),
         NodeCatalog.GenerateXml => GenerateXmlAsync(run, node, ct),
+        NodeCatalog.GenerateJson => GenerateJsonAsync(run, node, ct),
         NodeCatalog.AppendExcel => AppendExcelAsync(run, node, ct),
         NodeCatalog.CombinePdfs => CombinePdfsAsync(run, node, ct),
         NodeCatalog.ProtectPdf => ProtectPdfAsync(run, node, ct),
@@ -3115,6 +3117,85 @@ public sealed partial class ExecutionEngine(
     }
 
     /// <summary>
+    /// Generate JSON (ADR 0074): the step's JSON template filled from the run's data (items repeated with <c>v:each</c>, values left out with <c>v:if</c>), or
+    /// the data at a path as it is, checked against the step's JSON Schema when it has one, and stored like any generated document. A value the data doesn't
+    /// have or a file the schema refuses is the data's fault: port 'failed' (the run ends Rejected unless handled). The result holds counts and the file's
+    /// name, never a value.
+    /// </summary>
+    private async Task<Outcome> GenerateJsonAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        var execution = run.Execution;
+        if (await FindDocumentAsync(execution.Id, node.Id, run.Iteration, ct) is { } existing)
+        {
+            run.Document = existing;
+            return new Outcome(GenerateJsonStep.Success, DocumentResult(existing, []));
+        }
+
+        // Both are checked when the workflow is published: only a definition changed outside Verso gets past them here.
+        var mode = GenerateJsonStep.Mode(node.Config);
+        JsonDocumentTemplate? template = null;
+        if (mode == GenerateJsonStep.ModeTemplate)
+        {
+            (template, var problem) = JsonDocumentTemplate.Parse(GenerateJsonStep.Template(node.Config));
+            if (template is null)
+            {
+                throw new StepException("json.bad_settings", $"Step '{node.Title}' has a JSON template that can't be used ({problem!.Code}).", retryable: false);
+            }
+        }
+        else if (GenerateJsonStep.DataPathOf(node.Config) is { Length: > 0 } dataPath && !Verso.Rendering.Binding.DataPath.IsValid(dataPath))
+        {
+            throw new StepException("json.bad_settings", $"Step '{node.Title}' has a data path that can't be used (json.data_path_invalid).", retryable: false);
+        }
+
+        JsonSchemaCheck.Compiled? schema = null;
+        if (GenerateJsonStep.Schema(node.Config).Trim().Length > 0)
+        {
+            (schema, var schemaProblem) = JsonSchemaCheck.Compile(GenerateJsonStep.Schema(node.Config));
+            if (schema is null)
+            {
+                throw new StepException("json.bad_settings", $"Step '{node.Title}' has a schema that can't be used ({schemaProblem!.Code}).", retryable: false);
+            }
+        }
+
+        var indent = GenerateJsonStep.Indent(node.Config);
+        JsonDocumentTemplate.Rendered rendered;
+        if (template is not null)
+        {
+            var reserved = MetadataFileStep.ReservedValues(execution.Id, execution.WorkflowKey, execution.WorkflowVersionNumber, execution.StartedAt ?? clock.GetUtcNow(), null);
+            rendered = template.Render(run.Data, reserved, indent, ct);
+        }
+        else
+        {
+            rendered = JsonDocumentTemplate.RenderData(run.Data, GenerateJsonStep.DataPathOf(node.Config), indent, ct);
+        }
+
+        if (rendered.Bytes is not { } content)
+        {
+            return new Outcome(GenerateJsonStep.Failed, new { issues = rendered.Issues });
+        }
+
+        if (schema is not null && JsonSchemaCheck.Validate(schema, content, ct) is { Count: > 0 } schemaIssues)
+        {
+            return new Outcome(GenerateJsonStep.Failed, new { issues = schemaIssues });
+        }
+
+        var key = DocumentKeys.Staging(execution.Id, node.Id, run.Iteration, DocumentNames.Json);
+        await store.WriteAsync(key, content, ct);
+
+        var pattern = PatternText.Resolve(GenerateJsonStep.Text(node.Config, "fileName") is { Length: > 0 } name ? name : GenerateJsonStep.DefaultFileName, run.Data, run.Formats);
+        var document = Document.Generate(
+            execution.Id, node.Id, templateVersionId: null, DocumentNames.FileName(pattern.Text, DocumentNames.Json), content.LongLength,
+            DocumentKeys.Sha256Hex(content), store.Provider, key, clock.GetUtcNow(), iteration: run.Iteration, contentType: Document.JsonContentType);
+        db.Documents.Add(document);
+        run.Document = document;
+        return new Outcome(GenerateJsonStep.Success, new
+        {
+            documentId = document.Id, document.FileName, document.SizeBytes, document.Sha256, mode, items = rendered.Repeated, schemaChecked = schema is not null,
+            warnings = pattern.Missing.Select(p => $"fileName: no value for '{p}'"),
+        });
+    }
+
+    /// <summary>
     /// Add rows to Excel (ADR 0065): reads the workbook from a configured location, adds the list's rows below the first sheet's last row (or builds a new
     /// workbook when the file isn't there and the step says to create it) and puts it back under a temporary name, then renames it over the old one after
     /// checking that the file is still the one that was read. Data the step can't turn into rows is port 'failed'. Trouble before the rename is retried when
@@ -4207,7 +4288,7 @@ public sealed partial class ExecutionEngine(
                 execution.Reject("data.excel_invalid", $"The data can't be added to the workbook in step '{last.Title}' (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
-            case (NodeCatalog.GeneratePdf or NodeCatalog.GenerateDocx or NodeCatalog.GenerateEmail or NodeCatalog.GenerateExcel or NodeCatalog.GenerateXml, "failed"):
+            case (NodeCatalog.GeneratePdf or NodeCatalog.GenerateDocx or NodeCatalog.GenerateEmail or NodeCatalog.GenerateExcel or NodeCatalog.GenerateXml or NodeCatalog.GenerateJson, "failed"):
                 execution.Reject("document.data_incomplete", $"The data can't produce a complete document in step '{last.Title}' (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;

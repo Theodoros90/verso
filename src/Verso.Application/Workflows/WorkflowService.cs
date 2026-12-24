@@ -673,6 +673,24 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 };
             })
             .ToList();
+        // Generate JSON steps (ADR 0074): the mode, the template or data path (structure and data paths, no values) and, when a schema is set, its SHA-256 and size.
+        var jsonDocuments = parsed.Nodes.Where(n => n.Type == NodeCatalog.GenerateJson)
+            .Select(n =>
+            {
+                var schema = Executions.GenerateJsonStep.Schema(n.Config).Trim();
+                var mode = Executions.GenerateJsonStep.Mode(n.Config);
+                return new
+                {
+                    nodeId = n.Id,
+                    mode,
+                    template = mode == Executions.GenerateJsonStep.ModeTemplate ? Executions.GenerateJsonStep.Template(n.Config) : null,
+                    dataPath = mode == Executions.GenerateJsonStep.ModeData ? Executions.GenerateJsonStep.DataPathOf(n.Config) : null,
+                    fileName = Executions.GenerateJsonStep.Text(n.Config, "fileName"),
+                    schemaSha256 = schema.Length > 0 ? Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(schema))) : null,
+                    schemaLength = schema.Length > 0 ? schema.Length : (int?)null,
+                };
+            })
+            .ToList();
         // Protect PDF steps (ADR 0056): how each password is made. Only the TEMPLATE of a data password, never a value or a generated password.
         var pdfProtections = parsed.Nodes.Where(n => n.Type == NodeCatalog.ProtectPdf)
             .Select(n =>
@@ -874,6 +892,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (xmlDocuments.Count > 0)
         {
             details["xmlDocuments"] = xmlDocuments;
+        }
+
+        if (jsonDocuments.Count > 0)
+        {
+            details["jsonDocuments"] = jsonDocuments;
         }
 
         if (pdfProtections.Count > 0)

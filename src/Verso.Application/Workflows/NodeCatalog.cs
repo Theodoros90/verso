@@ -69,6 +69,7 @@ public static class NodeCatalog
     public const string ProtectPdf = "protect-pdf";
     public const string GenerateExcel = "generate-excel";
     public const string GenerateXml = "generate-xml";
+    public const string GenerateJson = "generate-json";
     public const string AppendExcel = "append-excel";
     public const string AssemblePack = "assemble-pack";
     public const string SendEmail = "send-email";
@@ -106,7 +107,7 @@ public static class NodeCatalog
         || (type == RequestSignature && Executions.RequestSignatureStep.IsReal(config));
 
     /// <summary>Every step that leaves a document for a later Archive step: the template steps and the HTML email (which needs no template).</summary>
-    public static bool ProducesDocument(string type) => IsDocumentStep(type) || type is GenerateEmail or GenerateExcel or GenerateXml or CombinePdfs or ProtectPdf;
+    public static bool ProducesDocument(string type) => IsDocumentStep(type) || type is GenerateEmail or GenerateExcel or GenerateXml or GenerateJson or CombinePdfs or ProtectPdf;
 
     /// <summary>What a Send email step attaches: nothing, or the run's current document.</summary>
     public static readonly IReadOnlyDictionary<string, string> EmailAttach = new Dictionary<string, string>
@@ -1221,6 +1222,27 @@ public static class NodeCatalog
               "required": ["xml"] }
             """,
             """{ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Payments xmlns:v=\"urn:verso:xml-template\">\n  <Batch>{{batch.id}}</Batch>\n  <Payment v:each=\"payments\" v:as=\"p\">\n    <Number>{{verso.position}}</Number>\n    <Reference>{{p.reference}}</Reference>\n    <Amount currency=\"{{p.currency}}\">{{p.amount}}</Amount>\n  </Payment>\n</Payments>", "fileName": "{{batch.id}}-payments.xml", "indent": true, "schema": "" }"""),
+
+        Node(GenerateJson, "Generate JSON", "doc",
+            "Makes a JSON file from the run's data (ADR 0074): a template of your own, or the data at a path as it is. In a template, { \"v:each\": \"payments\", \"v:as\": \"p\", \"v:item\": { … } } inside [ ] repeats the item for each element of the list, and { \"v:if\": \"field\", \"v:value\": … } leaves a value out when the field is empty. The file becomes the run's document, so Folder output, Upload to SFTP, Send email, Deliver via API and Archive take it. With a JSON Schema the file is checked before it is stored.",
+            [In], [new PortDto(Executions.GenerateJsonStep.Success, "Success", true), new PortDto(Executions.GenerateJsonStep.Failed, "Failed", false)],
+            $$$"""
+            { "type": "object",
+              "properties": {
+                "mode": { "type": "string", "title": "Write", "enum": {{{JsonSerializer.Serialize(Executions.GenerateJsonStep.Modes.Keys)}}}, "x-enumLabels": {{{JsonSerializer.Serialize(Executions.GenerateJsonStep.Modes.Values)}}}, "default": "{{{Executions.GenerateJsonStep.ModeTemplate}}}",
+                  "description": "A template of my own: you type the file. The data as it is: the run's data at a path, with Verso's own field names (reshape it first with Transform data)." },
+                "json": { "type": "string", "title": "JSON template", "maxLength": {{{Executions.GenerateJsonStep.MaxTemplateLength}}}, "x-widget": "multiline", "x-showWhen": { "field": "mode", "equals": "{{{Executions.GenerateJsonStep.ModeTemplate}}}" },
+                  "description": "A JSON object or list. A field standing as a whole value, such as \"amount\": {{p.amount}}, is written as JSON (text in quotes, numbers exactly as in the data, a group or a list as its JSON, null as null); a field inside quotes, such as \"ref\": \"INV-{{p.ref}}\", is written as text. Fields can't be property names. Inside [ ], { \"v:each\": \"list\", \"v:as\": \"p\", \"v:item\": … } repeats the item per element (nested up to {{{Executions.JsonDocumentTemplate.MaxNesting}}} deep); { \"v:if\": \"field\", \"v:value\": … } is left out when the field is empty. Values Verso fills in: {{{string.Join(", ", Executions.JsonDocumentTemplate.ReservedNames)}}} (the item's number, inside v:each)." },
+                "dataPath": { "type": "string", "title": "Data path", "maxLength": 200, "x-widget": "mono", "x-showWhen": { "field": "mode", "equals": "{{{Executions.GenerateJsonStep.ModeData}}}" },
+                  "description": "Which part of the run's data to write, such as invoice or batch.payments. Leave empty for all of it." },
+                "fileName": { "type": "string", "title": "Output filename pattern", "maxLength": 200, "x-widget": "pattern",
+                  "description": "Use fields such as {{batch.id}}-payments.json. Empty gives document.json." },
+                "indent": { "type": "boolean", "title": "Indent the file", "default": true,
+                  "description": "Writes one value per line, indented by two spaces. Off writes no spaces at all." },
+                "schema": { "type": "string", "title": "JSON Schema (optional)", "maxLength": {{{Executions.GenerateJsonStep.MaxSchemaLength}}}, "x-widget": "multiline",
+                  "description": "Paste a JSON Schema. The file is checked against it before it is stored; a file that doesn't match takes the Failed output. Verso checks {{{string.Join(", ", Executions.JsonSchemaCheck.Keywords)}}} (formats {{{string.Join(", ", Executions.JsonSchemaCheck.CheckedFormats)}}}); any other keyword is refused, and $ref only points at #/$defs/… of the same schema." } } }
+            """,
+            """{ "mode": "template", "json": "{\n  \"batch\": \"{{batch.id}}\",\n  \"payments\": [\n    {\n      \"v:each\": \"payments\",\n      \"v:as\": \"p\",\n      \"v:item\": {\n        \"number\": {{verso.position}},\n        \"reference\": \"{{p.reference}}\",\n        \"amount\": {{p.amount}},\n        \"currency\": \"{{p.currency}}\"\n      }\n    }\n  ]\n}", "dataPath": "", "fileName": "{{batch.id}}-payments.json", "indent": true, "schema": "" }"""),
 
         Node(CombinePdfs, "Combine PDFs", "doc",
             "Joins the PDFs this run has already generated into one PDF, with optional bookmarks. Documents made by Generate PDF steps earlier on the path (and, in a For each loop, for the same item) are used.",

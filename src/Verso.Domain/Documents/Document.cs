@@ -24,6 +24,8 @@ public sealed class Document
     public const string XlsxContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
     /// <summary>A Generate XML step's document (ADR 0073).</summary>
     public const string XmlContentType = "application/xml";
+    /// <summary>A Generate JSON step's document (ADR 0074).</summary>
+    public const string JsonContentType = "application/json";
 
     private Document() { } // EF Core
 

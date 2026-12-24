@@ -75,7 +75,7 @@ async function problemOf(response: Response): Promise<ApiError> {
 
 /** Binary content (a PDF, Word, HTML email or ZIP pack file), fetched with the user's token. */
 export async function requestBlob(url: string, signal?: AbortSignal): Promise<Blob> {
-  const response = await send(url, { signal }, 'application/pdf, application/vnd.openxmlformats-officedocument.wordprocessingml.document, text/html, application/zip, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/xml, application/problem+json')
+  const response = await send(url, { signal }, 'application/pdf, application/vnd.openxmlformats-officedocument.wordprocessingml.document, text/html, application/zip, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/xml, application/json, application/problem+json')
   if (!response.ok) throw await problemOf(response)
   return response.blob()
 }
