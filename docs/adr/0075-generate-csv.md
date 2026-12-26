@@ -1,6 +1,6 @@
 # ADR 0075: Generate CSV step (a CSV file with one row per item of a list, stored as the run's document)
 
-- Status: accepted (2026-12-24) and implemented the same day, awaiting acceptance. The owner answered "proceed with best approach", so the defaults below stand: open question 1 `keep`, 2 per step, 3 quoted. The other open questions stay open. The deviations made while building are under "Implementation notes".
+- Status: accepted (2026-12-24) and implemented the same day; implementation accepted by the owner 2026-12-26. The owner answered "proceed with best approach", so the defaults below stand: open question 1 `keep`, 2 per step, 3 quoted. The other open questions stay open. The deviations made while building are under "Implementation notes".
 - Requested by the product owner on 2026-12-24. The owner asked whether the app supports CSV as a tabular data export. Claude answered that it does only in part:
   - Write metadata file (ADR 0046 addendum 1) writes CSV, but its rows are fixed: it can't write one row per item of a list.
   - That file goes straight to SFTP or a folder and is never the run's document, and it is capped at 256 KB.
