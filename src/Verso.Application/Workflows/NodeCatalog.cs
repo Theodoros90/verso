@@ -71,6 +71,7 @@ public static class NodeCatalog
     public const string GenerateXml = "generate-xml";
     public const string GenerateJson = "generate-json";
     public const string GenerateCsv = "generate-csv";
+    public const string GenerateText = "generate-text";
     public const string AppendExcel = "append-excel";
     public const string AssemblePack = "assemble-pack";
     public const string SendEmail = "send-email";
@@ -108,7 +109,7 @@ public static class NodeCatalog
         || (type == RequestSignature && Executions.RequestSignatureStep.IsReal(config));
 
     /// <summary>Every step that leaves a document for a later Archive step: the template steps and the HTML email (which needs no template).</summary>
-    public static bool ProducesDocument(string type) => IsDocumentStep(type) || type is GenerateEmail or GenerateExcel or GenerateXml or GenerateJson or GenerateCsv or CombinePdfs or ProtectPdf;
+    public static bool ProducesDocument(string type) => IsDocumentStep(type) || type is GenerateEmail or GenerateExcel or GenerateXml or GenerateJson or GenerateCsv or GenerateText or CombinePdfs or ProtectPdf;
 
     /// <summary>What a Send email step attaches: nothing, or the run's current document.</summary>
     public static readonly IReadOnlyDictionary<string, string> EmailAttach = new Dictionary<string, string>
@@ -1253,6 +1254,26 @@ public static class NodeCatalog
               "required": ["list", "columns"] }
             """,
             """{ "list": "rows", "columns": "Name = name\nAmount = amount | number", "header": true, "separator": ",", "decimal": ".", "dateFormat": "yyyy-mm-dd", "quote": "needed", "lineEnd": "crlf", "encoding": "utf-8", "formulas": "keep", "fileName": "export.csv" }"""),
+
+        Node(GenerateText, "Generate text", "doc",
+            "Makes a plain text file from a template of your own (ADR 0076): a report, a print or mailing file, or a fixed-width file for a legacy system. Lines between {{#each payments as p}} and {{/each}} repeat for each item; lines between {{#if field}} and {{/if}} are written only when the field has a value. Filters such as {{p.amount | implied:2 | zeros:12}} or {{p.name | left:30}} place values at a fixed width. The file becomes the run's document, so Folder output, Upload to SFTP, Send email, Deliver via API and Archive take it.",
+            [In], [new PortDto(Executions.GenerateTextStep.Success, "Success", true), new PortDto(Executions.GenerateTextStep.Failed, "Failed", false)],
+            $$$"""
+            { "type": "object",
+              "properties": {
+                "text": { "type": "string", "title": "Text template", "minLength": 1, "maxLength": {{{Executions.GenerateTextStep.MaxTemplateLength}}}, "x-widget": "multiline",
+                  "description": "The file as it should look, with fields such as {{invoice.number}}. Block lines, each alone on its line and never written: {{#each list as p}} … {{/each}} (nested up to {{{Executions.TextDocumentTemplate.MaxNesting}}} deep), {{#if field}} … {{else}} … {{/if}}. Filters after |: {{{string.Join(", ", Verso.Rendering.Binding.Filters.Names)}}} (in the workflow's format set), and {{{string.Join(", ", Executions.TextDocumentTemplate.FixedFilters)}}} (FORM is one of {{{string.Join(", ", Executions.TextDocumentTemplate.DateForms.Keys)}}}; decimals and implied never round). Values Verso fills in: {{{string.Join(", ", Executions.TextDocumentTemplate.ReservedNames)}}} (the item's number, inside each). A value with a line break stops the step." },
+                "lineEnd": { "type": "string", "title": "Line ends", "enum": {{{JsonSerializer.Serialize(Executions.GenerateTextStep.LineEnds.Keys)}}}, "x-enumLabels": {{{JsonSerializer.Serialize(Executions.GenerateTextStep.LineEnds.Values)}}}, "default": "{{{Executions.GenerateTextStep.LineEndCrlf}}}" },
+                "recordLength": { "type": "string", "title": "Record length (optional)", "maxLength": 4, "pattern": "^([1-9][0-9]{0,3})?$", "x-widget": "mono",
+                  "description": "For a fixed-width file: every line must be exactly this many characters, or the step stops. Needed when there are no line ends." },
+                "encoding": { "type": "string", "title": "Encoding", "enum": {{{JsonSerializer.Serialize(Executions.GenerateTextStep.Encodings.Keys)}}}, "x-enumLabels": {{{JsonSerializer.Serialize(Executions.GenerateTextStep.Encodings.Values)}}}, "default": "{{{Executions.GenerateTextStep.EncodingUtf8}}}",
+                  "description": "A character the encoding can't hold stops the step; it is never replaced." },
+                "overflow": { "type": "string", "title": "A value longer than its width", "enum": {{{JsonSerializer.Serialize(Executions.GenerateTextStep.Overflows.Keys)}}}, "x-enumLabels": {{{JsonSerializer.Serialize(Executions.GenerateTextStep.Overflows.Values)}}}, "default": "{{{Executions.GenerateTextStep.OverflowRefuse}}}" },
+                "fileName": { "type": "string", "title": "Output filename pattern", "maxLength": 200, "x-widget": "pattern",
+                  "description": "Use fields such as {{batch.id}}-payments.txt. It ends in {{{string.Join(", ", Executions.GenerateTextStep.Extensions)}}} (.txt when it has none of them). Empty gives document.txt." } },
+              "required": ["text"] }
+            """,
+            """{ "text": "PAYMENTS {{batch.id}}\n{{#each payments as p}}\n{{verso.position | zeros:4}} {{p.reference | left:16}} {{p.amount | decimals:2 | right:12}}\n{{/each}}\nTOTAL {{payments | count}} {{payments | sum:amount | decimals:2}}", "lineEnd": "crlf", "recordLength": "", "encoding": "utf-8", "overflow": "refuse", "fileName": "{{batch.id}}-payments.txt" }"""),
 
         Node(GenerateJson, "Generate JSON", "doc",
             "Makes a JSON file from the run's data (ADR 0074): a template of your own, or the data at a path as it is. In a template, { \"v:each\": \"payments\", \"v:as\": \"p\", \"v:item\": { … } } inside [ ] repeats the item for each element of the list, and { \"v:if\": \"field\", \"v:value\": … } leaves a value out when the field is empty. The file becomes the run's document, so Folder output, Upload to SFTP, Send email, Deliver via API and Archive take it. With a JSON Schema the file is checked before it is stored.",

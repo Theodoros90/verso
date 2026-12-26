@@ -796,6 +796,7 @@ public sealed partial class ExecutionEngine(
         or (NodeCatalog.GenerateXml, GenerateXmlStep.Failed)
         or (NodeCatalog.GenerateJson, GenerateJsonStep.Failed)
         or (NodeCatalog.GenerateCsv, GenerateCsvStep.Failed)
+        or (NodeCatalog.GenerateText, GenerateTextStep.Failed)
         or (NodeCatalog.AppendExcel, AppendExcelStep.Failed)
         or (NodeCatalog.DeliverApi, DeliverApiStep.Failed)
         or (NodeCatalog.RequestSignature, RequestSignatureStep.Failed or RequestSignatureStep.NotSigned)
@@ -1034,6 +1035,7 @@ public sealed partial class ExecutionEngine(
         NodeCatalog.GenerateXml => GenerateXmlAsync(run, node, ct),
         NodeCatalog.GenerateJson => GenerateJsonAsync(run, node, ct),
         NodeCatalog.GenerateCsv => GenerateCsvAsync(run, node, ct),
+        NodeCatalog.GenerateText => GenerateTextAsync(run, node, ct),
         NodeCatalog.AppendExcel => AppendExcelAsync(run, node, ct),
         NodeCatalog.CombinePdfs => CombinePdfsAsync(run, node, ct),
         NodeCatalog.ProtectPdf => ProtectPdfAsync(run, node, ct),
@@ -3243,6 +3245,59 @@ public sealed partial class ExecutionEngine(
     }
 
     /// <summary>
+    /// Generate text (ADR 0076): the step's text template filled from the run's data (lines repeated with <c>each</c> blocks, left out with <c>if</c>
+    /// blocks, values padded with the fixed-width filters), in the line ends and encoding the step names, and stored like any generated document. A value
+    /// the data doesn't have or one that doesn't fit its width is the data's fault: port 'failed' (the run ends Rejected unless handled). The result holds
+    /// counts and the file's name, never a value.
+    /// </summary>
+    private async Task<Outcome> GenerateTextAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        var execution = run.Execution;
+        if (await FindDocumentAsync(execution.Id, node.Id, run.Iteration, ct) is { } existing)
+        {
+            run.Document = existing;
+            return new Outcome(GenerateTextStep.Success, DocumentResult(existing, []));
+        }
+
+        // Checked when the workflow is published: only a definition changed outside Verso gets past these here.
+        var (template, problem) = TextDocumentTemplate.Parse(GenerateTextStep.Template(node.Config));
+        var encodingKey = GenerateTextStep.EncodingKey(node.Config);
+        var encoding = GenerateTextStep.EncodingFor(encodingKey);
+        var lineEndKey = GenerateTextStep.LineEndKey(node.Config);
+        var recordLength = GenerateTextStep.RecordLength(node.Config);
+        if (template is null || encoding is null || !GenerateTextStep.LineEnds.ContainsKey(lineEndKey) || recordLength == 0
+            || (lineEndKey == GenerateTextStep.LineEndNone && recordLength is null))
+        {
+            throw new StepException("text.bad_settings", $"Step '{node.Title}' has settings that can't be used{(problem is null ? "" : $" ({problem.Code})")}.", retryable: false);
+        }
+
+        var options = new TextDocumentTemplate.Options(
+            lineEndKey switch { GenerateTextStep.LineEndCrlf => "\r\n", GenerateTextStep.LineEndLf => "\n", _ => "" },
+            recordLength, encoding, encodingKey == GenerateTextStep.EncodingUtf8Bom, GenerateTextStep.Cut(node.Config), run.Formats);
+        var reserved = MetadataFileStep.ReservedValues(execution.Id, execution.WorkflowKey, execution.WorkflowVersionNumber, execution.StartedAt ?? clock.GetUtcNow(), null);
+        var rendered = template.Render(run.Data, reserved, options, ct);
+        if (rendered.Bytes is not { } content)
+        {
+            return new Outcome(GenerateTextStep.Failed, new { issues = rendered.Issues });
+        }
+
+        var key = DocumentKeys.Staging(execution.Id, node.Id, run.Iteration, DocumentNames.Txt);
+        await store.WriteAsync(key, content, ct);
+
+        var pattern = PatternText.Resolve(GenerateTextStep.Text(node.Config, "fileName") is { Length: > 0 } name ? name : GenerateTextStep.DefaultFileName, run.Data, run.Formats);
+        var document = Document.Generate(
+            execution.Id, node.Id, templateVersionId: null, DocumentNames.FileName(pattern.Text, GenerateTextStep.ExtensionOf(pattern.Text)), content.LongLength,
+            DocumentKeys.Sha256Hex(content), store.Provider, key, clock.GetUtcNow(), iteration: run.Iteration, contentType: Document.TextContentType);
+        db.Documents.Add(document);
+        run.Document = document;
+        return new Outcome(GenerateTextStep.Success, new
+        {
+            documentId = document.Id, document.FileName, document.SizeBytes, document.Sha256, lines = rendered.Lines, items = rendered.Repeated,
+            encoding = encodingKey, warnings = pattern.Missing.Select(p => $"fileName: no value for '{p}'"),
+        });
+    }
+
+    /// <summary>
     /// Add rows to Excel (ADR 0065): reads the workbook from a configured location, adds the list's rows below the first sheet's last row (or builds a new
     /// workbook when the file isn't there and the step says to create it) and puts it back under a temporary name, then renames it over the old one after
     /// checking that the file is still the one that was read. Data the step can't turn into rows is port 'failed'. Trouble before the rename is retried when
@@ -4335,7 +4390,7 @@ public sealed partial class ExecutionEngine(
                 execution.Reject("data.excel_invalid", $"The data can't be added to the workbook in step '{last.Title}' (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
-            case (NodeCatalog.GeneratePdf or NodeCatalog.GenerateDocx or NodeCatalog.GenerateEmail or NodeCatalog.GenerateExcel or NodeCatalog.GenerateXml or NodeCatalog.GenerateJson or NodeCatalog.GenerateCsv, "failed"):
+            case (NodeCatalog.GeneratePdf or NodeCatalog.GenerateDocx or NodeCatalog.GenerateEmail or NodeCatalog.GenerateExcel or NodeCatalog.GenerateXml or NodeCatalog.GenerateJson or NodeCatalog.GenerateCsv or NodeCatalog.GenerateText, "failed"):
                 execution.Reject("document.data_incomplete", $"The data can't produce a complete document in step '{last.Title}' (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;

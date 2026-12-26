@@ -673,6 +673,18 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 };
             })
             .ToList();
+        // Generate text steps (ADR 0076): the template (structure and data paths, no values), the line ends, the record length and the encoding.
+        var textFiles = parsed.Nodes.Where(n => n.Type == NodeCatalog.GenerateText)
+            .Select(n => new
+            {
+                nodeId = n.Id,
+                template = Executions.GenerateTextStep.Template(n.Config),
+                lineEnd = Executions.GenerateTextStep.LineEndKey(n.Config),
+                recordLength = Executions.GenerateTextStep.RecordLength(n.Config),
+                encoding = Executions.GenerateTextStep.EncodingKey(n.Config),
+                fileName = Executions.GenerateTextStep.Text(n.Config, "fileName"),
+            })
+            .ToList();
         // Generate CSV steps (ADR 0075): the list and the column lines (data paths, no values), the form of the file and whether formulas are neutralised.
         var csvFiles = parsed.Nodes.Where(n => n.Type == NodeCatalog.GenerateCsv)
             .Select(n => new
@@ -916,6 +928,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (csvFiles.Count > 0)
         {
             details["csvFiles"] = csvFiles;
+        }
+
+        if (textFiles.Count > 0)
+        {
+            details["textFiles"] = textFiles;
         }
 
         if (pdfProtections.Count > 0)

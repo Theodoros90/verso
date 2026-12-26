@@ -548,6 +548,7 @@ public static class GraphValidator
         (NodeCatalog.GenerateXml, "failed") => "A value the data doesn't have, or a file the schema refuses, will end the run as Rejected.",
         (NodeCatalog.GenerateJson, "failed") => "A value the data doesn't have, or a file the schema refuses, will end the run as Rejected.",
         (NodeCatalog.GenerateCsv, "failed") => "A list the data doesn't have, or a value that doesn't fit its column, will end the run as Rejected.",
+        (NodeCatalog.GenerateText, "failed") => "A value the data doesn't have, or one that doesn't fit its width, will end the run as Rejected.",
         (NodeCatalog.GenerateExcel, "failed") => "A list the data doesn't have, or a value that doesn't fit its column, will end the run as Rejected.",
         (NodeCatalog.AppendExcel, "failed") => "A file name or a list the data can't make, or a value that doesn't fit its column, will end the run as Rejected.",
         (NodeCatalog.SendEmail, "failed") => "Data that can't make a complete email will end the run as Rejected.",
@@ -1030,6 +1031,15 @@ public static class GraphValidator
             case NodeCatalog.GenerateXml:
                 // ADR 0073. The template and the optional schema are checked here; the issue codes are the ADR's.
                 foreach (var (field, code, message) in Executions.GenerateXmlStep.Check(c))
+                {
+                    yield return new(Error, code, message, NodeId: node.Id, Field: field);
+                }
+
+                break;
+
+            case NodeCatalog.GenerateText:
+                // ADR 0076. The template (blocks, pieces, filters) and the combination of settings; the issue codes are the ADR's.
+                foreach (var (field, code, message) in Executions.GenerateTextStep.Check(c))
                 {
                     yield return new(Error, code, message, NodeId: node.Id, Field: field);
                 }

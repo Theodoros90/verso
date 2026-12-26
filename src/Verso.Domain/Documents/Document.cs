@@ -28,6 +28,8 @@ public sealed class Document
     public const string JsonContentType = "application/json";
     /// <summary>A Generate CSV step's document (ADR 0075).</summary>
     public const string CsvContentType = "text/csv";
+    /// <summary>A Generate text step's document (ADR 0076).</summary>
+    public const string TextContentType = "text/plain";
 
     private Document() { } // EF Core
 
