@@ -77,6 +77,8 @@ public static class DependencyInjection
         services.AddScoped<FolderIngestion>();
         services.AddScoped<FolderAccessTestRunner>();
         services.AddScoped<Uploads.UploadRetention>();
+        services.TryAddSingleton<Forms.FormLinkSettings>(); // the Create form link step makes links in the Worker (ADR 0071)
+        services.TryAddScoped<Forms.FormRequestRetention>(); // the hourly expiry of form links (ADR 0071)
         services.AddScoped<Mail.EmailRelayTestRunner>();
         services.AddScoped<Connections.DatabaseConnectionTestRunner>();
         services.AddScoped<Connections.ApiConnectionTestRunner>();
