@@ -1,6 +1,6 @@
 # ADR 0080: Upload to FTPS: deliver the run's document to an FTPS server
 
-- Status: **accepted** (2026-12-27: the owner approved sending files over FTPS and the defaults of open questions 2 to 4) and **implemented the same day; awaiting acceptance of the implementation**. Details are under [Implementation notes](#implementation-notes).
+- Status: **accepted** (2026-12-27: the owner approved sending files over FTPS and the defaults of open questions 2 to 4) and **implemented the same day; implementation accepted by the owner 2026-12-27**. Details are under [Implementation notes](#implementation-notes).
 - Requested by the product owner on 2026-12-27, after asking whether the app supports remote file delivery over FTP / FTPS. Claude answered that Verso can receive files over FTPS but not send them, and the owner asked for this ADR.
 - Extends ADR 0064 (FTPS connections). Follows ADR 0040 (Upload to SFTP).
 - New package: none (FluentFTP 55.1.0 is already approved, Worker only). Migration: `FtpsConnectionAllowUploads` (adds one column). No new endpoints; three existing FTPS models get one more field, so the OpenAPI snapshot and the generated types change.
