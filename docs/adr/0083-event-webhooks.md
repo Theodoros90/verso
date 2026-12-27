@@ -1,6 +1,6 @@
 # ADR 0083: Event webhooks
 
-- Status: **implemented** (2026-12-27), awaiting acceptance. The owner approved sending these notifications, repeating them automatically and building the ADR with its defaults the same day.
+- Status: **accepted** (2026-12-27), implemented. The owner approved sending these notifications, repeating them automatically and building the ADR with its defaults the same day.
 - Requested by the product owner on 2026-12-27, after the question "Webhook: notify external systems?".
 - New package: none (`HttpClient` and System.Security.Cryptography). Migration: one. New endpoints: yes, for administrators.
 
