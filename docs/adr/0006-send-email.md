@@ -44,3 +44,7 @@ Verso can already build an HTML email body (ADR 0004) and a PDF or Word file, an
 - A workflow naming a relay that exists on one server but not another fails at run time; the runbook must say relay keys have to match across environments.
 - Not done: a relay list in the designer, a relay picker on the Connections page, per-relay rate limits, OAuth.
 8. **Connections page.** Superseded by ADR 0015: an email connection is now created in Connections with the authentication SMTP credentials and is stored on the server; the Send email step picks it from a dropdown (ADR 0015 addendum 1).
+
+## Addendum 2 (2026-12-26): an HTML email with a document attached
+
+`attach` has a third choice, `html-and-document`: the path's latest HTML email is the message and its latest other document is attached. See [ADR 0077](0077-html-email-with-attachment.md). Decision 5 is unchanged for `none` and `document`.

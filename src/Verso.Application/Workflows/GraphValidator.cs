@@ -348,6 +348,8 @@ public static class GraphValidator
             }
         }
 
+        issues.AddRange(EmailFileRules.Validate(definition));
+
         return new WorkflowValidationDto(issues.All(i => i.Severity != Error), issues);
     }
 
@@ -376,7 +378,10 @@ public static class GraphValidator
             {
                 if (other.Type == NodeCatalog.SendEmail)
                 {
-                    if (Setting(other.Config, "attach") == "document" && (Setting(other.Config, "subject").Contains(needle, StringComparison.Ordinal) || Setting(other.Config, "body").Contains(needle, StringComparison.Ordinal)))
+                    // The HTML email sent with the document (ADR 0077) is part of the same message: its texts count too.
+                    var inMessage = Setting(other.Config, "subject").Contains(needle, StringComparison.Ordinal) || Setting(other.Config, "body").Contains(needle, StringComparison.Ordinal)
+                        || (EmailFileRules.SendsBoth(other) && EmailFileRules.MakersBefore(definition, other).Any(n => n.Type == NodeCatalog.GenerateEmail && n.Config.GetRawText().Contains(needle, StringComparison.Ordinal)));
+                    if (EmailFileRules.SendsDocument(other) && inMessage)
                     {
                         yield return new(Error, "protect.password_with_document",
                             "This email attaches the protected document and also carries its password, so the lock protects nothing. Send the password in a Send SMS or a second email without the attachment.", NodeId: other.Id);

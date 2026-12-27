@@ -258,7 +258,7 @@ public sealed partial class ExecutionEngine(
         for (var i = 1; i <= items.Count; i++)
         {
             run.Iteration = i;
-            run.Document = null;
+            run.Files = PathFiles.None;
             run.Data = ForEach.IterationData(forEach.Config, baseData, items[i - 1]);
             var current = first;
             while (true)
@@ -287,7 +287,7 @@ public sealed partial class ExecutionEngine(
         }
 
         run.Iteration = 0;
-        run.Document = null;
+        run.Files = PathFiles.None;
         run.Data = baseData;
         return true;
     }
@@ -300,7 +300,7 @@ public sealed partial class ExecutionEngine(
     private async Task<bool> RunBranchesAsync(Run run, Workflows.WorkflowNode fork, CancellationToken timeoutToken, CancellationToken shutdown)
     {
         var baseData = run.Data;
-        var baseDocument = run.Document;
+        var baseFiles = run.Files;
 
         // Walks a path from its first step. Stops before a Wait for branches step when asked (the path has arrived at the join).
         // Ok false: the run ended or stopped.
@@ -335,11 +335,11 @@ public sealed partial class ExecutionEngine(
         }
 
         Workflows.WorkflowNode? join = null;
-        var arrived = new List<(JsonElement Data, Document? Document)>();
+        var arrived = new List<(JsonElement Data, PathFiles Files)>();
         foreach (var path in Fanout.Paths)
         {
             run.Data = baseData;
-            run.Document = baseDocument;
+            run.Files = baseFiles;
             var (ok, reached) = await WalkAsync(run.Plan.Next(fork.Id, path), stopAtJoin: true);
             if (!ok)
             {
@@ -349,7 +349,7 @@ public sealed partial class ExecutionEngine(
             if (reached is not null)
             {
                 join = reached;
-                arrived.Add((run.Data, run.Document));
+                arrived.Add((run.Data, run.Files));
             }
         }
 
@@ -357,18 +357,18 @@ public sealed partial class ExecutionEngine(
         {
             // Both paths arrived. With 'Branch B's data only' the join and what follows it run from the state the second path left (it ran last, ADR 0009);
             // with 'Both paths' data' from the merge of both (ADR 0038). The merge is done again on every resume: each path's state is rebuilt from its step rows.
-            run.Join = JoinBranches(join, baseData, baseDocument, arrived[0], arrived[1]);
+            run.Join = JoinBranches(join, baseData, baseFiles.Current, (arrived[0].Data, arrived[0].Files.Current), (arrived[1].Data, arrived[1].Files.Current));
             if (run.Join.Data is { } merged)
             {
                 run.Data = merged;
             }
 
-            run.Document = run.Join.Document switch { "a" => arrived[0].Document, "fork" => baseDocument, _ => arrived[1].Document };
+            run.Files = run.Join.Mode == BranchMerge.Merge ? PathFiles.Join(baseFiles, arrived[0].Files, arrived[1].Files) : arrived[1].Files;
             return (await WalkAsync(join, stopAtJoin: false)).Ok;
         }
 
         run.Data = baseData;
-        run.Document = baseDocument;
+        run.Files = baseFiles;
         return true;
     }
 
@@ -836,7 +836,10 @@ public sealed partial class ExecutionEngine(
         /// <summary>The submitted data; a Parse step replaces it with the parsed record.</summary>
         public JsonElement Data { get; set; } = data;
         public IReadOnlyDictionary<string, Guid> Templates { get; } = templates;
-        public Document? Document { get; set; }
+        /// <summary>The path's current document. Setting it also records it as the path's latest HTML email or latest other document (<see cref="Files"/>).</summary>
+        public Document? Document { get => Files.Current; set => Files = Files.With(value); }
+        /// <summary>The current document with the latest HTML email and the latest other document (ADR 0077).</summary>
+        public PathFiles Files { get; set; } = PathFiles.None;
         /// <summary>0 outside a For each loop; inside one, the 1-based item being run.</summary>
         public int Iteration { get; set; }
         /// <summary>What Wait for branches found when both paths arrived (ADR 0038); null before that.</summary>
@@ -1845,7 +1848,8 @@ public sealed partial class ExecutionEngine(
 
     /// <summary>
     /// Send email (ADR 0006): sends the step's text to the recipients through the SMTP relay, optionally with the run's current
-    /// document (an HTML email file becomes the HTML body; any other file is attached). A recipient or text the data can't fill is
+    /// document (an HTML email file becomes the HTML body; any other file is attached), or with the path's latest HTML email as the body and its latest
+    /// other document attached (ADR 0077). A recipient or text the data can't fill is
     /// a data problem (port 'failed', the run ends Rejected unless handled). A relay that is down or refuses is a technical failure
     /// (retried when it may pass). The result holds counts and the attachment's file name, never an address or the text.
     /// Delivery is at-least-once: if the Worker stops after the relay accepted the mail but before the step is saved, a retry sends it again.
@@ -1879,22 +1883,35 @@ public sealed partial class ExecutionEngine(
         var attachments = new List<EmailAttachment>();
         string? html = null;
         string? attached = null;
-        if (Text("attach") == "document")
+        async Task<byte[]> ReadAsync(Document document)
         {
-            var document = run.Document
+            var bytes = await store.ReadAsync(document.StorageKey, ct)
+                ?? throw new StepException("storage.missing", "The generated document is missing from storage.", retryable: true);
+            return DocumentKeys.Sha256Hex(bytes) == document.Sha256
+                ? bytes
+                : throw new StepException("storage.integrity", "The stored document doesn't match its recorded SHA-256.", retryable: true);
+        }
+
+        var attach = Text("attach");
+        if (attach is "document" or NodeCatalog.AttachHtmlAndDocument)
+        {
+            var both = attach == NodeCatalog.AttachHtmlAndDocument;
+            var message = both
+                ? run.Files.Html ?? throw new StepException("email.no_html", "There is no HTML email to use as the message: put a Generate HTML email step before Send email on this path, or change 'Attach'.", retryable: false)
+                : null;
+            var document = (both ? run.Files.File : run.Document)
                 ?? throw new StepException("email.no_document", "There is no generated document to attach: put a Generate step before Send email on this path, or set 'Attach' to nothing.", retryable: false);
             if (document.SizeBytes > MaxEmailAttachmentBytes)
             {
                 throw new StepException("email.attachment_too_large", $"'{document.FileName}' is larger than {MaxEmailAttachmentBytes / (1024 * 1024)} MB.", retryable: false);
             }
 
-            var bytes = await store.ReadAsync(document.StorageKey, ct)
-                ?? throw new StepException("storage.missing", "The generated document is missing from storage.", retryable: true);
-            if (DocumentKeys.Sha256Hex(bytes) != document.Sha256)
+            if (message is not null)
             {
-                throw new StepException("storage.integrity", "The stored document doesn't match its recorded SHA-256.", retryable: true);
+                html = System.Text.Encoding.UTF8.GetString(await ReadAsync(message));
             }
 
+            var bytes = await ReadAsync(document);
             if (document.ContentType == Document.HtmlContentType)
             {
                 html = System.Text.Encoding.UTF8.GetString(bytes);

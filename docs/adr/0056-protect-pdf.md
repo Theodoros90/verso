@@ -120,3 +120,7 @@ The step runs for real in a test run, because it changes nothing outside Verso. 
 
 1. Should a staff member be able to see a generated password again (for a customer who lost the SMS)? Default: no. The password can be derived, so this could be added later behind an audited, Admin-only action.
 2. Is AES-256 (Acrobat 9 / PDF 2.0 readers) acceptable, or does some recipient software need AES-128? Default: AES-256 only.
+
+## Addendum 1 (2026-12-26): HTML email with the document attached
+
+`protect.password_with_document` also covers Send email's `html-and-document` ([ADR 0077](0077-html-email-with-attachment.md)): the password in the step's own subject or body, or in the texts of the HTML email it sends, is an error.

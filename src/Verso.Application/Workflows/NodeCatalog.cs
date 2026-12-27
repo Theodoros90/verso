@@ -111,11 +111,15 @@ public static class NodeCatalog
     /// <summary>Every step that leaves a document for a later Archive step: the template steps and the HTML email (which needs no template).</summary>
     public static bool ProducesDocument(string type) => IsDocumentStep(type) || type is GenerateEmail or GenerateExcel or GenerateXml or GenerateJson or GenerateCsv or GenerateText or CombinePdfs or ProtectPdf;
 
-    /// <summary>What a Send email step attaches: nothing, or the run's current document.</summary>
+    /// <summary>Send email's 'Attach' choice that sends the path's latest HTML email as the message with its latest other document attached (ADR 0077).</summary>
+    public const string AttachHtmlAndDocument = "html-and-document";
+
+    /// <summary>What a Send email step attaches: nothing, the run's current document, or an HTML email with a document.</summary>
     public static readonly IReadOnlyDictionary<string, string> EmailAttach = new Dictionary<string, string>
     {
         ["none"] = "Nothing",
         ["document"] = "The generated document",
+        [AttachHtmlAndDocument] = "HTML email as the message, with the document attached",
     };
 
     /// <summary>Page order of a Combine PDFs step: stored keys and labels.</summary>
@@ -1368,9 +1372,9 @@ public static class NodeCatalog
                 "subject": { "type": "string", "title": "Subject", "minLength": 1, "maxLength": 200, "x-widget": "pattern",
                   "description": "One line. Use fields such as {{invoice.number}}." },
                 "body": { "type": "string", "title": "Message", "maxLength": 5000, "x-widget": "multiline",
-                  "description": "Plain text; fields are written as {{customer.name}}. When an HTML email is attached this is its plain-text alternative." },
+                  "description": "Plain text; fields are written as {{customer.name}}. When an HTML email is the message this is its plain-text alternative." },
                 "attach": { "type": "string", "title": "Attach", "enum": {{{JsonSerializer.Serialize(EmailAttach.Keys)}}}, "x-enumLabels": {{{JsonSerializer.Serialize(EmailAttach.Values)}}},
-                  "description": "The document made by the Generate step before this one (up to 10 MB)." },
+                  "description": "The document made by the Generate step before this one (up to 10 MB). To send a designed message with a file, make both before this step (Generate PDF and Generate HTML email, in any order) and choose the HTML email with the document attached." },
                 "relay": { "type": "string", "title": "Email connection", "maxLength": 64, "pattern": "^$|{{{Escape(Executions.EmailRelays.KeyPattern)}}}", "x-widget": "email-relay",
                   "description": "Which email connection sends the message. Connections are created once in Configuration, Connections (authentication SMTP credentials). Default uses the relay the administrator set up for the Worker." } },
               "required": ["to", "subject", "attach"] }

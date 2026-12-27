@@ -211,7 +211,7 @@ The `send-email` step ([ADR 0006](adr/0006-send-email.md)) makes the **Worker** 
 3. **Recommended: set `AllowedRecipientDomains`.** When it is not empty, a message with any recipient outside those domains is refused (`email.recipient_not_allowed`). Start with internal domains and test with a mail catcher outside production.
 4. **Every Worker needs the same settings**, because any Worker may run a step. Restart the Worker after changing them.
 5. **Check:** run a workflow with a Send email step to an internal address and look for the message; the step result in the execution history shows the message id (not the address).
-6. **Limits:** delivery is at-least-once (a duplicate is possible after a Worker stop or relay timeout); bounces are not tracked; attachments up to 10 MB.
+6. **Limits:** delivery is at-least-once (a duplicate is possible after a Worker stop or relay timeout); bounces are not tracked; attachments up to 10 MB. With **HTML email as the message, with the document attached** ([ADR 0077](adr/0077-html-email-with-attachment.md)) check one message in the bank's own mail program before going live: Verso's tests stop at the SMTP message.
 7. **More than one relay** ([ADR 0006 addendum 1](adr/0006-send-email.md)). The settings above are the relay named `default`, used by every Send email step that names none, so existing workflows keep working. To add others, give each a key (lower-case letters, digits and hyphens) under `Email:Relays`, with the same fields as above:
 
    ```json

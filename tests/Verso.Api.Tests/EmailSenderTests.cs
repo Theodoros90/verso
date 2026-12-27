@@ -119,4 +119,56 @@ public sealed class EmailSenderTests
         Assert.Equal("email.recipient_not_allowed", ex.Code);
         Assert.False(ex.Retryable);
     }
+
+    [Fact]
+    public async Task AnHtmlMessageWithAFile_IsWrittenAsTextAndHtmlAlternatives_BesideTheAttachment()
+    {
+        // A one-message SMTP server on this machine, so the message is checked as a relay would receive it (ADR 0077).
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var received = ReceiveOneAsync(listener, limit.Token);
+        var options = new EmailOptions { Host = "127.0.0.1", Port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port, EnableSsl = false, From = "verso@bank.example" };
+        var message = Message("a@b.example") with { Html = "<p>Designed</p>", Attachments = [new EmailAttachment("invoice.pdf", "application/pdf", "%PDF-1.7"u8.ToArray())] };
+
+        await new SmtpEmailSender(new EmailRelayStore(Options.Create(options))).SendAsync(message, limit.Token);
+
+        var mail = await received;
+        var mixed = mail.IndexOf("multipart/mixed", StringComparison.OrdinalIgnoreCase);
+        var alternative = mail.IndexOf("multipart/alternative", StringComparison.OrdinalIgnoreCase);
+        var plain = mail.IndexOf("text/plain", StringComparison.OrdinalIgnoreCase);
+        var html = mail.IndexOf("text/html", StringComparison.OrdinalIgnoreCase);
+        var pdf = mail.IndexOf("application/pdf", StringComparison.OrdinalIgnoreCase);
+        Assert.True(mixed >= 0 && mixed < alternative && alternative < plain && plain < html && html < pdf, mail); // the last alternative is the preferred one
+        Assert.Contains("invoice.pdf", mail, StringComparison.Ordinal);
+        Assert.Contains(Convert.ToBase64String("%PDF-1.7"u8), mail, StringComparison.Ordinal);
+    }
+
+    private static async Task<string> ReceiveOneAsync(System.Net.Sockets.TcpListener listener, CancellationToken ct)
+    {
+        using var client = await listener.AcceptTcpClientAsync(ct);
+        await using var stream = client.GetStream();
+        using var reader = new StreamReader(stream, System.Text.Encoding.ASCII);
+        await using var writer = new StreamWriter(stream, System.Text.Encoding.ASCII) { NewLine = "\r\n", AutoFlush = true };
+        await writer.WriteLineAsync("220 test");
+        var mail = new System.Text.StringBuilder();
+        while (await reader.ReadLineAsync(ct) is { } line)
+        {
+            if (line == "DATA")
+            {
+                await writer.WriteLineAsync("354 go on");
+                while (await reader.ReadLineAsync(ct) is { } text && text != ".")
+                {
+                    mail.AppendLine(text);
+                }
+
+                await writer.WriteLineAsync("250 ok");
+                break;
+            }
+
+            await writer.WriteLineAsync("250 ok");
+        }
+
+        return mail.ToString();
+    }
 }
