@@ -96,8 +96,15 @@ public sealed partial class XmlDocumentTemplate
     /// <summary>The root element's name, for the schema check.</summary>
     public XName RootName => _document.Root!.Name;
 
-    /// <summary>The template checked without data: well-formed, no DTD, UTF-8, pieces only in text and attribute values, valid directives.</summary>
-    public static (XmlDocumentTemplate? Template, XmlTemplateProblem? Problem) Parse(string? text)
+    /// <summary>The namespaces of every element and attribute, for the checks of a Call SOAP service step (ADR 0082).</summary>
+    public IEnumerable<string> Namespaces =>
+        _document.Descendants().SelectMany(e => e.Attributes().Where(a => !a.IsNamespaceDeclaration).Select(a => a.Name.NamespaceName).Prepend(e.Name.NamespaceName)).Distinct();
+
+    /// <summary>
+    /// The template checked without data: well-formed, no DTD, UTF-8, pieces only in text and attribute values, valid directives.
+    /// <paramref name="moreReserved"/>: further <c>verso.</c> values the caller fills in (a SOAP request may hold the run's document, ADR 0082).
+    /// </summary>
+    public static (XmlDocumentTemplate? Template, XmlTemplateProblem? Problem) Parse(string? text, IReadOnlyCollection<string>? moreReserved = null)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -139,11 +146,11 @@ public sealed partial class XmlDocumentTemplate
         }
 
         var directives = 0;
-        var problem = CheckElement(document.Root, [], isRoot: true, ref directives);
+        var problem = CheckElement(document.Root, [], isRoot: true, [.. ReservedNames, .. moreReserved ?? []], ref directives);
         return problem is null ? (new XmlDocumentTemplate(document), null) : (null, problem);
     }
 
-    private static XmlTemplateProblem? CheckElement(XElement element, List<string> scopes, bool isRoot, ref int directives)
+    private static XmlTemplateProblem? CheckElement(XElement element, List<string> scopes, bool isRoot, IReadOnlyCollection<string> reserved, ref int directives)
     {
         var line = LineOf(element);
         if (element.Name.Namespace == Verso)
@@ -236,7 +243,7 @@ public sealed partial class XmlDocumentTemplate
 
         foreach (var value in valued)
         {
-            if (CheckPieces(value, inner, line) is { } inValue)
+            if (CheckPieces(value, inner, reserved, line) is { } inValue)
             {
                 return inValue;
             }
@@ -246,10 +253,10 @@ public sealed partial class XmlDocumentTemplate
         {
             var problem = node switch
             {
-                XElement child => CheckElement(child, inner, isRoot: false, ref directives),
+                XElement child => CheckElement(child, inner, isRoot: false, reserved, ref directives),
                 XCData cdata when cdata.Value.Contains("{{", StringComparison.Ordinal) => TokenNotAllowed(line),
                 XCData => null,
-                XText text => CheckPieces(text.Value, inner, LineOf(text, line)),
+                XText text => CheckPieces(text.Value, inner, reserved, LineOf(text, line)),
                 XComment comment when comment.Value.Contains("{{", StringComparison.Ordinal) => TokenNotAllowed(line),
                 XProcessingInstruction pi when pi.Data.Contains("{{", StringComparison.Ordinal) => TokenNotAllowed(line),
                 _ => null,
@@ -266,7 +273,7 @@ public sealed partial class XmlDocumentTemplate
     private static XmlTemplateProblem TokenNotAllowed(int line) =>
         new("xml.token_not_allowed", $"Line {line}: a {{{{ }}}} piece can't be inside a comment, a CDATA section or a processing instruction: use it in text or in an attribute value.");
 
-    private static XmlTemplateProblem? CheckPieces(string text, List<string> scopes, int line)
+    private static XmlTemplateProblem? CheckPieces(string text, List<string> scopes, IReadOnlyCollection<string> reserved, int line)
     {
         var segments = Segments(text, out var broken);
         if (broken is not null)
@@ -288,7 +295,7 @@ public sealed partial class XmlDocumentTemplate
 
             if (path.StartsWith("verso.", StringComparison.Ordinal))
             {
-                if (!ReservedNames.Contains(path))
+                if (!reserved.Contains(path))
                 {
                     return new("xml.reserved_unknown", $"Line {line}: '{Short(path)}' isn't a value Verso fills in. Choose one from the list.");
                 }
@@ -354,18 +361,22 @@ public sealed partial class XmlDocumentTemplate
     /// <summary>The result of filling the template: the file, or the issues (code, message, field, element, line), never a value.</summary>
     public sealed record Rendered(byte[]? Bytes, IReadOnlyList<object> Issues, int Repeated);
 
+    public Rendered Render(JsonElement data, IReadOnlyDictionary<string, string> reserved, bool indent, CancellationToken ct = default) =>
+        Render(data, reserved, indent, fragment: false, ct);
+
     /// <summary>
-    /// The finished file for this run, UTF-8 without a byte-order mark, with an XML declaration. <paramref name="reserved"/> holds the <c>verso.</c> values of
+    /// The finished file for this run, UTF-8 without a byte-order mark, with an XML declaration (none for a <paramref name="fragment"/>, which goes into other XML). <paramref name="reserved"/> holds the <c>verso.</c> values of
     /// the run (<see cref="MetadataFileStep.ReservedValues"/>). Issues: <c>xml.value_missing</c>, <c>xml.value_not_scalar</c>, <c>xml.list_invalid</c>,
     /// <c>xml.character_invalid</c>, <c>xml.too_many_items</c>, <c>xml.too_large</c>, then <c>xml.more_issues</c> after <see cref="MaxIssues"/>.
     /// </summary>
-    public Rendered Render(JsonElement data, IReadOnlyDictionary<string, string> reserved, bool indent, CancellationToken ct = default)
+    public Rendered Render(JsonElement data, IReadOnlyDictionary<string, string> reserved, bool indent, bool fragment, CancellationToken ct)
     {
         var writer = new Writer(data, reserved, ct);
         var output = new CappedStream(MaxFileBytes);
         var settings = new XmlWriterSettings
         {
             Encoding = new UTF8Encoding(false),
+            OmitXmlDeclaration = fragment,
             Indent = indent,
             IndentChars = "  ",
             NewLineChars = "\n",

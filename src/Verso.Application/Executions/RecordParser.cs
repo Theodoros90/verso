@@ -279,11 +279,36 @@ public static partial class RecordParser
         return new JsonObject { [root.Name.LocalName] = Element(root, numbers, 1) };
     }
 
-    private static JsonNode? Element(XElement element, bool numbers, int depth)
+    private static readonly XName Nil = XNamespace.Get("http://www.w3.org/2001/XMLSchema-instance") + "nil";
+
+    /// <summary>
+    /// An element of a SOAP answer (ADR 0082) by the same rules as a parsed XML file, every value kept as text and an element marked <c>xsi:nil</c> as null.
+    /// False when it is nested more than <see cref="MaxDepth"/> levels deep.
+    /// </summary>
+    internal static bool TryReadElement(XElement element, out JsonNode? value)
+    {
+        try
+        {
+            value = Element(element, numbers: false, 1, nilAsNull: true);
+            return true;
+        }
+        catch (ParseException)
+        {
+            value = null;
+            return false;
+        }
+    }
+
+    private static JsonNode? Element(XElement element, bool numbers, int depth, bool nilAsNull = false)
     {
         if (depth > MaxDepth)
         {
             throw new ParseException("parse.too_deep", $"The XML is nested more than {MaxDepth} levels deep.");
+        }
+
+        if (nilAsNull && element.Attribute(Nil)?.Value.Trim() is "true" or "1")
+        {
+            return null;
         }
 
         var attributes = element.Attributes().Where(a => !a.IsNamespaceDeclaration).ToList();
@@ -304,14 +329,14 @@ public static partial class RecordParser
             var items = group.ToList();
             if (items.Count == 1)
             {
-                result[group.Key] = Element(items[0], numbers, depth + 1);
+                result[group.Key] = Element(items[0], numbers, depth + 1, nilAsNull);
             }
             else
             {
                 var array = new JsonArray();
                 foreach (var item in items)
                 {
-                    array.Add(Element(item, numbers, depth + 1));
+                    array.Add(Element(item, numbers, depth + 1, nilAsNull));
                 }
 
                 result[group.Key] = array;

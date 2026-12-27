@@ -35,7 +35,7 @@ public sealed class StepException(string code, string message, bool retryable) :
 /// Hangfire's own retry is off for this job); data problems end the run as Rejected.
 /// </summary>
 public sealed partial class ExecutionEngine(
-    IVersoDbContext db, IPdfPrinter printer, IDocxWriter docx, IPdfCombiner combiner, IPdfProtector protector, IPdfPasswords passwords, IEmailSender email, IPrintSpooler spooler, IDatabaseQuery query, IDatabaseWrite write, IApiFetch apiFetch, IApiDelivery apiDelivery, IAiExtract aiExtract, ISmsSend sms, Sftp.ISftpUpload sftp, Ftps.IFtpsUpload ftps, IMetadataFolderWriter metadataFolder, Signatures.ISignatureSend signatures, IScriptRunner scripts, IDedupKeys dedup, IDocumentStore store, IExecutionJobs jobs, TimeProvider clock, ILogger<ExecutionEngine> logger, Forms.FormLinkSettings? formLinks = null)
+    IVersoDbContext db, IPdfPrinter printer, IDocxWriter docx, IPdfCombiner combiner, IPdfProtector protector, IPdfPasswords passwords, IEmailSender email, IPrintSpooler spooler, IDatabaseQuery query, IDatabaseWrite write, IApiFetch apiFetch, IApiDelivery apiDelivery, ISoapCall soap, IAiExtract aiExtract, ISmsSend sms, Sftp.ISftpUpload sftp, Ftps.IFtpsUpload ftps, IMetadataFolderWriter metadataFolder, Signatures.ISignatureSend signatures, IScriptRunner scripts, IDedupKeys dedup, IDocumentStore store, IExecutionJobs jobs, TimeProvider clock, ILogger<ExecutionEngine> logger, Forms.FormLinkSettings? formLinks = null)
 {
     /// <summary>Attempts per step (plan §6.3), within one execution attempt.</summary>
     public const int MaxStepAttempts = 3;
@@ -247,6 +247,10 @@ public sealed partial class ExecutionEngine(
                     ? changed + $", and the loop contains a {(LoopContains(run.Plan, forEach.Id, NodeCatalog.WriteDatabase) ? "Write to database" : "Call stored procedure")} step. " +
                       "The run can't continue: matching the list again could skip an item or write one twice. Writes already made for earlier items are kept and were not repeated; no later item ran. " +
                       "Check the database, then submit the data again if needed (a new run writes every item again)."
+                    : LoopContains(run.Plan, forEach.Id, NodeCatalog.CallSoap)
+                    ? changed + ", and the loop contains a Call SOAP service step that changes data. " +
+                      "The run can't continue: matching the list again could skip an item or call the service twice for one. Calls already made for earlier items were not repeated; no later item ran. " +
+                      "Check with the service, then submit the data again if needed (a new run calls it for every item again)."
                     : changed + ", and the loop contains a Send SMS step. " +
                       "The run can't continue: matching the list again could skip an item or send one twice. Messages already sent for earlier items were not sent again; no later item ran. " +
                       "Check the SMS provider's log, then submit the data again if needed (a new run sends every item again).",
@@ -390,7 +394,7 @@ public sealed partial class ExecutionEngine(
             {
                 await RestoreAsync(run, node, step, shutdown);
             }
-            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.RunCommand or NodeCatalog.CallProcedure or NodeCatalog.FetchApi or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.WaitBranches or NodeCatalog.DeliverApi or NodeCatalog.RequestSignature or NodeCatalog.ProtectPdf)
+            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.RunCommand or NodeCatalog.CallProcedure or NodeCatalog.FetchApi or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.WaitBranches or NodeCatalog.DeliverApi or NodeCatalog.CallSoap or NodeCatalog.RequestSignature or NodeCatalog.ProtectPdf)
             {
                 // A query read again (or an API fetched again) on resume can fail for reasons outside the run (the database is down, the row is gone). The step stays Succeeded
                 // (it did succeed); the run fails technically, so an operator retry resumes here and reads again.
@@ -801,6 +805,7 @@ public sealed partial class ExecutionEngine(
         or (NodeCatalog.GenerateText, GenerateTextStep.Failed)
         or (NodeCatalog.AppendExcel, AppendExcelStep.Failed)
         or (NodeCatalog.DeliverApi, DeliverApiStep.Failed)
+        or (NodeCatalog.CallSoap, CallSoapStep.Failed or CallSoapStep.Fault)
         or (NodeCatalog.RequestSignature, RequestSignatureStep.Failed or RequestSignatureStep.NotSigned)
         or (NodeCatalog.AiExtract, "failed" or "needs-review")
         or (NodeCatalog.AiClassify, ClassifyDocumentStep.Failed or ClassifyDocumentStep.Unsure)
@@ -1053,6 +1058,7 @@ public sealed partial class ExecutionEngine(
         NodeCatalog.RunCommand => RunCommandAsync(run, node, ct),
         NodeCatalog.SendSms => SendSmsAsync(run, node, ct),
         NodeCatalog.FetchApi => FetchApiAsync(run, node, ct),
+        NodeCatalog.CallSoap => CallSoapAsync(run, node, ct),
         NodeCatalog.AiExtract => ExtractFieldsAsync(run, node, ct),
         NodeCatalog.AiClassify => ClassifyDocumentAsync(run, node, ct),
         NodeCatalog.AiDraft => DraftTextAsync(run, node, ct),
@@ -2828,6 +2834,8 @@ public sealed partial class ExecutionEngine(
                 $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the rows may or may not be in the workbook. Open the file and check before retrying."),
             NodeCatalog.DeliverApi => ("api.outcome_unknown", ApiDeliveryMessages.OutcomeUnknown,
                 $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the delivery may or may not have reached the API. Check with the receiving system before retrying."),
+            NodeCatalog.CallSoap => ("soap.outcome_unknown", SoapMessages.OutcomeUnknown,
+                $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the service may or may not have changed data. Check with the service (request id {CallSoapStep.RequestIdFor(run.Execution.Id, node.Id, run.Iteration)}) before retrying."),
             NodeCatalog.RequestSignature => ("signature.outcome_unknown", Signatures.SignatureMessages.OutcomeUnknown,
                 $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the envelope may or may not have been sent. Search DocuSign for the custom field verso-request = {RequestSignatureStep.RequestKey(run.Execution.Id, node.Id, run.Iteration)} before retrying."),
             NodeCatalog.CallProcedure => ("procedure.outcome_unknown", DatabaseQueryMessages.OutcomeUnknown,
@@ -3903,6 +3911,179 @@ public sealed partial class ExecutionEngine(
     }
 
     /// <summary>
+    /// Call SOAP service (ADR 0082): one request with the author's XML filled from the run's data. 'done': an answer without a fault, merged under the result name
+    /// (whole, or the chosen values). 'fault': the service's own error, merged there too; when nothing handles it, one on the service's side fails the step (an
+    /// operator may retry it) and one that blames the request rejects the run. 'failed': the data can't make the request, nothing sent. A call that only reads
+    /// is retried like Fetch from API; one that changes data never is, its answer is kept in the result for a resumed run and it is audited. The result holds
+    /// no part of the request; the answer and the fault's text never reach a log, event or audit entry.
+    /// </summary>
+    private async Task<Outcome> CallSoapAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        var (request, values, issues) = await PrepareSoapAsync(run, node, ct);
+        if (request is null)
+        {
+            return new Outcome(CallSoapStep.Failed, new { issues });
+        }
+
+        var result = await RunSoapAsync(request, ct);
+        if (request.Changes)
+        {
+            db.AuditEntries.Add(AuditEntry.Record(
+                ExecutionService.Actions.SoapCallExecuted, ExecutionService.EntityType, run.Execution.Id.ToString(), ActorId, ActorName, clock.GetUtcNow(),
+                JsonSerializer.Serialize(new
+                {
+                    executionId = run.Execution.Id, nodeId = node.Id, iteration = run.Iteration, connection = request.ConnectionKey, action = request.Action,
+                    status = result.HttpStatus, faultCode = result.Fault?.Code, bytesSent = result.BytesSent, requestId = request.RequestId,
+                }),
+                run.Execution.CorrelationId));
+        }
+
+        var resultName = CallSoapStep.Text(node.Config, "resultName");
+        object Summary(string? faultCode, bool answerKept, JsonNode? answer, JsonNode? fault) => new
+        {
+            connection = request.ConnectionKey, effect = request.Changes ? CallSoapStep.Changes : CallSoapStep.Reads, status = result.HttpStatus,
+            bytesSent = result.BytesSent, responseBytes = result.ResponseBytes, durationMs = result.DurationMs, requestId = request.RequestId,
+            faultCode, answerKept, answer, fault,
+        };
+
+        if (result.Fault is { } fault)
+        {
+            if (fault.SettingsProblem is { } problem)
+            {
+                throw new StepException(problem, SoapMessages.For(problem), retryable: false);
+            }
+
+            if (fault.Side == SoapFault.Receiver && run.Plan.Next(node.Id, CallSoapStep.Fault) is null)
+            {
+                throw new StepException("soap.fault", SoapMessages.ReceiverFault(fault.Code, request.Changes), retryable: false);
+            }
+
+            run.Data = WithResult(run.Data, resultName, fault.ToData(), "soap.data_not_object");
+            return new Outcome(CallSoapStep.Fault, Summary(fault.Code, false, null, fault.ToData()));
+        }
+
+        if (!request.Changes)
+        {
+            run.Data = WithResult(run.Data, resultName, KeepSoap(result, values), "soap.data_not_object");
+            return new Outcome(CallSoapStep.Done, Summary(null, false, null, null)); // the answer isn't stored: a resumed run reads it again
+        }
+
+        // The call has happened: an answer that can't be kept never fails the step.
+        var kept = result.Answer is null ? null : CallSoapStep.Keep(result.Answer.Content, values).Kept;
+        if (kept is not null)
+        {
+            run.Data = WithResult(run.Data, resultName, kept.DeepClone(), "soap.data_not_object");
+        }
+
+        return new Outcome(CallSoapStep.Done, Summary(null, kept is not null, kept, null));
+    }
+
+    /// <summary>What a reading call keeps of its answer; an answer that can't be kept fails the step.</summary>
+    private static JsonObject KeepSoap(SoapCallResult result, IReadOnlyList<CallSoapStep.KeptValue> values)
+    {
+        var (kept, problem) = CallSoapStep.Keep(result.Answer?.Content, values);
+        return kept ?? throw new StepException(problem!, SoapMessages.For(problem!), retryable: false);
+    }
+
+    /// <summary>Puts back the answer or fault a finished call kept in its result.</summary>
+    private static void RestoreSoap(Run run, Workflows.WorkflowNode node, ExecutionStep step)
+    {
+        if (step.Result is null || JsonNode.Parse(step.Result) is not JsonObject saved)
+        {
+            return;
+        }
+
+        var kept = step.OutputPort == CallSoapStep.Fault ? saved["fault"] : saved["answerKept"]?.GetValue<bool>() == true ? saved["answer"] : null;
+        if (kept is not null)
+        {
+            run.Data = WithResult(run.Data, CallSoapStep.Text(node.Config, "resultName"), kept.DeepClone(), "soap.data_not_object");
+        }
+    }
+
+    /// <summary>The request for the step, or the issues when the data can't make it (nothing is sent). Issues name paths and lines, never a value.</summary>
+    private async Task<(SoapCallRequest? Request, IReadOnlyList<CallSoapStep.KeptValue> Values, IReadOnlyList<object> Issues)> PrepareSoapAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        // Checked when the workflow was published, so only a definition changed outside Verso gets here: the author's mistake, not the data's.
+        var config = node.Config;
+        if (CallSoapStep.Check(config).Select(p => p.Code).FirstOrDefault() is { } broken)
+        {
+            throw new StepException("soap.bad_settings", $"Step '{node.Title}' has settings that can't be used ({broken}).", retryable: false);
+        }
+
+        var body = CallSoapStep.ParseBody(config).Template
+            ?? throw new StepException("soap.bad_settings", $"Step '{node.Title}' has no SOAP body.", retryable: false);
+        var header = CallSoapStep.ParseHeader(config).Template;
+        var values = CallSoapStep.ParseValues(CallSoapStep.Text(config, "values")).Items;
+        EnsureRecord(run.Data, "soap.data_not_object"); // before anything is sent: the answer must be able to go somewhere
+
+        Document? document = null;
+        string? content = null;
+        if (CallSoapStep.NeedsDocument(config))
+        {
+            document = run.Document
+                ?? throw new StepException("soap.no_document", "The request uses the generated document, but there is none: put a step that makes one before Call SOAP service on this path.", retryable: false);
+            if (CallSoapStep.SendsDocument(config))
+            {
+                if ((document.SizeBytes + 2) / 3 * 4 > ApiDeliveryService.MaxBodyBytes)
+                {
+                    throw new StepException("api.body_too_large", SoapMessages.For("api.body_too_large"), retryable: false);
+                }
+
+                var bytes = await store.ReadAsync(document.StorageKey, ct)
+                    ?? throw new StepException("storage.missing", "The generated document is missing from storage.", retryable: true); // nothing sent yet
+                if (DocumentKeys.Sha256Hex(bytes) != document.Sha256)
+                {
+                    throw new StepException("storage.integrity", "The stored document doesn't match its recorded SHA-256.", retryable: true);
+                }
+
+                content = Convert.ToBase64String(bytes);
+            }
+        }
+
+        var requestId = CallSoapStep.RequestIdFor(run.Execution.Id, node.Id, run.Iteration);
+        var reserved = MetadataFileStep.ReservedValues(
+            run.Execution.Id, run.Execution.WorkflowKey, run.Execution.WorkflowVersionNumber, run.Execution.StartedAt ?? clock.GetUtcNow(),
+            document is null ? null : (document.FileName, document.SizeBytes, document.Sha256, document.ContentType));
+        reserved[CallSoapStep.RequestId] = requestId;
+        if (content is not null)
+        {
+            reserved[JsonDocumentTemplate.DocumentContent] = content;
+        }
+
+        var (path, issues) = ApiPathTemplate.Resolve(CallSoapStep.Text(config, "path"), run.Data);
+        var head = header?.Render(run.Data, reserved, indent: false, fragment: true, ct);
+        var filled = body.Render(run.Data, reserved, indent: false, fragment: true, ct);
+        List<object> all = [.. issues, .. head?.Issues ?? [], .. filled.Issues];
+        if (all.Count > 0 || path is null)
+        {
+            return (null, values, all);
+        }
+
+        var version = CallSoapStep.Version(config);
+        return (new SoapCallRequest(
+            CallSoapStep.Text(config, "connection"), path, version, CallSoapStep.Text(config, "action"), SoapEnvelope.Write(version, head?.Bytes ?? [], filled.Bytes!),
+            CallSoapStep.ChangesData(config), requestId,
+            Math.Clamp(DeliverApiStep.Number(config, "maxResponseKB", CallSoapStep.DefaultMaxResponseKB), 1, 1024) * 1024,
+            TimeSpan.FromSeconds(Math.Clamp(DeliverApiStep.Number(config, "timeoutSeconds", CallSoapStep.DefaultTimeoutSeconds), 1, 60))), values, all);
+    }
+
+    /// <summary>Calls the service. A failure becomes a <see cref="StepException"/> with Verso's own message; a fault is an answer and is returned.</summary>
+    private async Task<SoapCallResult> RunSoapAsync(SoapCallRequest request, CancellationToken ct)
+    {
+        SoapCallResult result;
+        try
+        {
+            result = await soap.RunAsync(request, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            result = SoapCallService.ForEffect(SoapCallResult.Doubtful("api.unreachable"), request.Changes) with { Retryable = false }; // the service reports failures as results
+        }
+
+        return result.Code is { } code ? throw new StepException(code, SoapMessages.For(code), result.Retryable) : result;
+    }
+
+    /// <summary>
     /// Deliver via API with a connection (ADR 0041, ADR 0081): one POST, PUT, PATCH or DELETE with the run's document, its data as JSON, both, the author's own JSON, a form upload or no body, to the connection's host at the path built from
     /// the run data, with an idempotency key derived from (execution, step, iteration). A path value or data path the data can't give, or an API that refuses
     /// the request as invalid (400, 404, 409, 410, 413, 415, 422), is the data's fault: port 'failed' (the run ends Rejected unless handled). Every other
@@ -4289,6 +4470,11 @@ public sealed partial class ExecutionEngine(
                 run.Data = WithResult(run.Data, DeliverApiStep.Text(node.Config, "resultName"), saved["answer"]?.DeepClone(), "deliver.data_not_object");
             }
 
+            if (node.Type == NodeCatalog.CallSoap)
+            {
+                RestoreSoap(run, node, step); // its kept answer or fault (ADR 0082)
+            }
+
             // A signed envelope (ADR 0042): the signed PDF the Worker stored is the run's document from here on.
             if (node.Type == NodeCatalog.RequestSignature && step.OutputPort == RequestSignatureStep.SignedPort)
             {
@@ -4495,6 +4681,34 @@ public sealed partial class ExecutionEngine(
                 throw new StepException("dedup.restore", $"Step '{node.Title}' found the business key unique before, but another run has taken it since: the run can't continue as unique.", retryable: false);
             }
         }
+        else if (node.Type == NodeCatalog.CallSoap && step.OutputPort == CallSoapStep.Fault)
+        {
+            RestoreSoap(run, node, step); // the run took the fault's path: it stays there, without a second call
+        }
+        else if (node.Type == NodeCatalog.CallSoap && step.OutputPort == CallSoapStep.Done)
+        {
+            // A call that only reads: its answer is never stored, so a resumed run calls the service again (ADR 0082), as Fetch from API does below.
+            var prepared = await PrepareSoapAsync(run, node, ct);
+            if (prepared.Request is null)
+            {
+                throw new StepException("soap.restore", $"Step '{node.Title}' was answered before, but its request can't be made again.", retryable: false);
+            }
+
+            try
+            {
+                var called = await RunSoapAsync(prepared.Request, ct);
+                if (called.Fault is { } fault)
+                {
+                    throw new StepException("soap.restore", $"the service answered with a SOAP fault ({fault.Code}).", retryable: false);
+                }
+
+                run.Data = WithResult(run.Data, CallSoapStep.Text(node.Config, "resultName"), KeepSoap(called, prepared.Values), "soap.data_not_object");
+            }
+            catch (StepException ex)
+            {
+                throw new StepException("soap.restore", $"Step '{node.Title}' was answered before, but calling the service again failed: {ex.Message}", ex.Retryable);
+            }
+        }
         else if (node.Type == NodeCatalog.FetchApi && step.OutputPort == "found")
         {
             // The answer is never stored (it is third-party data that may hold customer data, and step results are history every reader sees), so a resumed
@@ -4669,6 +4883,15 @@ public sealed partial class ExecutionEngine(
                 execution.Reject("data.deliver_invalid", $"The delivery in step '{last.Title}' could not be made from the data or was refused by the API as invalid (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
+            case (NodeCatalog.CallSoap, CallSoapStep.Failed):
+                execution.Reject("data.soap_invalid", $"The data can't make the SOAP request in step '{last.Title}' (see its issues).", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
+            case (NodeCatalog.CallSoap, CallSoapStep.Fault):
+                // Only a fault that blames the request gets here: one on the service's side already failed the step (CallSoapAsync).
+                execution.Reject("data.soap_fault", $"The service refused the request of step '{last.Title}' with a SOAP fault (see its result).", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
             case (NodeCatalog.RequestSignature, RequestSignatureStep.Failed):
                 execution.Reject("data.signature_invalid", $"The envelope in step '{last.Title}' could not be made from the data or was refused by DocuSign as invalid (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
@@ -4787,6 +5010,7 @@ public sealed partial class ExecutionEngine(
                 NodeCatalog.FolderOutput => (FolderOutputMessages.OutcomeUnknown, "folder.outcome_unknown", "the file was being saved"),
                 NodeCatalog.AppendExcel => (ExcelMessages.OutcomeUnknown, "excel.outcome_unknown", "the workbook was being updated"),
                 NodeCatalog.DeliverApi => (ApiDeliveryMessages.OutcomeUnknown, "api.outcome_unknown", "the delivery was being sent"),
+                NodeCatalog.CallSoap => (SoapMessages.OutcomeUnknown, "soap.outcome_unknown", "the service was being called"),
                 NodeCatalog.RequestSignature => (Signatures.SignatureMessages.OutcomeUnknown, "signature.outcome_unknown", "the envelope was being sent"),
                 _ => (DatabaseQueryMessages.OutcomeUnknown, "db.query_failed", "the statement was running"),
             };

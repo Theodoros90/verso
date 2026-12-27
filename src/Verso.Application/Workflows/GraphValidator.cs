@@ -426,6 +426,15 @@ public static class GraphValidator
                     continue;
                 }
 
+                // A SOAP request that holds the document itself and its password (ADR 0082); one without the document falls through to the warning below.
+                if (other.Type == NodeCatalog.CallSoap && after.Contains(other.Id) && Executions.CallSoapStep.SendsDocument(other.Config)
+                    && (Setting(other.Config, "body") + Setting(other.Config, "header")).Contains(needle, StringComparison.Ordinal))
+                {
+                    yield return new(Error, "protect.password_with_document",
+                        $"This SOAP request sends the protected document together with its password ('{needle}'), so the lock protects nothing. Remove the password from the request.", NodeId: other.Id);
+                    continue;
+                }
+
                 if (other.Type == NodeCatalog.HumanReviewStep && after.Contains(other.Id) && Setting(other.Config, "field") is { Length: > 0 } field && HoldsPassword(field))
                 {
                     yield return new(Warning, "protect.password_used_elsewhere",
@@ -601,6 +610,8 @@ public static class GraphValidator
         (NodeCatalog.FolderOutput, "failed") => "A file name the data can't make, or a file already in the folder (when not overwriting), will end the run as Rejected.",
         (NodeCatalog.WriteMetadata, "failed") => "A value the data can't give, or a file already in the folder (when not overwriting), will end the run as Rejected.",
         (NodeCatalog.DeliverApi, "failed") => "Data that can't make the request (a missing path value or data path), or a delivery the API refuses as invalid, will end the run as Rejected.",
+        (NodeCatalog.CallSoap, "failed") => "Data that can't make the request (for example a missing value) will end the run as Rejected.",
+        (NodeCatalog.CallSoap, "fault") => "A SOAP fault will end the run: as Rejected when the service blames the request, as Failed when the fault is on its own side.",
         (NodeCatalog.RequestSignature, "failed") => "Data that can't make the envelope (a missing signer, an address that isn't one), or an envelope DocuSign refuses as invalid, will end the run as Rejected.",
         (NodeCatalog.RequestSignature, "not-signed") => "A document that is declined, voided or not signed in time will end the run as Rejected.",
         (NodeCatalog.AssemblePack, "failed") => "A run with nothing to pack, more than 20 files or more than 50 MB ends here as Rejected.",
@@ -963,6 +974,15 @@ public static class GraphValidator
                 if (Executions.ApiFetchStep.ParseQuery(fetchQuery).Problem is { } queryProblem)
                 {
                     yield return new(Error, "config.invalid", queryProblem, NodeId: node.Id, Field: "query");
+                }
+
+                break;
+
+            case NodeCatalog.CallSoap:
+                // ADR 0082. Required settings, lengths and patterns are checked by the schema; whether the connection exists (or allows sending) is not checked here.
+                foreach (var (soapField, soapCode, soapMessage) in Executions.CallSoapStep.Check(c))
+                {
+                    yield return new(Error, soapCode, soapMessage, NodeId: node.Id, Field: soapField);
                 }
 
                 break;
@@ -1545,7 +1565,7 @@ public static class GraphValidator
 
         var paths = node.Type switch
         {
-            NodeCatalog.QueryDatabase or NodeCatalog.RunCommand or NodeCatalog.FetchApi or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiDraft => [Setting(c, "resultName")],
+            NodeCatalog.QueryDatabase or NodeCatalog.RunCommand or NodeCatalog.FetchApi or NodeCatalog.CallSoap or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiDraft => [Setting(c, "resultName")],
             NodeCatalog.WaitEvent when Executions.WaitEventStep.Mode(c) == Executions.WaitEventStep.ModeReal =>
                 [Setting(c, "resultName") is { Length: > 0 } r ? r : Executions.WaitEventStep.DefaultResultName],
             NodeCatalog.LookupEnrich when Executions.LookupEnrichStep.Source(c) != Executions.LookupEnrichStep.SourceNone => [Setting(c, "destination")],

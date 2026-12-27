@@ -25,6 +25,7 @@ public static class TestRunStep
         [NodeCatalog.WriteMetadata] = "Test run: no metadata file was written.",
         [NodeCatalog.AppendExcel] = "Test run: no rows were added to the workbook.",
         [NodeCatalog.DeliverApi] = "Test run: nothing was delivered.",
+        [NodeCatalog.CallSoap] = "Test run: the operation changes data, so the service was not called.",
         [NodeCatalog.RequestSignature] = "Test run: no envelope was sent; taken as signed.",
         [NodeCatalog.Archive] = "Test run: the document was not archived.",
         [NodeCatalog.ApprovalStep] = "Test run: no one was asked; taken as approved.",
@@ -35,10 +36,11 @@ public static class TestRunStep
 
     /// <summary>
     /// Whether a test run simulates this step. A Call stored procedure step that only reads runs for real (inside its always rolled-back transaction, ADR 0039);
-    /// one that changes data is simulated like a write.
+    /// one that changes data is simulated like a write. A Call SOAP service step (ADR 0082) is treated the same way.
     /// </summary>
     public static bool Simulates(bool isTest, string type, JsonElement config) =>
-        isTest && Simulated.ContainsKey(type) && (type != NodeCatalog.CallProcedure || StoredProcedureStep.ChangesData(config));
+        isTest && Simulated.ContainsKey(type) && (type != NodeCatalog.CallProcedure || StoredProcedureStep.ChangesData(config))
+        && (type != NodeCatalog.CallSoap || CallSoapStep.ChangesData(config));
 
     /// <summary>The output a simulated step takes: its main one, or none for a step without outputs (Archive).</summary>
     public static string? Port(string type, JsonElement config) =>

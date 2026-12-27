@@ -595,6 +595,20 @@ describe('Execution detail', () => {
     expect(screen.getAllByText(/Scanned document:/)).toHaveLength(2) // nothing for the digital document
   })
 
+  it("shows a Call SOAP service step's fault code, and nothing for an answer without a fault", async () => {
+    stubApi(
+      execution('Failed', [
+        step('lookup', 'call-soap', 'Succeeded', { title: 'Find customer', outputPort: 'done', result: { httpStatus: 200 } as never }),
+        step('store', 'call-soap', 'Succeeded', { title: 'Store document', outputPort: 'fault', result: { httpStatus: 500, faultCode: 'Client.Rejected' } as never }),
+      ]),
+      [],
+    )
+    open()
+
+    expect(await screen.findByText('Client.Rejected')).toBeInTheDocument()
+    expect(screen.getAllByText(/SOAP fault:/)).toHaveLength(1)
+  })
+
   it("shows a Draft text step's draft and gives a long draft a multi-line box in the review", async () => {
     const draft = 'Dear Kestrel Logistics Ltd, invoice INV-1001 for EUR 1,250.00 is attached and is due on 30 December 2026.'
     stubApi(

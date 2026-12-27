@@ -151,6 +151,25 @@ public sealed class QueryDatabaseWiringTests
     }
 
     [Fact]
+    public void Worker_DI_resolves_the_engine_with_ISoapCall()
+    {
+        // Call SOAP service step (ADR 0082), as for IApiDelivery above. Resolving sends nothing.
+        using (var provider = WorkerServices().BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true }))
+        using (var scope = provider.CreateScope())
+        {
+            Assert.NotNull(scope.ServiceProvider.GetRequiredService<ExecutionEngine>());
+            Assert.IsType<SoapCallService>(scope.ServiceProvider.GetRequiredService<ISoapCall>());
+        }
+
+        var withoutSoap = WorkerServices();
+        withoutSoap.RemoveAll<ISoapCall>();
+        using var broken = withoutSoap.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        using var brokenScope = broken.CreateScope();
+        var ex = Assert.Throws<InvalidOperationException>(() => brokenScope.ServiceProvider.GetRequiredService<ExecutionEngine>());
+        Assert.Contains(nameof(ISoapCall), ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Worker_DI_resolves_the_engine_with_ISmsSend()
     {
         // Send SMS step (Phase 4): the engine needs ISmsSend. With the Worker's registrations (AddVersoSmsConnections) it resolves the real, scoped

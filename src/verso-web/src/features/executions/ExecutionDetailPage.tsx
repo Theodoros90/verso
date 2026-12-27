@@ -535,6 +535,11 @@ function Step({ step: s, executionId, onChanged }: { step: ExecutionStepDto; exe
           </p>
         )}
         {s.type === 'ai-classify' && <OcrNote result={s.result} />}
+        {s.type === 'call-soap' && typeof (s.result as { faultCode?: unknown } | null)?.faultCode === 'string' && (
+          <p className="mt-1 text-xs text-ink-2">
+            SOAP fault: <span className="font-mono text-ink">{(s.result as { faultCode: string }).faultCode}</span>
+          </p>
+        )}
         {s.type === 'wait-branches' && <JoinResult result={s.result} />}
         {issues.length > 0 && (
           <ul aria-label={`Problems found in ${s.title}`} className="mt-1.5 flex flex-col gap-0.5 rounded-md bg-warn-soft px-2.5 py-1.5 text-xs text-ink">

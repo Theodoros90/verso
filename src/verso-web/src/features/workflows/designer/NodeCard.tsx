@@ -1,5 +1,5 @@
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
-import { Archive, Check, CircleCheck, CircleDashed, CircleX, Hourglass, LoaderCircle, TriangleAlert, ArrowLeftRight, CalendarClock, Circle, CloudDownload, Clock, CopyCheck, Database, DatabaseZap, ClipboardList, FileBraces, FileLock, FileCode, Files, FilePenLine, Folders, FolderOutput, FileSignature, FileText, LayoutTemplate, Link, FolderInput, FolderSync, GitBranch, GitFork, GitMerge, Inbox, Merge, Mail, MessageSquareText, MousePointerClick, PencilLine, PenLine, Printer, Repeat, ScanEye, ScanText, Send, Server, Shuffle, ShieldCheck, Search, Split, SquareFunction, SquareTerminal, TableProperties, Tags, Upload, UserCheck, Webhook, Sheet, FileSpreadsheet, Table, type LucideIcon } from 'lucide-react'
+import { Archive, Check, CircleCheck, CircleDashed, CircleX, Hourglass, LoaderCircle, TriangleAlert, ArrowLeftRight, CalendarClock, Circle, CloudDownload, Clock, CopyCheck, Database, DatabaseZap, ClipboardList, FileBraces, FileLock, FileCode, FileCode2, Files, FilePenLine, Folders, FolderOutput, FileSignature, FileText, LayoutTemplate, Link, FolderInput, FolderSync, GitBranch, GitFork, GitMerge, Inbox, Merge, Mail, MessageSquareText, MousePointerClick, PencilLine, PenLine, Printer, Repeat, ScanEye, ScanText, Send, Server, Shuffle, ShieldCheck, Search, Split, SquareFunction, SquareTerminal, TableProperties, Tags, Upload, UserCheck, Webhook, Sheet, FileSpreadsheet, Table, type LucideIcon } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 import type { NodeTypeDto, WorkflowIssueDto } from '@/lib/api/generated'
@@ -37,6 +37,7 @@ export const NODE_ICONS: Record<string, LucideIcon> = {
   'call-procedure': SquareFunction,
   'run-command': SquareTerminal,
   'fetch-api': CloudDownload,
+  'call-soap': FileCode2,
   'send-sms': MessageSquareText,
   'form-submission': ClipboardList,
   'request-form': Link,
@@ -214,6 +215,14 @@ export function NodeCard({ data, selected }: NodeProps<VersoFlowNode>) {
       )}
       {node.type === 'fetch-api' && (
         <div className="truncate px-2.5 pb-1.5 font-mono text-[11px] text-ink-3">{fetchSummary(node.config)}</div>
+      )}
+      {node.type === 'call-soap' && (
+        <div className="flex items-center gap-1.5 px-2.5 pb-1.5">
+          {node.config.effect === 'changes' && <span className="inline-flex items-center rounded-full bg-warn-soft px-1.5 py-px text-[11px] font-medium text-warn">Changes data</span>}
+          <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-3">
+            soap: {typeof node.config.connection === 'string' && node.config.connection ? node.config.connection : '(no connection)'}
+          </span>
+        </div>
       )}
       {node.type === 'ai-extract' && (
         <div className="flex items-center gap-1.5 px-2.5 pb-1.5">

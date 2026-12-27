@@ -47,6 +47,7 @@ public static class NodeCatalog
     public const string RunCommand = "run-command";
     public const string CreateFormLink = "request-form";
     public const string FetchApi = "fetch-api";
+    public const string CallSoap = "call-soap";
     public const string SendSms = "send-sms";
     public const string AiExtract = "ai-extract";
     public const string AiClassify = "ai-classify";
@@ -114,6 +115,7 @@ public static class NodeCatalog
         || (type == CallProcedure && Executions.StoredProcedureStep.ChangesData(config))
         || (type == UploadSftp && Executions.UploadSftpStep.IsReal(config))
         || (type == DeliverApi && Executions.DeliverApiStep.IsReal(config))
+        || (type == CallSoap && Executions.CallSoapStep.ChangesData(config))
         || (type == RequestSignature && Executions.RequestSignatureStep.IsReal(config));
 
     /// <summary>Every step that leaves a document for a later Archive step: the template steps and the HTML email (which needs no template).</summary>
@@ -407,6 +409,8 @@ public static class NodeCatalog
     private const string JsonStringPieceExample = "\\\"ref\\\": \\\"INV-{{invoice.number}}\\\"";
     private const string CsvQuotedPieceExample = "\\\"INV {{invoice.number}}\\\"";
     private static readonly string DeliverJsonExample = Escape("{\n  \"reference\": \"{{invoice.number}}\",\n  \"fileName\": \"{{verso.document.fileName}}\",\n  \"file\": \"{{verso.document.content}}\"\n}");
+    private static readonly string SoapBodyExample = Escape("<GetCustomer xmlns=\"http://example.com/customers\">\n  <customerId>{{customer.id}}</customerId>\n</GetCustomer>");
+    private const string RequestIdPiece = "{{verso.requestId}}";
     private const string DocumentContentPiece = "{{verso.document.content}}";
     private const string PathPieceExample = "{{customer.number}}";// kept out of the raw schema text, where {{ }} means interpolation
     private const string DataPathPattern =@"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$";
@@ -965,6 +969,35 @@ public static class NodeCatalog
               "required": ["connection", "path", "resultName"] }
             """,
             """{ "connection": "", "path": "/v1/latest", "query": "base = invoice.currency", "resultName": "api", "maxResponseKB": 64, "timeoutSeconds": 15 }"""),
+
+        Node(CallSoap, "Call SOAP service", "process",
+            "Calls one operation of a SOAP service with one request, through an API connection an administrator created and allowed workflows to send through (ADR 0082). You type the XML inside the SOAP body; Verso writes the envelope. The answer is added to the data under the result name. A SOAP fault leaves by its own output. A call that changes data is never retried automatically and never repeated on resume.",
+            [In], [new PortDto(Executions.CallSoapStep.Done, "Done", true), new PortDto(Executions.CallSoapStep.Fault, "Fault", false), new PortDto(Executions.CallSoapStep.Failed, "Failed", false)],
+            $$"""
+            { "type": "object",
+              "properties": {
+                "connection": { "type": "string", "title": "API connection", "minLength": 2, "maxLength": 64, "pattern": "{{Escape(Connections.DatabaseServers.KeyPattern)}}", "x-widget": "api-connection", "x-requires-sending": true,
+                  "description": "Which API connection the service is reached through. An administrator must switch 'Allow workflows to send' on, for a call that only reads too." },
+                "path": { "type": "string", "title": "Path", "minLength": 1, "maxLength": {{Executions.ApiPathTemplate.MaxLength}}, "x-widget": "mono",
+                  "description": "The service's path after the connection's base address, starting with /, such as /CustomerService.svc." },
+                "version": { "type": "string", "title": "SOAP version", "enum": {{JsonSerializer.Serialize(Executions.CallSoapStep.Versions.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.CallSoapStep.Versions.Values)}}, "default": "{{Connections.SoapEnvelope.Version11}}" },
+                "action": { "type": "string", "title": "SOAP action (optional)", "maxLength": {{Executions.CallSoapStep.MaxActionLength}}, "x-widget": "mono",
+                  "description": "From the service's documentation (soapAction in its WSDL), without quotes. Fixed text." },
+                "effect": { "type": "string", "title": "What it does", "enum": {{JsonSerializer.Serialize(Executions.StoredProcedureStep.Effects.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.StoredProcedureStep.Effects.Values)}},
+                  "description": "Only reads data: retried after a network problem, and really called in a test run. Changes data: never retried or repeated. Verso can't check which it is." },
+                "body": { "type": "string", "title": "XML inside the SOAP body", "minLength": 1, "maxLength": {{Executions.GenerateXmlStep.MaxTemplateLength}}, "x-widget": "multiline",
+                  "description": "One element with its namespace, without Envelope or Body. Fields such as {{PathPieceExample}}, v:each and v:if work as in Generate XML. {{DocumentContentPiece}} is the document in base64; {{RequestIdPiece}} is the same on every attempt of this request." },
+                "header": { "type": "string", "title": "XML inside the SOAP header (optional)", "maxLength": {{Executions.CallSoapStep.MaxHeaderLength}}, "x-widget": "multiline",
+                  "description": "Only if the service asks for header elements. Never type a password here: sign-in comes from the connection." },
+                "values": { "type": "string", "title": "Values to keep (optional)", "maxLength": {{Executions.CallSoapStep.MaxValuesLength}}, "x-widget": "multiline",
+                  "description": "One name = path per line, such as name = GetCustomerResponse.customer.fullName. End a path with [] to always get a list, such as accounts = GetCustomerResponse.accounts.account[]. Empty keeps the whole answer. Values are kept as text." },
+                "resultName": { "type": "string", "title": "Result name", "minLength": 1, "maxLength": 30, "pattern": "{{Escape(Executions.DatabaseQueryStep.ResultNamePattern)}}", "x-widget": "mono",
+                  "description": "The field of the data the answer is stored in, such as soap. After a fault it holds code, subcode, reason, side and detail." },
+                "maxResponseKB": { "type": "integer", "title": "Largest answer (KB)", "minimum": 1, "maximum": 1024 },
+                "timeoutSeconds": { "type": "integer", "title": "Time limit (seconds)", "minimum": 1, "maximum": 60 } },
+              "required": ["connection", "path", "effect", "body", "resultName"] }
+            """,
+            $$"""{ "connection": "", "path": "/CustomerService.svc", "version": "1.1", "action": "", "effect": "", "body": "{{SoapBodyExample}}", "header": "", "values": "", "resultName": "soap", "maxResponseKB": 256, "timeoutSeconds": 30 }"""),
 
         Node(WriteDatabase, "Write to database", "output",
             "Changes data in a database with one INSERT, UPDATE or DELETE. The connection must have writes switched on by an administrator. The step is never retried automatically and never repeated on resume. A failed run may have partly happened (earlier writes stay, and a write whose outcome is unknown may have been applied): check the database before running it again.",

@@ -64,6 +64,7 @@ public sealed partial class ExecutionService(IVersoDbContext db, IExecutionJobs 
         public const string ExcelRowsAdded = "ExcelRowsAdded";
         /// <summary>A Deliver via API step's POST was answered 2xx (by the Worker, ADR 0041): <c>{ executionId, nodeId, iteration, connection, status, bytesSent, idempotencyKey }</c>; never the path, the body or the answer.</summary>
         public const string ApiDeliverySent = "ApiDeliverySent";
+        public const string SoapCallExecuted = "SoapCallExecuted";
         /// <summary>A Request e-signature step sent its envelope (by the Worker, ADR 0042): <c>{ executionId, nodeId, iteration, connection, envelopeId, signers, requestKey }</c>; never a name, an address, the subject or the message.</summary>
         public const string SignatureRequestSent = "SignatureRequestSent";
         /// <summary>A waiting Request e-signature step's envelope came to an end (ADR 0042): <c>{ executionId, nodeId, iteration, connection, envelopeId, status, documentId }</c>.</summary>

@@ -896,6 +896,8 @@ public sealed class ApiFetchTests(MigratedDatabaseFixture fixture)
         Assert.Null(scope.ServiceProvider.GetService<IApiProbe>()); // the same Worker-only registration
         Assert.Null(scope.ServiceProvider.GetService<IApiDelivery>()); // Deliver via API (ADR 0041): the API never posts either
         Assert.Null(scope.ServiceProvider.GetService<IApiDeliverySender>());
+        Assert.Null(scope.ServiceProvider.GetService<ISoapCall>()); // Call SOAP service (ADR 0082): nor does it call a service
+        Assert.Null(scope.ServiceProvider.GetService<ISoapSender>());
     }
 
     [Fact]

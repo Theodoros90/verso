@@ -794,6 +794,21 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 resultName = Executions.DeliverApiStep.Text(n.Config, "resultName"),
             })
             .ToList();
+        // Call SOAP service steps (ADR 0082): the service, the operation, the author's claim about it, and the request TEMPLATES; never a value.
+        var soapCalls = parsed.Nodes.Where(n => n.Type == NodeCatalog.CallSoap)
+            .Select(n => new
+            {
+                nodeId = n.Id,
+                connection = Executions.CallSoapStep.Text(n.Config, "connection"),
+                path = Executions.CallSoapStep.Text(n.Config, "path"),
+                version = Executions.CallSoapStep.Version(n.Config),
+                action = Executions.CallSoapStep.Text(n.Config, "action"),
+                effect = Executions.CallSoapStep.ChangesData(n.Config) ? Executions.CallSoapStep.Changes : Executions.CallSoapStep.Reads,
+                body = Executions.CallSoapStep.Text(n.Config, "body"),
+                header = Executions.CallSoapStep.Text(n.Config, "header"),
+                values = Executions.CallSoapStep.Text(n.Config, "values"),
+            })
+            .ToList();
         // Request e-signature steps with a connection (ADR 0042): which DocuSign connection, the signer TEMPLATES (never values), order, expiry and anchor.
         var signatureRequests = parsed.Nodes.Where(n => n.Type == NodeCatalog.RequestSignature && Executions.RequestSignatureStep.IsReal(n.Config))
             .Select(n => new
@@ -983,6 +998,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (zipInputs.Count > 0)
         {
             details["zipInputs"] = zipInputs;
+        }
+
+        if (soapCalls.Count > 0)
+        {
+            details["soapCalls"] = soapCalls;
         }
 
         if (apiDeliveries.Count > 0)
