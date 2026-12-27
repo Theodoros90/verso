@@ -16,6 +16,7 @@ public sealed class TestRunStepTests
     [InlineData(NodeCatalog.SendSms, "sent")]
     [InlineData(NodeCatalog.WriteDatabase, "written")]
     [InlineData(NodeCatalog.PrintQueue, "queued")]
+    [InlineData(NodeCatalog.PrintDocument, "success")]
     [InlineData(NodeCatalog.ApprovalStep, "approved")]
     [InlineData(NodeCatalog.HumanReviewStep, "approved")]
     [InlineData(NodeCatalog.Deduplicate, "unique")]

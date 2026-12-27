@@ -35,7 +35,8 @@ public sealed class AuditApiTests(MigratedDatabaseFixture fixture)
         var sequences = (await ListAsync(client, "newestFirst=true&pageSize=20")).Select(e => e.GetProperty("sequence").GetInt64()).ToList();
         Assert.Equal(sequences.OrderDescending(), sequences);
 
-        var future = Uri.EscapeDataString(DateTimeOffset.UtcNow.AddHours(1).ToString("o"));
+        // Far ahead: other tests in this database run with a clock some days in the future.
+        var future = Uri.EscapeDataString(DateTimeOffset.UtcNow.AddYears(1).ToString("o"));
         Assert.Empty(await ListAsync(client, $"from={future}"));
         using var bad = await client.GetAsync(new Uri($"/api/v1/audit?from={future}&to={Uri.EscapeDataString(DateTimeOffset.UtcNow.ToString("o"))}", UriKind.Relative));
         Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);

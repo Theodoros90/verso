@@ -37,6 +37,8 @@ public sealed class VersoDbContext(DbContextOptions<VersoDbContext> options) : D
     public DbSet<Verso.Domain.Connections.SftpConnectionTest> SftpConnectionTests => Set<Verso.Domain.Connections.SftpConnectionTest>();
     public DbSet<Verso.Domain.Connections.FtpsConnection> FtpsConnections => Set<Verso.Domain.Connections.FtpsConnection>();
     public DbSet<Verso.Domain.Connections.FtpsConnectionTest> FtpsConnectionTests => Set<Verso.Domain.Connections.FtpsConnectionTest>();
+    public DbSet<Verso.Domain.Connections.PrinterConnection> PrinterConnections => Set<Verso.Domain.Connections.PrinterConnection>();
+    public DbSet<Verso.Domain.Connections.PrinterConnectionTest> PrinterConnectionTests => Set<Verso.Domain.Connections.PrinterConnectionTest>();
     public DbSet<Verso.Domain.Connections.SignatureConnection> SignatureConnections => Set<Verso.Domain.Connections.SignatureConnection>();
     public DbSet<Verso.Domain.Connections.SignatureConnectionTest> SignatureConnectionTests => Set<Verso.Domain.Connections.SignatureConnectionTest>();
     public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
@@ -69,6 +71,7 @@ public sealed class VersoDbContext(DbContextOptions<VersoDbContext> options) : D
     public DbSet<DedupKey> DedupKeys => Set<DedupKey>();
     public DbSet<EventWait> EventWaits => Set<EventWait>();
     public DbSet<SignatureRequest> SignatureRequests => Set<SignatureRequest>();
+    public DbSet<PrintJobWait> PrintJobWaits => Set<PrintJobWait>();
     public DbSet<FormRequest> FormRequests => Set<FormRequest>();
 
     public void SetOriginalRowVersion(TemplateVersion version, byte[] rowVersion) =>

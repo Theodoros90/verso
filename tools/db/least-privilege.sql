@@ -67,6 +67,7 @@ GRANT DELETE                 ON OBJECT::ingestion.Uploads           TO verso_wor
 GRANT DELETE                 ON OBJECT::ingestion.DedupKeys         TO verso_worker;  -- Deduplicate: released and expired keys (ADR 0033)
 GRANT DELETE                 ON OBJECT::ingestion.EventWaits        TO verso_worker;  -- Wait for event: resolved waits removed after 7 days (ADR 0036)
 GRANT DELETE                 ON OBJECT::ingestion.SignatureRequests TO verso_worker;  -- Request e-signature: resolved requests removed after 7 days (ADR 0042)
+GRANT DELETE                 ON OBJECT::ingestion.PrintJobs         TO verso_worker;  -- Print document: finished jobs removed after 7 days (ADR 0084)
 GRANT UPDATE, DELETE         ON OBJECT::mail.EmailRelayTests        TO verso_worker;  -- runs the test and records the result; 24 h cleanup
 GRANT UPDATE, DELETE         ON OBJECT::connections.DatabaseConnectionTests TO verso_worker;  -- runs the test and records the result; 24 h cleanup
 GRANT UPDATE, DELETE         ON OBJECT::connections.ApiConnectionTests      TO verso_worker;  -- runs the test and records the result; 24 h cleanup
@@ -74,6 +75,8 @@ GRANT UPDATE, DELETE         ON OBJECT::connections.SmsConnectionTests      TO v
 GRANT UPDATE, DELETE         ON OBJECT::connections.MailboxConnectionTests  TO verso_worker;  -- runs the test and records the result; 24 h cleanup
 GRANT UPDATE, DELETE         ON OBJECT::connections.SftpConnectionTests     TO verso_worker;  -- runs the test and records the result; 24 h cleanup (ADR 0040)
 GRANT UPDATE, DELETE         ON OBJECT::connections.FtpsConnectionTests     TO verso_worker;  -- runs the test and records the result; 24 h cleanup (ADR 0064)
+GRANT UPDATE, DELETE         ON OBJECT::connections.PrinterConnectionTests  TO verso_worker;  -- runs the test and records the result; 24 h cleanup (ADR 0084)
+GRANT UPDATE ON OBJECT::connections.PrinterConnections (Capabilities) TO verso_worker;  -- what the printer offered at the last test, never what an administrator set
 GRANT UPDATE, DELETE         ON OBJECT::connections.SignatureConnectionTests TO verso_worker;  -- runs the test and records the result; 24 h cleanup (ADR 0042)
 GRANT INSERT, UPDATE, DELETE ON OBJECT::connections.WebhookDeliveries       TO verso_worker;  -- event webhooks: written with the run, sent, removed after 30 days (ADR 0083)
 GRANT UPDATE ON OBJECT::connections.Webhooks (FailuresInRow, LastCode, LastDeliveredAt, PausedUntil, LockId, LockedUntil) TO verso_worker;  -- sending state only, never what an administrator set
@@ -119,6 +122,9 @@ DENY DELETE         ON OBJECT::connections.FtpsConnections         TO verso_api,
 DENY UPDATE         ON OBJECT::connections.FtpsConnections         TO verso_worker;               -- only the API changes a connection
 DENY DELETE         ON OBJECT::connections.FtpsConnectionTests     TO verso_api;                  -- only the Worker cleans up tests
 DENY INSERT         ON OBJECT::connections.FtpsConnectionTests     TO verso_worker;               -- only the API requests a test
+DENY DELETE         ON OBJECT::connections.PrinterConnections      TO verso_api, verso_worker;  -- connections are deactivated, never deleted (ADR 0084)
+DENY DELETE         ON OBJECT::connections.PrinterConnectionTests  TO verso_api;                  -- only the Worker cleans up tests
+DENY INSERT         ON OBJECT::connections.PrinterConnectionTests  TO verso_worker;               -- only the API requests a test
 DENY DELETE         ON OBJECT::connections.SignatureConnections    TO verso_api, verso_worker;  -- connections are deactivated, never deleted (ADR 0042)
 DENY UPDATE         ON OBJECT::connections.SignatureConnections    TO verso_worker;               -- only the API changes a connection
 DENY DELETE         ON OBJECT::connections.SignatureConnectionTests TO verso_api;                 -- only the Worker cleans up tests

@@ -348,6 +348,23 @@ public static class DependencyInjection
     }
 
     /// <summary>
+    /// Worker only: the optional <c>PrinterConnections:AllowedServers</c> limit, Test connection, the Print document step and the follow-up of its jobs (ADR 0084).
+    /// </summary>
+    public static IServiceCollection AddVersoPrinters(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddSingleton(new Application.Printing.PrinterConnectionOptions
+        {
+            AllowedServers = [.. configuration.GetSection(Application.Printing.PrinterConnectionOptions.Section).GetSection(nameof(Application.Printing.PrinterConnectionOptions.AllowedServers)).GetChildren().Select(c => c.Value ?? "").Where(v => v.Length > 0)],
+        });
+        services.AddSingleton<Application.Printing.IPrinterClient>(new Printing.HttpPrinterClient());
+        services.AddScoped<Application.Printing.PrinterConnectionTestRunner>();
+        services.AddScoped<Application.Printing.PrintDocumentService>();
+        services.AddScoped<Application.Printing.IPrintDocuments>(sp => sp.GetRequiredService<Application.Printing.PrintDocumentService>());
+        services.AddScoped<Application.Printing.PrintJobPolling>();
+        return services;
+    }
+
+    /// <summary>
     /// Worker only: the DocuSign client, Test connection, the Request e-signature step and the polling of sent envelopes (ADR 0042, section
     /// <c>ESignature</c>: <c>PollInterval</c>, at least 15 minutes).
     /// </summary>

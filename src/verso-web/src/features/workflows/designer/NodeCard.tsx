@@ -71,6 +71,7 @@ export const NODE_ICONS: Record<string, LucideIcon> = {
   'assemble-pack': Folders,
   'send-email': Mail,
   'print-queue': Printer,
+  'print-document': Printer,
   'upload-sftp': Server,
   'upload-ftps': Server,
   'folder-output': FolderOutput,

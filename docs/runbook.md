@@ -501,6 +501,24 @@ The `print-queue` step ([ADR 0007](adr/0007-print-queue.md)) makes the **Worker*
 5. **Check:** run a workflow with a Print queue step and look in the folder for the two files; the step result in the execution history shows the job id.
 6. **Limits:** `queued` means the files are in the folder, nothing comes back from the print system; PDFs only; one copy.
 
+### B9b. Printers and the Print document step
+
+An administrator can add a printer in **Configuration, Connections, New connection, authentication Printer (IPP)**, and a Print document step with it prints the run's PDF straight on that printer ([ADR 0084](adr/0084-print-document-ipp.md)). **Tested only against a scripted printer on the same computer, not a real one**: do the checks in item 9 before relying on it.
+
+1. **Apply the migration** `PrinterConnections` (adds `connections.PrinterConnections`, `connections.PrinterConnectionTests` and `ingestion.PrintJobs`) and run `tools/db/least-privilege.sql` again **before** starting the new Worker.
+2. **What the printer must offer:** IPP over TLS (`ipps`, TLS 1.2 or 1.3) and PDF. Verso never prints without encryption and doesn't convert the document. A print server that accepts PDF over `ipps`, such as CUPS, can stand in front of other printers. Whether a Windows print server accepts PDF this way has not been tried.
+3. **Firewall:** the Worker needs to reach the printer on its port, usually 631. Loopback and link-local addresses are always refused.
+4. **Recommended in production:** set `PrinterConnections:AllowedServers` in the Worker's configuration, for example `"PrinterConnections": { "AllowedServers": [ "printer1.bank.example" ] }`. Anything else fails with `print.server_not_allowed` before anything connects.
+5. **The certificate.** Most printers have a self-signed one. Run Test connection, compare the thumbprint it shows with the one on the printer's own admin page, then pin it. A printer that renews its certificate stops with `print.certificate_mismatch` until the new thumbprint is confirmed and pinned.
+6. **Test connection prints nothing.** It shows whether the printer accepts PDF and which paper, trays, sides and colours it offers, and fills in the tray list in the designer. Run it again after a tray is added.
+7. **Switch "Allow workflows to print" on** (off by default, audited). Off, runs fail with `print.not_allowed` before anything connects. Jobs already sent are still followed. Choose printers in a controlled area: Verso has no release by PIN or badge.
+8. **Failures:**
+   - `print.outcome_unknown`: the job was sent but not clearly answered, so it may have been printed. It is never sent again automatically. Look for the job name from the message (`verso-` and 32 characters) in the printer's job list or log, and retry the run only if it wasn't printed.
+   - `print.job_cancelled`, `print.job_aborted`, `print.not_finished`, `print.result_unknown`: how a job the run waited for ended. **Retrying prints again**, so check the printer first. After `print.not_finished` the job may still be in the printer: Verso doesn't cancel it.
+   - `print.option_not_supported`: the printer doesn't offer one of the step's settings; compare them with Test connection.
+   - "The printer has stopped and needs attention" on a waiting run: paper, a jam or a pause. The run goes on by itself once the printer does.
+9. **Check on each new printer model:** Test connection, one double-sided job, one job with the tray empty, and one job cancelled at the printer, all with "The step is done when" set to finished. If finished jobs end as `print.result_unknown`, the printer forgets them too quickly: use "The printer accepts the job" for it.
+
 ### B10. File upload
 
 The `file-upload` step ([ADR 0023](adr/0023-file-upload-step.md)) lets a signed-in **Operator or Admin** upload one file from the workflow list (the card's menu, **Upload file…**) to a published, active workflow that starts with a File upload step. The **API** checks the file (type by extension **and** leading bytes, size, empty file) and keeps the bytes in the database (`ingestion.Uploads`, `varbinary(max)`); it never writes the document folder. The **Worker** copies the file into the document store when the run starts and drops the database copy. Types: PDF, XML, CSV, JSON, TXT, PNG, JPG, TIFF (`.tif` or `.tiff`, read page by page through OCR by Extract fields and Classify document, [ADR 0068](adr/0068-ocr-scanned-documents.md) addendum 1), XLSX (an Excel workbook is checked by reading it, and the run gets its first sheet as CSV text, [ADR 0063](adr/0063-excel-workbooks.md)). There is **no portal** (staff only) and **no malware scanning** (owner decision): a harmful file whose type, size and leading bytes check out passes through to later steps and recipients.

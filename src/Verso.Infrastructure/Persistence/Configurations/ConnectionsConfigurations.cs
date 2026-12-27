@@ -308,6 +308,47 @@ internal sealed class FtpsConnectionTestConfiguration : IEntityTypeConfiguration
     }
 }
 
+/// <summary>Printer connections (ADR 0084): the password only as AES-GCM text.</summary>
+internal sealed class PrinterConnectionConfiguration : IEntityTypeConfiguration<PrinterConnection>
+{
+    public void Configure(EntityTypeBuilder<PrinterConnection> builder)
+    {
+        builder.ToTable("PrinterConnections", Schemas.Connections);
+        builder.HasKey(c => c.Id);
+        builder.Property(c => c.Id).ValueGeneratedNever();
+        builder.Property(c => c.Key).HasMaxLength(64).IsRequired().UseCollation("Latin1_General_100_CI_AS");
+        builder.HasIndex(c => c.Key).IsUnique().HasDatabaseName("UX_PrinterConnections_Key");
+        builder.Property(c => c.Name).HasMaxLength(100).IsRequired();
+        builder.Property(c => c.Host).HasMaxLength(255).IsRequired();
+        builder.Property(c => c.Path).HasMaxLength(200).IsRequired();
+        builder.Property(c => c.CertificateThumbprint).HasMaxLength(64).IsRequired();
+        builder.Property(c => c.AuthType).HasMaxLength(16).IsRequired();
+        builder.Property(c => c.UserName).HasMaxLength(100).IsRequired();
+        builder.Property(c => c.PasswordProtected).HasMaxLength(4000);
+        builder.Property(c => c.AllowPrinting).HasDefaultValue(false);
+        builder.Property(c => c.Capabilities); // nvarchar(max): up to PrinterConnection.MaxCapabilitiesLength characters
+        builder.Property(c => c.CreatedBy).HasMaxLength(200).IsRequired();
+        builder.Property(c => c.UpdatedBy).HasMaxLength(200).IsRequired();
+    }
+}
+
+internal sealed class PrinterConnectionTestConfiguration : IEntityTypeConfiguration<PrinterConnectionTest>
+{
+    public void Configure(EntityTypeBuilder<PrinterConnectionTest> builder)
+    {
+        builder.ToTable("PrinterConnectionTests", Schemas.Connections);
+        builder.HasKey(t => t.Id);
+        builder.Property(t => t.Id).ValueGeneratedNever();
+        builder.Property(t => t.ConnectionKey).HasMaxLength(64).IsRequired();
+        builder.Property(t => t.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(t => t.Code).HasMaxLength(64);
+        builder.Property(t => t.Message).HasMaxLength(PrinterConnectionTest.MaxMessageLength);
+        builder.Property(t => t.PresentedThumbprint).HasMaxLength(64);
+        builder.Property(t => t.RequestedBy).HasMaxLength(200).IsRequired();
+        builder.HasIndex(t => t.RequestedAt).HasDatabaseName("IX_PrinterConnectionTests_RequestedAt"); // cleanup
+    }
+}
+
 internal sealed class WebhookConfiguration : IEntityTypeConfiguration<Webhook>
 {
     public void Configure(EntityTypeBuilder<Webhook> builder)

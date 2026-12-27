@@ -16,6 +16,7 @@ import { ExcelTemplateSelect } from './ExcelTemplateSelect'
 import { DatabaseConnectionSelect } from './DatabaseConnectionSelect'
 import { MailboxConnectionSelect } from './MailboxConnectionSelect'
 import { FtpsConnectionSelect } from './FtpsConnectionSelect'
+import { PrinterConnectionSelect, PrinterTrayInput } from './PrinterConnectionSelect'
 import { SftpConnectionSelect } from './SftpConnectionSelect'
 import { SignatureConnectionSelect } from './SignatureConnectionSelect'
 import { SmsConnectionSelect } from './SmsConnectionSelect'
@@ -42,7 +43,7 @@ export interface FieldSchema {
   'x-requires-reading'?: boolean
   /** An FTPS connection the step uploads through (Upload to FTPS, ADR 0080): its uploads switch must be on. Without it, the step reads. */
   'x-requires-uploads'?: boolean
-  'x-widget'?: 'multiline' | 'template' | 'template-version' | 'data-path' | 'pattern' | 'json' | 'endpoint-path' | 'mono' | 'folder-path' | 'legacy' | 'conditions' | 'branches' | 'retention' | 'email-relay' | 'database-connection' | 'api-connection' | 'sms-connection' | 'mailbox-connection' | 'sftp-connection' | 'ftps-connection' | 'signature-connection' | 'sql' | 'script' | 'database-command' | 'command-parameters' | 'excel-template'
+  'x-widget'?: 'multiline' | 'template' | 'template-version' | 'data-path' | 'pattern' | 'json' | 'endpoint-path' | 'mono' | 'folder-path' | 'legacy' | 'conditions' | 'branches' | 'retention' | 'email-relay' | 'database-connection' | 'api-connection' | 'sms-connection' | 'mailbox-connection' | 'sftp-connection' | 'ftps-connection' | 'printer-connection' | 'printer-tray' | 'signature-connection' | 'sql' | 'script' | 'database-command' | 'command-parameters' | 'excel-template'
   /** On a template field: it lists email templates (ADR 0079); without it, document templates. */
   'x-templateKind'?: 'email'
   /** On a database connection field: "None" is a choice (the step is then simulated, ADR 0025). */
@@ -415,6 +416,13 @@ function StringInput({
   }
   if (field['x-widget'] === 'ftps-connection') {
     return <FtpsConnectionSelect {...common} requiresUploads={field['x-requires-uploads'] === true} value={value} onChange={(v) => onChange(v, path)} />
+  }
+
+  if (field['x-widget'] === 'printer-connection') {
+    return <PrinterConnectionSelect {...common} value={value} onChange={(v) => onChange(v, path)} />
+  }
+  if (field['x-widget'] === 'printer-tray') {
+    return <PrinterTrayInput {...common} maxLength={field.maxLength} connection={typeof parent.connection === 'string' ? parent.connection : ''} value={value} onChange={(v) => onChange(v, path)} />
   }
 
   if (field['x-widget'] === 'sql') {

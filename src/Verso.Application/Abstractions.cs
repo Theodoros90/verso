@@ -31,6 +31,8 @@ public interface IVersoDbContext
     DbSet<Verso.Domain.Connections.SftpConnectionTest> SftpConnectionTests { get; }
     DbSet<Verso.Domain.Connections.FtpsConnection> FtpsConnections { get; }
     DbSet<Verso.Domain.Connections.FtpsConnectionTest> FtpsConnectionTests { get; }
+    DbSet<Verso.Domain.Connections.PrinterConnection> PrinterConnections { get; }
+    DbSet<Verso.Domain.Connections.PrinterConnectionTest> PrinterConnectionTests { get; }
     DbSet<Verso.Domain.Connections.SignatureConnection> SignatureConnections { get; }
     DbSet<Verso.Domain.Connections.SignatureConnectionTest> SignatureConnectionTests { get; }
     DbSet<Verso.Domain.Connections.Webhook> Webhooks { get; }
@@ -65,6 +67,7 @@ public interface IVersoDbContext
     DbSet<DedupKey> DedupKeys { get; }
     DbSet<EventWait> EventWaits { get; }
     DbSet<SignatureRequest> SignatureRequests { get; }
+    DbSet<PrintJobWait> PrintJobWaits { get; }
     DbSet<FormRequest> FormRequests { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);

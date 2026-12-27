@@ -114,7 +114,7 @@ export function ftpsErrorsOf(error: unknown, fallback: string): FtpsErrors {
 }
 
 /** A switch that asks before it goes on (the safe choice has focus, Escape keeps it off) and goes off at once. */
-function ConfirmedSwitch({ checked, label, groupLabel, question, allow, keep, onChange }: {
+export function ConfirmedSwitch({ checked, label, groupLabel, question, allow, keep, onChange }: {
   checked: boolean
   label: string
   groupLabel: string

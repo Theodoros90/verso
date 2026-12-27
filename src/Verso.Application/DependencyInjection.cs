@@ -37,6 +37,8 @@ public static class DependencyInjection
         services.AddScoped<Sftp.SftpConnectionTests>();
         services.AddScoped<Ftps.FtpsConnectionService>();
         services.AddScoped<Ftps.FtpsConnectionTests>();
+        services.AddScoped<Printing.PrinterConnectionService>();
+        services.AddScoped<Printing.PrinterConnectionTests>();
         services.AddScoped<Signatures.SignatureConnectionService>();
         services.AddScoped<Signatures.SignatureConnectionTests>();
         services.AddScoped<TemplatePreview>();

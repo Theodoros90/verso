@@ -77,6 +77,7 @@ public static class NodeCatalog
     public const string AssemblePack = "assemble-pack";
     public const string SendEmail = "send-email";
     public const string PrintQueue = "print-queue";
+    public const string PrintDocument = "print-document";
     public const string UploadSftp = "upload-sftp";
     public const string UploadFtps = "upload-ftps";
     public const string FolderOutput = "folder-output";
@@ -103,7 +104,7 @@ public static class NodeCatalog
     /// a final failure, a succeeded one is only replayed on resume, and a For each containing one checks that its list is unchanged before resuming (ADR 0020).
     /// (A step may still ask for a retry with a retryable <c>StepException</c> when it knows nothing has changed yet, as Upload to SFTP does before its rename.)
     /// </summary>
-    public static bool ChangesOutsideWorld(string type) => type is WriteDatabase or SendSms or WriteMetadata or FolderOutput or AppendExcel or UploadFtps;
+    public static bool ChangesOutsideWorld(string type) => type is WriteDatabase or SendSms or WriteMetadata or FolderOutput or AppendExcel or UploadFtps or PrintDocument;
 
     /// <summary>
     /// <see cref="ChangesOutsideWorld(string)"/> for one node: also a Call stored procedure step whose effect is "Changes data" (ADR 0039) and an Upload to SFTP
@@ -1434,7 +1435,7 @@ public static class NodeCatalog
             """{ "to": "{{customer.email}}", "subjectFrom": "step", "subject": "Invoice {{invoice.number}}", "body": "Dear {{customer.name}},\n\nPlease find your invoice {{invoice.number}} attached.", "attach": "document" }"""),
 
         Node(PrintQueue, "Print queue", "output",
-            "Sends the generated PDF for printing and posting: the Worker writes it, with a small job file, into the spool folder of a print queue the administrator set up (ADR 0007). Nothing is sent to a printer directly.",
+            "Sends the generated PDF for printing and posting: the Worker writes it, with a small job file, into the spool folder of a print queue the administrator set up (ADR 0007). Nothing is sent to a printer directly; Print document does that.",
             [In], [new PortDto("queued", "Queued", true)],
             $$"""
             { "type": "object",
@@ -1446,6 +1447,28 @@ public static class NodeCatalog
               "required": ["queue", "envelope"] }
             """,
             $$"""{ "queue": "", "envelope": "{{Executions.PrintQueues.DefaultEnvelope}}", "duplex": true }"""),
+
+        Node(PrintDocument, "Print document", "output",
+            "Prints the generated PDF on a network printer (IPP over TLS), through a printer connection an administrator created and allowed printing for (ADR 0084). The job is sent once and never again automatically. The printer must accept PDF.",
+            [In], [new PortDto(Executions.PrintDocumentStep.Success, "Success", true), new PortDto(Executions.PrintDocumentStep.Failed, "Failed", false)],
+            $$"""
+            { "type": "object",
+              "properties": {
+                "connection": { "type": "string", "title": "Printer", "minLength": 1, "maxLength": 64, "pattern": "{{Escape(Printing.PrinterRules.KeyPattern)}}", "x-widget": "printer-connection",
+                  "description": "Which printer to use. Printers are added once in Configuration, Connections (authentication Printer (IPP))." },
+                "copies": { "type": "integer", "title": "Copies", "minimum": 1, "maximum": {{Executions.PrintDocumentStep.MaxCopies}}, "default": 1 },
+                "sides": { "type": "string", "title": "Sides", "enum": {{JsonSerializer.Serialize(Executions.PrintDocumentStep.Sides.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.PrintDocumentStep.Sides.Values)}}, "default": "{{Executions.PrintDocumentStep.LongEdge}}" },
+                "paper": { "type": "string", "title": "Paper", "enum": {{JsonSerializer.Serialize(Executions.PrintDocumentStep.Papers.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.PrintDocumentStep.Papers.Values)}}, "default": "{{Executions.PrintDocumentStep.PrinterDefault}}" },
+                "tray": { "type": "string", "title": "Tray (optional)", "maxLength": {{Executions.PrintDocumentStep.MaxTrayLength}}, "pattern": "{{Escape(Executions.PrintDocumentStep.TrayPattern)}}", "x-widget": "printer-tray",
+                  "description": "The tray by the printer's own name, such as tray-2. Leave empty to let the printer choose." },
+                "color": { "type": "string", "title": "Colour", "enum": {{JsonSerializer.Serialize(Executions.PrintDocumentStep.Colors.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.PrintDocumentStep.Colors.Values)}}, "default": "{{Executions.PrintDocumentStep.PrinterDefault}}" },
+                "waitFor": { "type": "string", "title": "The step is done when", "enum": {{JsonSerializer.Serialize(Executions.PrintDocumentStep.Waits.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.PrintDocumentStep.Waits.Values)}}, "default": "{{Executions.PrintDocumentStep.WaitAccepted}}",
+                  "description": "Finished: the run waits until the printer reports the end of the job, and takes Failed when it was cancelled, given up or not finished in time." },
+                "giveUpAfterHours": { "type": "integer", "title": "Stop waiting after (hours)", "minimum": 1, "maximum": {{Executions.PrintDocumentStep.MaxHours}}, "default": {{Executions.PrintDocumentStep.DefaultHours}}, "x-showWhen": { "field": "waitFor", "equals": "{{Executions.PrintDocumentStep.WaitCompleted}}" },
+                  "description": "Verso does not cancel the job at the printer." } },
+              "required": ["connection"] }
+            """,
+            """{ "connection": "", "copies": 1, "sides": "long-edge", "paper": "printer-default", "tray": "", "color": "printer-default", "waitFor": "accepted", "giveUpAfterHours": 24 }"""),
 
         Node(FolderOutput, "Folder output", "output",
             "Saves the generated document (PDF, Word or HTML email) as a file in a folder on the Verso server or a share it can reach, one an administrator set up (ADR 0059). The file is written under a temporary name and renamed when complete; once renamed it is never saved again automatically. Put it after the step that makes the PDF.",

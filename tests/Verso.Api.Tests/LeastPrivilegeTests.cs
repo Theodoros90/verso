@@ -485,6 +485,46 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
     }
 
     [Fact]
+    public async Task PrinterConnectionTestAndPrintJobs_RunUnderTheApiAndWorkerRoles()
+    {
+        using var client = grants.Api.CreateClient();
+        var key = $"lppr-{Guid.NewGuid():N}"[..20];
+        using var created = await client.PostAsJsonAsync(new Uri("/api/v1/printer-connections", UriKind.Relative),                      // API: create, encrypted password
+            new { key, name = "LP printer", host = "printer.example.test", authType = "basic", userName = "print", password = "lp-print-secret", allowPrinting = true });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = (await ExecutionTestKit.ReadAsync(created)).GetProperty("id").GetGuid();
+        using var test = await client.PostAsync(new Uri($"/api/v1/printer-connections/{id}/tests", UriKind.Relative), null);           // API: request a test
+        Assert.Equal(HttpStatusCode.Accepted, test.StatusCode);
+        var testId = (await ExecutionTestKit.ReadAsync(test)).GetProperty("id").GetGuid();
+
+        var printer = new FakePrinterClient();
+        var protector = grants.BaseFactory.Services.GetRequiredService<ISecretProtector>();
+        var options = new Verso.Application.Printing.PrinterConnectionOptions();
+        await using (var db = grants.WorkerDb())
+        {
+            await new Verso.Application.Printing.PrinterConnectionTestRunner(db, protector, printer, options, TimeProvider.System).RunAsync(testId, CancellationToken.None); // Worker: result, and what the printer offers
+        }
+
+        Assert.Equal("lp-print-secret", Assert.Single(printer.Settings).Password); // decrypted in the Worker only
+        using var done = await client.GetAsync(new Uri($"/api/v1/printer-connections/tests/{testId}", UriKind.Relative));              // API: read the result
+        Assert.Equal("Succeeded", (await ExecutionTestKit.ReadAsync(done)).GetProperty("status").GetString());
+        using var choices = await client.GetAsync(new Uri("/api/v1/printer-connection-options", UriKind.Relative));
+        Assert.Contains("tray-2", await choices.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        await using (var db = grants.WorkerDb())
+        {
+            var now = TimeProvider.System.GetUtcNow();
+            db.PrintJobWaits.Add(Verso.Domain.Ingestion.PrintJobWait.Create(Guid.NewGuid(), "print", 0, key, 7, now.AddDays(-9), now.AddDays(-8), now.AddDays(-9)));
+            await db.SaveChangesAsync();                                                                                                    // Worker: the wait of a run (here: one that is gone)
+            var service = new Verso.Application.Printing.PrintDocumentService(db, protector, printer, options);
+            await new Verso.Application.Printing.PrintJobPolling(db, service, new RecordingExecutionJobs(), TimeProvider.System, NullLogger<Verso.Application.Printing.PrintJobPolling>.Instance).PollAsync(CancellationToken.None);
+            var later = new ShiftedClock(TimeSpan.FromDays(8));
+            Assert.Equal(1, await new Verso.Application.Printing.PrintJobPolling(db, service, new RecordingExecutionJobs(), later, NullLogger<Verso.Application.Printing.PrintJobPolling>.Instance).CleanUpAsync(CancellationToken.None));
+            Assert.Equal(1, await new Verso.Application.Printing.PrinterConnectionTestRunner(db, protector, printer, options, later).CleanupAsync(CancellationToken.None));
+        }
+    }
+
+    [Fact]
     public async Task EmailRelayTest_RunsUnderTheApiAndWorkerRoles()
     {
         using var client = grants.Api.CreateClient();
@@ -839,6 +879,12 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
     [InlineData(LeastPrivilegeFixture.WorkerUser, "UPDATE [connections].[FtpsConnections] SET [AllowReading] = 1")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "UPDATE [connections].[FtpsConnections] SET [AllowUploads] = 1")]
     [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[FtpsConnectionTests]")]
+    [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[PrinterConnections]")]
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "DELETE FROM [connections].[PrinterConnections]")]
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "UPDATE [connections].[PrinterConnections] SET [AllowPrinting] = 1")]
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "UPDATE [connections].[PrinterConnections] SET [Host] = N'x'")]
+    [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[PrinterConnectionTests]")]
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "INSERT INTO [connections].[PrinterConnectionTests] ([Id], [ConnectionId], [ConnectionKey], [Status], [RequestedBy], [RequestedAt]) VALUES (NEWID(), NEWID(), N'x', N'Queued', N'x', SYSDATETIMEOFFSET())")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "INSERT INTO [connections].[FtpsConnectionTests] ([Id], [ConnectionId], [ConnectionKey], [Status], [RequestedBy], [RequestedAt]) VALUES (NEWID(), NEWID(), N'x', N'Queued', N'x', SYSDATETIMEOFFSET())")]
     [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[MappingSuggestions]")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "INSERT INTO [connections].[MappingSuggestions] ([Id], [ConnectionKey], [Model], [SourceFields], [TargetFields], [Status], [RequestedBy], [RequestedAt]) VALUES (NEWID(), N'x', N'x', N'[]', N'[]', N'Queued', N'x', SYSDATETIMEOFFSET())")]
@@ -886,7 +932,7 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
     private async Task RunAsWorkerAsync(Guid executionId)
     {
         await using var db = grants.WorkerDb();
-        await new ExecutionEngine(db, new FakePdfPrinter(), new FakeDocxWriter(), new FakePdfCombiner(), new FakePdfProtector(), new FakePdfPasswords(), new FakeEmailSender(), new FakePrintSpooler(), new FakeDatabaseQuery(), new FakeDatabaseWrite(), new FakeApiFetch(), new FakeApiDelivery(), new FakeSoapCall(), new FakeAiExtract(), new FakeSmsSend(), new FakeSftpUpload(), new FakeFtpsUpload(), new FakeMetadataFolderWriter(), new FakeSignatureSend(), new Verso.Scripting.JintScriptRunner(), new Verso.Infrastructure.Ingestion.DedupKeyStore(db), _store, new RecordingExecutionJobs(), TimeProvider.System, NullLogger<ExecutionEngine>.Instance)
+        await new ExecutionEngine(db, new FakePdfPrinter(), new FakeDocxWriter(), new FakePdfCombiner(), new FakePdfProtector(), new FakePdfPasswords(), new FakeEmailSender(), new FakePrintSpooler(), new FakeDatabaseQuery(), new FakeDatabaseWrite(), new FakeApiFetch(), new FakeApiDelivery(), new FakeSoapCall(), new FakeAiExtract(), new FakeSmsSend(), new FakeSftpUpload(), new FakeFtpsUpload(), new FakeMetadataFolderWriter(), new FakeSignatureSend(), new FakePrintDocuments(), new Verso.Scripting.JintScriptRunner(), new Verso.Infrastructure.Ingestion.DedupKeyStore(db), _store, new RecordingExecutionJobs(), TimeProvider.System, NullLogger<ExecutionEngine>.Instance)
             .RunAsync(executionId, CancellationToken.None);
     }
 }

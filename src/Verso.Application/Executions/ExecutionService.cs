@@ -56,6 +56,10 @@ public sealed partial class ExecutionService(IVersoDbContext db, IExecutionJobs 
         /// <summary>An Upload to SFTP step put a file in place (by the Worker, ADR 0040): <c>{ executionId, nodeId, iteration, connection, folder, fileName, sizeBytes, replaced }</c>; never the content.</summary>
         public const string SftpFileUploaded = "SftpFileUploaded";
         public const string FtpsFileUploaded = "FtpsFileUploaded";
+        /// <summary>A printer accepted the job of a Print document step (by the Worker, ADR 0084): <c>{ executionId, nodeId, iteration, connection, jobName, printerJobId, copies, sizeBytes }</c>; never the document's name.</summary>
+        public const string PrintJobSent = "PrintJobSent";
+        /// <summary>A print job a run waited for ended, or the wait ran out (ADR 0084): <c>{ executionId, nodeId, iteration, connection, printerJobId, state, code }</c>.</summary>
+        public const string PrintJobEnded = "PrintJobEnded";
         /// <summary>A Write metadata file step put a file in place (by the Worker, ADR 0046): <c>{ executionId, nodeId, iteration, target, key, folder, fileName, sizeBytes, sha256, replaced }</c>; never the XML or a value in it.</summary>
         public const string MetadataFileWritten = "MetadataFileWritten";
         /// <summary>A Folder output step saved the document as a file in a local location (by the Worker, ADR 0059): <c>{ executionId, nodeId, iteration, key, folder, fileName, sizeBytes, sha256, replaced }</c>; never the content.</summary>

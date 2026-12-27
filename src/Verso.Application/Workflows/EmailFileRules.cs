@@ -132,6 +132,9 @@ internal static class EmailFileRules
         return [.. makers.Values];
     }
 
+    /// <summary>A step after which the path has another current document.</summary>
+    internal static bool MakesDocument(WorkflowNode node) => node.Type == NodeCatalog.GenerateEmail || MakesOtherDocument(node);
+
     /// <summary>A step that makes a document other than an HTML email: a Generate, Combine or Protect step, a real pack, or a real signature (the signed PDF).</summary>
     private static bool MakesOtherDocument(WorkflowNode node) =>
         (NodeCatalog.ProducesDocument(node.Type) && node.Type != NodeCatalog.GenerateEmail)

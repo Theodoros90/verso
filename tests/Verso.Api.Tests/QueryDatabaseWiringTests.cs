@@ -44,6 +44,7 @@ public sealed class QueryDatabaseWiringTests
         services.AddVersoSftpClient();
         services.AddVersoFtpsConnections(configuration); // Upload to FTPS (ADR 0080)
         services.AddVersoFtpsClient();
+        services.AddVersoPrinters(configuration); // Print document (ADR 0084)
         services.AddVersoScripting(); // Transform data JavaScript rules (ADR 0048)
         services.AddVersoSignatureConnections(configuration); // Request e-signature (ADR 0042)
         services.AddSingleton<IPdfPrinter, FakePdfPrinter>();
@@ -228,6 +229,9 @@ public sealed class QueryDatabaseWiringTests
             Assert.IsType<Verso.Application.Sftp.SftpUploadService>(scope.ServiceProvider.GetRequiredService<Verso.Application.Sftp.ISftpUpload>());
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<Verso.Application.Sftp.SftpConnectionTestRunner>());
             Assert.IsType<Verso.Application.Ftps.FtpsUploadService>(scope.ServiceProvider.GetRequiredService<Verso.Application.Ftps.IFtpsUpload>()); // Upload to FTPS (ADR 0080)
+            Assert.IsType<Verso.Application.Printing.PrintDocumentService>(scope.ServiceProvider.GetRequiredService<Verso.Application.Printing.IPrintDocuments>()); // Print document (ADR 0084)
+            Assert.NotNull(scope.ServiceProvider.GetRequiredService<Verso.Application.Printing.PrintJobPolling>());
+            Assert.NotNull(scope.ServiceProvider.GetRequiredService<Verso.Application.Printing.PrinterConnectionTestRunner>());
         }
 
         var withoutSftp = WorkerServices();
@@ -392,6 +396,7 @@ public sealed class QueryDatabaseWiringTests
         services.AddVersoSftpClient();
         services.AddVersoFtpsConnections(configuration); // Upload to FTPS (ADR 0080)
         services.AddVersoFtpsClient();
+        services.AddVersoPrinters(configuration); // Print document (ADR 0084)
         services.AddVersoScripting(); // Transform data JavaScript rules (ADR 0048)
         services.AddVersoSignatureConnections(configuration); // Request e-signature (ADR 0042)
         services.AddSingleton<IPdfPrinter, FakePdfPrinter>();

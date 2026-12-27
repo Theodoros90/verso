@@ -619,6 +619,20 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 ifExists = Executions.UploadSftpStep.Overwrite(n.Config) ? Executions.UploadSftpStep.IfExistsOverwrite : Executions.UploadSftpStep.IfExistsFail,
             })
             .ToList();
+        // Print document steps (ADR 0084): which printer a workflow prints on, and how.
+        var printDocuments = parsed.Nodes.Where(n => n.Type == NodeCatalog.PrintDocument)
+            .Select(n => new
+            {
+                nodeId = n.Id,
+                connection = Executions.PrintDocumentStep.Connection(n.Config),
+                copies = Executions.PrintDocumentStep.Copies(n.Config),
+                sides = Executions.PrintDocumentStep.Side(n.Config),
+                paper = Executions.PrintDocumentStep.Paper(n.Config),
+                tray = Executions.PrintDocumentStep.Tray(n.Config),
+                color = Executions.PrintDocumentStep.Color(n.Config),
+                waitFor = Executions.PrintDocumentStep.WaitFor(n.Config),
+            })
+            .ToList();
         // Upload to FTPS steps (ADR 0080): the same facts as for SFTP uploads.
         var ftpsUploads = parsed.Nodes.Where(n => n.Type == NodeCatalog.UploadFtps)
             .Select(n => new
@@ -978,6 +992,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (sftpUploads.Count > 0)
         {
             details["sftpUploads"] = sftpUploads;
+        }
+
+        if (printDocuments.Count > 0)
+        {
+            details["printDocuments"] = printDocuments;
         }
 
         if (ftpsUploads.Count > 0)

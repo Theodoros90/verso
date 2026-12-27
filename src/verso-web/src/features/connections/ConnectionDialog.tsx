@@ -10,6 +10,7 @@ import { databaseConnectionsApi } from '@/lib/api/databaseConnections'
 import { emailRelaysApi } from '@/lib/api/emailRelays'
 import { ftpsConnectionsApi } from '@/lib/api/ftpsConnections'
 import { mailboxConnectionsApi } from '@/lib/api/mailboxConnections'
+import { printerConnectionsApi } from '@/lib/api/printerConnections'
 import { sftpConnectionsApi } from '@/lib/api/sftpConnections'
 import { signatureConnectionsApi } from '@/lib/api/signatureConnections'
 import { smsConnectionsApi } from '@/lib/api/smsConnections'
@@ -21,6 +22,7 @@ import { blankFtps, FTPS_AUTH, FtpsFields, ftpsBody, ftpsErrorsOf, validateFtps,
 import { blankDb, dbBody, dbErrorsOf, DbFields, SQL_AUTH, validateDb, type DbErrors } from './DbFields'
 import { blankRelay, relayBody, relayErrorsOf, RelayFields, SMTP_AUTH, validateRelay, type RelayErrors } from './RelayFields'
 import { blankMailbox, MAILBOX_AUTH, MailboxFields, mailboxBody, mailboxErrorsOf, validateMailbox, type MailboxErrors } from './MailboxFields'
+import { blankPrinter, PRINTER_AUTH, PrinterFields, printerBody, printerErrorsOf, validatePrinter, type PrinterErrors } from './PrinterFields'
 import { blankSignature, SIGNATURE_AUTH, SignatureFields, signatureBody, signatureErrorsOf, validateSignature, type SignatureErrors } from './SignatureFields'
 import { blankSftp, SFTP_AUTH, SftpFields, sftpBody, sftpErrorsOf, validateSftp, type SftpErrors } from './SftpFields'
 import { blankSms, SMS_AUTH, SmsFields, smsBody, smsErrorsOf, validateSms, type SmsErrors } from './SmsFields'
@@ -54,6 +56,7 @@ export function ConnectionDialog({
   onMailboxCreated,
   onSftpCreated,
   onFtpsCreated,
+  onPrinterCreated,
   onSignatureCreated,
   onClose,
 }: {
@@ -75,6 +78,8 @@ export function ConnectionDialog({
   onSftpCreated: (name: string) => void
   /** A real FTPS connection was created from this dialog. */
   onFtpsCreated: (name: string) => void
+  /** A real printer connection was created from this dialog. */
+  onPrinterCreated: (name: string) => void
   /** A real e-signature (DocuSign) connection was created from this dialog. */
   onSignatureCreated: (name: string) => void
   onClose: () => void
@@ -96,6 +101,8 @@ export function ConnectionDialog({
   const [sftpErrors, setSftpErrors] = useState<SftpErrors>({})
   const [ftps, setFtps] = useState(blankFtps)
   const [ftpsErrors, setFtpsErrors] = useState<FtpsErrors>({})
+  const [printer, setPrinter] = useState(blankPrinter)
+  const [printerErrors, setPrinterErrors] = useState<PrinterErrors>({})
   const [signature, setSignature] = useState(blankSignature)
   const [signatureErrors, setSignatureErrors] = useState<SignatureErrors>({})
   const [saving, setSaving] = useState(false)
@@ -112,8 +119,9 @@ export function ConnectionDialog({
   const isMailbox = isNew && draft.auth === MAILBOX_AUTH
   const isSftp = isNew && draft.auth === SFTP_AUTH
   const isFtps = isNew && draft.auth === FTPS_AUTH
+  const isPrinter = isNew && draft.auth === PRINTER_AUTH
   const isSignature = isNew && draft.auth === SIGNATURE_AUTH
-  const isReal = isRelay || isDb || isApi || isSms || isMailbox || isSftp || isFtps || isSignature
+  const isReal = isRelay || isDb || isApi || isSms || isMailbox || isSftp || isFtps || isPrinter || isSignature
 
   const set = (patch: Partial<Draft>) => {
     setDraft((d) => ({ ...d, ...patch }))
@@ -253,6 +261,23 @@ export function ConnectionDialog({
     }
   }
 
+  const savePrinter = async () => {
+    const local = validatePrinter(printer, draft.name, false)
+    if (errors.name && draft.name.trim()) local.name = errors.name
+    setPrinterErrors(local)
+    if (Object.keys(local).length > 0) return
+    setSaving(true)
+    try {
+      await printerConnectionsApi.create(printerBody(printer, draft.name))
+      setPrinter((p) => ({ ...p, password: '' })) // the typed password does not stay in memory longer than needed
+      onPrinterCreated(draft.name.trim())
+    } catch (e) {
+      setPrinterErrors(printerErrorsOf(e, 'Could not create the printer connection.'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const saveSignature = async () => {
     const local = validateSignature(signature, draft.name, false)
     if (errors.name && draft.name.trim()) local.name = errors.name
@@ -277,6 +302,10 @@ export function ConnectionDialog({
     }
     if (isSftp) {
       void saveSftp()
+      return
+    }
+    if (isPrinter) {
+      void savePrinter()
       return
     }
     if (isFtps) {
@@ -332,8 +361,8 @@ export function ConnectionDialog({
       }
     >
       <form className="flex flex-col gap-3.5" onSubmit={(e) => { e.preventDefault(); save() }} noValidate>
-        <Field label="Name" htmlFor="cn-name" error={isRelay ? relayErrors.name : isDb ? dbErrors.name : isApi ? apiErrors.name : isSms ? smsErrors.name : isMailbox ? mailboxErrors.name : isSftp ? sftpErrors.name : isFtps ? ftpsErrors.name : isSignature ? signatureErrors.name : submitted ? errors.name : undefined}>
-          <Input id="cn-name" value={draft.name} onChange={(e) => set({ name: e.target.value })} aria-invalid={isRelay ? !!relayErrors.name : isDb ? !!dbErrors.name : isApi ? !!apiErrors.name : isSms ? !!smsErrors.name : isMailbox ? !!mailboxErrors.name : isSftp ? !!sftpErrors.name : isFtps ? !!ftpsErrors.name : isSignature ? !!signatureErrors.name : submitted && !!errors.name} placeholder="e.g. Finance API" autoFocus />
+        <Field label="Name" htmlFor="cn-name" error={isRelay ? relayErrors.name : isDb ? dbErrors.name : isApi ? apiErrors.name : isSms ? smsErrors.name : isMailbox ? mailboxErrors.name : isSftp ? sftpErrors.name : isFtps ? ftpsErrors.name : isPrinter ? printerErrors.name : isSignature ? signatureErrors.name : submitted ? errors.name : undefined}>
+          <Input id="cn-name" value={draft.name} onChange={(e) => set({ name: e.target.value })} aria-invalid={isRelay ? !!relayErrors.name : isDb ? !!dbErrors.name : isApi ? !!apiErrors.name : isSms ? !!smsErrors.name : isMailbox ? !!mailboxErrors.name : isSftp ? !!sftpErrors.name : isFtps ? !!ftpsErrors.name : isPrinter ? !!printerErrors.name : isSignature ? !!signatureErrors.name : submitted && !!errors.name} placeholder="e.g. Finance API" autoFocus />
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Group" htmlFor="cn-group">
@@ -343,8 +372,8 @@ export function ConnectionDialog({
               ))}
             </Select>
           </Field>
-          <Field label="Authentication" htmlFor="cn-auth" hint={isNew && !isReal ? 'Choose SMTP credentials for a real email connection, Database login for a real database (SQL Server, PostgreSQL, MySQL / MariaDB, Oracle), HTTP API for a real web API, SMS (Brevo) for a real SMS connection, Mailbox (Email inbox) to read a real mailbox, SFTP (SSH) to upload files to a real SFTP server, FTPS (FTP over TLS) to read files from or upload them to a real FTPS server, or E-signature (DocuSign) to send documents for signature.' : undefined}>
-            <Select id="cn-auth" value={draft.auth} onChange={(e) => set({ auth: e.target.value, ...(e.target.value === SMTP_AUTH || e.target.value === SMS_AUTH || e.target.value === SFTP_AUTH || e.target.value === SIGNATURE_AUTH ? { group: 'Delivery channels' as const } : {}), ...(e.target.value === SQL_AUTH || e.target.value === API_AUTH || e.target.value === MAILBOX_AUTH || e.target.value === FTPS_AUTH ? { group: 'Data sources' as const } : {}) })}>
+          <Field label="Authentication" htmlFor="cn-auth" hint={isNew && !isReal ? 'Choose SMTP credentials for a real email connection, Database login for a real database (SQL Server, PostgreSQL, MySQL / MariaDB, Oracle), HTTP API for a real web API, SMS (Brevo) for a real SMS connection, Mailbox (Email inbox) to read a real mailbox, SFTP (SSH) to upload files to a real SFTP server, FTPS (FTP over TLS) to read files from or upload them to a real FTPS server, Printer (IPP) to print on a real network printer, or E-signature (DocuSign) to send documents for signature.' : undefined}>
+            <Select id="cn-auth" value={draft.auth} onChange={(e) => set({ auth: e.target.value, ...(e.target.value === SMTP_AUTH || e.target.value === SMS_AUTH || e.target.value === SFTP_AUTH || e.target.value === PRINTER_AUTH || e.target.value === SIGNATURE_AUTH ? { group: 'Delivery channels' as const } : {}), ...(e.target.value === SQL_AUTH || e.target.value === API_AUTH || e.target.value === MAILBOX_AUTH || e.target.value === FTPS_AUTH ? { group: 'Data sources' as const } : {}) })}>
               {[...new Set([...AUTH_METHODS, draft.auth])].map((a) => (
                 <option key={a}>{a}</option>
               ))}
@@ -368,6 +397,12 @@ export function ConnectionDialog({
             {!administer && <p role="alert" className="text-[13px] text-err">Only administrators can create FTPS connections.</p>}
             <FtpsFields form={ftps} errors={ftpsErrors} existing={null} onChange={(patch) => { setFtps((f) => ({ ...f, ...patch })); setFtpsErrors({}) }} />
             <p className="text-xs text-ink-3">After you create it, open Configure and use Test connection. It checks the server's certificate and signs in over TLS; nothing is written.</p>
+          </>
+        ) : isPrinter ? (
+          <>
+            {!administer && <p role="alert" className="text-[13px] text-err">Only administrators can create printer connections.</p>}
+            <PrinterFields form={printer} errors={printerErrors} existing={null} onChange={(patch) => { setPrinter((p) => ({ ...p, ...patch })); setPrinterErrors({}) }} />
+            <p className="text-xs text-ink-3">After you create it, open Configure and use Test connection. It checks the printer's certificate and asks what it offers; nothing is printed.</p>
           </>
         ) : isMailbox ? (
           <>

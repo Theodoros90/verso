@@ -35,7 +35,7 @@ public sealed class StepException(string code, string message, bool retryable) :
 /// Hangfire's own retry is off for this job); data problems end the run as Rejected.
 /// </summary>
 public sealed partial class ExecutionEngine(
-    IVersoDbContext db, IPdfPrinter printer, IDocxWriter docx, IPdfCombiner combiner, IPdfProtector protector, IPdfPasswords passwords, IEmailSender email, IPrintSpooler spooler, IDatabaseQuery query, IDatabaseWrite write, IApiFetch apiFetch, IApiDelivery apiDelivery, ISoapCall soap, IAiExtract aiExtract, ISmsSend sms, Sftp.ISftpUpload sftp, Ftps.IFtpsUpload ftps, IMetadataFolderWriter metadataFolder, Signatures.ISignatureSend signatures, IScriptRunner scripts, IDedupKeys dedup, IDocumentStore store, IExecutionJobs jobs, TimeProvider clock, ILogger<ExecutionEngine> logger, Forms.FormLinkSettings? formLinks = null)
+    IVersoDbContext db, IPdfPrinter printer, IDocxWriter docx, IPdfCombiner combiner, IPdfProtector protector, IPdfPasswords passwords, IEmailSender email, IPrintSpooler spooler, IDatabaseQuery query, IDatabaseWrite write, IApiFetch apiFetch, IApiDelivery apiDelivery, ISoapCall soap, IAiExtract aiExtract, ISmsSend sms, Sftp.ISftpUpload sftp, Ftps.IFtpsUpload ftps, IMetadataFolderWriter metadataFolder, Signatures.ISignatureSend signatures, Printing.IPrintDocuments printing, IScriptRunner scripts, IDedupKeys dedup, IDocumentStore store, IExecutionJobs jobs, TimeProvider clock, ILogger<ExecutionEngine> logger, Forms.FormLinkSettings? formLinks = null)
 {
     /// <summary>Attempts per step (plan §6.3), within one execution attempt.</summary>
     public const int MaxStepAttempts = 3;
@@ -279,8 +279,8 @@ public sealed partial class ExecutionEngine(
                 }
 
                 var next = step.Port is null ? null : run.Plan.Next(current.Id, step.Port);
-                // A declined approval, a Lookup / enrich miss or failure or a Deduplicate failure with a path connected continues down it; every other rejecting output ends the run.
-                if (Rejects(current, step.Port) && (current.Type is not (NodeCatalog.ApprovalStep or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.WaitEvent or NodeCatalog.RequestSignature) || next is null))
+                // A declined approval, a Lookup / enrich miss or failure, a Deduplicate failure or a print job that ended badly with a path connected continues down it; every other rejecting output ends the run.
+                if (Rejects(current, step.Port) && (current.Type is not (NodeCatalog.ApprovalStep or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.WaitEvent or NodeCatalog.RequestSignature or NodeCatalog.PrintDocument) || next is null))
                 {
                     await FinishAsync(run, current, step, shutdown);
                     return false;
@@ -331,7 +331,7 @@ public sealed partial class ExecutionEngine(
 
                 var next = step.Port is null ? null : run.Plan.Next(current.Id, step.Port);
                 // A declined approval, a Lookup / enrich miss or failure or a Deduplicate failure with a path connected continues down it; every other rejecting output ends the run.
-                if (Rejects(current, step.Port) && (current.Type is not (NodeCatalog.ApprovalStep or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.WaitEvent or NodeCatalog.RequestSignature) || next is null))
+                if (Rejects(current, step.Port) && (current.Type is not (NodeCatalog.ApprovalStep or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.WaitEvent or NodeCatalog.RequestSignature or NodeCatalog.PrintDocument) || next is null))
                 {
                     await FinishAsync(run, current, step, shutdown);
                     return (false, null);
@@ -445,9 +445,9 @@ public sealed partial class ExecutionEngine(
             // An unusable key: the step runs as an ordinary step and takes 'failed' (see WaitEventKeyInvalid).
         }
 
-        if (node.Type == NodeCatalog.RequestSignature && step.Status == StepStatus.Waiting)
+        if (node.Type is NodeCatalog.RequestSignature or NodeCatalog.PrintDocument && step.Status == StepStatus.Waiting)
         {
-            return null; // the envelope was sent and the step waits (a re-delivered job); SignaturePolling queues the run again (ADR 0042)
+            return null; // the envelope or print job was sent and the step waits (a re-delivered job); SignaturePolling (ADR 0042) or PrintJobPolling (ADR 0084) queues the run again
         }
 
         if (node.Type == NodeCatalog.HumanReviewStep)
@@ -810,6 +810,7 @@ public sealed partial class ExecutionEngine(
         or (NodeCatalog.DeliverApi, DeliverApiStep.Failed)
         or (NodeCatalog.CallSoap, CallSoapStep.Failed or CallSoapStep.Fault)
         or (NodeCatalog.RequestSignature, RequestSignatureStep.Failed or RequestSignatureStep.NotSigned)
+        or (NodeCatalog.PrintDocument, PrintDocumentStep.Failed) // ends the run as Failed, not Rejected (FinishAsync)
         or (NodeCatalog.AiExtract, "failed" or "needs-review")
         or (NodeCatalog.AiClassify, ClassifyDocumentStep.Failed or ClassifyDocumentStep.Unsure)
         or (NodeCatalog.AiDraft, DraftTextStep.Failed)
@@ -828,7 +829,8 @@ public sealed partial class ExecutionEngine(
     /// Set by a step that sent something and now waits for the outside world (a real Request e-signature, ADR 0042): instead of succeeding, the step waits
     /// with <see cref="Result"/> as its request, the run is parked and this row is saved with it.
     /// </param>
-    private sealed record Outcome(string? Port, object? Result, Func<Task>? AfterSave = null, SignatureRequest? Wait = null);
+    /// <param name="PrintWait">The same for a print job whose end the run waits for (ADR 0084).</param>
+    private sealed record Outcome(string? Port, object? Result, Func<Task>? AfterSave = null, SignatureRequest? Wait = null, PrintJobWait? PrintWait = null);
 
     /// <summary>State of one run: the execution, its plan and data, and the document produced so far.</summary>
     private sealed class Run(Execution execution, ExecutionPlan plan, Workflows.WorkflowNode start, JsonElement data, IReadOnlyDictionary<string, Guid> templates, FormatOptions formats, IReadOnlyList<ScriptFile>? library, IReadOnlyDictionary<string, Workflows.FrozenCommand> commands)
@@ -945,16 +947,26 @@ public sealed partial class ExecutionEngine(
         {
             var outcome = await ExecuteNodeAsync(run, node, timeoutToken);
             now = clock.GetUtcNow();
-            if (outcome.Wait is { } wait)
+            if (outcome.Wait is not null || outcome.PrintWait is not null)
             {
-                // Sent, and now waiting for the outside world (ADR 0042): parked like an Approval, the request row saved in the same transaction. A save
+                // Sent, and now waiting for the outside world (ADR 0042, 0084): parked like an Approval, the request row saved in the same transaction. A save
                 // that fails here leaves the step Running, so the next run fails it with an unknown outcome and never sends a second time.
                 step.Wait(JsonSerializer.Serialize(outcome.Result, Json));
                 execution.AwaitApproval();
-                db.SignatureRequests.Add(wait);
-                Event(execution, ExecutionEventTypes.SignatureRequested, now, node.Id, Data(step, ("dueAt", wait.DueAt)));
+                if (outcome.Wait is { } wait)
+                {
+                    db.SignatureRequests.Add(wait);
+                    Event(execution, ExecutionEventTypes.SignatureRequested, now, node.Id, Data(step, ("dueAt", wait.DueAt)));
+                }
+
+                if (outcome.PrintWait is { } printWait)
+                {
+                    db.PrintJobWaits.Add(printWait);
+                    Event(execution, ExecutionEventTypes.PrintRequested, now, node.Id, Data(step, ("dueAt", printWait.DueAt)));
+                }
+
                 await SaveAsync(execution, CancellationToken.None);
-                return null; // the run stops until the envelope comes to an end (SignaturePolling queues it again)
+                return null; // the run stops until the envelope or print job comes to an end (SignaturePolling or PrintJobPolling queues it again)
             }
 
             step.Succeed(outcome.Port, outcome.Result is null ? null : JsonSerializer.Serialize(outcome.Result, Json), now);
@@ -1069,6 +1081,7 @@ public sealed partial class ExecutionEngine(
         NodeCatalog.UploadSftp => UploadSftpStep.IsReal(node.Config) ? UploadSftpAsync(run, node, ct) : Task.FromResult(UploadSftp(node)),
         NodeCatalog.WriteMetadata => WriteMetadataAsync(run, node, ct),
         NodeCatalog.UploadFtps => UploadFtpsAsync(run, node, ct),
+        NodeCatalog.PrintDocument => PrintDocumentAsync(run, node, ct),
         NodeCatalog.FolderOutput => FolderOutputAsync(run, node, ct),
         NodeCatalog.DeliverApi => DeliverApiStep.IsReal(node.Config) ? DeliverApiAsync(run, node, ct) : Task.FromResult(DeliverApi(node)),
         NodeCatalog.RequestSignature => RequestSignatureStep.IsReal(node.Config) ? RequestSignatureAsync(run, node, ct) : Task.FromResult(RequestSignature(node)),
@@ -2829,6 +2842,8 @@ public sealed partial class ExecutionEngine(
                 $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the file may or may not be in the SFTP folder. Check the folder before retrying."),
             NodeCatalog.UploadFtps => ("ftps.outcome_unknown", Ftps.FtpsMessages.OutcomeUnknown,
                 $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the file may or may not be in the FTPS folder. Check the folder before retrying."),
+            NodeCatalog.PrintDocument => ("print.outcome_unknown", Printing.PrintMessages.OutcomeUnknown,
+                $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the document may or may not have been printed. Check the printer for the job {PrintDocumentStep.JobName(run.Execution.Id, node.Id, run.Iteration)} before retrying."),
             NodeCatalog.WriteMetadata => ("metadata.outcome_unknown", MetadataMessages.OutcomeUnknown,
                 $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the metadata file may or may not be in the folder. Check the folder before retrying."),
             NodeCatalog.FolderOutput => ("folder.outcome_unknown", FolderOutputMessages.OutcomeUnknown,
@@ -2976,6 +2991,85 @@ public sealed partial class ExecutionEngine(
             JsonSerializer.Serialize(new { executionId = run.Execution.Id, nodeId = node.Id, iteration = run.Iteration, connection, folder, fileName, sizeBytes = bytes.Length, replaced = result.Replaced }),
             run.Execution.CorrelationId));
         return new Outcome(UploadSftpStep.Success, new { connection, folder, fileName, sizeBytes = bytes.Length, replaced = result.Replaced, durationMs = result.DurationMs });
+    }
+
+    /// <summary>
+    /// Print document (ADR 0084): sends the run's current PDF to a printer as ONE job. Problems before the job is sent are retried when they are network
+    /// trouble or a busy printer; once it is sent, anything but a clear answer is an unknown outcome and never retried. With 'completed' the step then waits
+    /// (<see cref="Outcome.PrintWait"/>) until the printer says how the job ended. The result and the audit hold the connection, the job and its options;
+    /// never the document's name or content.
+    /// </summary>
+    private async Task<Outcome> PrintDocumentAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        var config = node.Config;
+        var connection = PrintDocumentStep.Connection(config);
+        var document = run.Document
+            ?? throw new StepException("print.no_document", "There is no generated document to print: put a Generate PDF step before Print document on this path.", retryable: false);
+        if (document.ContentType != Document.PdfContentType)
+        {
+            throw new StepException("print.not_pdf", "The current document isn't a PDF; only PDFs can be printed.", retryable: false);
+        }
+
+        if (run.Plan.Ordered.Any(n => n.Id == document.NodeId && n.Type == NodeCatalog.ProtectPdf))
+        {
+            throw new StepException("print.protected_pdf", "The document is locked with a password, which the printer doesn't have. Put Print document before Protect PDF.", retryable: false);
+        }
+
+        if (document.SizeBytes > PrintDocumentStep.MaxDocumentBytes)
+        {
+            throw new StepException("print.too_large", "The document is larger than 25 MB, the most Verso sends to a printer.", retryable: false);
+        }
+
+        var bytes = await store.ReadAsync(document.StorageKey, ct)
+            ?? throw new StepException("storage.missing", "The generated document is missing from storage.", retryable: true);
+        if (DocumentKeys.Sha256Hex(bytes) != document.Sha256)
+        {
+            throw new StepException("storage.integrity", "The stored document doesn't match its recorded SHA-256.", retryable: true);
+        }
+
+        var execution = run.Execution;
+        var plan = new Printing.PrintPlan(
+            PrintDocumentStep.JobName(execution.Id, node.Id, run.Iteration), bytes, PrintDocumentStep.Copies(config), PrintDocumentStep.Side(config),
+            PrintDocumentStep.Paper(config), PrintDocumentStep.Tray(config), PrintDocumentStep.Color(config));
+        Printing.PrintResult sent;
+        try
+        {
+            sent = await printing.RunAsync(connection, plan, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            sent = Printing.PrintResult.Unknown(); // the client reports failures as results; anything else may have come after the job was sent
+        }
+
+        if (!sent.Ok)
+        {
+            throw new StepException(
+                sent.Code!, sent.OutcomeUnknown ? $"{Printing.PrintMessages.OutcomeUnknown} Job name: {plan.JobName}." : Printing.PrintMessages.For(sent.Code!), sent.Retryable && !sent.OutcomeUnknown);
+        }
+
+        var now = clock.GetUtcNow();
+        db.AuditEntries.Add(AuditEntry.Record(
+            ExecutionService.Actions.PrintJobSent, ExecutionService.EntityType, execution.Id.ToString(), ActorId, ActorName, now,
+            JsonSerializer.Serialize(new { executionId = execution.Id, nodeId = node.Id, iteration = run.Iteration, connection, jobName = plan.JobName, printerJobId = sent.JobId, copies = plan.Copies, sizeBytes = bytes.Length }),
+            execution.CorrelationId));
+        var waits = PrintDocumentStep.WaitFor(config) == PrintDocumentStep.WaitCompleted;
+        DateTimeOffset? dueAt = waits ? now.AddHours(PrintDocumentStep.GiveUpAfterHours(config)) : null;
+        var result = new
+        {
+            connection, jobName = plan.JobName, printerJobId = sent.JobId, copies = plan.Copies, sides = plan.Sides, paper = plan.Paper, tray = plan.Tray, color = plan.Color,
+            sizeBytes = bytes.Length, optionsChanged = sent.Changed, waitFor = PrintDocumentStep.WaitFor(config), sentAt = now, dueAt, state = "accepted",
+        };
+        if (!waits)
+        {
+            return new Outcome(PrintDocumentStep.Success, result);
+        }
+
+        if (sent.JobId is not { } jobId)
+        {
+            throw new StepException("print.result_unknown", "The printer took the job but gave it no number, so Verso can't follow it. Check the printer before retrying: a retry prints again.", retryable: false);
+        }
+
+        return new Outcome(null, result, PrintWait: PrintJobWait.Create(execution.Id, node.Id, run.Iteration, connection, jobId, now, dueAt!.Value, now + Printing.PrintJobPolling.FirstCheck));
     }
 
     /// <summary>
@@ -4903,6 +4997,17 @@ public sealed partial class ExecutionEngine(
                 execution.Reject("signature.not_signed", $"The document in step '{last.Title}' was not signed (declined, voided or expired; see its result).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
+            case (NodeCatalog.PrintDocument, PrintDocumentStep.Failed):
+                // Not the data's fault, so Failed: the step counts as failed too, and an operator retry prints again.
+                using (var result = JsonDocument.Parse(step.Result ?? "{}"))
+                {
+                    var code = result.RootElement.TryGetProperty("code", out var c) ? c.GetString()! : "print.result_unknown";
+                    step.FailOutcome(Printing.PrintMessages.For(code));
+                    execution.Fail(code, $"Step '{last.Title}': {Printing.PrintMessages.For(code)} Check the printer first: retrying prints the document again.", now);
+                }
+
+                Event(execution, ExecutionEventTypes.Failed, now, last.Id, Data(step, ("code", execution.FailureCode)));
+                break;
             case (NodeCatalog.FormSubmission, FormSubmissionStep.Failed):
                 execution.Reject("data.form_invalid", $"The submitted data doesn't answer the form of step '{last.Title}' (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
@@ -5009,6 +5114,7 @@ public sealed partial class ExecutionEngine(
                 NodeCatalog.SendSms => (SmsSendMessages.OutcomeUnknown, "sms.unreachable", "the message was being sent"),
                 NodeCatalog.UploadSftp => (Sftp.SftpMessages.OutcomeUnknown, "sftp.outcome_unknown", "the file was being uploaded"),
                 NodeCatalog.UploadFtps => (Ftps.FtpsMessages.OutcomeUnknown, "ftps.outcome_unknown", "the file was being uploaded"),
+                NodeCatalog.PrintDocument => (Printing.PrintMessages.OutcomeUnknown, "print.outcome_unknown", "the document was being sent to the printer"),
                 NodeCatalog.WriteMetadata => (MetadataMessages.OutcomeUnknown, "metadata.outcome_unknown", "the metadata file was being written"),
                 NodeCatalog.FolderOutput => (FolderOutputMessages.OutcomeUnknown, "folder.outcome_unknown", "the file was being saved"),
                 NodeCatalog.AppendExcel => (ExcelMessages.OutcomeUnknown, "excel.outcome_unknown", "the workbook was being updated"),

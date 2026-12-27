@@ -460,6 +460,16 @@ public static class GraphValidator
                 "This Archive comes after Protect PDF, so it keeps the protected copy and Verso does not keep its password. To keep the open original, put a Parallel branches step after the PDF is made: Archive on one branch, Protect PDF on the other. If the original is already archived that way, you can ignore this.", NodeId: archive.Id);
         }
 
+        // The locked copy is what the next Print document gets, unless a step in between makes another document (ADR 0084). After a Wait for branches it
+        // depends on both paths which document goes on, so the run decides there (print.protected_pdf).
+        var types = definition.Nodes.ToDictionary(n => n.Id, StringComparer.Ordinal);
+        var locked = LoopAnalysis.Reach(node.Id, fromSuccess, id => id != node.Id && (types[id].Type == NodeCatalog.WaitBranches || EmailFileRules.MakesDocument(types[id])));
+        foreach (var print in definition.Nodes.Where(n => n.Type == NodeCatalog.PrintDocument && locked.Contains(n.Id)))
+        {
+            yield return new(Error, "print.protected_pdf",
+                "This Print document comes after Protect PDF, so it would get the locked copy, which a printer can't open. Put it before Protect PDF.", NodeId: print.Id);
+        }
+
         foreach (var pack in definition.Nodes.Where(n => after.Contains(n.Id)))
         {
             var realPack = pack.Type == NodeCatalog.AssemblePack && Executions.AssemblePackStep.Mode(pack.Config) == Executions.AssemblePackStep.ModeReal;
@@ -608,6 +618,7 @@ public static class GraphValidator
         (NodeCatalog.ProtectPdf, "failed") => "A password the data can't make will end the run as Rejected.",
         (NodeCatalog.UploadSftp or NodeCatalog.UploadFtps, "failed") => "A file name the data can't make, or a file already in the folder (when not overwriting), will end the run as Rejected.",
         (NodeCatalog.FolderOutput, "failed") => "A file name the data can't make, or a file already in the folder (when not overwriting), will end the run as Rejected.",
+        (NodeCatalog.PrintDocument, "failed") => "A print job that is cancelled, given up by the printer or not finished in time will end the run as Failed.",
         (NodeCatalog.WriteMetadata, "failed") => "A value the data can't give, or a file already in the folder (when not overwriting), will end the run as Rejected.",
         (NodeCatalog.DeliverApi, "failed") => "Data that can't make the request (a missing path value or data path), or a delivery the API refuses as invalid, will end the run as Rejected.",
         (NodeCatalog.CallSoap, "failed") => "Data that can't make the request (for example a missing value) will end the run as Rejected.",

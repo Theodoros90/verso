@@ -19,6 +19,7 @@ public static class TestRunStep
         [NodeCatalog.WriteDatabase] = "Test run: the statement was not run; no row changed.",
         [NodeCatalog.CallProcedure] = "Test run: the procedure changes data, so it was not called.",
         [NodeCatalog.PrintQueue] = "Test run: nothing was sent to the print queue.",
+        [NodeCatalog.PrintDocument] = "Test run: nothing was printed.",
         [NodeCatalog.UploadSftp] = "Test run: no file was uploaded.",
         [NodeCatalog.UploadFtps] = "Test run: no file was uploaded.",
         [NodeCatalog.FolderOutput] = "Test run: no file was saved in the folder.",

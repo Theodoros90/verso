@@ -277,6 +277,25 @@ internal sealed class SignatureRequestConfiguration : IEntityTypeConfiguration<S
     }
 }
 
+internal sealed class PrintJobWaitConfiguration : IEntityTypeConfiguration<PrintJobWait>
+{
+    public void Configure(EntityTypeBuilder<PrintJobWait> builder)
+    {
+        // ADR 0084. As SignatureRequests: in ingestion (the Worker removes resolved rows), run ids by value, no foreign key.
+        builder.ToTable("PrintJobs", Schemas.Ingestion);
+        builder.HasKey(w => w.Id);
+        builder.Property(w => w.Id).ValueGeneratedNever();
+        builder.Property(w => w.NodeId).HasMaxLength(PrintJobWait.MaxNodeIdLength).IsRequired();
+        builder.Property(w => w.ConnectionKey).HasMaxLength(64).IsRequired();
+        builder.Property(w => w.LastError).HasMaxLength(PrintJobWait.MaxCodeLength);
+
+        // One OPEN job per run, step and loop item: an operator retry after a cancelled job sends another.
+        builder.HasIndex(w => new { w.ExecutionId, w.NodeId, w.Iteration }).IsUnique().HasFilter("[ResolvedAt] IS NULL").HasDatabaseName("UX_PrintJobs_OpenStep");
+        builder.HasIndex(w => w.NextCheckAt).HasFilter("[ResolvedAt] IS NULL").HasDatabaseName("IX_PrintJobs_NextCheck");
+        builder.HasIndex(w => w.ResolvedAt).HasDatabaseName("IX_PrintJobs_Resolved");
+    }
+}
+
 internal sealed class FtpsWatchConfiguration : IEntityTypeConfiguration<FtpsWatch>
 {
     public void Configure(EntityTypeBuilder<FtpsWatch> builder)

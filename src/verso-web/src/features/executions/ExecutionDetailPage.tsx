@@ -334,6 +334,57 @@ function SignaturePanel({ step: s }: { step: ExecutionStepDto }) {
   )
 }
 
+interface PrintResult {
+  connection?: string
+  jobName?: string
+  printerJobId?: number | null
+  optionsChanged?: boolean
+  waitFor?: string
+  state?: string
+  message?: string
+  needsAttention?: boolean
+  dueAt?: string | null
+  endedAt?: string
+}
+
+/**
+ * A Print document step (ADR 0084): the job a person can look for at the printer, whether the printer needs someone while the run waits, and how the job
+ * ended. Never the document's name.
+ */
+function PrintPanel({ step: s }: { step: ExecutionStepDto }) {
+  const result = (s.result ?? {}) as PrintResult
+  if (!result.jobName || !result.connection) return null
+  const job = (
+    <>
+      job{typeof result.printerJobId === 'number' && <> {result.printerJobId}</>} <span className="font-mono break-all">{result.jobName}</span> on <span className="font-mono">{result.connection}</span>
+    </>
+  )
+  const changed = result.optionsChanged && <p className="m-0">The printer changed or ignored some of the step's options. Check the printout.</p>
+  if (s.status === 'Waiting') {
+    return (
+      <div className="mt-2 rounded-md border border-warn/30 bg-warn-soft px-3 py-2.5 text-xs text-ink" data-testid="print-wait-panel">
+        {result.needsAttention && <p className="m-0 font-medium">The printer has stopped and needs attention, such as paper or a jam.</p>}
+        <p className="m-0">
+          Waiting for the printer to finish {job}.
+          {result.dueAt && <> The run stops waiting on {formatDateTime(result.dueAt)}.</>}
+        </p>
+        {changed}
+      </div>
+    )
+  }
+
+  const ended = result.state === 'completed' ? 'The printer finished the job' : result.state === 'accepted' ? 'Accepted by the printer; Verso did not wait for the paper' : (result.message ?? 'The job did not finish')
+  return (
+    <div className="mt-1.5 rounded-md bg-surface-2 px-2.5 py-1.5 text-xs text-ink-2" data-testid="print-outcome">
+      <p className="m-0">
+        {ended.replace(/\.$/, '')}
+        {result.endedAt && <> · {formatDateTime(result.endedAt)}</>} · {job}
+      </p>
+      {changed}
+    </div>
+  )
+}
+
 interface ResultIssue {
   path?: string | null
   rule?: string | null
@@ -514,6 +565,7 @@ function Step({ step: s, executionId, onChanged }: { step: ExecutionStepDto; exe
         {s.type === 'human-review' && <ReviewPanel step={s} executionId={executionId} onChanged={onChanged} />}
         {s.type === 'wait-event' && <EventWaitPanel step={s} />}
         {s.type === 'request-signature' && <SignaturePanel step={s} />}
+        {s.type === 'print-document' && <PrintPanel step={s} />}
         {s.type === 'file-upload' && result?.fileName && (
           <p className="mt-1 text-xs text-ink-2">
             Uploaded file: <span className="font-medium text-ink">{result.fileName}</span>

@@ -765,6 +765,27 @@ describe('Execution detail', () => {
     expect(screen.queryByTestId('signature-wait-panel')).not.toBeInTheDocument()
   })
 
+  it('shows a print job while the run waits for it, and that the printer needs someone', async () => {
+    const job = { connection: 'office', jobName: 'verso-' + '0'.repeat(32), printerJobId: 41, optionsChanged: false, waitFor: 'completed', state: 'accepted', dueAt: '2099-01-01T00:00:00Z', needsAttention: true }
+    stubApi(execution('AwaitingApproval', [step('print', 'print-document', 'Waiting', { title: 'Print document', result: job })]), [])
+    open()
+
+    const panel = await screen.findByTestId('print-wait-panel')
+    expect(panel).toHaveTextContent('needs attention')
+    expect(panel).toHaveTextContent(`job 41 ${job.jobName} on office`)
+    expect(panel).toHaveTextContent('The run stops waiting on')
+  })
+
+  it('shows how a print job ended and that the printer changed its options', async () => {
+    const job = { connection: 'office', jobName: 'verso-' + '0'.repeat(32), printerJobId: 41, optionsChanged: true, state: 'cancelled', message: 'The job was cancelled at the printer.', endedAt: '2026-12-27T12:00:00Z' }
+    stubApi(execution('Succeeded', [step('print', 'print-document', 'Succeeded', { title: 'Print document', outputPort: 'failed', result: job })]), [])
+    open()
+
+    const outcome = await screen.findByTestId('print-outcome')
+    expect(outcome).toHaveTextContent('The job was cancelled at the printer · ')
+    expect(outcome).toHaveTextContent('The printer changed or ignored some of the step')
+  })
+
   it('says so when the execution does not exist', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => (url === '/api/health' ? json({ status: 'Healthy', totalDurationMs: 1, checks: [] }) : json({ code: 'execution.not_found' }, 404))))
     open()

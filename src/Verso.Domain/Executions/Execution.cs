@@ -393,6 +393,33 @@ public sealed class ExecutionStep
         Result = resultJson;
     }
 
+    /// <summary>New facts about what a waiting step waits for (a printer that needs attention, ADR 0084); it keeps waiting.</summary>
+    public void UpdateWaiting(string resultJson)
+    {
+        if (Status != StepStatus.Waiting)
+        {
+            throw new DomainRuleException("approval.not_waiting", $"Step '{NodeId}' is {Status}, not waiting.");
+        }
+
+        Result = resultJson;
+    }
+
+    /// <summary>
+    /// A step whose outside work ended badly after it waited, with nothing connected to handle that (a cancelled print job, ADR 0084): it counts as failed, so
+    /// an operator retry runs it again. Its result stays.
+    /// </summary>
+    public void FailOutcome(string error)
+    {
+        if (Status != StepStatus.Succeeded)
+        {
+            throw new DomainRuleException("step.not_finished", $"Step '{NodeId}' is {Status}, not finished.");
+        }
+
+        Status = StepStatus.Failed;
+        OutputPort = null;
+        Error = error.Length > MaxErrorLength ? error[..MaxErrorLength] : error;
+    }
+
     internal void Decide(string port, string resultJson, DateTimeOffset now)
     {
         if (Status != StepStatus.Waiting)
@@ -480,4 +507,10 @@ public static class ExecutionEventTypes
     public const string SignatureRequested = "SignatureRequested";
     /// <summary>A waiting Request e-signature step's envelope was completed, declined, voided or is past due (ADR 0042).</summary>
     public const string SignatureResolved = "SignatureResolved";
+    /// <summary>A Print document step sent its job and waits until the printer says it ended (ADR 0084).</summary>
+    public const string PrintRequested = "PrintRequested";
+    /// <summary>The printer of a waited-for job started or stopped needing attention (ADR 0084).</summary>
+    public const string PrintStateChanged = "PrintStateChanged";
+    /// <summary>A waited-for print job ended, or the run stopped waiting for it (ADR 0084).</summary>
+    public const string PrintResolved = "PrintResolved";
 }

@@ -850,6 +850,55 @@ export interface PreviewRequest {
   data: null | JsonElement
 }
 
+export interface PrinterCapabilitiesDto {
+  acceptsPdf: boolean
+  acceptingJobs: boolean
+  papers: string[]
+  trays: string[]
+  sides: string[]
+  colors: string[]
+  maxCopies: number
+}
+
+export interface PrinterConnectionDto {
+  id: string
+  key: string
+  name: string
+  host: string
+  port: number
+  path: string
+  certificateThumbprint: string
+  authType: string
+  userName: string
+  timeoutSeconds: number
+  isActive: boolean
+  hasPassword: boolean
+  allowPrinting: boolean
+  capabilities: null | PrinterCapabilitiesDto
+  updatedAt: string
+  updatedBy: string
+}
+
+export interface PrinterConnectionOptionDto {
+  key: string
+  name: string
+  allowsPrinting: boolean
+  capabilities: null | PrinterCapabilitiesDto
+}
+
+export interface PrinterConnectionTestDto {
+  id: string
+  connectionKey: string
+  status: string
+  code: string | null
+  message: string | null
+  presentedThumbprint: string | null
+  certificateTrusted: boolean | null
+  capabilities: null | PrinterCapabilitiesDto
+  requestedAt: string
+  completedAt: string | null
+}
+
 export interface ProblemDetails {
   type?: string | null
   title?: string | null
@@ -1031,6 +1080,21 @@ export interface SaveMailboxConnectionRequest {
   secret: string | null
   clearSecret: boolean | null
   allowReading: boolean | null
+}
+
+export interface SavePrinterConnectionRequest {
+  key: string | null
+  name: string | null
+  host: string | null
+  port: number | null
+  path: string | null
+  certificateThumbprint: string | null
+  authType: string | null
+  userName: string | null
+  timeoutSeconds: number | null
+  password: string | null
+  clearPassword: boolean | null
+  allowPrinting: boolean | null
 }
 
 export interface SaveSftpConnectionRequest {
