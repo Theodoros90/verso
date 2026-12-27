@@ -30,8 +30,11 @@ public static partial class EmailTemplateRenderer
     private const string Muted = "#6B7782";
     private const string Rule = "#DDE2E7";
 
-    /// <summary>A picture's <c>src</c> as this renderer writes it.</summary>
-    [GeneratedRegex("src=\"data:image/(?:png|jpeg);base64,[A-Za-z0-9+/=]+\"", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    /// <summary>
+    /// A picture's <c>src</c> as this renderer writes it. Not <c>NonBacktracking</c>: that engine needs gigabytes for a picture of a few hundred KB. The
+    /// characters exclude the closing quote, so there is nothing to backtrack into.
+    /// </summary>
+    [GeneratedRegex("src=\"data:image/(?:png|jpeg);base64,[A-Za-z0-9+/=]+\"", RegexOptions.CultureInvariant)]
     private static partial Regex PictureSource();
 
     public static EmailTemplateResult Render(EmailDesign design, JsonElement data, RenderMode mode, FormatOptions? formats = null)
