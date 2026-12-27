@@ -25,9 +25,9 @@ How it behaves:
 **API submission** → **Generate HTML email** → **Generate PDF** → **Parallel branches**:
 
 - Branch A: **Archive** (keeps the open original)
-- Branch B: **Protect PDF** → **Send email** → **Send SMS** with `{{protection.password}}`
+- Branch B: **Protect PDF** → **Send email** → **Send SMS** with `{{protection.password}}` → **Archive** (keeps the locked copy)
 
-The locked copy is attached. The password in the HTML message or in the email itself blocks publishing (`protect.password_with_document`).
+The locked copy is attached. The designer warns with `protect.archive_after` about the Archive on Branch B; you can ignore that here, because Branch A keeps the original. The password in the HTML message or in the email itself blocks publishing (`protect.password_with_document`).
 
 ## Try it
 

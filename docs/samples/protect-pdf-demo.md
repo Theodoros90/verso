@@ -4,7 +4,12 @@ An invoice is submitted as JSON, Verso makes a PDF, archives the open original, 
 
 ## The flow with a generated password
 
-**API submission** → **Generate PDF** (`{{invoice.number}}.pdf`) → **Archive** → **Protect PDF** → **Send email** (attach: the run's document) → **Send SMS**.
+**API submission** → **Generate PDF** (`{{invoice.number}}.pdf`) → **Parallel branches**:
+
+- Branch A: **Archive** (keeps the open original)
+- Branch B: **Protect PDF** → **Send email** (attach: the run's document) → **Send SMS** → **Archive** (keeps the locked copy)
+
+Archive ends a path, so the open original needs its own branch. Every path must end in an Archive, so Branch B has one too.
 
 | Step | Setting |
 |---|---|
@@ -15,7 +20,7 @@ An invoice is submitted as JSON, Verso makes a PDF, archives the open original, 
 How it behaves:
 
 - Verso makes one password for each document, derived from `Secrets:MasterKey` and the run, so it is never stored. A resumed run makes the same one again.
-- The locked copy becomes the run's current document: the email attaches it, the open original is already in the Archive because Archive comes **before** Protect PDF. (An Archive after it would keep the locked copy, and the designer warns with `protect.archive_after`.)
+- The locked copy becomes the run's current document: the email attaches it, while the open original is already in the Archive, because Branch A runs first. The designer warns with `protect.archive_after` about the Archive on Branch B, because it keeps the locked copy. You can ignore that here.
 - The password is only in memory and in the SMS. It is not in step results, logs, audit or the run page.
 - Putting `{{protection.password}}` in the email that carries the file is a design error (`protect.password_with_document`): the designer blocks publishing.
 - **Protect after packing.** To lock a pack, put Protect PDF after Assemble document pack (combined PDF) or Combine PDFs. A ZIP pack after Protect PDF is a design error (`protect.pack_after`: the ZIP would hold the locked copy and the open original); a combined PDF after it is a warning, because it can't read the locked copy.
@@ -28,7 +33,7 @@ For a sample sender and recipient use synthetic values such as `ana.demo@example
 
 When the customer already knows a value, no second message is needed:
 
-**API submission** → **Generate PDF** → **Archive** → **Protect PDF** → **Send email** (attach).
+**API submission** → **Generate PDF** → **Parallel branches**, with **Archive** on Branch A and **Protect PDF** → **Send email** (attach) → **Archive** on Branch B.
 
 Protect PDF: Password *Built from the run's data*, password pattern `{{customer.birthDate}}{{customer.idLast4}}`, for example `19800315` plus `4821` gives `198003154821`.
 

@@ -79,7 +79,7 @@ The first two checks, and the Deliver via API and Human review cases, apply to a
 
 - **Error `protect.password_with_document`:** a Send email step that attaches the document and whose subject or body uses `{{<resultName>.password}}`. That puts the password and the file in the same message, which protects nothing. Also a real Deliver via API (with a connection) after the step whose body is `document-and-data` and whose data path is empty (all the data), `<resultName>` or starts with `<resultName>.`.
 - **Warning `protect.password_used_elsewhere`:** any step other than Send email or Send SMS whose settings mention `<resultName>.password`, such as Write to database, Write metadata file or Transform data. The password would leave Verso through a channel the author may not mean. Also a real Deliver via API after the step whose body is `data` with such a data path, and a Human review after the step whose field is `<resultName>` or starts with `<resultName>.` (the reviewer sees the password and the review's step result keeps it).
-- **Warning `protect.archive_after`:** an Archive step after a Protect PDF step. The archive would keep the protected copy, and Verso does not keep its password. Put Archive before Protect PDF to keep the open original.
+- **Warning `protect.archive_after`:** an Archive step after a Protect PDF step. The archive would keep the protected copy, and Verso does not keep its password. To keep the open original, archive it on its own branch of a Parallel branches step (section 7). Archive has no output, so it can't stand before Protect PDF on the same path.
 - **`protect.pack_after`:** a pack or combined PDF made after a Protect PDF step. An error for a real Assemble document pack with the ZIP format (the ZIP would hold the locked copy together with the open original); a warning for a real Assemble document pack with the combined PDF format, or a Combine PDFs step (it can't read the locked copy, so the run would fail there). Put Protect PDF after the pack or combine.
 - **Warning `protect.password_in_file_name`:** a data-built password whose `passwordTemplate` and the step's `fileName` use the same `{{field}}` (same path, filters ignored). Anyone who sees the file name learns part of the password. The message names the path only.
 - **Port message:** an unconnected `failed` port says "A password the data can't make will end the run as Rejected."
@@ -89,8 +89,12 @@ The first two checks, and the Deliver via API and Human review cases, apply to a
 No new sending feature. A typical flow:
 
 ```
-Generate PDF → Archive → Protect PDF → Send email (attach: document) → Send SMS ("Password for {{invoice.number}}: {{protection.password}}")
+Generate PDF → Parallel branches
+  Branch A: Archive (keeps the open original)
+  Branch B: Protect PDF → Send email (attach: document) → Send SMS ("Password for {{invoice.number}}: {{protection.password}}") → Archive (keeps the locked copy)
 ```
+
+Every path must end in an Archive, so Branch B has one too. It gives the warning `protect.archive_after`, which can be ignored here because Branch A keeps the open original.
 
 A second **Send email** to the same address is allowed, as the owner asked. The designer's description of the step says that a different channel (SMS) protects more: anyone who can read the mailbox gets both messages.
 
@@ -124,3 +128,7 @@ The step runs for real in a test run, because it changes nothing outside Verso. 
 ## Addendum 1 (2026-12-26): HTML email with the document attached
 
 `protect.password_with_document` also covers Send email's `html-and-document` ([ADR 0077](0077-html-email-with-attachment.md)): the password in the step's own subject or body, or in the texts of the HTML email it sends, is an error.
+
+## Correction (2026-12-27): where Archive goes
+
+Sections 6 and 7, the sample and the text of the warning `protect.archive_after` used to put Archive before Protect PDF on one path. Archive ends a path, so that flow could not be built. They now archive the open original on its own branch of a Parallel branches step, and the branch that sends the locked copy ends in its own Archive. How the step works did not change.

@@ -164,6 +164,33 @@ public sealed class ProtectPdfExecutionTests(MigratedDatabaseFixture fixture) : 
     }
 
     [Fact]
+    public async Task The_open_original_is_archived_on_its_own_branch_and_the_locked_copy_is_sent_on_the_other()
+    {
+        // The flow of ADR 0056 section 7 and docs/samples/protect-pdf-demo.md.
+        var templateId = await Kit.PublishInvoiceTemplateAsync();
+        static JsonObject Edge(string source, string port, string target) =>
+            new() { ["id"] = $"{source}-{target}", ["source"] = source, ["sourcePort"] = port, ["target"] = target, ["targetPort"] = "in" };
+        var definition = new JsonObject
+        {
+            ["nodes"] = new JsonArray(Trigger(), Pdf(templateId), Node("fork", "parallel-branches", "Parallel branches", new JsonObject { ["name"] = "Keep and send" }), Archive(), Protect(), Email(), Sms(),
+                Node("archive2", "archive", "Archive locked copy", new JsonObject { ["folderPattern"] = "locked", ["retention"] = "7y", ["metadata"] = new JsonArray() })),
+            ["edges"] = new JsonArray(Edge("trigger", "out", "pdf"), Edge("pdf", "success", "fork"), Edge("fork", "branch-a", "archive"), Edge("fork", "branch-b", "protect"),
+                Edge("protect", "success", "send"), Edge("send", "sent", "sms"), Edge("sms", "sent", "archive2")),
+        };
+
+        var (_, done) = await RunAsync(definition);
+
+        Assert.Equal("Succeeded", done.GetProperty("status").GetString());
+        Assert.Equal(JsonValueKind.Object, Assert.Single(Documents(done, "pdf")).GetProperty("archive").ValueKind);
+        var locked = Assert.Single(Documents(done, "protect"));
+        Assert.Equal(JsonValueKind.Object, locked.GetProperty("archive").ValueKind);
+        Assert.NotEqual(Assert.Single(Documents(done, "pdf")).GetProperty("sha256").GetString(), locked.GetProperty("sha256").GetString());
+        var attachment = Assert.Single(Assert.Single(_email.Sent).Attachments);
+        Assert.Equal(locked.GetProperty("sha256").GetString(), Verso.Application.Documents.DocumentKeys.Sha256Hex(attachment.Content));
+        Assert.Equal("Pw " + Password, Assert.Single(_sms.Requests).Text);
+    }
+
+    [Fact]
     public async Task Password_never_persisted()
     {
         var templateId = await Kit.PublishInvoiceTemplateAsync();

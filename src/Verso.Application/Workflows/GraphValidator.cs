@@ -423,7 +423,7 @@ public static class GraphValidator
         foreach (var archive in definition.Nodes.Where(n => n.Type == NodeCatalog.Archive && after.Contains(n.Id)))
         {
             yield return new(Warning, "protect.archive_after",
-                "This Archive comes after Protect PDF, so it keeps the protected copy and Verso does not keep its password. Put Archive before Protect PDF to keep the open original.", NodeId: archive.Id);
+                "This Archive comes after Protect PDF, so it keeps the protected copy and Verso does not keep its password. To keep the open original, put a Parallel branches step after the PDF is made: Archive on one branch, Protect PDF on the other. If the original is already archived that way, you can ignore this.", NodeId: archive.Id);
         }
 
         foreach (var pack in definition.Nodes.Where(n => after.Contains(n.Id)))

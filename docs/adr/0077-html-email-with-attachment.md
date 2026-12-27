@@ -100,7 +100,7 @@ With a password, the open original is archived on its own path (Archive ends a p
 ```
 Generate HTML email → Generate PDF → Parallel branches
   Branch A: Archive
-  Branch B: Protect PDF → Send email (HTML email as the message, with the document attached) → Send SMS (the password)
+  Branch B: Protect PDF → Send email (HTML email as the message, with the document attached) → Send SMS (the password) → Archive (keeps the locked copy)
 ```
 
 ## Alternatives considered
@@ -139,5 +139,5 @@ Reusable email templates with a logo, and HTML output from page templates, are s
 
 - `PathFiles` (`Verso.Application/Executions`) holds the current document and the two references. `EmailFileRules` (`Verso.Application/Workflows`) holds the designer checks. No new project.
 - The checks follow the engine: a file made before a For each doesn't count inside it or after it, nor does one from a step's `failed` output, a simulated pack or a simulated signature.
-- **Changed while building:** the proposal put Archive before Generate HTML email. Archive has no output, so that flow can't be built. Section 6 and the warning `email.archive_html` now give two that can. ADR 0056 and its sample show the same impossible order (Archive, then Protect PDF); they are not changed here, beyond the addendum.
+- **Changed while building:** the proposal put Archive before Generate HTML email. Archive has no output, so that flow can't be built. Section 6 and the warning `email.archive_html` now give two that can. ADR 0056 and its sample showed the same impossible order (Archive, then Protect PDF); they were corrected on 2026-12-27.
 - The message was checked as a relay receives it, with a small SMTP server inside the test. No real relay, mailbox or mail program was tried.
