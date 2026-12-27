@@ -1,6 +1,6 @@
 # ADR 0077: Send an HTML email with the document attached, in one message
 
-- Status: accepted (2026-12-26) and implemented the same day, awaiting acceptance. The owner answered "yes" to building it with the defaults below; the open questions stay open. See the implementation notes at the end.
+- Status: accepted (2026-12-26) and implemented the same day; implementation accepted by the owner 2026-12-27. The owner answered "yes" to building it with the defaults below; the open questions stay open. See the implementation notes at the end.
 - Requested by the product owner on 2026-12-26, after asking whether the app supports HTML for web documents and email templates. Claude answered that a branded HTML email and its PDF can't go in one message, and the owner asked for this ADR.
 - Extends ADR 0006 (Send email), decision 5, and ADR 0004 (Generate HTML email). Affects the checks of ADR 0056 (Protect PDF) and the join of ADR 0009 / ADR 0038.
 - New package: none. Migration: none. Endpoint change: none. OpenAPI snapshot: unchanged (the node catalog is data).
