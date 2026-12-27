@@ -513,6 +513,36 @@ HTTP API connections managed in Configuration, Connections (ADR [0017](adr/0017-
 - Errors: 400 `validation` (`key`, `name`, `baseUrl`, `testPath`, `authType`, `authName`, `tokenUrl`, `scope`, `timeoutSeconds`, `secret`; a secret is refused with a message naming `Secrets:MasterKey` when no master key is set), 403 for any other role, 404 `api_connection.not_found` / `api_connection_test.not_found`, 409 `api_connection.key_taken` / `api_connection.inactive`.
 - Audited (`entityType=ApiConnection`): `ApiConnectionCreated`, `ApiConnectionUpdated` (changed field names only), `ApiConnectionSecretChanged` (`set` or `cleared`), `ApiConnectionDeactivated`, `ApiConnectionActivated`, `ApiConnectionSendingChanged` (`{ key, allowSending }`, also on a create with sending on); and `ApiConnectionTestRequested` (`entityType=ApiConnectionTest`). Repeating the same change writes nothing.
 
+## Webhooks
+
+Tell other systems when a run succeeds, is rejected, fails or waits for a person. See [ADR 0083](adr/0083-event-webhooks.md). **Administrators only** for every endpoint, including reading. The Worker sends the messages; the API never calls a receiver.
+
+| Method | Path | Success | Purpose |
+|---|---|---|---|
+| GET | `/api/v1/webhooks` | 200 `Webhook[]` | Every webhook, those switched off included, by name |
+| POST | `/api/v1/webhooks` | 201 `{ webhook, secret }` | Create one. The signing secret is in this answer only |
+| PUT | `/api/v1/webhooks/{key}` | 200 `Webhook` | Replace its settings (the key never changes) |
+| POST | `/api/v1/webhooks/{key}/deactivate`, `/activate` | 200 `Webhook` | Switch it off (new events are not recorded for it) or on |
+| POST | `/api/v1/webhooks/{key}/secret` | 200 `{ webhook, secret }` | New signing secret; the old one signs too for 24 hours |
+| POST | `/api/v1/webhooks/{key}/secret/end-previous` | 200 `Webhook` | Stop signing with the old secret now |
+| POST | `/api/v1/webhooks/{key}/test` | 200 `WebhookDelivery` | Queue a `webhook.test` message with made-up values, tried once |
+| GET | `/api/v1/webhooks/{key}/deliveries?page=1&pageSize=25` | 200 page of `WebhookDelivery` | Messages, newest first, kept 30 days after they finish |
+| POST | `/api/v1/webhooks/{key}/deliveries/{id}/resend` | 200 `WebhookDelivery` | Send a delivered or given-up message again, with the same id and body |
+
+- Request (create and update): `key` (create only, `^[a-z][a-z0-9-]{0,47}$`), `name` (1 to 100), `connection` (key of an active API connection with `allowSending` on), `path` (fixed, ≤ 500 characters, no `{{ }}`, `?`, `.` or `..` segments), `events` (one or more of `run.succeeded`, `run.rejected`, `run.failed`, `run.waiting`), `workflowIds` (null = every workflow, also later ones; otherwise 1 to 50).
+- `Webhook`: `{ key, name, connection, path, events, allWorkflows, workflows: [{ id, key, name }], isActive, previousSecretUntil, lastDeliveredAt, failuresInRow, problem, pending, givenUp, updatedAt, updatedBy }`. It never holds the secret.
+- `WebhookDelivery`: `{ id, event, executionId, workflowKey, state, attempts, createdAt, nextAttemptAt, completedAt, httpStatus, code, problem, durationMs }`; `state` is `Pending`, `Delivered` or `GivenUp`.
+- Errors: 400 `validation`; 404 `webhook.not_found`, `webhook.delivery_not_found`; 409 `webhook.key_taken`, `webhook.too_many` (20 active), `webhook.inactive`, `webhook.delivery_pending`, `webhook.no_master_key` (`Secrets:MasterKey` is not configured).
+- Audited (`entityType=Webhook`, `entityId` = key): `WebhookCreated`, `WebhookChanged` (old and new values), `WebhookSecretReplaced`, `WebhookPreviousSecretEnded`, `WebhookActivated`, `WebhookDeactivated`, `WebhookTestRequested`, `WebhookDeliveryResent`, `WebhookDeliveryGivenUp`. Never the secret, a signature or a body.
+
+### What a receiver gets
+
+One `POST` with JSON `{ type, timestamp, data }`. `data`: `runId`, `workflow { key, version }`, `status`, `attempt`, `correlationId`, `submittedAt`, and depending on the event `completedAt`, `code`, `step { id, type }`, `dueAt`, `documents`. ADR 0083 section 3 has an example. **It never holds run data, file names or failure messages**: read the run through this API for more. Test runs send nothing.
+
+- Check the signature (the [Standard Webhooks](https://www.standardwebhooks.com/) format): `webhook-signature` holds one or two values separated by a space, each `v1,` + base64 of HMAC-SHA256 over `{webhook-id}.{webhook-timestamp}.{raw body}`. The HMAC key is the base64-decoded part of the secret after `whsec_`. Accept the message if any value matches and the timestamp is recent.
+- Answer any 2xx within 10 seconds. Anything else is repeated after 1 min, 5 min, 30 min, 2 h, 6 h, 12 h and 24 h, then given up (at the latest 72 hours after the event).
+- **The same message can arrive more than once, and messages can arrive in any order.** Recognise a repeat by `webhook-id`; order events by `timestamp` and `attempt`.
+
 ## Mapping suggestions
 
 Suggest mappings in the Map fields step's settings ([ADR 0031](adr/0031-suggest-mappings.md)). **Workflow authors and administrators.** The API records the request and queues the Worker, which sends one chat-completions POST to the model server's API connection (or, in Development only, to `AiExtract:DevModelUrl`). Only field **names** are stored and sent, never values. Nothing is applied: the author ticks suggestions in the dialog, they are added as rows, and saving the workflow is still the author's.

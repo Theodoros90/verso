@@ -33,6 +33,8 @@ public interface IVersoDbContext
     DbSet<Verso.Domain.Connections.FtpsConnectionTest> FtpsConnectionTests { get; }
     DbSet<Verso.Domain.Connections.SignatureConnection> SignatureConnections { get; }
     DbSet<Verso.Domain.Connections.SignatureConnectionTest> SignatureConnectionTests { get; }
+    DbSet<Verso.Domain.Connections.Webhook> Webhooks { get; }
+    DbSet<Verso.Domain.Connections.WebhookDelivery> WebhookDeliveries { get; }
     DbSet<AuditEntry> AuditEntries { get; }
     DbSet<PdfPreview> PdfPreviews { get; }
     DbSet<Workflow> Workflows { get; }

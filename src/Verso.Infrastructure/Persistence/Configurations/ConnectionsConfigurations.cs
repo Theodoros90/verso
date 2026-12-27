@@ -307,3 +307,46 @@ internal sealed class FtpsConnectionTestConfiguration : IEntityTypeConfiguration
         builder.HasIndex(t => t.RequestedAt).HasDatabaseName("IX_FtpsConnectionTests_RequestedAt"); // cleanup
     }
 }
+
+internal sealed class WebhookConfiguration : IEntityTypeConfiguration<Webhook>
+{
+    public void Configure(EntityTypeBuilder<Webhook> builder)
+    {
+        builder.ToTable("Webhooks", Schemas.Connections);
+        builder.HasKey(w => w.Id);
+        builder.Property(w => w.Id).ValueGeneratedNever();
+        builder.Property(w => w.Key).HasMaxLength(48).IsRequired().UseCollation("Latin1_General_100_CI_AS");
+        builder.HasIndex(w => w.Key).IsUnique().HasDatabaseName("UX_Webhooks_Key");
+        builder.Property(w => w.Name).HasMaxLength(100).IsRequired();
+        builder.Property(w => w.Connection).HasMaxLength(64).IsRequired();
+        builder.Property(w => w.Path).HasMaxLength(500).IsRequired();
+        builder.Property(w => w.Events).HasMaxLength(200).IsRequired();
+        builder.Property(w => w.WorkflowIds).HasMaxLength(2000).IsRequired();
+        builder.Property(w => w.SecretProtected).HasMaxLength(4000).IsRequired(); // AES-GCM text, never the secret
+        builder.Property(w => w.PreviousSecretProtected).HasMaxLength(4000);
+        builder.Property(w => w.CreatedBy).HasMaxLength(200).IsRequired();
+        builder.Property(w => w.UpdatedBy).HasMaxLength(200).IsRequired();
+        builder.Property(w => w.LastCode).HasMaxLength(64);
+        builder.Ignore(w => w.Content);
+    }
+}
+
+internal sealed class WebhookDeliveryConfiguration : IEntityTypeConfiguration<WebhookDelivery>
+{
+    public void Configure(EntityTypeBuilder<WebhookDelivery> builder)
+    {
+        builder.ToTable("WebhookDeliveries", Schemas.Connections);
+        builder.HasKey(d => d.Id);
+        builder.Property(d => d.Id).ValueGeneratedNever();
+        builder.HasOne<Webhook>().WithMany().HasForeignKey(d => d.WebhookId).OnDelete(DeleteBehavior.Restrict);
+        builder.Property(d => d.Event).HasMaxLength(32).IsRequired();
+        builder.Property(d => d.WorkflowKey).HasMaxLength(100).IsRequired();
+        builder.Property(d => d.Body).IsRequired();
+        builder.Property(d => d.State).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(d => d.Code).HasMaxLength(64);
+        builder.Property(d => d.RowVersion).IsRowVersion();
+        builder.HasIndex(d => new { d.WebhookId, d.State, d.NextAttemptAt }).HasDatabaseName("IX_WebhookDeliveries_Due");
+        builder.HasIndex(d => new { d.WebhookId, d.CreatedAt }).HasDatabaseName("IX_WebhookDeliveries_Webhook_CreatedAt"); // the delivery list
+        builder.HasIndex(d => new { d.State, d.ExpiresAt }).HasDatabaseName("IX_WebhookDeliveries_State_ExpiresAt"); // giving up old ones
+    }
+}

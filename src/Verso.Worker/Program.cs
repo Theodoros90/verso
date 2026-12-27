@@ -96,6 +96,7 @@ builder.Services.AddHostedService<UploadRetentionService>();
 // Deduplicate keys (ADR 0033): hourly, removes expired keys and the keys runs gave back but could not delete.
 builder.Services.AddHostedService<DedupRetentionService>();
 builder.Services.AddHostedService<EventTimeoutService>(); // Wait for event: times out due waits every 30 seconds, removes old resolved ones (ADR 0036)
+builder.Services.AddHostedService<WebhookDeliveryService>(); // Event webhooks: sends the messages about finished and waiting runs every 5 seconds (ADR 0083)
 builder.Services.AddHostedService<SignaturePollingService>(); // Request e-signature: follows sent envelopes, at most once per 15 minutes each (ADR 0042)
 builder.Services.AddHostedService<MailboxPollingService>(); // Email inbox: reads the mailboxes of Email inbox steps (ADR 0024)
 builder.Services.AddHostedService<SftpPollingService>(); // SFTP folder input: reads the folders of SFTP folder inputs with a connection (ADR 0044)

@@ -25,6 +25,8 @@ public sealed class VersoDbContext(DbContextOptions<VersoDbContext> options) : D
     public DbSet<Verso.Domain.Mail.EmailRelayTest> EmailRelayTests => Set<Verso.Domain.Mail.EmailRelayTest>();
     public DbSet<Verso.Domain.Connections.DatabaseConnection> DatabaseConnections => Set<Verso.Domain.Connections.DatabaseConnection>();
     public DbSet<Verso.Domain.Connections.DatabaseConnectionTest> DatabaseConnectionTests => Set<Verso.Domain.Connections.DatabaseConnectionTest>();
+    public DbSet<Verso.Domain.Connections.Webhook> Webhooks => Set<Verso.Domain.Connections.Webhook>();
+    public DbSet<Verso.Domain.Connections.WebhookDelivery> WebhookDeliveries => Set<Verso.Domain.Connections.WebhookDelivery>();
     public DbSet<Verso.Domain.Connections.ApiConnection> ApiConnections => Set<Verso.Domain.Connections.ApiConnection>();
     public DbSet<Verso.Domain.Connections.ApiConnectionTest> ApiConnectionTests => Set<Verso.Domain.Connections.ApiConnectionTest>();
     public DbSet<Verso.Domain.Connections.SmsConnection> SmsConnections => Set<Verso.Domain.Connections.SmsConnection>();

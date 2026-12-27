@@ -28,6 +28,7 @@ public static class DependencyInjection
         services.AddScoped<Connections.DatabaseConnectionTests>();
         services.AddScoped<Connections.ApiConnectionService>();
         services.AddScoped<Connections.ApiConnectionTests>();
+        services.AddScoped<Webhooks.WebhookService>(); // ADR 0083
         services.AddScoped<Connections.SmsConnectionService>();
         services.AddScoped<Connections.SmsConnectionTests>();
         services.AddScoped<Mailboxes.MailboxConnectionService>();

@@ -799,6 +799,13 @@ export interface PageResultOfTemplateSummaryDto {
   total: number
 }
 
+export interface PageResultOfWebhookDeliveryDto {
+  items: WebhookDeliveryDto[]
+  page: number
+  pageSize: number
+  total: number
+}
+
 export interface PageResultOfWorkflowSummaryDto {
   items: WorkflowSummaryDto[]
   page: number
@@ -1070,6 +1077,15 @@ export interface SaveSmsConnectionRequest {
   secret: string | null
   allowSending?: boolean | null
   allowedCountryPrefixes?: string | null
+}
+
+export interface SaveWebhookRequest {
+  key: string | null
+  name: string | null
+  connection: string | null
+  path: string | null
+  events: string[] | null
+  workflowIds: string[] | null
 }
 
 export interface SaveWorkflowDraftRequest {
@@ -1365,6 +1381,52 @@ export interface UploadSettingsDto {
 
 export interface ValidateWorkflowRequest {
   definition: null | JsonElement
+}
+
+export interface WebhookDeliveryDto {
+  id: string
+  event: string
+  executionId: string | null
+  workflowKey: string
+  state: string
+  attempts: number
+  createdAt: string
+  nextAttemptAt: string | null
+  completedAt: string | null
+  httpStatus: number | null
+  code: string | null
+  problem: string | null
+  durationMs: number | null
+}
+
+export interface WebhookDto {
+  key: string
+  name: string
+  connection: string
+  path: string
+  events: string[]
+  allWorkflows: boolean
+  workflows: WebhookWorkflowDto[]
+  isActive: boolean
+  previousSecretUntil: string | null
+  lastDeliveredAt: string | null
+  failuresInRow: number
+  problem: string | null
+  pending: number
+  givenUp: number
+  updatedAt: string
+  updatedBy: string
+}
+
+export interface WebhookSecretDto {
+  webhook: WebhookDto
+  secret: string
+}
+
+export interface WebhookWorkflowDto {
+  id: string
+  key: string
+  name: string
 }
 
 export interface WorkflowDto {

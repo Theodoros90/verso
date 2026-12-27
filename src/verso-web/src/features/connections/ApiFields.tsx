@@ -273,7 +273,7 @@ export function ApiFields({
         />
         {confirmingSending && (
           <div role="group" aria-label="Confirm sending" className="flex flex-col gap-2 rounded-md border border-warn/50 bg-warn-soft p-3 text-[13px] text-ink">
-            <p className="m-0">Deliver via API and Call SOAP service steps will be able to post documents and data from their runs to this API. A SOAP operation can do whatever this login is allowed to do. A delivery cannot be recalled, and Verso never repeats one by itself.</p>
+            <p className="m-0">Deliver via API and Call SOAP service steps will be able to post documents and data from their runs to this API. A SOAP operation can do whatever this login is allowed to do. A delivery cannot be recalled, and Verso never repeats one by itself. Webhooks can use this connection too.</p>
             <div className="flex gap-2">
               <Button type="button" size="sm" variant="primary" onClick={() => { setConfirmingSending(false); onChange({ allowSending: true, sendingTouched: true }) }}>
                 Allow sending

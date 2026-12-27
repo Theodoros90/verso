@@ -251,7 +251,7 @@ describe('API connections (real HTTP APIs in the Connections tab)', () => {
 
   describe('Allow workflows to send (ADR 0041)', () => {
     const switchName = 'Allow workflows to send'
-    const confirmText = 'Deliver via API and Call SOAP service steps will be able to post documents and data from their runs to this API. A SOAP operation can do whatever this login is allowed to do. A delivery cannot be recalled, and Verso never repeats one by itself.'
+    const confirmText = 'Deliver via API and Call SOAP service steps will be able to post documents and data from their runs to this API. A SOAP operation can do whatever this login is allowed to do. A delivery cannot be recalled, and Verso never repeats one by itself. Webhooks can use this connection too.'
 
     it('is off for a new connection, which sends allowSending false', async () => {
       const api = apiApi([])

@@ -207,6 +207,9 @@ public static class DependencyInjection
         // The Call SOAP service step (ADR 0082): one POST per attempt, only through connections that allow sending.
         services.AddSingleton<Application.Connections.ISoapSender>(new Connections.HttpSoapSender());
         services.AddScoped<Application.Connections.ISoapCall, Application.Connections.SoapCallService>();
+        // Event webhooks (ADR 0083): the messages about finished and waiting runs, only through connections that allow sending.
+        services.AddSingleton<Application.Webhooks.IWebhookSender>(new Connections.HttpWebhookSender());
+        services.AddScoped<Application.Webhooks.WebhookSending>();
         // The Extract fields step (ADR 0027): one chat-completions POST to a model server behind an API connection. The service also needs an IPdfTextReader,
         // which the Worker registers (PdfPig, Verso.Rendering.PdfCombine).
         services.AddSingleton<Application.Connections.IAiChatSender>(new Connections.HttpAiChatSender());

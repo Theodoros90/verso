@@ -249,6 +249,54 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
     }
 
     [Fact]
+    public async Task Webhooks_AreRecordedSentAndCleanedUpUnderTheApiAndWorkerRoles()
+    {
+        using var client = grants.Api.CreateClient();
+        var connection = $"lphook-{Guid.NewGuid():N}"[..20];
+        using var api = await client.PostAsJsonAsync(new Uri("/api/v1/api-connections", UriKind.Relative),
+            new { key = connection, name = "LP hook", baseUrl = "https://hooks.example.test", testPath = "/", authType = "None", allowSending = true });
+        Assert.Equal(HttpStatusCode.Created, api.StatusCode);
+        using var created = await client.PostAsJsonAsync(new Uri("/api/v1/webhooks", UriKind.Relative),                                  // API: create, encrypted secret
+            new { key = connection, name = "LP hook", connection, path = "/verso", events = WebhookEvents });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        using var test = await client.PostAsync(new Uri($"/api/v1/webhooks/{connection}/test", UriKind.Relative), null);                  // API: queue a test message
+        Assert.Equal(HttpStatusCode.OK, test.StatusCode);
+
+        var sender = new RecordingWebhookSender();
+        var protector = grants.BaseFactory.Services.GetRequiredService<ISecretProtector>();
+        Verso.Application.Webhooks.WebhookSending Sending(Verso.Application.IVersoDbContext db, TimeProvider clock) =>
+            new(db, protector, sender, new ApiConnectionOptions(), clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<Verso.Application.Webhooks.WebhookSending>.Instance);
+        await using (var db = grants.WorkerDb())
+        {
+            var id = Assert.Single(await Sending(db, TimeProvider.System).DueAsync(CancellationToken.None));
+            db.WebhookDeliveries.Add(Verso.Domain.Connections.WebhookDelivery.Create(id, "run.failed", Guid.NewGuid(), "wf", "{}", DateTimeOffset.UtcNow)); // Worker: records a run's message
+            await db.SaveChangesAsync();
+            Assert.Equal(2, await Sending(db, TimeProvider.System).SendAsync(id, CancellationToken.None));                                  // Worker: lock, send, record
+        }
+
+        Assert.Equal(2, sender.Requests.Count);
+        using var deactivated = await client.PostAsync(new Uri($"/api/v1/webhooks/{connection}/deactivate", UriKind.Relative), null);    // API: changes it afterwards
+        Assert.Equal(HttpStatusCode.OK, deactivated.StatusCode);
+        await using (var db = grants.WorkerDb())
+        {
+            Assert.Equal(2, await Sending(db, new ShiftedClock(TimeSpan.FromDays(31))).CleanUpAsync(CancellationToken.None));              // Worker: cleanup
+        }
+    }
+
+    private static readonly string[] WebhookEvents = ["run.failed"];
+
+    private sealed class RecordingWebhookSender : Verso.Application.Webhooks.IWebhookSender
+    {
+        public List<Verso.Application.Webhooks.WebhookRequest> Requests { get; } = [];
+
+        public Task<Verso.Application.Webhooks.WebhookSendResult> SendAsync(ApiConnectionSettings settings, Verso.Application.Webhooks.WebhookRequest request, CancellationToken ct)
+        {
+            Requests.Add(request);
+            return Task.FromResult(new Verso.Application.Webhooks.WebhookSendResult(null, 200, 1));
+        }
+    }
+
+    [Fact]
     public async Task Assistant_AsksAnswersAndCleansUpUnderTheApiAndWorkerRoles()
     {
         await using var api = grants.Api.WithWebHostBuilder(b => b.UseSetting("Assistant:Connection", "lp-model").UseSetting("Assistant:Model", "lp-model"));
@@ -760,6 +808,11 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
     [InlineData(LeastPrivilegeFixture.WorkerUser, "DELETE FROM [executions].[ExecutionEvents]")]
     [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [mail].[EmailRelays]")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "DELETE FROM [mail].[EmailRelays]")]
+    [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[Webhooks]")]
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "DELETE FROM [connections].[Webhooks]")]
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "UPDATE [connections].[Webhooks] SET [Path] = N'/x'")]
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "UPDATE [connections].[Webhooks] SET [IsActive] = 1")]
+    [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[WebhookDeliveries]")]
     [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[ApiConnections]")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "DELETE FROM [connections].[ApiConnections]")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "UPDATE [connections].[ApiConnections] SET [BaseUrl] = N'x'")]

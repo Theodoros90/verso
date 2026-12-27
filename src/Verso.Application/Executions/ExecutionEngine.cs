@@ -57,6 +57,9 @@ public sealed partial class ExecutionEngine(
     /// <summary>Set when the run's published workflow has a real Deduplicate step, so its keys are released when the run is over.</summary>
     private bool _usesDedup;
 
+    /// <summary>The event recorded last and not saved yet; <see cref="SaveAsync"/> turns it into webhook messages when it is one webhooks send.</summary>
+    private ExecutionEvent? _lastEvent;
+
     public async Task RunAsync(Guid executionId, CancellationToken ct)
     {
         try
@@ -5029,7 +5032,7 @@ public sealed partial class ExecutionEngine(
     }
 
     private void Event(Execution execution, string type, DateTimeOffset now, string? nodeId = null, object? data = null) =>
-        db.ExecutionEvents.Add(ExecutionEvent.Record(execution.Id, type, now, nodeId, data is null ? null : JsonSerializer.Serialize(data, Json)));
+        _lastEvent = db.ExecutionEvents.Add(ExecutionEvent.Record(execution.Id, type, now, nodeId, data is null ? null : JsonSerializer.Serialize(data, Json))).Entity;
 
     private void Completed(Execution execution, DateTimeOffset now)
     {
@@ -5043,6 +5046,13 @@ public sealed partial class ExecutionEngine(
     /// <summary>False when another run took over this execution (its lock had expired); this run then stops.</summary>
     private async Task<bool> SaveAsync(Execution execution, CancellationToken ct)
     {
+        // A run that ends or starts waiting for a person: its webhook messages are part of this same save, so none is lost and none is sent for a lost lock (ADR 0083).
+        if (_lastEvent is { } ev)
+        {
+            _lastEvent = null;
+            await Webhooks.WebhookOutbox.AddAsync(db, execution, ev, ct);
+        }
+
         try
         {
             await db.SaveChangesAsync(ct);
