@@ -100,6 +100,10 @@ function contentBindings(element: LayoutElement): UsedBinding[] {
       return parseText(element.props.value ?? '')
         .filter((p): p is Extract<TextPart, { kind: 'token' }> => p.kind === 'token')
         .map((p) => ({ path: p.path, where: 'text', expects: 'scalar' as const }))
+    case 'button':
+      return [...tokensOf(element.props.label, 'text'), ...tokensOf(element.props.link, 'link')]
+    case 'image':
+      return tokensOf(element.props.link, 'link')
     case 'grid': {
       // A fixed table lives in the body only, so {{page}} / {{pages}} are ordinary data paths there.
       const used: UsedBinding[] = []
@@ -114,6 +118,10 @@ function contentBindings(element: LayoutElement): UsedBinding[] {
     default:
       return []
   }
+}
+
+function tokensOf(text: string | undefined, where: string): UsedBinding[] {
+  return parseText(text ?? '').flatMap((p) => (p.kind === 'token' ? [{ path: p.path, where, expects: 'scalar' as const }] : []))
 }
 
 /** Whether a binding resolves against the data schema. */

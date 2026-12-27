@@ -20,7 +20,7 @@ import {
 import { useEffect, useId, useState, type ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
-import { Field, Input, Kbd, Segmented, Select, Textarea } from '@/components/ui/form'
+import { Field, Input, Kbd, Segmented, Select, Switch, Textarea } from '@/components/ui/form'
 import type { SharedImageSummaryDto } from '@/lib/api/generated'
 import { sharedImagesApi } from '@/lib/api/sharedImages'
 import { cn } from '@/lib/utils'
@@ -41,6 +41,7 @@ import {
   type Align,
   type BarcodeFormat,
   type Filter,
+  type FontFamily,
   type QrLevel,
   type GridBorders,
   type GridCell,
@@ -77,6 +78,7 @@ import { arrayPaths, rowFields, scalarPaths, type SchemaField } from '../model/s
 import type { DesignIssue } from '../model/validate'
 import type { Draft, Selection } from './designerState'
 import { getPayload, hasPayload } from './dnd'
+import { DEFAULT_ACCENT, DEFAULT_BACKGROUND, DEFAULT_RULE, DEFAULT_TEXT, MAX_EMAIL_IMAGE_PX, MIN_EMAIL_IMAGE_PX, withEmail, withTheme } from '../model/email'
 import { ShowWhenEditor } from './ShowWhenEditor'
 import { Section, TYPE_ICONS } from './SidePanel'
 
@@ -119,8 +121,153 @@ export function PropertiesPanel(props: PropertiesProps) {
     const found = findElement(draft.layout, selection.id)
     if (found) return <ElementProperties {...props} element={found.element} region={found.region} index={found.index} />
   }
+  if (draft.layout.email) return <EmailSettingsPanel {...props} />
   if (selection?.kind === 'region') return <RegionProperties {...props} region={selection.region} />
   return <TemplateSettings {...props} />
+}
+
+/** One-line text that may hold data fields, with a list to insert one (an email's subject, preview text, button text and links). */
+function TokenInput({
+  id,
+  label,
+  value,
+  fields,
+  readOnly,
+  invalid,
+  hint,
+  onChange,
+}: {
+  id: string
+  label: string
+  value: string
+  fields: SchemaField[]
+  readOnly: boolean
+  invalid?: boolean
+  hint?: string
+  onChange: (text: string) => void
+}) {
+  const [cursor, setCursor] = useState<number | null>(null)
+  const options = scalarPaths(fields)
+  return (
+    <Field label={label} htmlFor={id} hint={hint}>
+      <div className="flex flex-col gap-1.5">
+        <Input
+          id={id}
+          value={value}
+          disabled={readOnly}
+          aria-invalid={invalid}
+          className="font-mono text-[12.5px]"
+          onChange={(e) => {
+            setCursor(e.target.selectionStart)
+            onChange(e.target.value)
+          }}
+          onSelect={(e) => setCursor((e.target as HTMLInputElement).selectionStart)}
+        />
+        {!readOnly && (
+          <Select
+            aria-label={`Insert data field in ${label.toLowerCase()}`}
+            value=""
+            disabled={options.length === 0}
+            onChange={(e) => {
+              const at = cursor ?? value.length
+              if (e.target.value) onChange(`${value.slice(0, at)}{{${e.target.value}}}${value.slice(at)}`)
+            }}
+          >
+            <option value="">Insert data field…</option>
+            {options.map((f) => (
+              <option key={f.path} value={f.path}>
+                {f.path}
+              </option>
+            ))}
+          </Select>
+        )}
+      </div>
+    </Field>
+  )
+}
+
+/** Subject, preview text and look of an email template (ADR 0079), shown while no block is selected. */
+function EmailSettingsPanel(props: PropertiesProps) {
+  const { draft, readOnly, fields, issues, editLayout } = props
+  const email = draft.layout.email!
+  const theme = email.theme ?? {}
+  const mine = issues.filter((i) => !i.elementId)
+  const has = (field: string) => mine.some((i) => i.field === field && i.severity === 'error')
+  const [language, setLanguage] = useState(theme.language ?? '')
+  useEffect(() => setLanguage(theme.language ?? ''), [theme.language])
+  const commitLanguage = () => {
+    const next = language.trim() || undefined
+    if (next !== theme.language) editLayout((l) => withTheme(l, { language: next }))
+  }
+  return (
+    <>
+      <IssueList issues={mine} />
+      <Section title="Email" icon={Settings2}>
+        <div className="flex flex-col gap-2.5">
+          <div className="grid grid-cols-2 gap-2">
+            <Field label="Name">
+              <Input value={props.templateName} readOnly aria-readonly className="bg-surface-2" />
+            </Field>
+            <Field label="Key">
+              <Input value={props.templateKey} readOnly aria-readonly className="bg-surface-2 font-mono" />
+            </Field>
+          </div>
+          <TokenInput
+            id="email-subject"
+            label="Subject"
+            value={email.subject}
+            fields={fields}
+            readOnly={readOnly}
+            invalid={has('subject')}
+            onChange={(subject) => editLayout((l) => withEmail(l, { subject }), { key: 'email:subject' })}
+          />
+          <TokenInput
+            id="email-preview-text"
+            label="Preview text"
+            value={email.previewText ?? ''}
+            fields={fields}
+            readOnly={readOnly}
+            invalid={has('previewText')}
+            hint="The short line mail programs show next to the subject."
+            onChange={(previewText) => editLayout((l) => withEmail(l, { previewText }), { key: 'email:previewText' })}
+          />
+        </div>
+      </Section>
+      <Section title="Look">
+        <div className="flex flex-col gap-2.5">
+          <Field label="Accent color" hint="The line on top and the buttons.">
+            <ColorInput label="Accent color" value={theme.accent} placeholder={DEFAULT_ACCENT} disabled={readOnly} onChange={(accent) => editLayout((l) => withTheme(l, { accent }))} />
+          </Field>
+          <Field label="Background color">
+            <ColorInput label="Background color" value={theme.background} placeholder={DEFAULT_BACKGROUND} disabled={readOnly} onChange={(background) => editLayout((l) => withTheme(l, { background }))} />
+          </Field>
+          <Field label="Font" htmlFor="email-font">
+            <Select id="email-font" value={theme.font ?? 'sans'} disabled={readOnly} onChange={(e) => editLayout((l) => withTheme(l, { font: e.target.value as FontFamily }))}>
+              <option value="sans">Sans (Segoe UI, Arial)</option>
+              <option value="serif">Serif (Georgia)</option>
+              <option value="mono">Mono (Consolas)</option>
+            </Select>
+          </Field>
+          <Field label="Language" htmlFor="email-language" hint="A code such as en or el-CY, used by screen readers and translation.">
+            <Input
+              id="email-language"
+              value={language}
+              placeholder="en"
+              disabled={readOnly}
+              aria-invalid={has('language')}
+              onChange={(e) => setLanguage(e.target.value)}
+              onBlur={commitLanguage}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') commitLanguage()
+              }}
+            />
+          </Field>
+          <Switch label="Support dark mode" checked={theme.darkMode ?? true} disabled={readOnly} onCheckedChange={(darkMode) => editLayout((l) => withTheme(l, { darkMode }))} />
+          <p className="text-xs text-ink-3">In dark mode, text without its own color and the background change. Colors you choose stay as they are.</p>
+        </div>
+      </Section>
+    </>
+  )
 }
 
 /* ---------- small inputs ---------- */
@@ -457,7 +604,7 @@ function ElementProperties(props: PropertiesProps & { element: LayoutElement; re
       <div className="flex items-center gap-2 border-b border-line px-3.5 py-3">
         <Icon className="size-4 text-ink-2" strokeWidth={1.75} aria-hidden="true" />
         <h3 className="text-[13px] font-semibold">{TYPE_LABELS[e.type]}</h3>
-        <span className="ml-auto text-xs text-ink-3">in {REGION_LABELS[region].toLowerCase()}</span>
+        {!draft.layout.email && <span className="ml-auto text-xs text-ink-3">in {REGION_LABELS[region].toLowerCase()}</span>}
       </div>
       <IssueList issues={mine} />
 
@@ -530,7 +677,7 @@ function ElementProperties(props: PropertiesProps & { element: LayoutElement; re
       {e.type === 'grid' && <GridProperties key={e.id} element={e} fields={fields} readOnly={readOnly} has={has} setProps={setProps} k={k} />}
 
       {(e.type === 'text' || e.type === 'field' || e.type === 'table' || e.type === 'grid') && (
-        <TypographySection title={e.type === 'grid' ? 'Typography (all cells)' : undefined} style={e.props.style} readOnly={readOnly} setStyle={setStyle} k={k} />
+        <TypographySection title={e.type === 'grid' ? 'Typography (all cells)' : undefined} style={e.props.style} email={!!draft.layout.email} readOnly={readOnly} setStyle={setStyle} k={k} />
       )}
 
       {e.type === 'divider' && (
@@ -540,7 +687,7 @@ function ElementProperties(props: PropertiesProps & { element: LayoutElement; re
               <NumberInput id={k('thick')} label="Thickness" value={e.props.thicknessPt} min={0.25} max={6} step={0.25} optional disabled={readOnly} onCommit={(v) => setProps({ thicknessPt: v })} />
             </Field>
             <Field label="Color" className="col-span-2">
-              <ColorInput label="Line color" value={e.props.color} placeholder="#1A232C" disabled={readOnly} onChange={(color) => setProps({ color })} />
+              <ColorInput label="Line color" value={e.props.color} placeholder={draft.layout.email ? DEFAULT_RULE : '#1A232C'} disabled={readOnly} onChange={(color) => setProps({ color })} />
             </Field>
           </div>
         </Section>
@@ -562,7 +709,32 @@ function ElementProperties(props: PropertiesProps & { element: LayoutElement; re
         </Section>
       )}
 
-      {e.type === 'image' && <ImageProperties element={e} readOnly={readOnly} invalid={has('src')} sharedInvalid={has('shared')} setProps={setProps} k={k} />}
+      {e.type === 'button' && (
+        <Section title="Button">
+          <div className="flex flex-col gap-2.5">
+            <TokenInput id={k('label')} label="Button text" value={e.props.label} fields={fields} readOnly={readOnly} invalid={has('label')} onChange={(label) => setProps({ label }, k('label'))} />
+            <LinkInput id={k('link')} value={e.props.link} fields={fields} readOnly={readOnly} invalid={has('link')} onChange={(link) => setProps({ link }, k('link'))} />
+            <Field label="Button color">
+              <ColorInput label="Button color" value={e.props.color} placeholder={draft.layout.email?.theme?.accent ?? DEFAULT_ACCENT} disabled={readOnly} onChange={(color) => setProps({ color })} />
+            </Field>
+            <SideField value={e.props.align} readOnly={readOnly} onChange={(align) => setProps({ align })} />
+          </div>
+        </Section>
+      )}
+
+      {e.type === 'image' && draft.layout.email && (
+        <Section title="Size and link">
+          <div className="flex flex-col gap-2.5">
+            <Field label="Width (pixels)" htmlFor={k('width')} hint={`The message is ${MAX_EMAIL_IMAGE_PX} pixels wide inside its margins.`}>
+              <NumberInput id={k('width')} label="Width" value={e.props.widthPx} min={MIN_EMAIL_IMAGE_PX} max={MAX_EMAIL_IMAGE_PX} step={1} disabled={readOnly} onCommit={(v) => setProps({ widthPx: v === undefined ? undefined : Math.round(v) })} />
+            </Field>
+            <SideField value={e.props.align} readOnly={readOnly} onChange={(align) => setProps({ align })} />
+            <LinkInput id={k('link')} label="Link (optional)" value={e.props.link ?? ''} fields={fields} readOnly={readOnly} invalid={has('link')} onChange={(link) => setProps({ link: link || undefined }, k('link'))} />
+          </div>
+        </Section>
+      )}
+
+      {e.type === 'image' && <ImageProperties element={e} email={!!draft.layout.email} altInvalid={has('alt')} readOnly={readOnly} invalid={has('src')} sharedInvalid={has('shared')} setProps={setProps} k={k} />}
 
       {e.type === 'barcode' && <BarcodeProperties element={e} fields={fields} readOnly={readOnly} has={has} setProps={setProps} k={k} />}
 
@@ -591,6 +763,18 @@ function ElementProperties(props: PropertiesProps & { element: LayoutElement; re
         </div>
       )}
     </>
+  )
+}
+
+function LinkInput({ label = 'Link', ...props }: { id: string; label?: string; value: string; fields: SchemaField[]; readOnly: boolean; invalid: boolean; onChange: (link: string) => void }) {
+  return <TokenInput {...props} label={label} hint="An address starting with https:// (fields only after the server name), or one field alone such as {{payment.url}}." />
+}
+
+function SideField({ value, readOnly, onChange }: { value: Align | undefined; readOnly: boolean; onChange: (align: Align | undefined) => void }) {
+  return (
+    <Field label="Position">
+      <Segmented<Align> label="Position" value={value ?? 'left'} onChange={(a) => !readOnly && onChange(a === 'left' ? undefined : a)} options={ALIGN_OPTIONS} />
+    </Field>
   )
 }
 
@@ -1118,12 +1302,15 @@ const ALIGN_OPTIONS = [
 function TypographySection({
   title = 'Typography',
   style,
+  email,
   readOnly,
   setStyle,
   k,
 }: {
   title?: string
   style: TextStyle | undefined
+  /** In an email (ADR 0079) text without its own font has the email's font. */
+  email: boolean
   readOnly: boolean
   setStyle: (patch: Record<string, unknown>, key?: string) => void
   k: (n: string) => string
@@ -1135,7 +1322,13 @@ function TypographySection({
           <NumberInput id={k('size')} label="Font size" value={style?.fontSizePt} min={5} max={48} step={0.5} optional disabled={readOnly} onCommit={(v) => setStyle({ fontSizePt: v })} />
         </Field>
         <Field label="Font" htmlFor={k('font')}>
-          <Select id={k('font')} value={style?.font ?? 'sans'} disabled={readOnly} onChange={(e) => setStyle({ font: e.target.value === 'sans' ? undefined : e.target.value })}>
+          <Select
+            id={k('font')}
+            value={style?.font ?? (email ? '' : 'sans')}
+            disabled={readOnly}
+            onChange={(e) => setStyle({ font: e.target.value === (email ? '' : 'sans') ? undefined : e.target.value })}
+          >
+            {email && <option value="">The email's font</option>}
             <option value="sans">Sans</option>
             <option value="serif">Serif</option>
             <option value="mono">Mono</option>
@@ -1156,7 +1349,7 @@ function TypographySection({
           />
         </div>
         <Field label="Color" className="col-span-2">
-          <ColorInput label="Text color" value={style?.color} placeholder="#1A232C" disabled={readOnly} onChange={(color) => setStyle({ color })} />
+          <ColorInput label="Text color" value={style?.color} placeholder={email ? DEFAULT_TEXT : '#1A232C'} disabled={readOnly} onChange={(color) => setStyle({ color })} />
         </Field>
       </div>
     </Section>
@@ -1184,6 +1377,8 @@ function ToggleButton({ label, pressed, onChange, disabled, children }: { label:
 
 function ImageProperties({
   element,
+  email,
+  altInvalid,
   readOnly,
   invalid,
   sharedInvalid,
@@ -1191,6 +1386,9 @@ function ImageProperties({
   k,
 }: {
   element: Extract<LayoutElement, { type: 'image' }>
+  /** An email's picture (ADR 0079) needs a description and has no fit: its width is set and its height follows. */
+  email: boolean
+  altInvalid: boolean
   readOnly: boolean
   invalid: boolean
   sharedInvalid: boolean
@@ -1268,15 +1466,15 @@ function ImageProperties({
             <Input id={k('file')} type="file" accept="image/png,image/jpeg" disabled={readOnly} onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
           </Field>
         )}
-        <Field label="Alternative text" htmlFor={k('alt')}>
-          <Input id={k('alt')} value={element.props.alt ?? ''} disabled={readOnly} onChange={(e) => setProps({ alt: e.target.value || undefined }, k('alt'))} />
+        <Field label="Alternative text" htmlFor={k('alt')} hint={email ? 'Shown while the picture is hidden, as many mail programs do at first.' : undefined}>
+          <Input id={k('alt')} value={element.props.alt ?? ''} disabled={readOnly} aria-invalid={altInvalid} onChange={(e) => setProps({ alt: e.target.value || undefined }, k('alt'))} />
         </Field>
-        <Field label="Fit" htmlFor={k('fit')}>
+        {!email && <Field label="Fit" htmlFor={k('fit')}>
           <Select id={k('fit')} value={element.props.fit ?? 'contain'} disabled={readOnly} onChange={(e) => setProps({ fit: e.target.value === 'contain' ? undefined : e.target.value })}>
             <option value="contain">Contain (whole image)</option>
             <option value="cover">Cover (fill, may crop)</option>
           </Select>
-        </Field>
+        </Field>}
       </div>
     </Section>
   )

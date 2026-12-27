@@ -13,8 +13,8 @@ public static class TemplateEndpoints
     {
         var group = app.MapGroup("/api/v1/templates").WithTags("Templates").RequireAuthorization(Policies.Read);
 
-        group.MapGet("/", async (TemplateService service, CancellationToken ct, int page = 1, int pageSize = 25, string? categoryId = null) =>
-                (await service.ListAsync(page, pageSize, categoryId, ct)).ToResult())
+        group.MapGet("/", async (TemplateService service, CancellationToken ct, int page = 1, int pageSize = 25, string? categoryId = null, string? kind = null) =>
+                (await service.ListAsync(page, pageSize, categoryId, kind, ct)).ToResult())
             .WithName("ListTemplates")
             .Produces<PageResult<TemplateSummaryDto>>()
             .ProducesValidationProblem();

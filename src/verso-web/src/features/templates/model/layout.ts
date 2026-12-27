@@ -61,6 +61,18 @@ export interface GridProps {
   style?: TextStyle
 }
 
+export interface ImageProps {
+  src?: string
+  shared?: string
+  alt?: string
+  /** Page layouts only. */
+  fit?: 'contain' | 'cover'
+  /** Emails only (ADR 0079): width in pixels, side and an optional link. */
+  widthPx?: number
+  align?: Align
+  link?: string
+}
+
 export type ElementContent =
   | { type: 'text'; props: { text: string; style?: TextStyle } }
   | { type: 'field'; props: { binding: string; filter?: Filter; label?: string; style?: TextStyle } }
@@ -69,7 +81,9 @@ export type ElementContent =
   | { type: 'divider'; props: { thicknessPt?: number; color?: string } }
   | { type: 'box'; props: { borderColor?: string; fill?: string; radiusMm?: number } }
   /** An image holds its own picture (`src`) or names a shared image by key (`shared`, ADR 0050), never both. */
-  | { type: 'image'; props: { src?: string; shared?: string; alt?: string; fit?: 'contain' | 'cover' } }
+  | { type: 'image'; props: ImageProps }
+  /** An email's button (ADR 0079). `link`: an address with fields after the server name, or one field alone. */
+  | { type: 'button'; props: { label: string; link: string; color?: string; align?: Align } }
   /** A barcode or QR code (ADR 0060). `value` may hold {{path}} tokens; `widthMm` / `heightMm` size it in the body (header and footer use the element box). */
   | { type: 'barcode'; props: BarcodeProps }
   | { type: 'signature'; props: { label?: string } }
@@ -170,8 +184,25 @@ export interface FlowRegion {
   blocks: FlowBlock[]
 }
 
+/** Look of an email (ADR 0079); a value left out has the server's default. */
+export interface EmailTheme {
+  accent?: string
+  background?: string
+  font?: FontFamily
+  language?: string
+  darkMode?: boolean
+}
+
+export interface EmailSettings {
+  subject: string
+  previewText?: string
+  theme?: EmailTheme
+}
+
 export interface Layout {
   layoutSchemaVersion: number
+  /** Set for an email template (ADR 0079): its blocks are the body, and it has no header or footer (see email.ts). */
+  email?: EmailSettings
   header?: FixedRegion
   body?: FlowRegion
   footer?: FixedRegion
@@ -189,12 +220,16 @@ export const ALLOWED_TYPES: Record<Region, ElementType[]> = {
   footer: ['text', 'field', 'divider', 'box', 'image', 'barcode', 'signature'],
 }
 
+/** What an email's column accepts (ADR 0079). */
+export const EMAIL_TYPES: ElementType[] = ['text', 'field', 'table', 'grid', 'image', 'button', 'divider']
+
 export const TYPE_LABELS: Record<ElementType, string> = {
   text: 'Text',
   field: 'Data field',
   table: 'Repeating table',
   grid: 'Fixed table',
   image: 'Image',
+  button: 'Button',
   divider: 'Divider',
   box: 'Box',
   barcode: 'Barcode / QR code',
@@ -229,7 +264,7 @@ export function isPositioned(element: LayoutElement): element is PositionedEleme
   return 'xMm' in element
 }
 
-/** Reads a layout from the API. Anything unexpected is kept as is; the server is the validator. */
+/** Reads a page layout from the API (an email's is read by fromEmailLayout). Anything unexpected is kept as is; the server is the validator. */
 export function asLayout(value: unknown): Layout {
   if (value && typeof value === 'object' && !Array.isArray(value)) return value as Layout
   return emptyLayout()

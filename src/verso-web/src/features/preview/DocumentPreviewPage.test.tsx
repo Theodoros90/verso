@@ -85,4 +85,12 @@ describe('parseData', () => {
     expect(parseData('null').ok).toBe(false)
     expect(parseData('{').ok).toBe(false)
   })
+
+  it('shows an email template as HTML only (ADR 0079)', async () => {
+    stubApi([item({ kind: 'email' })])
+    open()
+
+    expect(await screen.findByTitle(/preview/i)).toHaveAttribute('srcdoc', '<p>Rendered</p>')
+    expect(screen.queryByRole('radio', { name: 'PDF' })).not.toBeInTheDocument()
+  })
 })

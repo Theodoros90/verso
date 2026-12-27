@@ -179,6 +179,7 @@ export interface CreateTemplateRequest {
   description: string | null
   documentType: string | null
   categoryId?: string | null
+  kind?: string | null
 }
 
 export interface CreateWorkflowRequest {
@@ -756,6 +757,7 @@ export interface PackageTemplate {
   layout: null | JsonElement
   dataSchema: null | JsonElement
   sampleData: null | JsonElement
+  kind?: string | null
 }
 
 export interface PackageWorkflow {
@@ -1277,6 +1279,7 @@ export interface TemplateDto {
   categoryId: string | null
   categoryName: string | null
   formatKey?: string | null
+  kind?: string
 }
 
 export interface TemplateSummaryDto {
@@ -1289,6 +1292,7 @@ export interface TemplateSummaryDto {
   updatedAt: string
   categoryId: string | null
   categoryName: string | null
+  kind?: string
 }
 
 export interface TemplateVersionDto {

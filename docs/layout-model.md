@@ -113,6 +113,36 @@ An empty list is not an issue: the table shows `emptyText` (if set) or no rows.
 
 Page numbers in the body (they exist in headers and footers only), fonts in the screen preview (they're embedded only in PDFs), side-by-side columns in the body, and per-template locale/currency.
 
+## Email templates (ADR 0079)
+
+A template of the kind `email` has a layout of its own, parsed as strictly by `LayoutParser` and rendered by `Verso.Rendering.Email.EmailTemplateRenderer`:
+
+```json
+{
+  "emailSchemaVersion": 1,
+  "subject": "Invoice {{invoice.number}}",
+  "previewText": "Your invoice is ready",
+  "theme": { "accent": "#1A3442", "background": "#F2F4F6", "font": "sans", "language": "en", "darkMode": true },
+  "blocks": [ { "id": "pay", "type": "button", "spaceBeforeMm": 6, "props": { "label": "Pay now", "link": "https://pay.example.com/{{invoice.number}}" } } ]
+}
+```
+
+- `subject` (required) and `previewText`: one line, at most 200 characters, with `{{tokens}}`. `theme` and each of its values are optional.
+- At most 100 `blocks`, one under the other in a column 600 px wide that narrows on a phone. Block types: `text`, `field`, `table`, `grid`, `divider`, `image`, `button`. `spaceBeforeMm` and `showWhen` work as in the body of a document.
+- `image`: `src` or `shared`, plus `alt` (required), `widthPx` (required, 16–536), optional `align` and `link`. No `fit`.
+- `button`: `label` (at most 80 characters), `link`, optional `color` and `align`.
+- A `link` (at most 500 characters) is a typed `http`, `https` or `mailto` address whose fields come after the server name and are URL-encoded, or one field alone, checked when the email is made.
+
+Issue codes besides the ones above:
+
+| Code | Severity | Meaning |
+|---|---|---|
+| `email.subject_empty` | error | The subject has no text for this data |
+| `email.url_invalid` | error | A link isn't an http, https or mailto address for this data |
+| `email.too_many_rows` | error | A repeating table's list has more than 200 items |
+| `email.images_too_large` | error | The pictures are larger than 1 MB together |
+| `email.html_large` | warning | The message is longer than about 100 KB without its pictures; Gmail cuts such messages |
+
 ## Word (DOCX) output
 
 The Generate DOCX step (ADR 0003) uses the same layout and bindings. `Verso.Rendering.Docx.DocumentResolver` applies the data (same rules and the same issue codes as `HtmlRenderer` in Final mode) and `Verso.Rendering.Docx` (Worker only) writes the result with the Open XML SDK. Mapping: `text`/`field` → paragraphs (size, bold, italic, colour, alignment; fonts Arial / Times New Roman / Courier New); `table` → a Word table whose heading row repeats on each page; `grid` → a Word table with the same column widths, merged cells (grid span), cell shading and borders, rows kept whole; `divider` → a bordered paragraph; `image` → an inline picture (header/footer: the element's size; body: its own size up to the content width); `signature` → a line with the label under it; `box` → omitted; an element whose `showWhen` doesn't hold → nothing. Header and footer elements become paragraphs in reading order (Word can't position them absolutely). Page size, orientation and margins come from the page settings.

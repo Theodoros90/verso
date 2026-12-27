@@ -141,7 +141,7 @@ public static class HtmlRenderer
     }
 
     /// <summary>Text with <c>{{path}}</c> tokens, encoded; issues are reported against <paramref name="elementId"/>.</summary>
-    private static string RenderText(string text, string elementId, JsonElement data, RenderContext ctx, PageNumberMode pages)
+    internal static string RenderText(string text, string elementId, JsonElement data, RenderContext ctx, PageNumberMode pages)
     {
         var sb = new StringBuilder();
         foreach (var part in TextTemplate.Parse(text))
@@ -272,7 +272,7 @@ public static class HtmlRenderer
             : "";
 
     /// <summary>Resolves, formats and encodes one binding; reports issues and returns a placeholder (preview) or nothing (final) when unresolved.</summary>
-    private static string ValueHtml(JsonElement scope, string path, string? filter, string elementId, string issuePath, RenderContext ctx)
+    internal static string ValueHtml(JsonElement scope, string path, string? filter, string elementId, string issuePath, RenderContext ctx)
     {
         var token = filter is null ? $"{{{{{path}}}}}" : $"{{{{{path}|{filter}}}}}";
         if (!DataPath.TryResolve(scope, path, out var value))
@@ -342,7 +342,7 @@ public static class HtmlRenderer
 
     private static string Pt(decimal value) => value.ToString("0.##", CultureInfo.InvariantCulture) + "pt";
 
-    private static string Encode(string value) => Encoder.Encode(value);
+    internal static string Encode(string value) => Encoder.Encode(value);
 }
 
 /// <summary>Mode, formats, plus the issues collected during one render (each distinct issue once).</summary>

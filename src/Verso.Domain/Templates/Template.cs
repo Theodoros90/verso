@@ -5,6 +5,16 @@ public enum DocumentType
     Invoice,
 }
 
+/// <summary>What a template makes (ADR 0079). It decides which layout its versions hold.</summary>
+public enum TemplateKind
+{
+    /// <summary>A paged document: PDF or Word.</summary>
+    Document,
+
+    /// <summary>The body of an HTML email.</summary>
+    Email,
+}
+
 /// <summary>
 /// A document template and its versions. Invariants: at most one draft at a time; published versions are
 /// never modified; version numbers are assigned on publish, starting at 1, without gaps.
@@ -23,6 +33,9 @@ public sealed class Template
     public string Name { get; private set; } = "";
     public string? Description { get; private set; }
     public DocumentType DocumentType { get; private set; }
+
+    /// <summary>Chosen when the template is created; never changes.</summary>
+    public TemplateKind Kind { get; private set; }
 
     /// <summary>Optional <see cref="DocumentCategory"/>; null means uncategorised.</summary>
     public Guid? CategoryId { get; private set; }
@@ -43,7 +56,7 @@ public sealed class Template
     /// <summary>Creates a template with an initial draft holding <paramref name="initialContent"/>.</summary>
     public static Template Create(
         string key, string name, string? description, DocumentType documentType,
-        TemplateContent initialContent, string actor, DateTimeOffset now)
+        TemplateContent initialContent, string actor, DateTimeOffset now, TemplateKind kind = TemplateKind.Document)
     {
         var template = new Template
         {
@@ -52,6 +65,7 @@ public sealed class Template
             Name = name,
             Description = description,
             DocumentType = documentType,
+            Kind = kind,
             CreatedAt = now,
             CreatedBy = actor,
         };

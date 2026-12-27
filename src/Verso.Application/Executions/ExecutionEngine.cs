@@ -1445,37 +1445,68 @@ public sealed partial class ExecutionEngine(
         }
 
         string Text(string name) => node.Config.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
-        var layout = Text("layout") switch
+        Guid? templateVersionId = null;
+        string html;
+        IReadOnlyList<RenderIssue> found;
+        if (GenerateEmailStep.FromTemplate(node.Config))
         {
-            "statement" => EmailLayout.Statement,
-            "reminder" => EmailLayout.Reminder,
-            _ => EmailLayout.Invoice,
-        };
-        var dark = node.Config.TryGetProperty("darkMode", out var d) && d.ValueKind == JsonValueKind.True;
-        var email = EmailRenderer.Render(
-            new EmailSpec(layout, Text("subject"), Text("preheader"), Text("body"), Text("buttonLabel"), Text("buttonUrl"), Text("footer"), dark), run.Data, run.Formats);
+            (templateVersionId, html, found) = await RenderEmailTemplateAsync(run, node, ct);
+        }
+        else
+        {
+            var layout = Text("layout") switch
+            {
+                "statement" => EmailLayout.Statement,
+                "reminder" => EmailLayout.Reminder,
+                _ => EmailLayout.Invoice,
+            };
+            var dark = node.Config.TryGetProperty("darkMode", out var d) && d.ValueKind == JsonValueKind.True;
+            var email = EmailRenderer.Render(
+                new EmailSpec(layout, Text("subject"), Text("preheader"), Text("body"), Text("buttonLabel"), Text("buttonUrl"), Text("footer"), dark), run.Data, run.Formats);
+            (html, found) = (email.Html, email.Issues);
+        }
 
-        var errors = email.Issues.Where(i => i.Severity == IssueSeverity.Error).ToList();
+        var errors = found.Where(i => i.Severity == IssueSeverity.Error).ToList();
         if (errors.Count > 0)
         {
             return new Outcome("failed", new { issues = errors.Select(i => new { i.Code, i.Path, i.ElementId, i.Message }) });
         }
 
-        var content = System.Text.Encoding.UTF8.GetBytes(email.Html);
+        var content = System.Text.Encoding.UTF8.GetBytes(html);
         var key = DocumentKeys.Staging(execution.Id, node.Id, run.Iteration, DocumentNames.Html);
         await store.WriteAsync(key, content, ct);
 
         var pattern = PatternText.Resolve(Text("fileName"), run.Data, run.Formats);
         var document = Document.Generate(
-            execution.Id, node.Id, templateVersionId: null, DocumentNames.FileName(pattern.Text, DocumentNames.Html), content.LongLength,
+            execution.Id, node.Id, templateVersionId, DocumentNames.FileName(pattern.Text, DocumentNames.Html), content.LongLength,
             DocumentKeys.Sha256Hex(content), store.Provider, key, clock.GetUtcNow(), iteration: run.Iteration, contentType: Document.HtmlContentType);
         db.Documents.Add(document);
         run.Document = document;
         return new Outcome("success", new
         {
             documentId = document.Id, fileName = document.FileName, sizeBytes = document.SizeBytes, sha256 = document.Sha256,
-            warnings = pattern.Missing.Select(p => $"fileName: no value for '{p}'"),
+            warnings = pattern.Missing.Select(p => $"fileName: no value for '{p}'")
+                .Concat(found.Where(i => i.Severity == IssueSeverity.Warning).Select(i => i.Path is null ? i.Code : $"{i.Code}: {i.Path}")),
         });
+    }
+
+    /// <summary>The message from the email template version pinned at submission (ADR 0079), with the formats and pictures frozen on it, as for Generate PDF.</summary>
+    private async Task<(Guid VersionId, string Html, IReadOnlyList<RenderIssue> Issues)> RenderEmailTemplateAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        if (!run.Templates.TryGetValue(node.Id, out var versionId))
+        {
+            throw new StepException("template.not_resolved", "No template version was pinned for this step at submission.", retryable: false);
+        }
+
+        var version = await db.TemplateVersions.AsNoTracking().SingleAsync(v => v.Id == versionId, ct);
+        if (LayoutParser.ParseEmail(version.Content.Layout).Design is not { } design)
+        {
+            throw new StepException("template.layout_invalid", "The pinned template version has an invalid layout.", retryable: false);
+        }
+
+        design = design with { Layout = await SharedImageFreezer.BindFrozenAsync(db, design.Layout, version.Images, ct) };
+        var email = EmailTemplateRenderer.Render(design, run.Data, RenderMode.Final, FormatOptions.OrDefault(version.Formats));
+        return (versionId, email.Html, email.Issues);
     }
 
     /// <summary>
@@ -1870,9 +1901,11 @@ public sealed partial class ExecutionEngine(
             issues.Add(new { code = "email.recipient_invalid", message = problem ?? "There is no recipient: the 'To' setting resolved to nothing." });
         }
 
-        var subject = PatternText.Resolve(Text("subject"), run.Data, run.Formats);
+        // The subject is the step's own, or the one of the HTML email it sends (ADR 0079), known once that file is read below.
+        var fromEmail = Workflows.EmailFileRules.SubjectFromEmail(node.Config);
+        var subject = PatternText.Resolve(fromEmail ? "" : Text("subject"), run.Data, run.Formats);
         var subjectLine = EmailAddresses.OneLine(subject.Text);
-        if (subjectLine.Length == 0)
+        if (!fromEmail && subjectLine.Length == 0)
         {
             issues.Add(new { code = "email.subject_empty", message = "The subject resolved to nothing." });
         }
@@ -1928,6 +1961,28 @@ public sealed partial class ExecutionEngine(
             attached = document.FileName;
         }
 
+        if (fromEmail)
+        {
+            subjectLine = html is null
+                ? throw new StepException("email.no_html", "The subject comes from the HTML email, but this step doesn't send one: put a Generate HTML email step before it on this path, or type the subject in Send email.", retryable: false)
+                : EmailAddresses.OneLine(GenerateEmailStep.SubjectOf(html) ?? "");
+            if (subjectLine.Length == 0)
+            {
+                throw new StepException("email.subject_empty", "The HTML email has no subject.", retryable: false);
+            }
+        }
+
+        // Mail programs don't show pictures held inside the HTML: they travel as inline parts of the message.
+        IReadOnlyList<EmailPicture> pictures = [];
+        if (html is not null)
+        {
+            (html, pictures) = GenerateEmailStep.InlinePictures(html);
+            if (pictures.Sum(p => (long)p.Content.Length) + attachments.Sum(a => (long)a.Content.Length) > MaxEmailAttachmentBytes)
+            {
+                throw new StepException("email.attachment_too_large", $"The pictures and the attachment are larger than {MaxEmailAttachmentBytes / (1024 * 1024)} MB together.", retryable: false);
+            }
+        }
+
         var relay = EmailRelays.Resolve(Text("relay"));
         if (!EmailRelays.IsValidKey(relay))
         {
@@ -1937,7 +1992,7 @@ public sealed partial class ExecutionEngine(
         string messageId;
         try
         {
-            messageId = await email.SendAsync(new EmailMessage(recipients, subjectLine, body.Text, html, attachments, relay), ct);
+            messageId = await email.SendAsync(new EmailMessage(recipients, subjectLine, body.Text, html, attachments, relay, pictures), ct);
         }
         catch (EmailSendException ex)
         {

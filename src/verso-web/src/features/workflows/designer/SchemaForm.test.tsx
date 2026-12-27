@@ -148,3 +148,24 @@ describe('SchemaForm x-showWhen inside list rows', () => {
     forgetSharedFunctionNames()
   })
 })
+describe('SchemaForm template lists by kind (ADR 0079)', () => {
+  const templates = [
+    { id: 'doc', key: 'INV', name: 'Invoice', kind: 'document' },
+    { id: 'eml', key: 'EML', name: 'Invoice email', kind: 'email' },
+  ] as unknown as FormContext['templates']
+  const form = (kind?: 'email'): FieldSchema => ({ type: 'object', properties: { templateId: { type: 'string', title: 'Template', 'x-widget': 'template', 'x-templateKind': kind } }, required: [] })
+  const options = () => Array.from((screen.getByLabelText('Template') as HTMLSelectElement).options, (o) => o.text)
+
+  it('lists only document templates, or only email templates', () => {
+    const { unmount } = render(<SchemaForm schema={form()} value={{}} onChange={() => {}} ctx={{ ...ctx, templates }} />)
+    expect(options()).toEqual(['Choose a template…', 'Invoice (INV)'])
+    unmount()
+    render(<SchemaForm schema={form('email')} value={{}} onChange={() => {}} ctx={{ ...ctx, templates }} />)
+    expect(options()).toEqual(['Choose a template…', 'Invoice email (EML)'])
+  })
+
+  it('names a chosen template of the other kind', () => {
+    render(<SchemaForm schema={form('email')} value={{ templateId: 'doc' }} onChange={() => {}} ctx={{ ...ctx, templates }} />)
+    expect(options()).toContain('Invoice (not an email template)')
+  })
+})

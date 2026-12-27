@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type 
 
 import { cn } from '@/lib/utils'
 
+import { DEFAULT_ACCENT, DEFAULT_BACKGROUND, EMAIL_FONTS, EMAIL_WIDTH_PX } from '../model/email'
 import {
   contentWidthMm,
   PAGE_VISIBILITIES,
@@ -54,6 +55,8 @@ export function elementLabel(e: LayoutElement): string {
     }
     case 'table':
       return e.props.binding ? `${e.props.binding}[ ]` : 'Repeating table'
+    case 'button':
+      return e.props.label?.trim() || 'Button'
     default:
       return TYPE_LABELS[e.type]
   }
@@ -86,6 +89,7 @@ export function Canvas(props: CanvasProps) {
   }, [])
 
   const [pageCount, setPageCount] = useState(1)
+  if (draft.layout.email) return <EmailCanvas {...props} />
 
   return (
     <div
@@ -136,6 +140,31 @@ export function Canvas(props: CanvasProps) {
     </div>
   )
 }
+
+/** An email template (ADR 0079): one column of blocks on the theme's background, without pages or bands. */
+function EmailCanvas(props: CanvasProps) {
+  const { draft, zoom } = props
+  const theme = draft.layout.email?.theme ?? {}
+  const clear = (e: PointerEvent) => {
+    if (e.target === e.currentTarget) props.onSelect(null)
+  }
+  return (
+    <div className="relative min-h-0 flex-1 overflow-auto" style={{ background: theme.background ?? DEFAULT_BACKGROUND }} onPointerDown={clear}>
+      {/* `zoom` rather than a transform: the column's height follows its blocks, so nothing has to be measured. */}
+      <div
+        role="region"
+        aria-label="Email message"
+        className="mx-auto mt-11 mb-16 bg-white p-8 text-[#2B3742] shadow-[var(--sheet-shadow)]"
+        style={{ width: EMAIL_WIDTH_PX, zoom, borderTop: `4px solid ${theme.accent ?? DEFAULT_ACCENT}`, fontFamily: EMAIL_FONTS[theme.font ?? 'sans'] }}
+        onPointerDown={clear}
+      >
+        <BodyArea {...props} onPageCount={ignorePages} />
+      </div>
+    </div>
+  )
+}
+
+const ignorePages = () => undefined
 
 /** The end of a PDF page in the designer: empty space where the block no longer fits, then a strip marking where the next page starts. */
 function PageGap({ emptyMm, next, marginLeft, marginRight }: { emptyMm: number; next: number; marginLeft: number; marginRight: number }) {
@@ -281,7 +310,8 @@ function BodyArea(props: CanvasProps & { onPageCount: (pages: number) => void })
   const regionSelected = selection?.kind === 'region' && selection.region === 'body'
   /** Empty space (mm) left on a page before the block at this index, which has to start the next page. */
   const [gaps, setGaps] = useState<number[]>([])
-  const capacityMm = bodyPerPageMm(page, draft.layout.header?.heightMm ?? 0, draft.layout.footer?.heightMm ?? 0)
+  const email = !!draft.layout.email
+  const capacityMm = email ? 0 : bodyPerPageMm(page, draft.layout.header?.heightMm ?? 0, draft.layout.footer?.heightMm ?? 0)
 
   // Measure the blocks as they are drawn and leave the space the PDF would: a block that doesn't fit on the page moves
   // to the next one. A block's own height doesn't depend on the gaps before it, so this settles in one pass.
@@ -324,12 +354,12 @@ function BodyArea(props: CanvasProps & { onPageCount: (pages: number) => void })
   }
 
   return (
-    <div className="relative flex flex-1 flex-col" style={{ marginLeft: `${page.marginsMm.left}mm`, marginRight: `${page.marginsMm.right}mm` }}>
-      <RegionTag region="body" selected={regionSelected} />
+    <div className="relative flex flex-1 flex-col" style={email ? undefined : { marginLeft: `${page.marginsMm.left}mm`, marginRight: `${page.marginsMm.right}mm` }}>
+      {!email && <RegionTag region="body" selected={regionSelected} />}
       <div
         ref={ref}
         data-region="body"
-        className={cn('relative flex-1 py-[2mm]', regionSelected && 'outline-1 -outline-offset-1 outline-[#0A6E8A]')}
+        className={cn('relative flex-1', !email && 'py-[2mm]', regionSelected && 'outline-1 -outline-offset-1 outline-[#0A6E8A]')}
         onPointerDown={(e) => {
           if (e.target === e.currentTarget) props.onSelect({ kind: 'region', region: 'body' })
         }}
@@ -352,7 +382,7 @@ function BodyArea(props: CanvasProps & { onPageCount: (pages: number) => void })
       >
         {blocks.length === 0 && !readOnly && (
           <div className="pointer-events-none grid min-h-[30mm] place-items-center rounded-sm border border-dashed border-[#C4CDD6] text-[9pt] text-[#9AA5B0]">
-            Body: drop components or data fields here. Blocks stack top to bottom and flow onto more pages.
+            {email ? 'Drop components or data fields here. Blocks stand one under the other.' : 'Body: drop components or data fields here. Blocks stack top to bottom and flow onto more pages.'}
           </div>
         )}
         {blocks.flatMap((block, i) => {

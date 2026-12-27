@@ -572,11 +572,14 @@ public sealed partial class ExecutionService(IVersoDbContext db, IExecutionJobs 
         return new Submission(new SubmissionDto(existing.Id, existing.Status.ToString(), existing.WorkflowKey, existing.WorkflowVersionNumber, existing.CorrelationId), Created: false);
     }
 
-    /// <summary>Pins every generate-pdf node to a template version id (latest-published is resolved now).</summary>
+    /// <summary>
+    /// Pins every step that renders a template to a version id (latest-published is resolved now). Refuses a run whose email template would now send a
+    /// generated PDF password next to the document (ADR 0079): the version may be newer than the workflow's own check.
+    /// </summary>
     private async Task<(Dictionary<string, Guid> Value, AppError? Error)> ResolveTemplatesAsync(ExecutionPlan plan, CancellationToken ct)
     {
         var resolved = new Dictionary<string, Guid>(StringComparer.Ordinal);
-        foreach (var node in plan.Ordered.Where(n => NodeCatalog.IsDocumentStep(n.Type)))
+        foreach (var node in plan.Ordered.Where(NodeCatalog.UsesTemplate))
         {
             var templateId = Guid.Parse(node.Config.GetProperty("templateId").GetString()!);
             var requested = node.Config.GetProperty("templateVersion").GetString();
@@ -591,6 +594,19 @@ public sealed partial class ExecutionService(IVersoDbContext db, IExecutionJobs 
             }
 
             resolved[node.Id] = versionId.Value;
+        }
+
+        if (plan.Definition.Nodes.Any(n => n.Type == NodeCatalog.ProtectPdf))
+        {
+            var ids = plan.Ordered.Where(n => n.Type == NodeCatalog.GenerateEmail && resolved.ContainsKey(n.Id)).Select(n => resolved[n.Id]).Distinct().ToList();
+            var layouts = ids.Count == 0
+                ? []
+                : await db.TemplateVersions.AsNoTracking().Where(v => ids.Contains(v.Id)).Select(v => new { v.Id, v.Content.Layout }).ToDictionaryAsync(v => v.Id, v => v.Layout, ct);
+            if (EmailFileRules.SendsPasswordWithDocument(plan.Definition, n => resolved.TryGetValue(n.Id, out var id) ? layouts.GetValueOrDefault(id) : null) is { } send)
+            {
+                return ([], AppError.Conflict("protect.password_with_document",
+                    $"Step '{send.Title}' would send the protected document together with its password, because the email template uses it. Remove the password from the template, or send it in a second message."));
+            }
         }
 
         return (resolved, null);

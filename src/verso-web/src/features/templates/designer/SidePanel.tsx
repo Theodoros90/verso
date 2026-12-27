@@ -13,6 +13,7 @@ import {
   Layers,
   List,
   Minus,
+  MousePointerClick,
   Signature,
   Square,
   Table,
@@ -27,7 +28,7 @@ import { useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
-import { REGION_LABELS, REGIONS, TYPE_LABELS, type ElementType, type Layout, type LayoutElement, type Region } from '../model/layout'
+import { EMAIL_TYPES, REGION_LABELS, REGIONS, TYPE_LABELS, type ElementType, type Layout, type LayoutElement, type Region } from '../model/layout'
 import { regionItems } from '../model/ops'
 import type { FieldKind, SchemaField } from '../model/schema'
 import { elementLabel } from './Canvas'
@@ -40,6 +41,7 @@ export const TYPE_ICONS: Record<ElementType, LucideIcon> = {
   table: Table,
   grid: Table2,
   image: ImageIcon,
+  button: MousePointerClick,
   divider: Minus,
   box: Square,
   barcode: Barcode,
@@ -62,11 +64,11 @@ export function Section({ title, icon: Icon, note, children, actions }: { title:
   )
 }
 
-export function Palette({ disabled, onAdd }: { disabled: boolean; onAdd: (type: ElementType, conditional?: boolean) => void }) {
+export function Palette({ disabled, email = false, onAdd }: { disabled: boolean; email?: boolean; onAdd: (type: ElementType, conditional?: boolean) => void }) {
   return (
     <Section title="Components" note={disabled ? undefined : 'Click or drag'}>
       <div className="grid grid-cols-2 gap-1.5">
-        {PALETTE.map((type) => {
+        {(email ? EMAIL_TYPES : PALETTE).map((type) => {
           const Icon = TYPE_ICONS[type]
           return (
             <button
@@ -248,8 +250,8 @@ interface TreeRow {
 
 function treeRows(layout: Layout): TreeRow[] {
   const rows: TreeRow[] = []
-  for (const region of REGIONS) {
-    rows.push({ key: `r:${region}`, selection: { kind: 'region', region }, level: 1, label: REGION_LABELS[region], region })
+  for (const region of layout.email ? (['body'] as const) : REGIONS) {
+    rows.push({ key: `r:${region}`, selection: { kind: 'region', region }, level: 1, label: layout.email ? 'Message' : REGION_LABELS[region], region })
     for (const e of regionItems(layout, region))
       rows.push({ key: `e:${e.id}`, selection: { kind: 'element', id: e.id }, level: 2, label: elementLabel(e), element: e, region })
   }

@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Verso.Domain.Templates;
 using Verso.Rendering;
+using Verso.Rendering.Email;
 using Verso.Rendering.Html;
 using Verso.Rendering.Layout;
 
@@ -40,7 +41,9 @@ public sealed class TemplatePreview(IVersoDbContext db)
             return AppError.Conflict("template.no_draft", "This template has no draft to preview.");
         }
 
-        var (layout, errors) = LayoutParser.Parse(draft.Content.Layout);
+        // An email template (ADR 0079) has its own layout and renderer; the rest is the same.
+        var email = template.Kind == TemplateKind.Email ? LayoutParser.ParseEmail(draft.Content.Layout) : default;
+        var (layout, errors) = template.Kind == TemplateKind.Email ? (email.Design?.Layout, email.Errors) : LayoutParser.Parse(draft.Content.Layout);
         if (layout is null)
         {
             // Can only happen for drafts saved before layout validation existed (M2); re-saving fixes it.
@@ -54,11 +57,22 @@ public sealed class TemplatePreview(IVersoDbContext db)
         var formats = await Configuration.FormatSettingsService.ResolveAsync(db, template.FormatKey, ct);
         // A draft shows the shared images' current pictures (ADR 0050).
         layout = await SharedImageFreezer.BindCurrentAsync(db, layout, ct);
-        var result = HtmlRenderer.Render(layout, ToPageSetup(draft.Content.PageSettings), input, RenderMode.Preview, template.Name, formats);
+        string html;
+        IReadOnlyList<RenderIssue> issues;
+        if (email.Design is { } design)
+        {
+            var result = EmailTemplateRenderer.Render(design with { Layout = layout }, input, RenderMode.Preview, formats);
+            (html, issues) = (result.Html, result.Issues);
+        }
+        else
+        {
+            var result = HtmlRenderer.Render(layout, ToPageSetup(draft.Content.PageSettings), input, RenderMode.Preview, template.Name, formats);
+            (html, issues) = (result.Html, result.Issues);
+        }
 
         return new HtmlPreviewDto(
-            result.Html,
-            [.. result.Issues.Select(i => new RenderIssueDto(i.Severity == IssueSeverity.Error ? "error" : "warning", i.Code, i.Message, i.ElementId, i.Path))]);
+            html,
+            [.. issues.Select(i => new RenderIssueDto(i.Severity == IssueSeverity.Error ? "error" : "warning", i.Code, i.Message, i.ElementId, i.Path))]);
     }
 
     public static PageSetup ToPageSetup(PageSettings p) =>

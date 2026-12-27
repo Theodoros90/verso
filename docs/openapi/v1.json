@@ -955,6 +955,13 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -8982,6 +8989,12 @@
               "string"
             ],
             "format": "uuid"
+          },
+          "kind": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -11661,6 +11674,12 @@
               {
                 "$ref": "#/components/schemas/JsonElement"
               }
+            ]
+          },
+          "kind": {
+            "type": [
+              "null",
+              "string"
             ]
           }
         }
@@ -14382,6 +14401,10 @@
               "null",
               "string"
             ]
+          },
+          "kind": {
+            "type": "string",
+            "default": "document"
           }
         }
       },
@@ -14440,6 +14463,10 @@
               "null",
               "string"
             ]
+          },
+          "kind": {
+            "type": "string",
+            "default": "document"
           }
         }
       },

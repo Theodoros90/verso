@@ -10,8 +10,53 @@ internal static class EmailFileRules
     /// <summary>Whether the step sends a document at all, alone or with an HTML email.</summary>
     public static bool SendsDocument(WorkflowNode node) => node.Type == NodeCatalog.SendEmail && Text(node.Config, "attach") is "document" or NodeCatalog.AttachHtmlAndDocument;
 
+    /// <summary>Whether the step takes the subject of the HTML email it sends (ADR 0079).</summary>
+    public static bool SubjectFromEmail(JsonElement config) => Text(config, "subjectFrom") == NodeCatalog.SubjectFromHtmlEmail;
+
+    /// <summary>Whether a step's settings, or the email template it renders, use the field path <paramref name="needle"/>.</summary>
+    /// <param name="layoutOf">The layout of the template version a Generate HTML email step uses, when known.</param>
+    public static bool StepHolds(WorkflowNode node, string needle, Func<WorkflowNode, string?> layoutOf) =>
+        node.Type == NodeCatalog.GenerateEmail && Executions.GenerateEmailStep.FromTemplate(node.Config)
+            ? Text(node.Config, "fileName").Contains(needle, StringComparison.Ordinal) || layoutOf(node)?.Contains(needle, StringComparison.Ordinal) == true
+            : node.Config.GetRawText().Contains(needle, StringComparison.Ordinal);
+
+    /// <summary>Whether an HTML email sent together with a document (ADR 0077) uses the field path <paramref name="needle"/>.</summary>
+    public static bool MessageHolds(ParsedDefinition definition, WorkflowNode send, string needle, Func<WorkflowNode, string?> layoutOf) =>
+        SendsBoth(send) && MakersBefore(definition, send).Any(n => n.Type == NodeCatalog.GenerateEmail && StepHolds(n, needle, layoutOf));
+
+    /// <summary>
+    /// The first Send email step that would send a generated PDF password in its HTML message next to the document (ADR 0056), with the template versions a run
+    /// was just pinned to: one published after the workflow may have added the field.
+    /// </summary>
+    public static WorkflowNode? SendsPasswordWithDocument(ParsedDefinition definition, Func<WorkflowNode, string?> layoutOf)
+    {
+        var needles = definition.Nodes
+            .Where(n => n.Type == NodeCatalog.ProtectPdf && Executions.ProtectPdfStep.Mode(n.Config) == Executions.ProtectPdfStep.Generated)
+            .Select(n => Executions.ProtectPdfStep.ResultName(n.Config) + ".password").ToList();
+        return definition.Nodes.FirstOrDefault(n => needles.Any(needle => MessageHolds(definition, n, needle, layoutOf)));
+    }
+
     public static IEnumerable<WorkflowIssueDto> Validate(ParsedDefinition definition)
     {
+        foreach (var send in definition.Nodes.Where(n => n.Type == NodeCatalog.SendEmail))
+        {
+            // What the step sends as its message: any earlier HTML email with 'both', the nearest document otherwise.
+            var html = SendsBoth(send)
+                ? MakersBefore(definition, send).Any(n => n.Type == NodeCatalog.GenerateEmail)
+                : SendsDocument(send) && MakersBefore(definition, send, nearest: true).Any(n => n.Type == NodeCatalog.GenerateEmail);
+            if (!html && !SendsBoth(send) && SubjectFromEmail(send.Config)) // 'both' without an HTML email is reported below
+            {
+                yield return new(GraphValidator.Error, "email.no_html",
+                    "This email takes its subject from the HTML email, but it doesn't send one. Put a Generate HTML email step before it and attach the generated document, or type the subject here.", NodeId: send.Id, Field: "subjectFrom");
+            }
+
+            if (html && string.IsNullOrWhiteSpace(Text(send.Config, "body")))
+            {
+                yield return new(GraphValidator.Warning, "email.no_plain_text",
+                    "The message has no plain-text version. Type a short one in 'Message' for mail programs that don't show HTML.", NodeId: send.Id, Field: "body");
+            }
+        }
+
         var senders = definition.Nodes.Where(SendsBoth).ToList();
         if (senders.Count == 0)
         {

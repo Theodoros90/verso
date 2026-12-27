@@ -41,6 +41,8 @@ export interface FieldSchema {
   /** An SFTP connection the step reads files through (SFTP folder input, ADR 0044): its reading switch must be on. */
   'x-requires-reading'?: boolean
   'x-widget'?: 'multiline' | 'template' | 'template-version' | 'data-path' | 'pattern' | 'json' | 'endpoint-path' | 'mono' | 'folder-path' | 'legacy' | 'conditions' | 'branches' | 'retention' | 'email-relay' | 'database-connection' | 'api-connection' | 'sms-connection' | 'mailbox-connection' | 'sftp-connection' | 'ftps-connection' | 'signature-connection' | 'sql' | 'script' | 'database-command' | 'command-parameters' | 'excel-template'
+  /** On a template field: it lists email templates (ADR 0079); without it, document templates. */
+  'x-templateKind'?: 'email'
   /** On a database connection field: "None" is a choice (the step is then simulated, ADR 0025). */
   'x-allow-none'?: boolean
   /** On a SQL field: the statement may not use @parameters (it runs before any run data exists, ADR 0025). */
@@ -57,6 +59,8 @@ export interface TemplateOption {
   id: string
   name: string
   key: string
+  /** `document` (also when absent) or `email` (ADR 0079). */
+  kind?: string
   /** Published version numbers, newest first; undefined while loading. */
   publishedVersions?: number[]
 }
@@ -457,12 +461,15 @@ function StringInput({
   }
 
   if (field['x-widget'] === 'template') {
-    const known = ctx.templates.some((t) => t.id === value)
+    const email = field['x-templateKind'] === 'email'
+    const templates = ctx.templates.filter((t) => (t.kind === 'email') === email)
+    const chosen = ctx.templates.find((t) => t.id === value) // of the other kind in an imported workflow: still named, and reported by the server
+    const listed = templates.some((t) => t.id === value)
     return (
       <Select {...common} value={value} onChange={(e) => onChange(e.target.value, path)}>
-        <option value="">{ctx.templates.length === 0 ? 'No templates yet' : 'Choose a template…'}</option>
-        {!known && value && <option value={value}>Unknown template ({value.slice(0, 8)}…)</option>}
-        {ctx.templates.map((t) => (
+        <option value="">{templates.length === 0 ? (email ? 'No email templates yet' : 'No templates yet') : 'Choose a template…'}</option>
+        {!listed && value && <option value={value}>{chosen ? `${chosen.name} (${email ? 'not an email template' : 'an email template'})` : `Unknown template (${value.slice(0, 8)}…)`}</option>}
+        {templates.map((t) => (
           <option key={t.id} value={t.id}>
             {t.name} ({t.key}){t.publishedVersions && t.publishedVersions.length === 0 ? ', not published' : ''}
           </option>

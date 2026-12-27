@@ -78,10 +78,12 @@ public sealed class TemplateService(IVersoDbContext db, ICurrentUser user, TimeP
         }
 
         var now = clock.GetUtcNow();
-        var template = Template.Create(key, request.Name!.Trim(), request.Description?.Trim(), documentType, TemplateContent.Empty, user.Id, now);
+        var kind = TemplateKinds.Parse(request.Kind)!.Value;
+        var template = Template.Create(
+            key, request.Name!.Trim(), request.Description?.Trim(), documentType, kind == TemplateKind.Email ? TemplateContent.EmailStarter : TemplateContent.Empty, user.Id, now, kind);
         template.SetCategory(request.CategoryId);
         db.Templates.Add(template);
-        Audit(Actions.Created, template.Id, now, new { key, categoryId = request.CategoryId });
+        Audit(Actions.Created, template.Id, now, new { key, kind = TemplateKinds.Name(kind), categoryId = request.CategoryId });
         await db.SaveChangesAsync(ct);
 
         return ToDto(template, await CategoryNameAsync(template.CategoryId, ct));
@@ -135,7 +137,8 @@ public sealed class TemplateService(IVersoDbContext db, ICurrentUser user, TimeP
     }
 
     /// <param name="categoryId">null / "none" / a category id; anything else is a 400.</param>
-    public async Task<Result<PageResult<TemplateSummaryDto>>> ListAsync(int page, int pageSize, string? categoryId, CancellationToken ct)
+    /// <param name="kind">null (both kinds) / "document" / "email"; anything else is a 400.</param>
+    public async Task<Result<PageResult<TemplateSummaryDto>>> ListAsync(int page, int pageSize, string? categoryId, string? kind, CancellationToken ct)
     {
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, 100);
@@ -157,6 +160,16 @@ public sealed class TemplateService(IVersoDbContext db, ICurrentUser user, TimeP
             }
         }
 
+        if (kind is not null)
+        {
+            if (TemplateKinds.Parse(kind) is not { } wanted)
+            {
+                return AppError.Validation(new Dictionary<string, string[]> { ["kind"] = [$"Use {TemplateKinds.Document} or {TemplateKinds.Email}."] });
+            }
+
+            query = query.Where(t => t.Kind == wanted);
+        }
+
         var total = await query.CountAsync(ct);
         var rows = await query
             .OrderBy(t => t.Key)
@@ -168,6 +181,7 @@ public sealed class TemplateService(IVersoDbContext db, ICurrentUser user, TimeP
                 t.Key,
                 t.Name,
                 t.DocumentType,
+                t.Kind,
                 LatestPublished = t.Versions.Where(v => v.Status == TemplateVersionStatus.Published).Max(v => v.VersionNumber),
                 HasDraft = t.Versions.Any(v => v.Status == TemplateVersionStatus.Draft),
                 UpdatedAt = t.Versions.Max(v => v.UpdatedAt),
@@ -177,7 +191,7 @@ public sealed class TemplateService(IVersoDbContext db, ICurrentUser user, TimeP
             .ToListAsync(ct);
 
         var items = rows.Select(r => new TemplateSummaryDto(
-            r.Id, r.Key, r.Name, r.DocumentType.ToString(), r.LatestPublished, r.HasDraft, r.UpdatedAt, r.CategoryId, r.CategoryName)).ToList();
+            r.Id, r.Key, r.Name, r.DocumentType.ToString(), r.LatestPublished, r.HasDraft, r.UpdatedAt, r.CategoryId, r.CategoryName, TemplateKinds.Name(r.Kind))).ToList();
         return new PageResult<TemplateSummaryDto>(items, page, pageSize, total);
     }
 
@@ -265,7 +279,7 @@ public sealed class TemplateService(IVersoDbContext db, ICurrentUser user, TimeP
             return preconditionError;
         }
 
-        if (TemplateValidation.ValidateContent(request, out var content) is { } errors)
+        if (TemplateValidation.ValidateContent(request, template.Kind, out var content) is { } errors)
         {
             return AppError.Validation(errors);
         }
@@ -375,7 +389,7 @@ public sealed class TemplateService(IVersoDbContext db, ICurrentUser user, TimeP
 
     private static TemplateDto ToDto(Template t, string? categoryName) => new(
         t.Id, t.Key, t.Name, t.Description, t.DocumentType.ToString(), t.CreatedAt, t.CreatedBy,
-        t.LatestPublished?.VersionNumber, t.Draft?.Id, t.CategoryId, categoryName, t.FormatKey);
+        t.LatestPublished?.VersionNumber, t.Draft?.Id, t.CategoryId, categoryName, t.FormatKey, TemplateKinds.Name(t.Kind));
 
     private static Versioned<TemplateVersionDto> ToVersioned(TemplateVersion v)
     {

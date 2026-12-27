@@ -88,6 +88,13 @@ public static class NodeCatalog
     /// <summary>The steps that render a template version into a document (PDF or Word).</summary>
     public static bool IsDocumentStep(string type) => type is GeneratePdf or GenerateDocx;
 
+    /// <summary>Whether the step renders a template version: a document step, or a Generate HTML email step set to an email template (ADR 0079).</summary>
+    public static bool UsesTemplate(WorkflowNode node) => IsDocumentStep(node.Type) || (node.Type == GenerateEmail && Executions.GenerateEmailStep.FromTemplate(node.Config));
+
+    /// <summary>Send email's 'Subject from' choices (ADR 0079).</summary>
+    public const string SubjectFromStep = "step";
+    public const string SubjectFromHtmlEmail = "html-email";
+
     /// <summary>
     /// The steps that change something outside Verso that can't be taken back (a database write, a sent SMS). The engine never retries them automatically and
     /// never runs them twice by itself: a step found Running fails the run with an unknown outcome, a shutdown mid-step leaves it Running, the run's time limit is
@@ -1169,29 +1176,33 @@ public static class NodeCatalog
             """{ "templateId": "", "templateVersion": "latest-published", "fileName": "{{invoice.number}}.docx", "protect": "allow" }"""),
 
         Node(GenerateEmail, "Generate HTML email", "doc",
-            "Builds a responsive HTML email body from text typed into the step and the run's data. Nothing is sent.",
+            "Builds a responsive HTML email body from an email template or from text typed into the step, with the run's data. Nothing is sent.",
             [In], [new PortDto("success", "Success", true), new PortDto("failed", "Failed", false)],
             $$$"""
             { "type": "object",
               "properties": {
-                "layout": { "type": "string", "title": "Email layout", "enum": {{{JsonSerializer.Serialize(EmailLayouts.Keys)}}}, "x-enumLabels": {{{JsonSerializer.Serialize(EmailLayouts.Values)}}},
+                "source": { "type": "string", "title": "Make the email from", "enum": ["typed", "template"], "x-enumLabels": ["Text typed in this step", "An email template"], "default": "typed" },
+                "templateId": { "type": "string", "title": "Email template", "format": "uuid", "x-widget": "template", "x-templateKind": "email", "x-showWhen": { "field": "source", "equals": "template" } },
+                "templateVersion": { "type": "string", "title": "Template version", "pattern": "^({{{LatestPublished}}}|[1-9][0-9]{0,5})$", "x-widget": "template-version", "x-showWhen": { "field": "source", "equals": "template" },
+                  "description": "'latest-published' is resolved to a specific version when a run is submitted, so a newly published version is used from the next run." },
+                "layout": { "type": "string", "title": "Email layout", "x-showWhen": { "field": "source", "equals": "typed" }, "enum": {{{JsonSerializer.Serialize(EmailLayouts.Keys)}}}, "x-enumLabels": {{{JsonSerializer.Serialize(EmailLayouts.Values)}}},
                   "description": "Changes the heading label and accent colour, not the content." },
-                "subject": { "type": "string", "title": "Subject", "minLength": 1, "maxLength": 200, "x-widget": "pattern",
+                "subject": { "type": "string", "title": "Subject", "minLength": 1, "maxLength": 200, "x-widget": "pattern", "x-showWhen": { "field": "source", "equals": "typed" },
                   "description": "One line. Use fields such as {{invoice.number}}." },
-                "preheader": { "type": "string", "title": "Preview text", "maxLength": 200, "x-widget": "pattern",
+                "preheader": { "type": "string", "title": "Preview text", "x-showWhen": { "field": "source", "equals": "typed" }, "maxLength": 200, "x-widget": "pattern",
                   "description": "The short line mail apps show next to the subject." },
-                "body": { "type": "string", "title": "Body", "minLength": 1, "maxLength": 5000, "x-widget": "multiline",
+                "body": { "type": "string", "title": "Body", "x-showWhen": { "field": "source", "equals": "typed" }, "minLength": 1, "maxLength": 5000, "x-widget": "multiline",
                   "description": "Leave a blank line between paragraphs. Fields are written as {{customer.name}}." },
-                "buttonLabel": { "type": "string", "title": "Button label", "maxLength": 80, "x-widget": "pattern" },
-                "buttonUrl": { "type": "string", "title": "Button link", "maxLength": 500, "x-widget": "pattern",
+                "buttonLabel": { "type": "string", "title": "Button label", "x-showWhen": { "field": "source", "equals": "typed" }, "maxLength": 80, "x-widget": "pattern" },
+                "buttonUrl": { "type": "string", "title": "Button link", "x-showWhen": { "field": "source", "equals": "typed" }, "maxLength": 500, "x-widget": "pattern",
                   "description": "A full http, https or mailto address. The button shows only when both the label and the link are set." },
-                "footer": { "type": "string", "title": "Footer", "maxLength": 1000, "x-widget": "multiline" },
+                "footer": { "type": "string", "title": "Footer", "x-showWhen": { "field": "source", "equals": "typed" }, "maxLength": 1000, "x-widget": "multiline" },
                 "fileName": { "type": "string", "title": "Output filename pattern", "minLength": 1, "maxLength": 200, "x-widget": "pattern" },
-                "darkMode": { "type": "boolean", "title": "Support dark mode",
+                "darkMode": { "type": "boolean", "title": "Support dark mode", "x-showWhen": { "field": "source", "equals": "typed" },
                   "description": "Adds dark colours for mail apps that use them." } },
-              "required": ["layout", "subject", "body", "fileName", "darkMode"] }
+              "required": ["fileName"] }
             """,
-            """{ "layout": "invoice", "subject": "Invoice {{invoice.number}}", "preheader": "", "body": "Dear {{customer.name}},\n\nYour invoice {{invoice.number}} is ready.", "buttonLabel": "", "buttonUrl": "", "footer": "", "fileName": "{{invoice.number}}.html", "darkMode": true }"""),
+            """{ "source": "typed", "templateId": "", "templateVersion": "latest-published", "layout": "invoice", "subject": "Invoice {{invoice.number}}", "preheader": "", "body": "Dear {{customer.name}},\n\nYour invoice {{invoice.number}} is ready.", "buttonLabel": "", "buttonUrl": "", "footer": "", "fileName": "{{invoice.number}}.html", "darkMode": true }"""),
 
         Node(GenerateExcel, "Generate Excel", "doc",
             "Makes a new Excel workbook (.xlsx) from a list in the run's data (ADR 0065): one row per item, one column per line of 'Columns', a bold header row. Or fills a workbook an administrator designed in Excel, with its logo, formats, charts and sheets (ADR 0078). The workbook becomes the run's document, so Folder output, Upload to SFTP, Send email and Archive take it. Put it after the step that fetches the list (Query database, Fetch from API, Parse to a list of rows).",
@@ -1372,7 +1383,9 @@ public static class NodeCatalog
               "properties": {
                 "to": { "type": "string", "title": "To", "minLength": 1, "maxLength": 500, "x-widget": "pattern",
                   "description": "Up to 10 addresses separated by commas, or a field such as {{customer.email}}. The administrator may limit which domains can receive mail." },
-                "subject": { "type": "string", "title": "Subject", "minLength": 1, "maxLength": 200, "x-widget": "pattern",
+                "subjectFrom": { "type": "string", "title": "Subject from", "enum": ["step", "html-email"], "x-enumLabels": ["This step", "The HTML email"], "default": "step",
+                  "description": "The HTML email's own subject can be used when an HTML email is the message." },
+                "subject": { "type": "string", "title": "Subject", "minLength": 1, "maxLength": 200, "x-widget": "pattern", "x-showWhen": { "field": "subjectFrom", "equals": "step" },
                   "description": "One line. Use fields such as {{invoice.number}}." },
                 "body": { "type": "string", "title": "Message", "maxLength": 5000, "x-widget": "multiline",
                   "description": "Plain text; fields are written as {{customer.name}}. When an HTML email is the message this is its plain-text alternative." },
@@ -1380,9 +1393,9 @@ public static class NodeCatalog
                   "description": "The document made by the Generate step before this one (up to 10 MB). To send a designed message with a file, make both before this step (Generate PDF and Generate HTML email, in any order) and choose the HTML email with the document attached." },
                 "relay": { "type": "string", "title": "Email connection", "maxLength": 64, "pattern": "^$|{{{Escape(Executions.EmailRelays.KeyPattern)}}}", "x-widget": "email-relay",
                   "description": "Which email connection sends the message. Connections are created once in Configuration, Connections (authentication SMTP credentials). Default uses the relay the administrator set up for the Worker." } },
-              "required": ["to", "subject", "attach"] }
+              "required": ["to", "attach"] }
             """,
-            """{ "to": "{{customer.email}}", "subject": "Invoice {{invoice.number}}", "body": "Dear {{customer.name}},\n\nPlease find your invoice {{invoice.number}} attached.", "attach": "document" }"""),
+            """{ "to": "{{customer.email}}", "subjectFrom": "step", "subject": "Invoice {{invoice.number}}", "body": "Dear {{customer.name}},\n\nPlease find your invoice {{invoice.number}} attached.", "attach": "document" }"""),
 
         Node(PrintQueue, "Print queue", "output",
             "Sends the generated PDF for printing and posting: the Worker writes it, with a small job file, into the spool folder of a print queue the administrator set up (ADR 0007). Nothing is sent to a printer directly.",

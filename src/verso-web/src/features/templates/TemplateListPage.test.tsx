@@ -215,4 +215,25 @@ describe('Template list: delete (ADR 0058)', () => {
     await screen.findByRole('link', { name: /Old invoice/ })
     expect(screen.queryByRole('button', { name: /Actions for/ })).not.toBeInTheDocument()
   })
+
+  it('marks email templates, filters by kind and creates one (ADR 0079)', async () => {
+    const fetchMock = stubApi(() => json({ id: 'new-id' }, 201), { items: [item(), item({ id: 'a2', key: 'EML-INV', name: 'Invoice email', kind: 'email' })] })
+    const router = createMemoryRouter(routes, { initialEntries: ['/templates'] })
+    render(<RouterProvider router={router} />)
+    const user = userEvent.setup()
+
+    expect(within(await screen.findByRole('link', { name: /Invoice email/ })).getByText('Email')).toBeInTheDocument()
+    expect(within(screen.getByRole('link', { name: /Commercial invoice/ })).queryByText('Email')).not.toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText('Filter by kind'), 'email')
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes('kind=email'))).toBe(true))
+
+    await user.click(screen.getByRole('button', { name: /New template/ }))
+    await user.selectOptions(screen.getByLabelText('Kind'), 'email')
+    await user.type(screen.getByLabelText('Key'), 'eml-new')
+    await user.type(screen.getByLabelText('Name'), 'New email')
+    await user.click(screen.getByRole('button', { name: 'Create' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/templates/new-id'))
+    const post = fetchMock.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === 'POST')!
+    expect(JSON.parse(String((post[1] as RequestInit).body))).toMatchObject({ key: 'EML-NEW', kind: 'email' })
+  })
 })

@@ -13,7 +13,11 @@ public sealed record EmailAttachment(string FileName, string ContentType, byte[]
 /// relay the administrator named in the Worker's configuration (ADR 0006 addendum 1); null or empty means <see cref="EmailRelays.DefaultKey"/>.
 /// </summary>
 public sealed record EmailMessage(
-    IReadOnlyList<string> To, string Subject, string Text, string? Html, IReadOnlyList<EmailAttachment> Attachments, string? Relay = null);
+    IReadOnlyList<string> To, string Subject, string Text, string? Html, IReadOnlyList<EmailAttachment> Attachments, string? Relay = null,
+    IReadOnlyList<EmailPicture>? Pictures = null);
+
+/// <summary>A picture the HTML body shows as <c>cid:{ContentId}</c> (ADR 0079), sent inside the message rather than as an attachment.</summary>
+public sealed record EmailPicture(string ContentId, string FileName, string ContentType, byte[] Content);
 
 /// <summary>Rules for the relay key of a Send email step (ADR 0006 addendum 1).</summary>
 public static partial class EmailRelays

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Verso.Application.Workflows;
+using Verso.Domain.Templates;
 
 namespace Verso.UnitTests.Workflows;
 
@@ -20,6 +21,20 @@ public sealed class EmailFileRulesTests
         return node;
     }
 
+    private static readonly Guid EmailTemplate = Guid.Parse("01a1c000-0000-7000-8000-0000000000e1");
+
+    private static JsonObject HtmlFromTemplate(string version = "latest-published") => Node("html", "generate-email", new JsonObject
+    {
+        ["source"] = "template", ["templateId"] = EmailTemplate.ToString(), ["templateVersion"] = version, ["fileName"] = "message.html",
+    });
+
+    /// <summary>An email template whose version 1 is harmless and whose version 2 uses the generated password.</summary>
+    private static readonly Dictionary<Guid, TemplateRef> Templates = new()
+    {
+        [EmailTemplate] = new(EmailTemplate, "Message", new HashSet<int> { 1, 2 }, Kind: TemplateKind.Email,
+            Layouts: new Dictionary<int, string> { [1] = "Hello", [2] = "Open it with {{protection.password}}" }),
+    };
+
     private static List<WorkflowIssueDto> Issues(JsonObject[] nodes, params (string From, string Port, string To)[] edges)
     {
         var json = new JsonObject
@@ -30,7 +45,7 @@ public sealed class EmailFileRulesTests
         using var doc = JsonDocument.Parse(json.ToJsonString());
         var (parsed, errors) = WorkflowDefinitionParser.Parse(doc.RootElement);
         Assert.True(parsed is not null, string.Join("; ", errors.Select(e => $"{e.Key}: {e.Value[0]}")));
-        return [.. GraphValidator.Validate(parsed!, new Dictionary<Guid, TemplateRef>()).Issues.Where(i => i.Code.StartsWith("email.", StringComparison.Ordinal) || i.Code.StartsWith("protect.", StringComparison.Ordinal))];
+        return [.. GraphValidator.Validate(parsed!, Templates).Issues.Where(i => i.Code.StartsWith("email.", StringComparison.Ordinal) || i.Code.StartsWith("protect.", StringComparison.Ordinal))];
     }
 
     /// <summary>The steps one after the other, each from the previous one's first output.</summary>
@@ -108,5 +123,39 @@ public sealed class EmailFileRulesTests
 
         Assert.Contains(Chain(Pdf(), Node("protect", "protect-pdf"), Html(), Send(body: password)), i => i.Code == "protect.password_with_document");
         Assert.DoesNotContain(Chain(Pdf(), Node("protect", "protect-pdf"), Html(), Send()), i => i.Code.StartsWith("protect.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_generated_password_in_the_email_template_is_an_error_too()
+    {
+        Assert.Contains(Chain(Pdf(), Node("protect", "protect-pdf"), HtmlFromTemplate(), Send()), i => i.Code == "protect.password_with_document" && i.Severity == GraphValidator.Error);
+        Assert.DoesNotContain(Chain(Pdf(), Node("protect", "protect-pdf"), HtmlFromTemplate("1"), Send()), i => i.Code.StartsWith("protect.", StringComparison.Ordinal));
+    }
+
+    private static JsonObject SubjectFromHtml(string attach)
+    {
+        var send = Send(attach);
+        send["config"]!["subjectFrom"] = "html-email";
+        send["config"]!.AsObject().Remove("subject");
+        return send;
+    }
+
+    [Fact]
+    public void The_subject_of_the_html_email_needs_an_html_email_as_the_message()
+    {
+        Assert.Empty(Chain(Html(), SubjectFromHtml("document")));
+        Assert.Empty(Chain(Pdf(), Html(), SubjectFromHtml("html-and-document")));
+
+        var pdfOnly = Assert.Single(Chain(Html(), Pdf(), SubjectFromHtml("document"))); // the nearest document is the PDF
+        Assert.Equal(("email.no_html", GraphValidator.Error, "subjectFrom"), (pdfOnly.Code, pdfOnly.Severity, pdfOnly.Field));
+        Assert.Contains(Chain(Html(), SubjectFromHtml("none")), i => i.Code == "email.no_html");
+    }
+
+    [Fact]
+    public void An_html_message_without_a_plain_text_version_is_a_warning()
+    {
+        var issue = Assert.Single(Chain(Html(), Send("document", body: "")));
+        Assert.Equal(("email.no_plain_text", GraphValidator.Warning, "body"), (issue.Code, issue.Severity, issue.Field));
+        Assert.Empty(Chain(Pdf(), Send("document", body: "")));
     }
 }

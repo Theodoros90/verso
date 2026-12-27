@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Verso.Domain.Templates;
 
 namespace Verso.Application.Workflows;
 
@@ -8,7 +9,17 @@ public sealed record WorkflowIssueDto(string Severity, string Code, string Messa
 public sealed record WorkflowValidationDto(bool Valid, IReadOnlyList<WorkflowIssueDto> Issues);
 
 /// <summary>What the validator needs to know about a referenced template. Fields: its data model (latest published version), for the Map fields check.</summary>
-public sealed record TemplateRef(Guid Id, string Name, IReadOnlySet<int> PublishedVersions, IReadOnlyList<string>? Fields = null);
+/// <param name="Layouts">Published version number → layout JSON, only for email templates of a workflow with a generated PDF password (ADR 0079).</param>
+public sealed record TemplateRef(
+    Guid Id, string Name, IReadOnlySet<int> PublishedVersions, IReadOnlyList<string>? Fields = null, TemplateKind Kind = TemplateKind.Document,
+    IReadOnlyDictionary<int, string>? Layouts = null)
+{
+    /// <summary>The layout of the version a step asks for as it is now (latest-published: the newest), or null when it isn't loaded.</summary>
+    public string? LayoutOf(string requested) =>
+        Layouts is null || Layouts.Count == 0 ? null
+        : requested == NodeCatalog.LatestPublished ? Layouts[Layouts.Keys.Max()]
+        : int.TryParse(requested, System.Globalization.CultureInfo.InvariantCulture, out var number) ? Layouts.GetValueOrDefault(number) : null;
+}
 
 /// <summary>What the validator needs to know about an approved folder location.</summary>
 public sealed record FolderLocationRef(string Key, string Name, bool Input, bool Output, bool Enabled);
@@ -345,7 +356,7 @@ public static class GraphValidator
 
             if (type.Type == NodeCatalog.ProtectPdf)
             {
-                issues.AddRange(ProtectPdfRules(definition, node));
+                issues.AddRange(ProtectPdfRules(definition, node, templates));
             }
         }
 
@@ -362,8 +373,10 @@ public static class GraphValidator
     /// locked copy (protect.pack_after: an error for a ZIP, which would also carry the open original, a warning for a PDF, which can't read it).
     /// A data password that shares a field with the file name is a warning.
     /// </summary>
-    private static IEnumerable<WorkflowIssueDto> ProtectPdfRules(ParsedDefinition definition, WorkflowNode node)
+    private static IEnumerable<WorkflowIssueDto> ProtectPdfRules(ParsedDefinition definition, WorkflowNode node, IReadOnlyDictionary<Guid, TemplateRef> templates)
     {
+        // An email template's texts count like the step's own (ADR 0079).
+        string? LayoutOf(WorkflowNode email) => Guid.TryParse(Setting(email.Config, "templateId"), out var id) && templates.TryGetValue(id, out var used) ? used.LayoutOf(Setting(email.Config, "templateVersion")) : null;
         var known = definition.Edges.Where(e => definition.Nodes.Any(n => n.Id == e.Source) && definition.Nodes.Any(n => n.Id == e.Target)).ToList();
         var fromSuccess = known.Where(e => e.Source != node.Id || e.SourcePort == Executions.ProtectPdfStep.Success).ToList();
         var after = LoopAnalysis.Reach(node.Id, fromSuccess, _ => false);
@@ -381,7 +394,7 @@ public static class GraphValidator
                 {
                     // The HTML email sent with the document (ADR 0077) is part of the same message: its texts count too.
                     var inMessage = Setting(other.Config, "subject").Contains(needle, StringComparison.Ordinal) || Setting(other.Config, "body").Contains(needle, StringComparison.Ordinal)
-                        || (EmailFileRules.SendsBoth(other) && EmailFileRules.MakersBefore(definition, other).Any(n => n.Type == NodeCatalog.GenerateEmail && n.Config.GetRawText().Contains(needle, StringComparison.Ordinal)));
+                        || EmailFileRules.MessageHolds(definition, other, needle, LayoutOf);
                     if (EmailFileRules.SendsDocument(other) && inMessage)
                     {
                         yield return new(Error, "protect.password_with_document",
@@ -409,7 +422,7 @@ public static class GraphValidator
                     continue;
                 }
 
-                if (other.Type != NodeCatalog.SendSms && other.Config.GetRawText().Contains(needle, StringComparison.Ordinal))
+                if (other.Type != NodeCatalog.SendSms && EmailFileRules.StepHolds(other, needle, LayoutOf))
                 {
                     yield return new(Warning, "protect.password_used_elsewhere", elsewhere, NodeId: other.Id);
                 }
@@ -453,7 +466,7 @@ public static class GraphValidator
     /// <summary>The template a Map fields step prepares data for: the first one a Generate PDF step uses (the designer shows the same one).</summary>
     private static TemplateRef? MappingTarget(ParsedDefinition definition, IReadOnlyDictionary<Guid, TemplateRef> templates) =>
         definition.Nodes
-            .Where(n => NodeCatalog.IsDocumentStep(n.Type) && n.Config.TryGetProperty("templateId", out var t) && t.ValueKind == JsonValueKind.String)
+            .Where(n => NodeCatalog.UsesTemplate(n) && n.Config.TryGetProperty("templateId", out var t) && t.ValueKind == JsonValueKind.String)
             .Select(n => Guid.TryParse(n.Config.GetProperty("templateId").GetString(), out var g) && templates.TryGetValue(g, out var template) ? template : null)
             .FirstOrDefault(t => t is not null);
 
@@ -778,6 +791,11 @@ public static class GraphValidator
                 break;
 
             case NodeCatalog.SendEmail:
+                if (Setting(c, "subjectFrom") != NodeCatalog.SubjectFromHtmlEmail && string.IsNullOrWhiteSpace(Setting(c, "subject")))
+                {
+                    yield return new(Error, "config.required", "Subject is required.", NodeId: node.Id, Field: "subject");
+                }
+
                 var recipients = c.TryGetProperty("to", out var toElement) && toElement.ValueKind == JsonValueKind.String ? toElement.GetString()!.Trim() : "";
                 if (recipients.Length > 0 && !recipients.Contains("{{", StringComparison.Ordinal) && Executions.EmailAddresses.Parse(recipients).Problem is { } toProblem)
                 {
@@ -1304,6 +1322,21 @@ public static class GraphValidator
                 break;
 
             case NodeCatalog.GenerateEmail:
+                foreach (var (field, message) in Executions.GenerateEmailStep.Missing(c))
+                {
+                    yield return new(Error, "config.required", message, NodeId: node.Id, Field: field);
+                }
+
+                if (Executions.GenerateEmailStep.FromTemplate(c))
+                {
+                    foreach (var issue in TemplateChoice(node, templates, TemplateKind.Email))
+                    {
+                        yield return issue;
+                    }
+
+                    break;
+                }
+
                 string EmailText(string name) => c.TryGetProperty(name, out var s) && s.ValueKind == JsonValueKind.String ? s.GetString()!.Trim() : "";
                 var buttonLabel = EmailText("buttonLabel");
                 var buttonUrl = EmailText("buttonUrl");
@@ -1321,34 +1354,50 @@ public static class GraphValidator
 
             case NodeCatalog.GeneratePdf:
             case NodeCatalog.GenerateDocx:
-                if (!c.TryGetProperty("templateId", out var idElement) || idElement.ValueKind != JsonValueKind.String
-                    || !Guid.TryParse(idElement.GetString(), out var templateId))
+                foreach (var issue in TemplateChoice(node, templates, TemplateKind.Document))
                 {
-                    break; // reported by the schema check
-                }
-
-                if (!templates.TryGetValue(templateId, out var template))
-                {
-                    yield return new(Error, "template.not_found", "The selected template no longer exists.", NodeId: node.Id, Field: "templateId");
-                    break;
-                }
-
-                var version = c.TryGetProperty("templateVersion", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-                if (version == NodeCatalog.LatestPublished)
-                {
-                    if (template.PublishedVersions.Count == 0)
-                    {
-                        yield return new(Error, "template.not_published",
-                            $"'{template.Name}' has no published version yet. Publish the template first; drafts can't be used in workflows.",
-                            NodeId: node.Id, Field: "templateVersion");
-                    }
-                }
-                else if (int.TryParse(version, out var number) && !template.PublishedVersions.Contains(number))
-                {
-                    yield return new(Error, "template.not_published", $"'{template.Name}' has no published version {number}.", NodeId: node.Id, Field: "templateVersion");
+                    yield return issue;
                 }
 
                 break;
+        }
+    }
+
+    /// <summary>The template and version a step names: they exist, are published and are of the kind the step renders (ADR 0079). The shapes are checked by the schema.</summary>
+    private static IEnumerable<WorkflowIssueDto> TemplateChoice(WorkflowNode node, IReadOnlyDictionary<Guid, TemplateRef> templates, TemplateKind kind)
+    {
+        if (!Guid.TryParse(Setting(node.Config, "templateId"), out var templateId))
+        {
+            yield break; // reported as missing or invalid
+        }
+
+        if (!templates.TryGetValue(templateId, out var template))
+        {
+            yield return new(Error, "template.not_found", "The selected template no longer exists.", NodeId: node.Id, Field: "templateId");
+            yield break;
+        }
+
+        if (template.Kind != kind)
+        {
+            yield return new(Error, "template.wrong_kind", kind == TemplateKind.Email
+                ? $"'{template.Name}' is a document template. Choose an email template."
+                : $"'{template.Name}' is an email template. Choose a document template, or use Generate HTML email.", NodeId: node.Id, Field: "templateId");
+            yield break;
+        }
+
+        var version = Setting(node.Config, "templateVersion");
+        if (version == NodeCatalog.LatestPublished)
+        {
+            if (template.PublishedVersions.Count == 0)
+            {
+                yield return new(Error, "template.not_published",
+                    $"'{template.Name}' has no published version yet. Publish the template first; drafts can't be used in workflows.",
+                    NodeId: node.Id, Field: "templateVersion");
+            }
+        }
+        else if (int.TryParse(version, out var number) && !template.PublishedVersions.Contains(number))
+        {
+            yield return new(Error, "template.not_published", $"'{template.Name}' has no published version {number}.", NodeId: node.Id, Field: "templateVersion");
         }
     }
 

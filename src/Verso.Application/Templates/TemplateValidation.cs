@@ -41,23 +41,29 @@ public static partial class TemplateValidation
             errors["documentType"] = [$"Supported values: {string.Join(", ", Enum.GetNames<DocumentType>())}."];
         }
 
+        if (TemplateKinds.Parse(request.Kind) is null)
+        {
+            errors["kind"] = [$"Supported values: {TemplateKinds.Document}, {TemplateKinds.Email}."];
+        }
+
         return errors.Count == 0 ? null : errors;
     }
 
-    public static IReadOnlyDictionary<string, string[]>? ValidateContent(SaveDraftRequest request, out TemplateContent? content)
+    public static IReadOnlyDictionary<string, string[]>? ValidateContent(SaveDraftRequest request, TemplateKind kind, out TemplateContent? content)
     {
         var errors = new Dictionary<string, string[]>();
         content = null;
 
-        var page = ValidatePageSettings(request.PageSettings, errors);
+        // An email has no pages (ADR 0079): it keeps the defaults, whatever was sent.
+        var page = kind == TemplateKind.Email ? PageSettings.DefaultA4 : ValidatePageSettings(request.PageSettings, errors);
         var layout = RequireObject(request.Layout, "layout", MaxLayoutChars, errors);
         var dataSchema = RequireObject(request.DataSchema, "dataSchema", MaxDataSchemaChars, errors);
         var sampleData = RequireObject(request.SampleData, "sampleData", MaxSampleDataChars, errors);
 
         if (layout is not null && request.Layout is { } layoutElement)
         {
-            // Full structural check of layout model v1 (element types, geometry, colors, bindings, image sources).
-            var (_, layoutErrors) = LayoutParser.Parse(layoutElement);
+            // Full structural check of layout model v1 (element types, geometry, colors, bindings, image sources), or of an email's layout.
+            var layoutErrors = kind == TemplateKind.Email ? LayoutParser.ParseEmail(layoutElement).Errors : LayoutParser.Parse(layoutElement).Errors;
             foreach (var group in layoutErrors.GroupBy(e => e.Path.Length == 0 ? "layout" : $"layout.{e.Path}"))
             {
                 errors[group.Key] = [.. group.Select(e => e.Message)];

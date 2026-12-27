@@ -983,12 +983,14 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
     {
         // Load only the templates the graph refers to: their names and published version numbers.
         var ids = definition.Nodes
-            .Where(n => NodeCatalog.IsDocumentStep(n.Type) && n.Config.TryGetProperty("templateId", out var t) && t.ValueKind == JsonValueKind.String)
+            .Where(n => NodeCatalog.UsesTemplate(n) && n.Config.TryGetProperty("templateId", out var t) && t.ValueKind == JsonValueKind.String)
             .Select(n => Guid.TryParse(n.Config.GetProperty("templateId").GetString(), out var g) ? g : Guid.Empty)
             .Where(g => g != Guid.Empty)
             .Distinct()
             .ToList();
         var needsModel = definition.Nodes.Any(n => n.Type == NodeCatalog.MapFields); // the data model is only read for the Map fields check
+        // An email template's texts are only read for the check that a PDF password doesn't travel with its document (ADR 0056, 0079).
+        var needsLayouts = definition.Nodes.Any(n => n.Type == NodeCatalog.ProtectPdf);
         var rows = ids.Count == 0
             ? []
             : await db.Templates.AsNoTracking()
@@ -997,13 +999,16 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 {
                     t.Id,
                     t.Name,
+                    t.Kind,
                     Published = t.Versions.Where(v => v.Status == TemplateVersionStatus.Published).Select(v => v.VersionNumber!.Value).ToList(),
+                    Layouts = t.Versions.Where(v => needsLayouts && t.Kind == TemplateKind.Email && v.Status == TemplateVersionStatus.Published)
+                        .Select(v => new { Number = v.VersionNumber!.Value, v.Content.Layout }).ToList(),
                     Model = needsModel
                         ? t.Versions.Where(v => v.Status == TemplateVersionStatus.Published).OrderByDescending(v => v.VersionNumber).Select(v => v.Content.DataSchema).FirstOrDefault()
                         : null,
                 })
                 .ToListAsync(ct);
-        var templates = rows.ToDictionary(r => r.Id, r => new TemplateRef(r.Id, r.Name, r.Published.ToHashSet(), Executions.FieldMapper.TemplateFields(r.Model)));
+        var templates = rows.ToDictionary(r => r.Id, r => new TemplateRef(r.Id, r.Name, r.Published.ToHashSet(), Executions.FieldMapper.TemplateFields(r.Model), r.Kind, r.Layouts.ToDictionary(l => l.Number, l => l.Layout)));
 
         // Approved folder locations (reported by the Worker), only when a folder-input step needs them.
         var locations = definition.Nodes.Any(n => n.Type == NodeCatalog.FolderInput)

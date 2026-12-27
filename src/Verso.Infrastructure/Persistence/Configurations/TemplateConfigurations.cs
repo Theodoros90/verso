@@ -16,6 +16,7 @@ internal sealed class TemplateConfiguration : IEntityTypeConfiguration<Template>
         builder.Property(t => t.Name).HasMaxLength(200).IsRequired();
         builder.Property(t => t.Description).HasMaxLength(1000);
         builder.Property(t => t.DocumentType).HasConversion<string>().HasMaxLength(32).IsRequired();
+        builder.Property(t => t.Kind).HasConversion<string>().HasMaxLength(16).IsRequired();
         builder.Property(t => t.CreatedBy).HasMaxLength(200).IsRequired();
         builder.Property(t => t.FormatKey).HasMaxLength(48).IsUnicode(false);
 

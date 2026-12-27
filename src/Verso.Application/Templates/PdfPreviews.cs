@@ -54,6 +54,11 @@ public sealed class PdfPreviews(IVersoDbContext db, IPreviewJobs jobs, ICurrentU
             return AppError.Conflict("template.no_draft", "This template has no draft to preview.");
         }
 
+        if (template.Kind == TemplateKind.Email)
+        {
+            return AppError.Conflict("template.no_pdf_preview", "An email template has no PDF. Use the HTML preview.");
+        }
+
         if (LayoutParser.Parse(draft.Content.Layout).Layout is null)
         {
             return AppError.Conflict("template.layout_invalid", "The stored layout is invalid; save the draft again to fix it.");

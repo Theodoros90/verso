@@ -144,6 +144,29 @@ public sealed class EmailSenderTests
         Assert.Contains(Convert.ToBase64String("%PDF-1.7"u8), mail, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task PicturesOfAnHtmlMessage_AreInlineParts_NotAttachments()
+    {
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var received = ReceiveOneAsync(listener, limit.Token);
+        var options = new EmailOptions { Host = "127.0.0.1", Port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port, EnableSsl = false, From = "verso@bank.example" };
+        var message = Message("a@b.example") with
+        {
+            Html = "<img src=\"cid:picture1.verso\">", Pictures = [new EmailPicture("picture1.verso", "picture1.png", "image/png", "PNG-BYTES"u8.ToArray())],
+        };
+
+        await new SmtpEmailSender(new EmailRelayStore(Options.Create(options))).SendAsync(message, limit.Token);
+
+        var mail = await received;
+        Assert.Contains("multipart/related", mail, StringComparison.OrdinalIgnoreCase); // the picture belongs to the HTML part
+        Assert.Contains("Content-ID: <picture1.verso>", mail, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(Convert.ToBase64String("PNG-BYTES"u8), mail, StringComparison.Ordinal);
+        Assert.DoesNotContain("Content-Disposition: attachment", mail, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("multipart/mixed", mail, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static async Task<string> ReceiveOneAsync(System.Net.Sockets.TcpListener listener, CancellationToken ct)
     {
         using var client = await listener.AcceptTcpClientAsync(ct);

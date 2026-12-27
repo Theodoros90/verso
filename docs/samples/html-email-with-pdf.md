@@ -15,7 +15,7 @@ An invoice is submitted as JSON. Verso builds an HTML message and a PDF, and sen
 
 How it behaves:
 
-- The **subject** comes from Send email, not from Generate HTML email.
+- The **subject** comes from Send email, unless its **Subject from** is *The HTML email* ([ADR 0079](../adr/0079-email-templates.md)).
 - Send email's **Message** is the plain text shown by mail programs that don't display HTML. Fill it in.
 - The two Generate steps can be in either order. In this order Archive keeps the **PDF**, because it is the last file made. The other way round it keeps the HTML, and the designer warns with `email.archive_html`.
 - Several files go as one attachment: add Combine PDFs or Assemble document pack before Send email.

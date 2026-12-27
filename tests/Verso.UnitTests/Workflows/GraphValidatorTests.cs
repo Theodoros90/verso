@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Verso.Application.Workflows;
+using Verso.Domain.Templates;
 
 namespace Verso.UnitTests.Workflows;
 
@@ -62,6 +63,44 @@ public sealed class GraphValidatorTests
         var issue = Assert.Single(result.Issues, i => i.Code == "template.not_published");
         Assert.Equal("pdf", issue.NodeId);
         Assert.Equal("templateVersion", issue.Field);
+    }
+
+    /// <summary>The standard workflow with a Generate HTML email step in place of the PDF.</summary>
+    private static JsonObject WithEmail(JsonObject config)
+    {
+        var definition = InvoiceStandard(TemplateId);
+        var pdf = definition["nodes"]!.AsArray().Single(n => (string)n!["id"]! == "pdf")!;
+        (pdf["type"], pdf["config"]) = ("generate-email", config);
+        return definition;
+    }
+
+    [Fact]
+    public void ATemplateOfTheOtherKind_IsRefused_InBothDirections()
+    {
+        var email = new Dictionary<Guid, TemplateRef> { [TemplateId] = PublishedTemplate[TemplateId] with { Kind = TemplateKind.Email } };
+        var step = new JsonObject { ["source"] = "template", ["templateId"] = TemplateId.ToString(), ["templateVersion"] = "latest-published", ["fileName"] = "a.html" };
+
+        Assert.Contains("pdf:template.wrong_kind", Codes(Validate(InvoiceStandard(TemplateId), email)));
+        Assert.Contains("pdf:template.wrong_kind", Codes(Validate(WithEmail((JsonObject)step.DeepClone()))));
+        Assert.True(Validate(WithEmail((JsonObject)step.DeepClone()), email).Valid);
+
+        step["templateId"] = "";
+        var issue = Assert.Single(Validate(WithEmail(step), email).Issues, i => i.Severity == GraphValidator.Error);
+        Assert.Equal(("config.required", "templateId"), (issue.Code, issue.Field));
+    }
+
+    [Fact]
+    public void AnEmailTypedInTheStep_StillNeedsItsOwnTexts_AndASavedOneIsUnchanged()
+    {
+        JsonObject Saved() => (JsonObject)JsonNode.Parse("""{ "layout": "invoice", "subject": "Hello", "body": "Hello", "fileName": "a.html", "darkMode": true }""")!;
+        Assert.True(Validate(WithEmail(Saved())).Valid);
+
+        foreach (var field in new[] { "layout", "subject", "body", "darkMode" })
+        {
+            var config = Saved();
+            config.Remove(field);
+            Assert.Equal(field, Assert.Single(Validate(WithEmail(config)).Issues, i => i.Code == "config.required").Field);
+        }
     }
 
     [Fact]

@@ -26,4 +26,19 @@ public sealed record TemplateContent(PageSettings PageSettings, string Layout, s
         Layout: """{"layoutSchemaVersion":1}""",
         DataSchema: """{"type":"object"}""",
         SampleData: "{}");
+
+    /// <summary>What a new email template starts with (ADR 0079): a greeting, a button and a footer over synthetic data. Page settings aren't used by emails.</summary>
+    public static TemplateContent EmailStarter { get; } = new(
+        PageSettings.DefaultA4,
+        Layout: """
+            {"emailSchemaVersion":1,"subject":"Invoice {{invoice.number}}","previewText":"Your invoice is ready","theme":{"accent":"#1A3442","background":"#F2F4F6","font":"sans","language":"en","darkMode":true},"blocks":[
+            {"id":"heading","type":"text","props":{"text":"Your invoice is ready","style":{"fontSizePt":17,"bold":true}}},
+            {"id":"message","type":"text","spaceBeforeMm":4,"props":{"text":"Dear {{customer.name}},\n\nYour invoice {{invoice.number}} is attached."}},
+            {"id":"button","type":"button","spaceBeforeMm":6,"props":{"label":"View your account","link":"https://www.example.com/account"}},
+            {"id":"line","type":"divider","spaceBeforeMm":8,"props":{}},
+            {"id":"footer","type":"text","spaceBeforeMm":3,"props":{"text":"Example Bank Ltd, 1 Example Street, Nicosia","style":{"fontSizePt":9}}}
+            ]}
+            """,
+        DataSchema: """{"type":"object","properties":{"customer":{"type":"object","properties":{"name":{"type":"string"}}},"invoice":{"type":"object","properties":{"number":{"type":"string"}}}}}""",
+        SampleData: """{"customer":{"name":"Maria Example"},"invoice":{"number":"INV-1001"}}""");
 }

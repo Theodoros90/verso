@@ -11,14 +11,18 @@ import { waitForPreview } from '@/lib/realtime'
 
 /** Width the preview document is laid out at (an A4 sheet plus the renderer's page gutter), then scaled to fit. */
 const DOC_WIDTH_PX = 880
+/** An email (ADR 0079) is shown as a mail program on a computer and on a phone would lay it out. */
+const EMAIL_WIDTHS = { desktop: 720, phone: 375 }
 
 type Tab = 'html' | 'pdf'
+type Device = keyof typeof EMAIL_WIDTHS
 
 interface PaneProps {
   templateId: string
   /** Changes after every save, which reloads the preview. */
   revision: number
   dirty: boolean
+  email?: boolean
   onSave: () => void
   onClose: () => void
   onSelectElement: (id: string) => void
@@ -27,25 +31,38 @@ interface PaneProps {
 /**
  * Previews of the saved draft. HTML: rendered by the API (fast, sandboxed iframe). PDF: rendered by the Worker
  * with Chromium (the real output, paginated, with embedded fonts). Both show the last save; unsaved changes
- * appear after saving.
+ * appear after saving. An email template has no PDF: it is shown at two widths instead, with its subject.
  */
 export function PreviewPane(props: PaneProps) {
   const [tab, setTab] = useState<Tab>('html')
+  const [device, setDevice] = useState<Device>('desktop')
   const [refreshKey, setRefreshKey] = useState(0)
 
   return (
     <section aria-label="Preview" className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-line bg-[var(--stage)]">
       <div className="flex flex-none items-center gap-2 border-b border-line bg-surface px-3 py-2">
         <h2 className="text-[13px] font-semibold">Preview</h2>
-        <Segmented<Tab>
-          label="Preview format"
-          value={tab}
-          onChange={setTab}
-          options={[
-            { value: 'html', label: 'HTML' },
-            { value: 'pdf', label: 'PDF' },
-          ]}
-        />
+        {props.email ? (
+          <Segmented<Device>
+            label="Preview width"
+            value={device}
+            onChange={setDevice}
+            options={[
+              { value: 'desktop', label: 'Desktop' },
+              { value: 'phone', label: 'Phone' },
+            ]}
+          />
+        ) : (
+          <Segmented<Tab>
+            label="Preview format"
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: 'html', label: 'HTML' },
+              { value: 'pdf', label: 'PDF' },
+            ]}
+          />
+        )}
         <Button variant="ghost" size="icon" className="ml-auto" aria-label="Refresh preview" onClick={() => setRefreshKey((k) => k + 1)}>
           <RefreshCw />
         </Button>
@@ -61,8 +78,10 @@ export function PreviewPane(props: PaneProps) {
           </Button>
         </div>
       )}
-      {tab === 'html' ? (
-        <HtmlPreview {...props} refreshKey={refreshKey} />
+      {props.email ? (
+        <HtmlPreview {...props} refreshKey={refreshKey} width={EMAIL_WIDTHS[device]} />
+      ) : tab === 'html' ? (
+        <HtmlPreview {...props} refreshKey={refreshKey} width={DOC_WIDTH_PX} />
       ) : (
         <PdfPreview {...props} refreshKey={refreshKey} />
       )}
@@ -89,7 +108,12 @@ function IssueList({ issues, onSelectElement }: { issues: RenderIssueDto[]; onSe
 
 type HtmlState = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; html: string; issues: RenderIssueDto[] }
 
-function HtmlPreview({ templateId, revision, refreshKey, onSelectElement }: PaneProps & { refreshKey: number }) {
+/** The subject Verso wrote into the message (Send email reads it from the same place). */
+export function subjectOf(html: string): string {
+  return new DOMParser().parseFromString(html, 'text/html').title
+}
+
+function HtmlPreview({ templateId, revision, refreshKey, width, email, onSelectElement }: PaneProps & { refreshKey: number; width: number }) {
   const [state, setState] = useState<HtmlState>({ kind: 'loading' })
 
   const load = useCallback(() => {
@@ -103,7 +127,7 @@ function HtmlPreview({ templateId, revision, refreshKey, onSelectElement }: Pane
   useEffect(() => load(), [load, revision, refreshKey])
 
   const frameBox = useRef<HTMLDivElement>(null)
-  const [box, setBox] = useState({ width: DOC_WIDTH_PX, height: 800 })
+  const [box, setBox] = useState({ width, height: 800 })
   useEffect(() => {
     const el = frameBox.current
     if (!el || typeof ResizeObserver === 'undefined') return
@@ -111,7 +135,7 @@ function HtmlPreview({ templateId, revision, refreshKey, onSelectElement }: Pane
     ro.observe(el)
     return () => ro.disconnect()
   }, [state.kind])
-  const scale = Math.min(1, box.width / DOC_WIDTH_PX)
+  const scale = Math.min(1, box.width / width)
 
   if (state.kind === 'loading') return <p className="p-4 text-ink-3">Rendering…</p>
   if (state.kind === 'error')
@@ -123,14 +147,20 @@ function HtmlPreview({ templateId, revision, refreshKey, onSelectElement }: Pane
   return (
     <>
       <IssueList issues={state.issues} onSelectElement={onSelectElement} />
+      {email && (
+        <p className="flex-none border-b border-line bg-surface px-3 py-2 text-[13px]">
+          <span className="text-ink-3">Subject: </span>
+          <span className="font-medium">{subjectOf(state.html)}</span>
+        </p>
+      )}
       {/* Empty sandbox: no scripts, no same-origin access. The document also carries its own CSP. */}
       <div ref={frameBox} className="relative min-h-0 flex-1 overflow-hidden">
         <iframe
-          title="Document preview"
+          title={email ? 'Email preview' : 'Document preview'}
           sandbox=""
           srcDoc={state.html}
-          className="absolute top-0 left-0 origin-top-left border-0 bg-[var(--stage)]"
-          style={{ width: DOC_WIDTH_PX, height: box.height / scale, transform: `scale(${scale})` }}
+          className="absolute top-0 origin-top-left border-0 bg-[var(--stage)]"
+          style={{ left: email ? Math.max(0, (box.width - width) / 2) : 0, width, height: box.height / scale, transform: `scale(${scale})` }}
         />
       </div>
     </>

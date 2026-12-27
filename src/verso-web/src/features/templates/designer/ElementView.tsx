@@ -6,7 +6,8 @@ import { cn } from '@/lib/utils'
 
 import { isMapped, isPageToken, parseText } from '../model/bindings'
 import { conditionHolds, describeCondition } from '../model/condition'
-import { DEFAULT_GRID_BORDER_COLOR, isPositioned, type Filter, type LayoutElement, type TextStyle } from '../model/layout'
+import { DEFAULT_ACCENT, DEFAULT_RULE, EMAIL_FONTS, textOn } from '../model/email'
+import { DEFAULT_GRID_BORDER_COLOR, isPositioned, type EmailTheme, type Filter, type LayoutElement, type TextStyle } from '../model/layout'
 import { formatValue, resolvePath } from '../model/sampleValues'
 import type { SchemaField } from '../model/schema'
 
@@ -16,18 +17,20 @@ export interface ViewContext {
   showSample: boolean
   /** A published version's frozen shared images (key → revision id, ADR 0050); absent for a draft, which shows the current pictures. */
   images?: Record<string, string> | null
+  /** Set for an email template (ADR 0079): text without its own size or font follows the theme. */
+  email?: EmailTheme
 }
 
 const FONTS = { sans: 'var(--font)', serif: 'var(--font-serif-stack)', mono: 'var(--font-mono-stack)' }
 
-export function textStyleCss(style: TextStyle | undefined): CSSProperties {
+export function textStyleCss(style: TextStyle | undefined, email?: EmailTheme): CSSProperties {
   return {
-    fontSize: `${style?.fontSizePt ?? 10}pt`,
+    fontSize: `${style?.fontSizePt ?? (email ? 11 : 10)}pt`,
     fontWeight: style?.bold ? 700 : undefined,
     fontStyle: style?.italic ? 'italic' : undefined,
     textAlign: style?.align ?? 'left',
     color: style?.color ?? undefined,
-    fontFamily: style?.font ? FONTS[style.font] : undefined,
+    fontFamily: email ? EMAIL_FONTS[style?.font ?? email.font ?? 'sans'] : style?.font ? FONTS[style.font] : undefined,
   }
 }
 
@@ -86,7 +89,7 @@ function ElementContent({ element, ctx }: { element: LayoutElement; ctx: ViewCon
     case 'text': {
       const parts = parseText(element.props.text ?? '')
       return (
-        <div className="h-full overflow-hidden leading-[1.35] [overflow-wrap:anywhere]" style={textStyleCss(element.props.style)}>
+        <div className="h-full overflow-hidden leading-[1.35] [overflow-wrap:anywhere]" style={textStyleCss(element.props.style, ctx.email)}>
           {parts.length === 0 && <span className="text-[#9AA5B0] italic">Empty text</span>}
           {parts.map((p, i) => {
             if (p.kind === 'literal') return <span key={i}>{lines(p.text)}</span>
@@ -112,7 +115,7 @@ function ElementContent({ element, ctx }: { element: LayoutElement; ctx: ViewCon
       const { binding, filter, label, style } = element.props
       const mapped = !!binding && isMapped(ctx.fields, { path: binding, where: 'binding', expects: 'scalar' })
       return (
-        <div className="h-full overflow-hidden leading-[1.35] break-words" style={textStyleCss(style)}>
+        <div className="h-full overflow-hidden leading-[1.35] break-words" style={textStyleCss(style, ctx.email)}>
           {label && <span className="mr-[2mm] text-[var(--paper-mute)]">{label}</span>}
           {binding ? bound(ctx, binding, filter, mapped, `{{${binding}}}`) : <BindingChip label="unmapped field" mapped={false} />}
         </div>
@@ -125,7 +128,7 @@ function ElementContent({ element, ctx }: { element: LayoutElement; ctx: ViewCon
     case 'divider':
       return (
         <div className="flex h-full min-h-[2px] items-center">
-          <div className="w-full" style={{ borderTop: `${element.props.thicknessPt ?? 0.75}pt solid ${element.props.color ?? '#1A232C'}` }} />
+          <div className="w-full" style={{ borderTop: `${element.props.thicknessPt ?? 0.75}pt solid ${element.props.color ?? (ctx.email ? DEFAULT_RULE : '#1A232C')}` }} />
         </div>
       )
     case 'box':
@@ -139,7 +142,28 @@ function ElementContent({ element, ctx }: { element: LayoutElement; ctx: ViewCon
           }}
         />
       )
+    case 'button': {
+      const fill = element.props.color ?? ctx.email?.accent ?? DEFAULT_ACCENT
+      return (
+        <div style={{ textAlign: element.props.align ?? 'left' }}>
+          <span
+            className="inline-block max-w-full rounded-[4px] px-[22px] py-[12px] text-[15px] leading-[1.3] font-semibold [overflow-wrap:anywhere]"
+            style={{ background: fill, color: textOn(fill), fontFamily: EMAIL_FONTS[ctx.email?.font ?? 'sans'] }}
+          >
+            {boundText(element.props.label ?? '', ctx)}
+          </span>
+        </div>
+      )
+    }
     case 'image':
+      if (ctx.email)
+        return (
+          <div style={{ textAlign: element.props.align ?? 'left' }}>
+            <div className="inline-block max-w-full align-top" style={{ width: element.props.widthPx }}>
+              <ElementContent element={element} ctx={{ ...ctx, email: undefined }} />
+            </div>
+          </div>
+        )
       if (element.props.shared !== undefined) return <SharedImageView element={element} revision={ctx.images?.[element.props.shared]} />
       return element.props.src ? (
         <img
@@ -224,7 +248,7 @@ function GridView({ element, ctx }: { element: Extract<LayoutElement, { type: 'g
                 colSpan={cell.span && cell.span > 1 ? cell.span : undefined}
                 className="px-[1mm] py-[1.2mm] align-top [overflow-wrap:anywhere]"
                 style={{
-                  ...textStyleCss({ ...style, ...cell.style }),
+                  ...textStyleCss({ ...style, ...cell.style }, ctx.email),
                   background: cell.fill,
                   border: borders === 'all' ? line : undefined,
                   borderBottom: borders === 'none' ? undefined : line,
@@ -275,14 +299,14 @@ function TableView({ element, ctx }: { element: Extract<LayoutElement, { type: '
     !!binding && !!b && isMapped(ctx.fields, { path: `${binding}.${b}`, where: 'column', expects: 'scalar', column: { arrayPath: binding, relative: b, index: 0 } })
 
   return (
-    <table className="w-full border-collapse leading-[1.35]" style={textStyleCss(style)}>
+    <table className="w-full border-collapse leading-[1.35]" style={textStyleCss(style, ctx.email)}>
       <thead>
         <tr>
           {columns.map((c, i) => (
             <th
               key={i}
               className="border-b-[1pt] border-[#1A232C] px-[1mm] py-[1.2mm] font-semibold"
-              style={{ ...align(c.align), width: c.widthPct ? `${c.widthPct}%` : undefined }}
+              style={{ ...align(c.align), width: c.widthPct ? `${c.widthPct}%` : undefined, borderColor: ctx.email ? DEFAULT_RULE : undefined }}
             >
               {c.header}
             </th>

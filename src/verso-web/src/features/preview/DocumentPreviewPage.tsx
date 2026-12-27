@@ -51,6 +51,9 @@ export function DocumentPreviewPage() {
   const [zoom, setZoom] = useState(0.8)
   const [result, setResult] = useState<Result>({ kind: 'idle' })
   const [runKey, setRunKey] = useState(0)
+  // An email template (ADR 0079) has no PDF.
+  const isEmail = templates?.find((t) => t.id === templateId)?.kind === 'email'
+  const format: Tab = isEmail ? 'html' : tab
   const [appliedData, setAppliedData] = useState<unknown>(undefined)
 
   useEffect(() => {
@@ -101,7 +104,7 @@ export function DocumentPreviewPage() {
     const elapsed = () => Math.round(performance.now() - started)
     setResult({ kind: 'rendering' })
     const run =
-      tab === 'html'
+      format === 'html'
         ? templatesApi
             .previewHtml(templateId, appliedData)
             .then((r): Result => ({ kind: 'html', html: r.html, issues: r.issues, ms: elapsed() }))
@@ -126,7 +129,7 @@ export function DocumentPreviewPage() {
       controller.abort()
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
-  }, [templateId, tab, appliedData, runKey])
+  }, [templateId, format, appliedData, runKey])
 
   const render = useCallback(() => {
     if (!parsed?.ok) return
@@ -160,21 +163,23 @@ export function DocumentPreviewPage() {
           <Select aria-label="Template" className="w-auto" value={templateId} onChange={(e) => setTemplateId(e.target.value)}>
             {templates.map((t) => (
               <option key={t.id} value={t.id}>
-                {t.name}
+                {t.kind === 'email' ? `${t.name} (email)` : t.name}
               </option>
             ))}
           </Select>
-          <Segmented<Tab>
-            label="Preview format"
-            value={tab}
-            onChange={setTab}
-            options={[
-              { value: 'html', label: 'HTML' },
-              { value: 'pdf', label: 'PDF' },
-            ]}
-          />
+          {!isEmail && (
+            <Segmented<Tab>
+              label="Preview format"
+              value={tab}
+              onChange={setTab}
+              options={[
+                { value: 'html', label: 'HTML' },
+                { value: 'pdf', label: 'PDF' },
+              ]}
+            />
+          )}
           <span className="grow" />
-          {tab === 'html' && (
+          {format === 'html' && (
             <>
               <Button variant="ghost" size="icon" aria-label="Zoom out" onClick={() => setZoom((z) => Math.max(0.4, +(z - 0.1).toFixed(2)))}>
                 <Minus />
@@ -226,7 +231,7 @@ export function DocumentPreviewPage() {
             <dt className="text-ink-3">Data</dt>
             <dd>{edited ? 'Edited here' : 'Template sample data'}</dd>
             <dt className="text-ink-3">Engine</dt>
-            <dd>{tab === 'html' ? 'Verso renderer (API)' : 'Chromium (Worker)'}</dd>
+            <dd>{format === 'html' ? 'Verso renderer (API)' : 'Chromium (Worker)'}</dd>
             <dt className="text-ink-3">Render time</dt>
             <dd>{result.kind === 'html' || result.kind === 'pdf' ? `${result.ms} ms` : '—'}</dd>
             {result.kind === 'pdf' && result.preview.sizeBytes != null && (

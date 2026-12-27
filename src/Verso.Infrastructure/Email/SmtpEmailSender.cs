@@ -79,7 +79,17 @@ public sealed class SmtpEmailSender(IEmailRelayStore relays) : IEmailSender
         else
         {
             mail.AlternateViews.Add(AlternateView.CreateAlternateViewFromString(message.Text, System.Text.Encoding.UTF8, MediaTypeNames.Text.Plain));
-            mail.AlternateViews.Add(AlternateView.CreateAlternateViewFromString(message.Html, System.Text.Encoding.UTF8, MediaTypeNames.Text.Html));
+            var html = AlternateView.CreateAlternateViewFromString(message.Html, System.Text.Encoding.UTF8, MediaTypeNames.Text.Html);
+            foreach (var picture in message.Pictures ?? [])
+            {
+                html.LinkedResources.Add(new LinkedResource(new MemoryStream(picture.Content), new ContentType(picture.ContentType) { Name = picture.FileName })
+                {
+                    ContentId = picture.ContentId,
+                    TransferEncoding = TransferEncoding.Base64,
+                });
+            }
+
+            mail.AlternateViews.Add(html);
         }
 
         foreach (var file in message.Attachments)

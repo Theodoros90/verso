@@ -5,6 +5,7 @@
  */
 import {
   ALLOWED_TYPES,
+  EMAIL_TYPES,
   contentWidthMm,
   MAX_COORDINATE_MM,
   MAX_REGION_HEIGHT_MM,
@@ -73,7 +74,7 @@ export function uniqueId(layout: Layout, base: string): string {
 }
 
 /** Default content for a new element of a type. */
-export function defaultContent(type: ElementType, binding?: string): ElementContent {
+export function defaultContent(type: ElementType, binding?: string, email = false): ElementContent {
   switch (type) {
     case 'text':
       return { type, props: { text: 'Text' } }
@@ -97,7 +98,9 @@ export function defaultContent(type: ElementType, binding?: string): ElementCont
     case 'box':
       return { type, props: {} }
     case 'image':
-      return { type, props: { src: '' } }
+      return { type, props: email ? { src: '', alt: '', widthPx: 160 } : { src: '' } }
+    case 'button':
+      return { type, props: { label: 'Open', link: 'https://' } }
     case 'barcode':
       return { type, props: { format: 'code128', value: binding ? `{{${binding}}}` : '' } }
     case 'signature':
@@ -121,6 +124,7 @@ function defaultSize(type: ElementType, page: PageSettings): { widthMm: number; 
     case 'barcode':
       return { widthMm: 50, heightMm: 15 }
     case 'signature':
+    case 'button': // emails only, which have no positioned elements
       return { widthMm: 60, heightMm: 16 }
     case 'table':
     case 'grid':
@@ -140,8 +144,8 @@ export interface AddOptions {
   showWhen?: Condition
 }
 
-export function canPlace(type: ElementType, region: Region): boolean {
-  return ALLOWED_TYPES[region].includes(type)
+export function canPlace(type: ElementType, region: Region, email = false): boolean {
+  return email ? region === 'body' && EMAIL_TYPES.includes(type) : ALLOWED_TYPES[region].includes(type)
 }
 
 /** Adds a new element and returns the new layout plus the new id. */
@@ -152,18 +156,20 @@ export function addElement(
   type: ElementType,
   options: AddOptions = {},
 ): { layout: Layout; id: string } {
-  if (!canPlace(type, region)) throw new Error(`'${type}' isn't allowed in the ${region}.`)
+  if (!canPlace(type, region, !!layout.email)) throw new Error(`'${type}' isn't allowed in ${layout.email ? 'an email' : `the ${region}`}.`)
 
   const base = options.binding ? options.binding.split('.').pop()! : type
   const id = uniqueId(layout, base)
-  const content = defaultContent(type, options.binding)
+  const content = defaultContent(type, options.binding, !!layout.email)
   if (content.type === 'field' && options.label) content.props.label = options.label
   if (content.type === 'text' && options.showWhen) content.props.text = 'Shown only when the rule holds.'
   const rule = options.showWhen ? { showWhen: options.showWhen } : {}
 
   const items = regionItems(layout, region)
   if (region === 'body') {
-    const block = { id, ...rule, ...content } as FlowBlock
+    // An email's blocks have no space of their own, so one that isn't first starts a little below the block above it.
+    const space = layout.email && options.index !== 0 && items.length > 0 ? { spaceBeforeMm: 4 } : {}
+    const block = { id, ...space, ...rule, ...content } as FlowBlock
     const index = Math.max(0, Math.min(options.index ?? items.length, items.length))
     const next = [...items.slice(0, index), block, ...items.slice(index)]
     return { layout: withRegionItems(layout, region, next), id }

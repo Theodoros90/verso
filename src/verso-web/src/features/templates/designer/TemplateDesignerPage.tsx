@@ -29,6 +29,7 @@ import { templatesApi } from '@/lib/api/templates'
 
 import type { ImportedDesign } from '../import'
 import { usedPaths } from '../model/bindings'
+import { emailBindings, fromEmailLayout, isEmailLayout, toApiLayout } from '../model/email'
 import { asLayout, asPageSettings, TYPE_LABELS, type ElementType, type Layout, type PageSettings, type Region } from '../model/layout'
 import {
   addBand,
@@ -123,7 +124,7 @@ export function TemplateDesignerPage() {
 
 function toDraft(v: TemplateVersionDto): Draft {
   return {
-    layout: asLayout(v.layout),
+    layout: isEmailLayout(v.layout) ? fromEmailLayout(v.layout) : asLayout(v.layout),
     pageSettings: asPageSettings(v.pageSettings),
     dataSchema: v.dataSchema ?? { type: 'object' },
     sampleData: v.sampleData ?? {},
@@ -143,6 +144,7 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
   const readOnly = version.status !== 'Draft' || !canEdit
   const [state, actions] = useDesignerState(useMemo(() => toDraft(version), [version]))
   const draft = state.history.present
+  const email = draft.layout.email // an email template (ADR 0079): one column of blocks, no pages
   const dirty = draft !== state.saved
   const etag = useRef(loaded.etag)
 
@@ -162,13 +164,17 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
 
   const fields = useMemo(() => schemaFields(draft.dataSchema), [draft.dataSchema])
   const located = useMemo(() => allElements(draft.layout), [draft.layout])
-  const used = useMemo(() => usedPaths(located.map((l) => l.element)), [located])
+  const used = useMemo(() => {
+    const paths = usedPaths(located.map((l) => l.element))
+    if (email) for (const b of emailBindings(email)) paths.add(b.path)
+    return paths
+  }, [located, email])
   const designIssues = useMemo(() => validateDesign(draft.layout, draft.pageSettings, draft.dataSchema), [draft.layout, draft.pageSettings, draft.dataSchema])
   const issues = useMemo(() => [...designIssues, ...serverIssues], [designIssues, serverIssues])
   const errorCount = issues.filter((i) => i.severity === 'error').length
   // Unmapped = bound to a path the data model lacks, or no field chosen yet (the prototype's "unmapped field").
   const unmappedCount = issues.filter((i) => i.code === 'binding.unmapped' || i.code === 'binding.required').length
-  const boundCount = located.filter((l) => l.element.type === 'field' || l.element.type === 'table' || (l.element.type === 'text' && /\{\{/.test(l.element.props.text)) || !!l.element.showWhen || (l.element.type === 'grid' && l.element.props.rows.some((r) => r.cells.some((c) => /\{\{/.test(c.text))))).length
+  const boundCount = located.filter((l) => l.element.type === 'field' || l.element.type === 'table' || (l.element.type === 'button' && /\{\{/.test(l.element.props.label + l.element.props.link)) || (l.element.type === 'text' && /\{\{/.test(l.element.props.text)) || !!l.element.showWhen || (l.element.type === 'grid' && l.element.props.rows.some((r) => r.cells.some((c) => /\{\{/.test(c.text))))).length
   const flagged = useMemo(() => {
     const m = new Map<string, 'error' | 'warning'>()
     for (const i of issues) if (i.elementId && m.get(i.elementId) !== 'error') m.set(i.elementId, i.severity)
@@ -176,7 +182,7 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
   }, [issues])
   // A published version shows the shared images frozen on it (ADR 0050); a draft the current pictures.
   const images = version.status === 'Draft' ? null : version.images
-  const ctx = useMemo(() => ({ fields, sampleData: draft.sampleData, showSample, images }), [fields, draft.sampleData, showSample, images])
+  const ctx = useMemo(() => ({ fields, sampleData: draft.sampleData, showSample, images, email: email && (email.theme ?? {}) }), [fields, draft.sampleData, showSample, images, email])
 
   // ---------- adding elements ----------
 
@@ -192,7 +198,7 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
           if (found.region === 'body') index = found.index + 1
         }
       } else if (sel?.kind === 'region') region = sel.region
-      if (!region || !canPlace(type, region)) region = canPlace(type, 'body') ? 'body' : 'header'
+      if (!region || !canPlace(type, region, !!draft.layout.email)) region = draft.layout.email || canPlace(type, 'body') ? 'body' : 'header'
       return { region, index }
     },
     [state.selection, draft.layout],
@@ -266,7 +272,7 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
   const onDrop = (payload: DragPayload, target: DropTarget) => {
     const t = target.region === 'body' ? { region: target.region, index: target.index } : { region: target.region, at: target.at }
     if (payload.kind === 'new') {
-      if (!canPlace(payload.type, target.region)) {
+      if (!canPlace(payload.type, target.region, !!email)) {
         setBanner({ tone: 'warn', message: `${typeLabel(payload.type)} can't go in the ${target.region}.` })
         return
       }
@@ -329,7 +335,7 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
     const snapshot = draft
     setBusy('save')
     try {
-      const { etag: next } = await templatesApi.saveDraft(template.id, snapshot, etag.current)
+      const { etag: next } = await templatesApi.saveDraft(template.id, { ...snapshot, layout: toApiLayout(snapshot.layout), pageSettings: snapshot.layout.email ? null : snapshot.pageSettings }, etag.current)
       etag.current = next
       actions.markSaved(snapshot)
       setServerIssues([])
@@ -463,7 +469,7 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
       </p>
 
       <aside aria-label="Components and data" className="min-h-0 overflow-auto border-r border-line bg-surface max-lg:order-2">
-        <Palette disabled={readOnly} onAdd={onAddType} />
+        <Palette disabled={readOnly} email={!!email} onAdd={onAddType} />
         <DataModel
           fields={fields}
           used={used}
@@ -482,6 +488,7 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
           </Link>
           <span className="mr-1.5 text-sm font-semibold">{template.name}</span>
           {statusPill}
+          {email && <StatusPill tone="neutral">Email</StatusPill>}
           <CategoryPicker template={template} canEdit={canEdit} />
           <FormatPicker current={template.formatKey ?? null} canEdit={canEdit} save={async (key) => (await templatesApi.setFormat(template.id, key)).formatKey ?? null} />
           {dirty && <span className="text-xs text-ink-3">Unsaved changes</span>}
@@ -503,13 +510,13 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
             <ZoomIn />
           </Button>
           <Sep />
-          {canEdit && !readOnly && (
+          {canEdit && !readOnly && !email && (
             <Button size="sm" onClick={() => setImportOpen(true)} title="Start from a Word (.docx) or RTF document">
               <FileUp /> Import document
             </Button>
           )}
           <Switch label="Sample data" checked={showSample} onCheckedChange={setShowSample} />
-          <Switch label="Grid" checked={showGrid} onCheckedChange={setShowGrid} />
+          {!email && <Switch label="Grid" checked={showGrid} onCheckedChange={setShowGrid} />}
           <div className="flex-1" />
           <Button size="sm" aria-pressed={previewOpen} disabled={readOnly} title={readOnly ? 'Preview renders the draft; start a new draft to preview.' : undefined} onClick={() => setPreviewOpen((o) => !o)}>
             <Eye /> Preview
@@ -583,6 +590,7 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
               templateId={template.id}
               revision={previewRevision}
               dirty={dirty}
+              email={!!email}
               onSave={() => void save()}
               onClose={() => setPreviewOpen(false)}
               onSelectElement={selectElement}
@@ -630,9 +638,11 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
           >
             {issues.length === 0 ? 'No problems' : `${errorCount} error${errorCount === 1 ? '' : 's'}, ${issues.length - errorCount} warning${issues.length - errorCount === 1 ? '' : 's'}`}
           </button>
-          <span className="flex items-center gap-1.5">
-            <Ruler className="size-3.5" aria-hidden="true" /> Snap 1 mm (Alt: 0.1)
-          </span>
+          {!email && (
+            <span className="flex items-center gap-1.5">
+              <Ruler className="size-3.5" aria-hidden="true" /> Snap 1 mm (Alt: 0.1)
+            </span>
+          )}
           <span className="ml-auto text-ink-3">
             {readOnly
               ? `Published ${version.publishedAt ? new Date(version.publishedAt).toLocaleString('en-GB') : ''}`

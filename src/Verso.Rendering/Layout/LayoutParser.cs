@@ -149,6 +149,12 @@ public static partial class LayoutParser
         }
 
         ctx.AllowOnly(region, path, "blocks");
+        return ParseBlocks(region, path, FlowRegionTypes, ctx);
+    }
+
+    /// <summary>The blocks under <paramref name="region"/>: a page's body, or an email's column (ADR 0079).</summary>
+    private static FlowRegion ParseBlocks(JsonElement region, string path, string[] allowedTypes, Context ctx)
+    {
         var blocks = new List<FlowBlock>();
         foreach (var (item, itemPath) in ctx.Array(region, path, "blocks"))
         {
@@ -159,7 +165,7 @@ public static partial class LayoutParser
 
             ctx.AllowOnly(item, itemPath, "id", "type", "spaceBeforeMm", "props", "showWhen");
             var space = ctx.Number(item, itemPath, "spaceBeforeMm", 0, 100, required: false) ?? 0;
-            var element = ParseElement(item, itemPath, FlowRegionTypes, ctx);
+            var element = ParseElement(item, itemPath, allowedTypes, ctx);
             var showWhen = ParseShowWhen(item, itemPath, ctx);
             if (element is not null)
             {
@@ -222,6 +228,7 @@ public static partial class LayoutParser
             "image" => ParseImage(id, props, propsPath, ctx),
             "barcode" => ParseBarcode(id, props, propsPath, ctx),
             "signature" => ParseSignature(id, props, propsPath, ctx),
+            "button" => ParseButton(id, props, propsPath, ctx),
             _ => null,
         };
     }
@@ -382,7 +389,7 @@ public static partial class LayoutParser
     {
         ctx.AllowOnly(props, path, "thicknessPt", "color");
         var thickness = ctx.Number(props, path, "thicknessPt", 0.25m, 6, required: false) ?? 0.75m;
-        var color = ctx.Color(props, path, "color") ?? "#1A232C";
+        var color = ctx.Color(props, path, "color") ?? (ctx.Email ? "" : "#1A232C"); // an email's divider follows its theme
         return new DividerElement(id, thickness, color);
     }
 
@@ -397,9 +404,18 @@ public static partial class LayoutParser
 
     private static ImageElement? ParseImage(string id, JsonElement props, string path, Context ctx)
     {
-        ctx.AllowOnly(props, path, "src", "shared", "alt", "fit");
-        var alt = ctx.String(props, path, "alt", required: false, maxLength: 200, allowEmpty: true) ?? "";
-        var fit = ctx.Enum(props, path, "fit", ImageFit.Contain);
+        // In an email (ADR 0079) a picture has a width, a side and perhaps a link; its description is required because mail programs hide pictures at first.
+        ctx.AllowOnly(props, path, ctx.Email ? ["src", "shared", "alt", "widthPx", "align", "link"] : ["src", "shared", "alt", "fit"]);
+        var alt = ctx.String(props, path, "alt", required: ctx.Email, maxLength: 200, allowEmpty: !ctx.Email) ?? "";
+        var fit = ctx.Email ? ImageFit.Contain : ctx.Enum(props, path, "fit", ImageFit.Contain);
+        var width = ctx.Email ? ctx.Number(props, path, "widthPx", 16, MaxEmailImageWidthPx, required: true) ?? 0 : 0;
+        if (width != decimal.Truncate(width))
+        {
+            ctx.Error($"{path}.widthPx", "Must be a whole number.");
+        }
+
+        var align = ctx.Email ? ctx.Enum(props, path, "align", TextAlign.Left) : TextAlign.Left;
+        var link = ctx.Email ? EmailLinkOf(props, path, required: false, ctx) : null;
         if (props.TryGetProperty("shared", out _))
         {
             // A shared image (ADR 0050): the layout names it by key and holds no picture of its own.
@@ -416,7 +432,7 @@ public static partial class LayoutParser
                 return null;
             }
 
-            return key is null ? null : new ImageElement(id, "", alt, fit, key);
+            return key is null ? null : new ImageElement(id, "", alt, fit, key, (int)width, align, link);
         }
 
         var src = ctx.String(props, path, "src", required: true, maxLength: MaxImageDataUriChars);
@@ -432,7 +448,7 @@ public static partial class LayoutParser
             return null;
         }
 
-        return new ImageElement(id, src, alt, fit);
+        return new ImageElement(id, src, alt, fit, null, (int)width, align, link);
 
         static bool IsBase64(string s)
         {
@@ -582,17 +598,17 @@ public static partial class LayoutParser
     {
         if (!props.TryGetProperty("style", out var style))
         {
-            return baseStyle ?? TextStyle.Default;
+            return baseStyle ?? ctx.BaseStyle;
         }
 
         var stylePath = $"{path}.style";
         if (!ctx.RequireObject(style, stylePath))
         {
-            return baseStyle ?? TextStyle.Default;
+            return baseStyle ?? ctx.BaseStyle;
         }
 
         ctx.AllowOnly(style, stylePath, "fontSizePt", "bold", "italic", "align", "color", "font");
-        var d = baseStyle ?? TextStyle.Default;
+        var d = baseStyle ?? ctx.BaseStyle;
         return new TextStyle(
             ctx.Number(style, stylePath, "fontSizePt", 5, 48, required: false) ?? d.FontSizePt,
             ctx.Bool(style, stylePath, "bold") ?? d.Bold,
@@ -608,6 +624,12 @@ public static partial class LayoutParser
         public List<LayoutError> Errors { get; } = [];
         public HashSet<string> Ids { get; } = new(StringComparer.Ordinal);
         public int ElementCount { get; set; }
+
+        /// <summary>Parsing an email's blocks (ADR 0079) rather than a page.</summary>
+        public bool Email { get; set; }
+
+        /// <summary>What style properties left out fall back to.</summary>
+        public TextStyle BaseStyle { get; set; } = TextStyle.Default;
 
         public void Error(string path, string message) => Errors.Add(new LayoutError(path, message));
 

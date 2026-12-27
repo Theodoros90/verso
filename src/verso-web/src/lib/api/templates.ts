@@ -14,17 +14,18 @@ import type {
 const base = '/api/v1/templates'
 
 export interface DraftContent {
-  pageSettings: PageSettingsDto
+  /** Null for an email template (ADR 0079), which has no pages. */
+  pageSettings: PageSettingsDto | null
   layout: unknown
   dataSchema: unknown
   sampleData: unknown
 }
 
 export const templatesApi = {
-  /** `categoryId`: a category id, or 'none' for templates without a category. */
-  list: (page = 1, pageSize = 100, signal?: AbortSignal, categoryId?: string) =>
+  /** `categoryId`: a category id, or 'none' for templates without a category. `kind`: document templates or email templates only (ADR 0079). */
+  list: (page = 1, pageSize = 100, signal?: AbortSignal, categoryId?: string, kind?: 'document' | 'email') =>
     request<PageResultOfTemplateSummaryDto>(
-      `${base}?page=${page}&pageSize=${pageSize}${categoryId ? `&categoryId=${encodeURIComponent(categoryId)}` : ''}`,
+      `${base}?page=${page}&pageSize=${pageSize}${categoryId ? `&categoryId=${encodeURIComponent(categoryId)}` : ''}${kind ? `&kind=${kind}` : ''}`,
       { signal },
     ).then((r) => r.body),
 

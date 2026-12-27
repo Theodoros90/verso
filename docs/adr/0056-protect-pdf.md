@@ -132,3 +132,7 @@ The step runs for real in a test run, because it changes nothing outside Verso. 
 ## Correction (2026-12-27): where Archive goes
 
 Sections 6 and 7, the sample and the text of the warning `protect.archive_after` used to put Archive before Protect PDF on one path. Archive ends a path, so that flow could not be built. They now archive the open original on its own branch of a Parallel branches step, and the branch that sends the locked copy ends in its own Archive. How the step works did not change.
+
+## Addendum 2 (2026-12-27): the password in an email template
+
+`protect.password_with_document` also reads the email template of the HTML email that is sent ([ADR 0079](0079-email-templates.md)): when the workflow is published, and again when a run is submitted, because a newer template version may have added the field. A refused submission answers 409 and starts nothing.

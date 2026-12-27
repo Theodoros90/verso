@@ -72,7 +72,12 @@ public sealed record BoxElement(string Id, string BorderColor, string? Fill, dec
 /// An embedded PNG or JPEG (<c>data:</c> URI). External URLs are never allowed. With <paramref name="Shared"/> the picture is a shared image
 /// (ADR 0050) named by its key: the layout holds no picture, <paramref name="DataUri"/> is empty until <see cref="SharedImages.Bind"/> fills it in.
 /// </summary>
-public sealed record ImageElement(string Id, string DataUri, string Alt, ImageFit Fit, string? Shared = null) : LayoutElement(Id);
+/// <param name="WidthPx">Emails only (ADR 0079), with <paramref name="Align"/> and <paramref name="Link"/>: the width in pixels.</param>
+public sealed record ImageElement(
+    string Id, string DataUri, string Alt, ImageFit Fit, string? Shared = null, int WidthPx = 0, TextAlign Align = TextAlign.Left, string? Link = null) : LayoutElement(Id);
+
+/// <summary>A button in an email template (ADR 0079). <paramref name="Color"/> null uses the theme's accent colour.</summary>
+public sealed record ButtonElement(string Id, string Label, string Link, string? Color, TextAlign Align) : LayoutElement(Id);
 
 public sealed record SignatureElement(string Id, string Label) : LayoutElement(Id);
 

@@ -314,8 +314,7 @@ public static class SharedImageFreezer
     /// </summary>
     public static async Task<(string? Images, string? Unknown)> FreezeAsync(IVersoDbContext db, string layoutJson, CancellationToken ct)
     {
-        var (layout, _) = LayoutParser.Parse(layoutJson);
-        var keys = layout is null ? [] : SharedImages.Keys(layout);
+        var keys = LayoutParser.SharedImageKeys(layoutJson); // a page's or an email's (ADR 0079)
         if (keys.Count == 0)
         {
             return (null, null);

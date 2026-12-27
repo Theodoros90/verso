@@ -19,8 +19,19 @@ type ListState = { kind: 'loading' } | { kind: 'error'; message: string } | { ki
 
 const dateFormat = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 
-/** Mini page thumbnail from the design reference (.tpl-thumb / .mini). Decorative. */
-function Thumb() {
+/** Mini page thumbnail from the design reference (.tpl-thumb / .mini); an email template gets a message with a button. Decorative. */
+function Thumb({ email }: { email: boolean }) {
+  if (email)
+    return (
+      <div aria-hidden="true" className="grid h-[120px] place-items-center bg-[var(--stage)]">
+        <div className="w-[104px] border-t-[3px] border-[#1A3442] bg-white p-2.5 shadow-[var(--sheet-shadow)]">
+          <i className="mb-[7px] block h-[6px] w-[55%] rounded-sm bg-[#1A232C]" />
+          <i className="mb-[5px] block h-1 rounded-sm bg-[#DCE2E8]" />
+          <i className="mb-[8px] block h-1 w-[80%] rounded-sm bg-[#DCE2E8]" />
+          <i className="block h-[11px] w-[45%] rounded-[3px] bg-[#1A3442]" />
+        </div>
+      </div>
+    )
   return (
     <div aria-hidden="true" className="grid h-[120px] place-items-end justify-center bg-[var(--stage)] pt-3.5">
       <div className="h-[106px] w-[120px] bg-white p-2.5 shadow-[var(--sheet-shadow)]">
@@ -41,6 +52,8 @@ export function TemplateListPage() {
   const [categories, setCategories] = useState<DocumentCategoryDto[]>([])
   const [params, setParams] = useSearchParams()
   const categoryFilter = params.get('category') ?? ''
+  const kindParam = params.get('kind')
+  const kindFilter = kindParam === 'document' || kindParam === 'email' ? kindParam : ''
   const permissions = usePermissions()
   const canCreate = permissions.templateAuthoring
   const canDelete = permissions.administer
@@ -61,25 +74,31 @@ export function TemplateListPage() {
   useEffect(() => {
     const controller = new AbortController()
     templatesApi
-      .list(1, 100, controller.signal, categoryFilter || undefined)
+      .list(1, 100, controller.signal, categoryFilter || undefined, kindFilter || undefined)
       .then((page) => setState({ kind: 'ready', items: page.items }))
       .catch((e: unknown) => {
         if (e instanceof DOMException && e.name === 'AbortError') return
         setState({ kind: 'error', message: e instanceof Error ? e.message : 'Could not load templates.' })
       })
     return () => controller.abort()
-  }, [categoryFilter, reloads])
+  }, [categoryFilter, kindFilter, reloads])
 
-  const setFilter = (value: string) => {
+  const setFilter = (name: 'category' | 'kind', value: string) => {
     setState({ kind: 'loading' })
-    setParams(value ? { category: value } : {}, { replace: true })
+    const next = { category: categoryFilter, kind: kindFilter, [name]: value }
+    setParams(Object.fromEntries(Object.entries(next).filter(([, v]) => v)), { replace: true })
   }
 
   return (
     <div className="max-w-[1440px] px-4 pt-6 pb-10 md:px-7">
       <div className="mb-5 flex flex-wrap items-center gap-3">
-        <p className="max-w-prose text-ink-2">Invoice templates. Open one to edit its draft, or create a new one.</p>
-        <Select aria-label="Filter by category" value={categoryFilter} onChange={(e) => setFilter(e.target.value)} className="ml-auto w-auto">
+        <p className="max-w-prose text-ink-2">Document and email templates. Open one to edit its draft, or create a new one.</p>
+        <Select aria-label="Filter by kind" value={kindFilter} onChange={(e) => setFilter('kind', e.target.value)} className="ml-auto w-auto">
+          <option value="">Documents and emails</option>
+          <option value="document">Documents</option>
+          <option value="email">Emails</option>
+        </Select>
+        <Select aria-label="Filter by category" value={categoryFilter} onChange={(e) => setFilter('category', e.target.value)} className="w-auto">
           <option value="">All categories</option>
           <option value="none">Uncategorized</option>
           {categories.map((c) => (
@@ -108,8 +127,8 @@ export function TemplateListPage() {
       )}
       {state.kind === 'ready' && state.items.length === 0 && (
         <section className="max-w-xl rounded-lg border border-dashed border-line-strong bg-surface p-6">
-          <h2 className="mb-1 text-[14.5px] font-semibold">{categoryFilter ? 'No templates in this category' : 'No templates yet'}</h2>
-          <p className="text-ink-2">{categoryFilter ? 'Choose another category or show all templates.' : 'Create the first template to start designing.'}</p>
+          <h2 className="mb-1 text-[14.5px] font-semibold">{categoryFilter ? 'No templates in this category' : kindFilter ? 'No templates of this kind' : 'No templates yet'}</h2>
+          <p className="text-ink-2">{categoryFilter || kindFilter ? 'Choose another filter or show all templates.' : 'Create the first template to start designing.'}</p>
         </section>
       )}
       {state.kind === 'ready' && state.items.length > 0 && (
@@ -120,13 +139,14 @@ export function TemplateListPage() {
                 to={`/templates/${t.id}`}
                 className="block overflow-hidden rounded-[10px] border border-line bg-surface text-ink no-underline hover:border-line-strong"
               >
-                <Thumb />
+                <Thumb email={t.kind === 'email'} />
                 <div className="px-3 py-2.5">
                   <div className="truncate text-[13.5px] font-semibold">{t.name}</div>
                   <div className="font-mono text-[11.5px] text-ink-3">{t.key}</div>
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                     {t.latestPublishedVersion != null && <StatusPill tone="ok">v{t.latestPublishedVersion}</StatusPill>}
                     {t.hasDraft && <StatusPill tone="warn">Draft</StatusPill>}
+                    {t.kind === 'email' && <StatusPill tone="neutral">Email</StatusPill>}
                     {t.categoryName && <StatusPill tone="neutral">{t.categoryName}</StatusPill>}
                   </div>
                   <div className="mt-1 text-[12px] text-ink-3">Edited {dateFormat.format(new Date(t.updatedAt))}</div>
@@ -178,6 +198,7 @@ const KEY_PATTERN = /^[A-Z][A-Z0-9-]{1,31}$/
 
 function NewTemplateDialog({ open, onOpenChange, categories }: { open: boolean; onOpenChange: (open: boolean) => void; categories: DocumentCategoryDto[] }) {
   const navigate = useNavigate()
+  const [kind, setKind] = useState<'document' | 'email'>('document')
   const [key, setKey] = useState('')
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
@@ -195,7 +216,7 @@ function NewTemplateDialog({ open, onOpenChange, categories }: { open: boolean; 
 
     setBusy(true)
     try {
-      const created = await templatesApi.create({ key, name: name.trim(), description: description.trim() || null, documentType: 'Invoice', categoryId: categoryId || undefined })
+      const created = await templatesApi.create({ key, name: name.trim(), description: description.trim() || null, documentType: 'Invoice', categoryId: categoryId || undefined, kind: kind === 'email' ? kind : undefined })
       navigate(`/templates/${created.id}`)
     } catch (error) {
       if (error instanceof ApiError) {
@@ -216,7 +237,7 @@ function NewTemplateDialog({ open, onOpenChange, categories }: { open: boolean; 
       open={open}
       onOpenChange={onOpenChange}
       title="New template"
-      description="It starts as an empty draft. The key can't be changed later."
+      description="It starts as a draft. The kind and the key can't be changed later."
       footer={
         <>
           <Button onClick={() => onOpenChange(false)}>Cancel</Button>
@@ -227,7 +248,13 @@ function NewTemplateDialog({ open, onOpenChange, categories }: { open: boolean; 
       }
     >
       <form id="new-template" onSubmit={submit} className="flex flex-col gap-3.5" noValidate>
-        <Field label="Key" htmlFor="tpl-key" hint="For example INV-STD" error={errors.key}>
+        <Field label="Kind" htmlFor="tpl-kind" error={errors.kind} hint={kind === 'email' ? 'A designed message for Generate HTML email. It starts with a short example.' : 'Pages for PDF and Word documents.'}>
+          <Select id="tpl-kind" value={kind} onChange={(e) => setKind(e.target.value as 'document' | 'email')}>
+            <option value="document">Document</option>
+            <option value="email">Email</option>
+          </Select>
+        </Field>
+        <Field label="Key" htmlFor="tpl-key" hint={kind === 'email' ? 'For example EML-INVOICE' : 'For example INV-STD'} error={errors.key}>
           <Input id="tpl-key" value={key} onChange={(e) => setKey(e.target.value.toUpperCase())} aria-invalid={!!errors.key} className="font-mono" autoFocus />
         </Field>
         <Field label="Name" htmlFor="tpl-name" error={errors.name}>

@@ -114,6 +114,7 @@ public sealed class AssistantContextBuilder(IVersoDbContext db, ICurrentUser use
                 ["key"] = t.Key,
                 ["name"] = t.Name,
                 ["documentType"] = t.DocumentType.ToString(),
+                ["kind"] = Templates.TemplateKinds.Name(t.Kind),
                 ["category"] = t.CategoryId is { } c ? categories.GetValueOrDefault(c) : null,
                 ["latestVersion"] = v.VersionNumber,
                 ["latestStatus"] = v.Status.ToString(),

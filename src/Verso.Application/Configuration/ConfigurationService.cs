@@ -14,10 +14,13 @@ namespace Verso.Application.Configuration;
 
 public sealed record ConfigurationExportRequest(IReadOnlyList<Guid>? TemplateIds, IReadOnlyList<Guid>? WorkflowIds, string? Environment);
 
-/// <summary>A template as carried between environments: its latest published version, or its draft when nothing is published.</summary>
+/// <summary>
+/// A template as carried between environments: its latest published version, or its draft when nothing is published. Without a <c>kind</c> (a package
+/// made before ADR 0079) it is a document template; an email template carries no page settings.
+/// </summary>
 public sealed record PackageTemplate(
     string? Key, string? Name, string? Description, string? DocumentType, bool Published,
-    PageSettingsDto? PageSettings, JsonElement? Layout, JsonElement? DataSchema, JsonElement? SampleData);
+    PageSettingsDto? PageSettings, JsonElement? Layout, JsonElement? DataSchema, JsonElement? SampleData, string? Kind = null);
 
 /// <summary>A workflow as carried between environments. Document steps name their template by key (<c>config.templateKey</c>), not by id.</summary>
 public sealed record PackageWorkflow(string? Key, string? Name, string? Description, JsonElement? Definition);
@@ -90,8 +93,8 @@ public sealed class ConfigurationService(IVersoDbContext db, ICurrentUser user, 
             var p = source.Content.PageSettings;
             return new PackageTemplate(
                 t.Key, t.Name, t.Description, t.DocumentType.ToString(), t.LatestPublished is not null,
-                new PageSettingsDto(p.Size, p.Orientation, new MarginsDto(p.MarginTopMm, p.MarginRightMm, p.MarginBottomMm, p.MarginLeftMm)),
-                Parse(source.Content.Layout), Parse(source.Content.DataSchema), Parse(source.Content.SampleData));
+                t.Kind == TemplateKind.Email ? null : new PageSettingsDto(p.Size, p.Orientation, new MarginsDto(p.MarginTopMm, p.MarginRightMm, p.MarginBottomMm, p.MarginLeftMm)),
+                Parse(source.Content.Layout), Parse(source.Content.DataSchema), Parse(source.Content.SampleData), TemplateKinds.Name(t.Kind));
         }).ToList();
 
         var packageWorkflows = workflows.Select(w =>
@@ -171,9 +174,9 @@ public sealed class ConfigurationService(IVersoDbContext db, ICurrentUser user, 
             var key = item.Key!;
             if (!existingTemplates.TryGetValue(key, out var template))
             {
-                template = Template.Create(key, item.Name!.Trim(), Blank(item.Description), types[i], content, user.Id, now);
+                template = Template.Create(key, item.Name!.Trim(), Blank(item.Description), types[i], content, user.Id, now, TemplateKinds.Parse(item.Kind)!.Value);
                 db.Templates.Add(template);
-                Audit(TemplateService.EntityType, TemplateService.Actions.Created, template.Id, now, new { key, viaImport = true });
+                Audit(TemplateService.EntityType, TemplateService.Actions.Created, template.Id, now, new { key, kind = TemplateKinds.Name(template.Kind), viaImport = true });
                 var message = "Created as a draft.";
                 if (item.Published)
                 {
@@ -183,6 +186,12 @@ public sealed class ConfigurationService(IVersoDbContext db, ICurrentUser user, 
 
                 idsByKey[key] = template.Id;
                 results.Add(new("template", key, item.Name!, "created", message));
+                continue;
+            }
+
+            if (template.Kind != TemplateKinds.Parse(item.Kind))
+            {
+                results.Add(new("template", key, template.Name, "skipped", $"The template with this key here is of another kind ({TemplateKinds.Name(template.Kind)})."));
                 continue;
             }
 
@@ -292,7 +301,7 @@ public sealed class ConfigurationService(IVersoDbContext db, ICurrentUser user, 
     {
         var path = $"package.templates[{index}]";
         content = null;
-        if (TemplateValidation.ValidateCreate(new CreateTemplateRequest(item.Key, item.Name, item.Description, item.DocumentType), out type) is { } identity)
+        if (TemplateValidation.ValidateCreate(new CreateTemplateRequest(item.Key, item.Name, item.Description, item.DocumentType, Kind: item.Kind), out type) is { } identity)
         {
             foreach (var (field, messages) in identity)
             {
@@ -300,7 +309,7 @@ public sealed class ConfigurationService(IVersoDbContext db, ICurrentUser user, 
             }
         }
 
-        if (TemplateValidation.ValidateContent(new SaveDraftRequest(item.PageSettings, item.Layout, item.DataSchema, item.SampleData), out content) is { } contentErrors)
+        if (TemplateValidation.ValidateContent(new SaveDraftRequest(item.PageSettings, item.Layout, item.DataSchema, item.SampleData), TemplateKinds.Parse(item.Kind) ?? TemplateKind.Document, out content) is { } contentErrors)
         {
             foreach (var (field, messages) in contentErrors)
             {

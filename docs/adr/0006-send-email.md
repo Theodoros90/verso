@@ -48,3 +48,7 @@ Verso can already build an HTML email body (ADR 0004) and a PDF or Word file, an
 ## Addendum 2 (2026-12-26): an HTML email with a document attached
 
 `attach` has a third choice, `html-and-document`: the path's latest HTML email is the message and its latest other document is attached. See [ADR 0077](0077-html-email-with-attachment.md). Decision 5 is unchanged for `none` and `document`.
+
+## Addendum 3 (2026-12-27): subject and pictures of a designed email
+
+`subjectFrom` `html-email` takes the subject of the HTML email being sent, and PNG and JPEG pictures inside a Verso HTML email are sent as inline parts (`cid:`). See [ADR 0079](0079-email-templates.md). A message without pictures is sent as before.

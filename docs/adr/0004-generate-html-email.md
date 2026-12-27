@@ -21,3 +21,7 @@ PDF and DOCX steps render a published template version (a page layout). An email
 - An HTML email file is not previewed in the UI (download only); a preview would need a sandboxed frame and is not part of this change.
 - Layout is a fixed single column. More presets, images (logo) or several buttons need renderer changes.
 - Not done: sending (SMTP), attaching the PDF, a plain-text file next to the HTML, email templates with their own versions.
+
+## Addendum 1 (2026-12-27): email templates
+
+Decision 1 ("no new template kind") no longer holds: [ADR 0079](0079-email-templates.md) adds email templates with their own versions, pictures and rows, and the step's `source` setting chooses between one of them and the texts typed in the step. Typed steps work exactly as described here.
