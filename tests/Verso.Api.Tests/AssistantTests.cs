@@ -325,6 +325,28 @@ public sealed class AssistantTests(MigratedDatabaseFixture fixture)
         Assert.Equal(4_000, new AssistantOptions { MaxContextChars = 100 }.ContextLimit); // clamped
     }
 
+    [Fact]
+    public void Run_counts_of_very_many_workflows_do_not_push_the_failed_runs_out_of_the_context()
+    {
+        var context = new JsonObject
+        {
+            ["runsLast24Hours"] = new JsonArray([.. Enumerable.Range(0, 200).Select(n => (JsonNode)new JsonObject { ["workflow"] = $"workflow-{n}", ["status"] = "Succeeded", ["count"] = 200 - n })]),
+            ["workflows"] = new JsonArray(new JsonObject { ["id"] = "w1", ["steps"] = new JsonArray() }),
+            ["templates"] = new JsonArray(new JsonObject { ["id"] = "t1" }),
+            ["failedOrRejectedRuns"] = new JsonArray(new JsonObject { ["id"] = "r1" }),
+        };
+
+        var fitted = AssistantContextBuilder.Fit(context, 4_000);
+
+        Assert.True(fitted.Length <= 4_000);
+        foreach (var kept in new[] { "r1", "w1", "t1", "workflow-0" })
+        {
+            Assert.Contains($"\"{kept}\"", fitted, StringComparison.Ordinal);
+        }
+
+        Assert.DoesNotContain("workflow-199", fitted, StringComparison.Ordinal); // the smallest counts go first
+    }
+
     private sealed class Shifted(TimeSpan offset) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + offset;

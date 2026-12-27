@@ -169,7 +169,7 @@ public sealed class AssistantContextBuilder(IVersoDbContext db, ICurrentUser use
         {
             ["now"] = now.ToString("O"),
             ["runDataIncluded"] = runData,
-            ["runsLast24Hours"] = new JsonArray([.. counts.OrderBy(c => c.WorkflowKey, StringComparer.Ordinal).ThenBy(c => c.Status)
+            ["runsLast24Hours"] = new JsonArray([.. counts.OrderByDescending(c => c.Count).ThenBy(c => c.WorkflowKey, StringComparer.Ordinal).ThenBy(c => c.Status)
                 .Select(c => (JsonNode)new JsonObject { ["workflow"] = c.WorkflowKey, ["status"] = c.Status.ToString(), ["count"] = c.Count })]),
             ["failedOrRejectedRuns"] = problemList,
             ["templates"] = templateList,
@@ -332,6 +332,7 @@ public sealed class AssistantContextBuilder(IVersoDbContext db, ICurrentUser use
     /// <summary>
     /// Serialises the context within <paramref name="max"/> characters (<c>Assistant:MaxContextChars</c>, set to what the model's window holds): first the
     /// step settings of the least recently changed workflows are left out, then, while still too long, the last entry of the longest list is dropped.
+    /// The run counts per workflow are one of those lists (largest count first), so a workspace with very many workflows can't push the failed runs out.
     /// </summary>
     internal static string Fit(JsonObject context, int max)
     {
@@ -347,7 +348,7 @@ public sealed class AssistantContextBuilder(IVersoDbContext db, ICurrentUser use
             json = context.ToJsonString(AssistantJson.Options);
         }
 
-        var lists = new[] { workflows, (JsonArray)context["templates"]!, (JsonArray)context["failedOrRejectedRuns"]! };
+        var lists = new[] { workflows, (JsonArray)context["templates"]!, (JsonArray)context["failedOrRejectedRuns"]!, context["runsLast24Hours"] as JsonArray ?? [] };
         while (json.Length > max && lists.Any(l => l.Count > 0))
         {
             var longest = lists.Where(l => l.Count > 0).MaxBy(l => l.ToJsonString(AssistantJson.Options).Length)!;
