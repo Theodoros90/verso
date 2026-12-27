@@ -26,7 +26,7 @@ public sealed partial class FormatSettingsApiTests(MigratedDatabaseFixture fixtu
         ["decimalSeparator"] = ",", ["thousandsSeparator"] = ".", ["currencySymbol"] = "€", ["currencyPosition"] = "after", ["currencySpaced"] = true,
     };
 
-    private static JsonObject Defaults()
+    internal static JsonObject Defaults()
     {
         var d = FormatOptions.Default;
         return new JsonObject

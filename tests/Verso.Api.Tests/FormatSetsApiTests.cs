@@ -11,13 +11,25 @@ namespace Verso.Api.Tests;
 
 /// <summary>Several named format sets, one the default, and the choice of one per template and workflow (ADR 0053).</summary>
 [Collection(ApiTestGroup.Name)]
-public sealed class FormatSetsApiTests(MigratedDatabaseFixture fixture) : IDisposable
+public sealed class FormatSetsApiTests(MigratedDatabaseFixture fixture) : IAsyncLifetime, IDisposable
 {
     private const string Route = "/api/v1/format-sets";
     private readonly HttpClient _client = fixture.Factory.CreateClient();
     private readonly TestDocumentStore _store = new();
     private readonly RecordingExecutionJobs _jobs = new();
     private ExecutionTestKit Kit => new(fixture.Factory, _client);
+
+    /// <summary>
+    /// A new database has no set, and the first one made becomes the default. Saving the default settings makes the set "default", so a test's own set is
+    /// an ordinary one whichever test runs first.
+    /// </summary>
+    public async Task InitializeAsync()
+    {
+        using var response = await _client.PutAsJsonAsync(new Uri("/api/v1/format-settings", UriKind.Relative), FormatSettingsApiTests.Defaults());
+        Assert.True(response.StatusCode == HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+    }
+
+    public Task DisposeAsync() => Task.CompletedTask;
 
     public void Dispose()
     {
