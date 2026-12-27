@@ -177,6 +177,7 @@ app.MapFormatSettingsEndpoints();
 app.MapSharedImageEndpoints();
 app.MapScriptLibraryEndpoints();
 app.MapDatabaseCommandEndpoints();
+app.MapExcelTemplateEndpoints();
 app.MapEmailRelayEndpoints();
 app.MapDatabaseConnectionEndpoints();
 app.MapMailboxConnectionEndpoints();

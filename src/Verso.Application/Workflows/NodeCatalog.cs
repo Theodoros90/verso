@@ -1194,22 +1194,25 @@ public static class NodeCatalog
             """{ "layout": "invoice", "subject": "Invoice {{invoice.number}}", "preheader": "", "body": "Dear {{customer.name}},\n\nYour invoice {{invoice.number}} is ready.", "buttonLabel": "", "buttonUrl": "", "footer": "", "fileName": "{{invoice.number}}.html", "darkMode": true }"""),
 
         Node(GenerateExcel, "Generate Excel", "doc",
-            "Makes a new Excel workbook (.xlsx) from a list in the run's data (ADR 0065): one row per item, one column per line of 'Columns', a bold header row. The workbook becomes the run's document, so Folder output, Upload to SFTP, Send email and Archive take it. Put it after the step that fetches the list (Query database, Fetch from API, Parse to a list of rows).",
+            "Makes a new Excel workbook (.xlsx) from a list in the run's data (ADR 0065): one row per item, one column per line of 'Columns', a bold header row. Or fills a workbook an administrator designed in Excel, with its logo, formats, charts and sheets (ADR 0078). The workbook becomes the run's document, so Folder output, Upload to SFTP, Send email and Archive take it. Put it after the step that fetches the list (Query database, Fetch from API, Parse to a list of rows).",
             [In], [new PortDto(Executions.GenerateExcelStep.Success, "Success", true), new PortDto(Executions.GenerateExcelStep.Failed, "Failed", false)],
             $$$"""
             { "type": "object",
               "properties": {
-                "list": { "type": "string", "title": "List in the data", "minLength": 1, "maxLength": 200, "x-widget": "mono",
+                "source": { "type": "string", "title": "Make the workbook from", "enum": ["columns", "template"], "x-enumLabels": ["A list with columns", "An Excel template"], "default": "columns" },
+                "template": { "type": "string", "title": "Excel template", "maxLength": 48, "pattern": "^[a-z][a-z0-9-]{0,47}$", "x-widget": "excel-template", "x-showWhen": { "field": "source", "equals": "template" },
+                  "description": "Templates are kept by administrators in Configuration, Excel templates. Their cells say which fields of the data they show." },
+                "list": { "type": "string", "title": "List in the data", "minLength": 1, "maxLength": 200, "x-widget": "mono", "x-showWhen": { "field": "source", "equals": "columns" },
                   "description": "The data path of the list, such as rows or account.entries. Each item must be an object with fields." },
-                "columns": { "type": "string", "title": "Columns (one per line)", "minLength": 1, "maxLength": 4000, "x-widget": "multiline",
+                "columns": { "type": "string", "title": "Columns (one per line)", "minLength": 1, "maxLength": 4000, "x-widget": "multiline", "x-showWhen": { "field": "source", "equals": "columns" },
                   "description": "Header = field in each item, such as 'Customer = name' or 'Amount = amount | number'. A type after | makes the cell text, number or date (yyyy-mm-dd); without one the value keeps the kind it has in the data. Up to 50 columns." },
-                "sheetName": { "type": "string", "title": "Sheet name", "maxLength": 31,
+                "sheetName": { "type": "string", "title": "Sheet name", "maxLength": 31, "x-showWhen": { "field": "source", "equals": "columns" },
                   "description": "Up to 31 characters, none of [ ] : * ? / \\. Empty uses 'Data'." },
                 "fileName": { "type": "string", "title": "Output filename pattern", "minLength": 1, "maxLength": 200, "x-widget": "pattern",
                   "description": "Use fields such as {{customer.id}}-statement.xlsx." } },
-              "required": ["list", "columns", "fileName"] }
+              "required": ["fileName"] }
             """,
-            """{ "list": "rows", "columns": "Name = name\nAmount = amount | number", "sheetName": "Data", "fileName": "report.xlsx" }"""),
+            """{ "source": "columns", "template": "", "list": "rows", "columns": "Name = name\nAmount = amount | number", "sheetName": "Data", "fileName": "report.xlsx" }"""),
 
         Node(GenerateXml, "Generate XML", "doc",
             "Makes an XML file of your own design from the run's data (ADR 0073), such as a payment, statement or import file. An element with v:each=\"payments\" is repeated for each item of the list, one with v:if=\"field\" is left out when the field is empty; declare xmlns:v=\"urn:verso:xml-template\" on the root. The file becomes the run's document, so Folder output, Upload to SFTP, Send email, Deliver via API and Archive take it. With a schema (XSD) the file is checked before it is stored.",

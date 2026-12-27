@@ -161,6 +161,12 @@ export interface CreateCategoryRequest {
   name: string | null
 }
 
+export interface CreateExcelTemplateRequest {
+  key: string | null
+  name: string | null
+  file: string | null
+}
+
 export interface CreateSharedImageRequest {
   key: string | null
   name: string | null
@@ -322,6 +328,32 @@ export interface EntraConfigDto {
 
 export interface EventReceivedDto {
   matched: number
+}
+
+export interface ExcelTemplateDto {
+  key: string
+  name: string
+  isActive: boolean
+  revision: number
+  sizeBytes: number
+  sheets: ExcelTemplateSheet[]
+  updatedAt: string
+  updatedBy: string
+  workflows: number
+  outdated: number
+}
+
+export interface ExcelTemplateRepublishDto {
+  revision: number
+  workflows: RepublishedWorkflowDto[]
+}
+
+export interface ExcelTemplateSheet {
+  name: string
+  hidden: boolean
+  hasNotes: boolean
+  list: string | null
+  placeholders: string[]
 }
 
 export interface ExecutionDocumentDto {
@@ -1287,6 +1319,12 @@ export interface TemplateVersionSummaryDto {
   updatedBy: string
   publishedAt: string | null
   publishedBy: string | null
+}
+
+export interface UpdateExcelTemplateRequest {
+  name: string | null
+  file: string | null
+  revision: number | null
 }
 
 export interface UpdateFormatSettingsRequest {

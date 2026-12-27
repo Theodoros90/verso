@@ -39,6 +39,8 @@ public interface IVersoDbContext
     DbSet<WorkflowVersion> WorkflowVersions { get; }
     DbSet<ScriptLibrary> ScriptLibraries { get; }
     DbSet<DatabaseCommand> DatabaseCommands { get; }
+    DbSet<ExcelTemplate> ExcelTemplates { get; }
+    DbSet<ExcelTemplateRevision> ExcelTemplateRevisions { get; }
     DbSet<Execution> Executions { get; }
     DbSet<ExecutionStep> ExecutionSteps { get; }
     DbSet<ExecutionEvent> ExecutionEvents { get; }

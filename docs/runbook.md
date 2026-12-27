@@ -394,6 +394,18 @@ The `write-metadata` step ([ADR 0046](adr/0046-write-metadata-file.md)) writes *
 - **Text is never a formula.** A value such as `=1+1` is written as that text.
 - **Check:** run a workflow with the step and open the workbook. The step result shows the file name, rows added, whether it was created, size and SHA-256; the audit has `ExcelRowsAdded`; the publish audit records each step's list, columns and file name template under `excelSheets`.
 
+#### Excel templates
+
+[ADR 0078](adr/0078-excel-templates.md), worked example in [samples/excel-template-statement.md](samples/excel-template-statement.md). Generate Excel can fill a workbook designed in Excel. Administrators keep them in Configuration, **Excel templates**; nothing is set up on the server.
+
+- **Before the first use**, apply the migration `ExcelTemplates` and run `tools/db/least-privilege.sql` again.
+- **Totals are blank in Protected View**, which is how Excel opens emailed and downloaded files. They appear after **Enable Editing**. For a figure that must always show, use a placeholder such as `{{total}}`, with the figure calculated in the workflow.
+- **An upload is refused:** the form lists each problem with its sheet and cell. The usual ones are something below the repeating row (move totals above it), `=SUM(C6:C6)` over that row (use Format as Table and `=SUM(Lines[Amount])`), a pivot table, or a file over 1 MB (compress its pictures).
+- **Check hidden sheets and notes** in the tab before use: everyone who gets a file made from the template can read them.
+- **A new file doesn't reach published workflows by itself.** Use **Publish … with the current** in the tab, after a test run.
+- **Another environment** needs its own copy: Export / import carries only the template's key. Download the file and add it there under the same key.
+- **A run failed with `excel.template_unavailable`**: the stored file is missing or isn't the one the workflow was published with, which only a change made directly in the database can cause. Upload the workbook again and publish the workflow.
+
 ### B8k. OCR of scanned documents (Extract fields and Classify document)
 
 [ADR 0068](adr/0068-ocr-scanned-documents.md). The Worker reads scanned PDF pages and PNG / JPG / TIFF uploads or attachments (every page of a TIFF, addendum 1) through Tesseract (TesseractOCR 5.5.11: native Tesseract 5.5.5 and Leptonica 1.87.0, inside the Worker's own folder). Digital PDFs and text files are read as before; nothing else uses OCR.

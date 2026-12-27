@@ -43,6 +43,8 @@ public sealed class VersoDbContext(DbContextOptions<VersoDbContext> options) : D
     public DbSet<WorkflowVersion> WorkflowVersions => Set<WorkflowVersion>();
     public DbSet<ScriptLibrary> ScriptLibraries => Set<ScriptLibrary>();
     public DbSet<DatabaseCommand> DatabaseCommands => Set<DatabaseCommand>();
+    public DbSet<ExcelTemplate> ExcelTemplates => Set<ExcelTemplate>();
+    public DbSet<ExcelTemplateRevision> ExcelTemplateRevisions => Set<ExcelTemplateRevision>();
     public DbSet<Execution> Executions => Set<Execution>();
     public DbSet<ExecutionStep> ExecutionSteps => Set<ExecutionStep>();
     public DbSet<ExecutionEvent> ExecutionEvents => Set<ExecutionEvent>();

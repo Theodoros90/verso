@@ -83,6 +83,7 @@ DENY UPDATE, DELETE ON OBJECT::documents.ArchiveRecords  TO verso_api, verso_wor
 DENY DELETE         ON OBJECT::documents.Documents       TO verso_api, verso_worker;
 DENY DELETE         ON SCHEMA::executions                TO verso_api, verso_worker;
 DENY DELETE         ON SCHEMA::workflows                 TO verso_api, verso_worker;
+DENY UPDATE         ON OBJECT::workflows.ExcelTemplateRevisions TO verso_api, verso_worker;  -- a file once uploaded never changes (ADR 0078)
 DENY DELETE         ON OBJECT::templates.Templates       TO verso_api, verso_worker;
 DENY DELETE         ON OBJECT::templates.TemplateVersions TO verso_api, verso_worker;
 DENY DELETE         ON OBJECT::templates.DocumentCategories TO verso_api, verso_worker;  -- categories are deactivated, never deleted

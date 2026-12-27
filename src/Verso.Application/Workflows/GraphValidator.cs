@@ -26,7 +26,7 @@ public static class GraphValidator
 
     public static WorkflowValidationDto Validate(
         ParsedDefinition definition, IReadOnlyDictionary<Guid, TemplateRef> templates, IReadOnlyDictionary<string, FolderLocationRef>? locations = null,
-        IReadOnlyDictionary<string, DatabaseCommandRef>? commands = null)
+        IReadOnlyDictionary<string, DatabaseCommandRef>? commands = null, IReadOnlyDictionary<string, bool>? excelTemplates = null)
     {
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(templates);
@@ -49,6 +49,7 @@ public static class GraphValidator
 
         commands ??= new Dictionary<string, DatabaseCommandRef>();
         issues.AddRange(definition.Nodes.Where(n => n.Type == NodeCatalog.RunCommand).SelectMany(n => CommandRules(n, commands)));
+        issues.AddRange(definition.Nodes.Where(n => n.Type == NodeCatalog.GenerateExcel).SelectMany(n => ExcelTemplateRules(n, excelTemplates ?? new Dictionary<string, bool>())));
 
         // Inputs (ADR 0055): one or more, at most one of each type.
         var triggers = definition.Nodes.Where(n => types.TryGetValue(n.Id, out var t) && t.Category == "input").ToList();
@@ -1582,6 +1583,29 @@ public static class GraphValidator
         foreach (var (mappedName, _) in mappings.Where(m => !placeholders.Contains(m.Name)))
         {
             yield return new(Error, "config.invalid", $"Parameter '{mappedName}' isn't used: the {noun} has no @{mappedName}.", NodeId: node.Id, Field: "parameters");
+        }
+    }
+
+    /// <summary>Generate Excel from a template (ADR 0078): one is chosen, exists and is active.</summary>
+    private static IEnumerable<WorkflowIssueDto> ExcelTemplateRules(WorkflowNode node, IReadOnlyDictionary<string, bool> templates)
+    {
+        if (!Executions.GenerateExcelStep.FromTemplate(node.Config))
+        {
+            yield break;
+        }
+
+        var key = Executions.GenerateExcelStep.Template(node.Config);
+        if (key.Length == 0)
+        {
+            yield return new(Error, "config.required", "Choose an Excel template.", NodeId: node.Id, Field: "template");
+        }
+        else if (!templates.TryGetValue(key, out var active))
+        {
+            yield return new(Error, "excel.template_unknown", $"There is no Excel template '{key}'. An administrator can add it in Configuration, Excel templates.", NodeId: node.Id, Field: "template");
+        }
+        else if (!active)
+        {
+            yield return new(Error, "excel.template_inactive", $"The Excel template '{key}' is deactivated. Choose another one.", NodeId: node.Id, Field: "template");
         }
     }
 

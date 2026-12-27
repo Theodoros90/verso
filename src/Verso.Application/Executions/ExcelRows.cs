@@ -151,45 +151,48 @@ public static class ExcelRows
 
     private static ExcelCell Cell(JsonElement value, ExcelColumn column, int row, List<object> issues)
     {
-        ExcelCell Bad(string code, string why)
+        var (cell, code, why) = Convert(value, column.Type);
+        if (code is not null)
         {
             Add(issues, Issue(code, $"Item {row}, column '{Short(column.Header)}' ({column.Path}): {why}.", column.Path));
-            return default;
         }
+
+        return cell;
+    }
+
+    /// <summary>One value as a cell of the given type, or an empty cell with the issue code and the reason (which never repeats the value).</summary>
+    internal static (ExcelCell Cell, string? Code, string? Why) Convert(JsonElement value, ExcelColumnType type)
+    {
+        static (ExcelCell, string?, string?) Bad(string code, string why) => (default, code, why);
+        static (ExcelCell, string?, string?) Good(ExcelCell cell) => (cell, null, null);
 
         switch (value.ValueKind)
         {
             case JsonValueKind.String:
                 var text = value.GetString()!;
-                switch (column.Type)
+                return type switch
                 {
-                    case ExcelColumnType.Number:
-                        return double.TryParse(text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) && double.IsFinite(parsed)
-                            ? ExcelCell.FromNumber(parsed) : Bad("excel.value_invalid", "the value is not a number");
-                    case ExcelColumnType.Date:
-                        return ExcelCell.TryParseDate(text.Trim(), out var date) ? date : Bad("excel.value_invalid", "the value is not a date written yyyy-mm-dd");
-                    default:
-                        return text.Length > ExcelWorkbookWriter.MaxCellTextLength
-                            ? Bad("excel.value_too_long", $"the text is longer than {ExcelWorkbookWriter.MaxCellTextLength:N0} characters")
-                            : ExcelCell.FromText(text);
-                }
+                    ExcelColumnType.Number => double.TryParse(text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) && double.IsFinite(parsed)
+                        ? Good(ExcelCell.FromNumber(parsed)) : Bad("excel.value_invalid", "the value is not a number"),
+                    ExcelColumnType.Date => ExcelCell.TryParseDate(text.Trim(), out var date) ? Good(date) : Bad("excel.value_invalid", "the value is not a date written yyyy-mm-dd"),
+                    _ => text.Length > ExcelWorkbookWriter.MaxCellTextLength
+                        ? Bad("excel.value_too_long", $"the text is longer than {ExcelWorkbookWriter.MaxCellTextLength:N0} characters") : Good(ExcelCell.FromText(text)),
+                };
 
             case JsonValueKind.Number:
-                if (column.Type == ExcelColumnType.Date)
+                return type switch
                 {
-                    return Bad("excel.value_invalid", "a number is not a date");
-                }
-
-                return column.Type == ExcelColumnType.Text
-                    ? ExcelCell.FromText(value.GetRawText())
-                    : double.IsFinite(value.GetDouble()) ? ExcelCell.FromNumber(value.GetDouble()) : Bad("excel.value_invalid", "the number is out of range");
+                    ExcelColumnType.Date => Bad("excel.value_invalid", "a number is not a date"),
+                    ExcelColumnType.Text => Good(ExcelCell.FromText(value.GetRawText())),
+                    _ => double.IsFinite(value.GetDouble()) ? Good(ExcelCell.FromNumber(value.GetDouble())) : Bad("excel.value_invalid", "the number is out of range"),
+                };
 
             case JsonValueKind.True or JsonValueKind.False:
                 var flag = value.ValueKind == JsonValueKind.True;
-                return column.Type switch
+                return type switch
                 {
-                    ExcelColumnType.Text => ExcelCell.FromText(flag ? "TRUE" : "FALSE"),
-                    ExcelColumnType.Auto => ExcelCell.FromBoolean(flag),
+                    ExcelColumnType.Text => Good(ExcelCell.FromText(flag ? "TRUE" : "FALSE")),
+                    ExcelColumnType.Auto => Good(ExcelCell.FromBoolean(flag)),
                     _ => Bad("excel.value_invalid", "true / false does not fit this column type"),
                 };
 

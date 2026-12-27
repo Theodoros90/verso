@@ -471,7 +471,9 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         var frozenScripts = await ScriptLibraryFreezer.FreezeAsync(db, parsed, ct);
         // With Run command steps, the shared database commands they name are frozen on it as they are now (ADR 0052).
         var frozenCommands = await DatabaseCommandFreezer.CurrentAsync(db, parsed, ct);
-        var published = workflow.Publish(CanonicalJson.Sha256Hex(draft.Definition), user.Id, now, formats.ToJson(), frozenScripts, DatabaseCommandFreezer.Write(frozenCommands));
+        // With Generate Excel steps that fill a template, the current file of each template (ADR 0078).
+        var frozenExcel = await ExcelTemplateFreezer.CurrentAsync(db, parsed, ct);
+        var published = workflow.Publish(CanonicalJson.Sha256Hex(draft.Definition), user.Id, now, formats.ToJson(), frozenScripts, DatabaseCommandFreezer.Write(frozenCommands), ExcelTemplateFreezer.Write(frozenExcel));
         db.SetOriginalRowVersion(draft, expected);
         // The SQL text and connection key of each Query database step are audited (ADR 0019); parameter values never exist at design time and data paths are left out.
         var databaseQueries = parsed.Nodes.Where(n => n.Type == NodeCatalog.QueryDatabase)
@@ -654,10 +656,13 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 folder = n.Type == NodeCatalog.AppendExcel ? Executions.AppendExcelStep.SubFolder(n.Config) : null,
                 fileName = Executions.AppendExcelStep.Text(n.Config, "fileName"),
                 ifMissing = n.Type == NodeCatalog.AppendExcel ? (Executions.AppendExcelStep.CreateWhenMissing(n.Config) ? Executions.AppendExcelStep.IfMissingCreate : Executions.AppendExcelStep.IfMissingFail) : null,
-                list = Executions.GenerateExcelStep.List(n.Config),
-                columns = Executions.GenerateExcelStep.Columns(n.Config),
+                list = UsesTemplate(n) ? null : Executions.GenerateExcelStep.List(n.Config),
+                columns = UsesTemplate(n) ? null : Executions.GenerateExcelStep.Columns(n.Config),
+                template = UsesTemplate(n) && frozenExcel.TryGetValue(Executions.GenerateExcelStep.Template(n.Config), out var file)
+                    ? new { key = Executions.GenerateExcelStep.Template(n.Config), revision = file.Revision, sha256 = file.Sha256 } : null,
             })
             .ToList();
+        static bool UsesTemplate(WorkflowNode n) => n.Type == NodeCatalog.GenerateExcel && Executions.GenerateExcelStep.FromTemplate(n.Config);
         // Generate XML steps (ADR 0073): the template (structure and data paths, no values) and, when a schema is set, its SHA-256 and size (not its text).
         var xmlDocuments = parsed.Nodes.Where(n => n.Type == NodeCatalog.GenerateXml)
             .Select(n =>
@@ -1006,7 +1011,7 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 .Select(l => new FolderLocationRef(l.Key, l.Name, l.AllowInput, l.AllowOutput, l.Enabled))
                 .ToDictionaryAsync(l => l.Key, StringComparer.Ordinal, ct)
             : [];
-        return GraphValidator.Validate(definition, templates, locations, await DatabaseCommandFreezer.RefsAsync(db, definition, ct));
+        return GraphValidator.Validate(definition, templates, locations, await DatabaseCommandFreezer.RefsAsync(db, definition, ct), await ExcelTemplateFreezer.ActiveAsync(db, definition, ct));
     }
 
     private async Task<Result<Versioned<WorkflowVersionDto>>> SaveWithConcurrencyAsync(WorkflowVersion version, CancellationToken ct)

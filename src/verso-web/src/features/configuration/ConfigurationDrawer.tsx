@@ -3,6 +3,7 @@ import {
   Braces,
   CalendarClock,
   DatabaseZap,
+  FileSpreadsheet,
   Image as ImageIcon,
   type LucideIcon,
   Plug,
@@ -21,12 +22,13 @@ import { CategoriesPanel } from '../categories/CategoriesPanel'
 import { ConnectionsPanel } from '../connections/ConnectionsPanel'
 import { VariablesPanel } from '../variables/VariablesPanel'
 import { DatabaseCommandsPanel } from './DatabaseCommandsPanel'
+import { ExcelTemplatesPanel } from './ExcelTemplatesPanel'
 import { FormatsPanel } from './FormatsPanel'
 import { ScriptLibraryPanel } from './ScriptLibraryPanel'
 import { SharedImagesPanel } from './SharedImagesPanel'
 import { TransferPanel } from './TransferPanel'
 
-export type ConfigurationTab = 'categories' | 'formats' | 'images' | 'scripts' | 'commands' | 'connections' | 'variables' | 'transfer'
+export type ConfigurationTab = 'categories' | 'formats' | 'images' | 'excel' | 'scripts' | 'commands' | 'connections' | 'variables' | 'transfer'
 
 type TabDef = { id: ConfigurationTab; label: string; icon: LucideIcon }
 
@@ -39,6 +41,7 @@ const GROUPS: { label: string; tabs: TabDef[] }[] = [
       { id: 'categories', label: 'Document categories', icon: Tags },
       { id: 'formats', label: 'Formats', icon: CalendarClock },
       { id: 'images', label: 'Shared images', icon: ImageIcon },
+      { id: 'excel', label: 'Excel templates', icon: FileSpreadsheet },
     ],
   },
   {
@@ -153,6 +156,7 @@ export function ConfigurationDrawer({ open, onOpenChange }: { open: boolean; onO
                 {tab === 'categories' && <CategoriesPanel />}
                 {tab === 'formats' && <FormatsPanel />}
                 {tab === 'images' && <SharedImagesPanel />}
+                {tab === 'excel' && <ExcelTemplatesPanel />}
                 {tab === 'scripts' && <ScriptLibraryPanel />}
                 {tab === 'commands' && <DatabaseCommandsPanel />}
                 {tab === 'connections' && <ConnectionsPanel />}

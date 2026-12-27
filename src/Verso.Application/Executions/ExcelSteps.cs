@@ -20,11 +20,25 @@ public static class GenerateExcelStep
 
     public static string Columns(JsonElement config) => Text(config, "columns");
 
+    /// <summary>Where the workbook's look comes from: <c>columns</c> (the default and every step saved before ADR 0078) or <c>template</c>, a workbook designed in Excel.</summary>
+    public const string SourceColumns = "columns";
+    public const string SourceTemplate = "template";
+
+    public static bool FromTemplate(JsonElement config) => Text(config, "source") == SourceTemplate;
+
+    /// <summary>The key of the Excel template to fill.</summary>
+    public static string Template(JsonElement config) => Text(config, "template");
+
     public static string SheetName(JsonElement config) => Text(config, "sheetName") is { Length: > 0 } name ? name : DefaultSheetName;
 
     /// <summary>The problems that can be found without data: field and message. The shapes and lengths are checked by the schema.</summary>
     public static IEnumerable<(string Field, string Message)> Check(JsonElement config)
     {
+        if (FromTemplate(config))
+        {
+            yield break; // the template itself is checked by the graph validator; the list and columns are not used
+        }
+
         if (!DataPath.IsValid(List(config)))
         {
             yield return ("list", "Type the data path of the list, such as transactions or account.entries.");

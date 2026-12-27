@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils'
 import { jsonObjectProblem } from '../model/payloadSchema'
 import { ApiConnectionSelect } from './ApiConnectionSelect'
 import { DatabaseCommandParameters, DatabaseCommandSelect } from './DatabaseCommandFields'
+import { ExcelTemplateSelect } from './ExcelTemplateSelect'
 import { DatabaseConnectionSelect } from './DatabaseConnectionSelect'
 import { MailboxConnectionSelect } from './MailboxConnectionSelect'
 import { FtpsConnectionSelect } from './FtpsConnectionSelect'
@@ -39,7 +40,7 @@ export interface FieldSchema {
   'x-requires-sending'?: boolean
   /** An SFTP connection the step reads files through (SFTP folder input, ADR 0044): its reading switch must be on. */
   'x-requires-reading'?: boolean
-  'x-widget'?: 'multiline' | 'template' | 'template-version' | 'data-path' | 'pattern' | 'json' | 'endpoint-path' | 'mono' | 'folder-path' | 'legacy' | 'conditions' | 'branches' | 'retention' | 'email-relay' | 'database-connection' | 'api-connection' | 'sms-connection' | 'mailbox-connection' | 'sftp-connection' | 'ftps-connection' | 'signature-connection' | 'sql' | 'script' | 'database-command' | 'command-parameters'
+  'x-widget'?: 'multiline' | 'template' | 'template-version' | 'data-path' | 'pattern' | 'json' | 'endpoint-path' | 'mono' | 'folder-path' | 'legacy' | 'conditions' | 'branches' | 'retention' | 'email-relay' | 'database-connection' | 'api-connection' | 'sms-connection' | 'mailbox-connection' | 'sftp-connection' | 'ftps-connection' | 'signature-connection' | 'sql' | 'script' | 'database-command' | 'command-parameters' | 'excel-template'
   /** On a database connection field: "None" is a choice (the step is then simulated, ADR 0025). */
   'x-allow-none'?: boolean
   /** On a SQL field: the statement may not use @parameters (it runs before any run data exists, ADR 0025). */
@@ -358,6 +359,10 @@ function StringInput({
 
   if (field['x-widget'] === 'database-command') {
     return <DatabaseCommandSelect {...common} value={value} onChange={(v) => onChange(v, path)} />
+  }
+
+  if (field['x-widget'] === 'excel-template') {
+    return <ExcelTemplateSelect {...common} value={value} onChange={(v) => onChange(v, path)} />
   }
 
   if (field['x-widget'] === 'command-parameters') {

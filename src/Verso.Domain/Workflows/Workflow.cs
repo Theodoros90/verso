@@ -85,24 +85,25 @@ public sealed class Workflow
     /// <param name="formats">The format settings to freeze on the version (JSON, ADR 0049).</param>
     /// <param name="scripts">The shared JavaScript functions to freeze on the version (JSON, ADR 0051); null when it has no JavaScript rule.</param>
     /// <param name="commands">The shared database commands to freeze on the version (JSON, ADR 0052); null when it has no Run command step.</param>
-    public WorkflowVersion Publish(string contentHash, string actor, DateTimeOffset now, string? formats = null, string? scripts = null, string? commands = null)
+    /// <param name="excelTemplates">The Excel templates to freeze on the version (JSON, ADR 0078); null when no step fills one.</param>
+    public WorkflowVersion Publish(string contentHash, string actor, DateTimeOffset now, string? formats = null, string? scripts = null, string? commands = null, string? excelTemplates = null)
     {
         var draft = Draft ?? throw NoDraft();
         var next = (LatestPublished?.VersionNumber ?? 0) + 1;
-        draft.MarkPublished(next, contentHash, actor, now, formats, scripts, commands);
+        draft.MarkPublished(next, contentHash, actor, now, formats, scripts, commands, excelTemplates);
         return draft;
     }
 
     /// <summary>
     /// Publishes the latest published version again as the next version number with other shared JavaScript functions (ADR 0051) or
-    /// shared database commands (ADR 0052); the caller passes on from <see cref="LatestPublished"/> the one that stays as it was. The same definition, content hash and formats. A draft, if there is one, is left as it is.
+    /// shared database commands (ADR 0052) or Excel templates (ADR 0078); the caller passes on from <see cref="LatestPublished"/> those that stay as they were. The same definition, content hash and formats. A draft, if there is one, is left as it is.
     /// </summary>
-    public WorkflowVersion Republish(string? scripts, string? commands, string actor, DateTimeOffset now)
+    public WorkflowVersion Republish(string? scripts, string? commands, string? excelTemplates, string actor, DateTimeOffset now)
     {
         var source = LatestPublished
             ?? throw new DomainRuleException("workflow.nothing_published", "There is no published version to publish again.");
         var version = new WorkflowVersion(Id, source.Definition, actor, now);
-        version.MarkPublished(source.VersionNumber!.Value + 1, source.ContentHash!, actor, now, source.Formats, scripts, commands);
+        version.MarkPublished(source.VersionNumber!.Value + 1, source.ContentHash!, actor, now, source.Formats, scripts, commands, excelTemplates);
         _versions.Add(version);
         return version;
     }
@@ -175,6 +176,12 @@ public sealed class WorkflowVersion
     /// </summary>
     public string? Commands { get; private set; }
 
+    /// <summary>
+    /// Which file of each Excel template its Generate Excel steps fill, as it was when it was published (JSON by key, ADR 0078); null for drafts, versions without
+    /// such a step and versions published before.
+    /// </summary>
+    public string? ExcelTemplates { get; private set; }
+
     public byte[] RowVersion { get; private set; } = [];
 
     internal void Update(string definition, string actor, DateTimeOffset now)
@@ -185,7 +192,7 @@ public sealed class WorkflowVersion
         UpdatedBy = actor;
     }
 
-    internal void MarkPublished(int versionNumber, string contentHash, string actor, DateTimeOffset now, string? formats = null, string? scripts = null, string? commands = null)
+    internal void MarkPublished(int versionNumber, string contentHash, string actor, DateTimeOffset now, string? formats = null, string? scripts = null, string? commands = null, string? excelTemplates = null)
     {
         EnsureDraft();
         Status = WorkflowVersionStatus.Published;
@@ -194,6 +201,7 @@ public sealed class WorkflowVersion
         Formats = formats;
         Scripts = scripts;
         Commands = commands;
+        ExcelTemplates = excelTemplates;
         PublishedAt = UpdatedAt = now;
         PublishedBy = UpdatedBy = actor;
     }

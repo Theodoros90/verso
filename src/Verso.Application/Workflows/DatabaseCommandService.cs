@@ -201,7 +201,7 @@ public sealed partial class DatabaseCommandService(IVersoDbContext db, ICurrentU
 
             // Only this command moves on; the workflow's other commands stay as they were frozen.
             var frozen = new Dictionary<string, FrozenCommand>(DatabaseCommandFreezer.Read(source.Commands), StringComparer.Ordinal) { [key] = current };
-            var version = workflow.Republish(source.Scripts, DatabaseCommandFreezer.Write(frozen), user.Id, now);
+            var version = workflow.Republish(source.Scripts, DatabaseCommandFreezer.Write(frozen), source.ExcelTemplates, user.Id, now);
             db.AuditEntries.Add(AuditEntry.Record(
                 WorkflowService.Actions.Published, WorkflowService.EntityType, workflow.Id.ToString(), user.Id, user.Name, now,
                 JsonSerializer.Serialize(new

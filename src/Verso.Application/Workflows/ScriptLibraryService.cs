@@ -161,7 +161,7 @@ public sealed class ScriptLibraryService(IVersoDbContext db, ICurrentUser user, 
         var done = new List<RepublishedWorkflowDto>();
         foreach (var workflow in workflows)
         {
-            var version = workflow.Republish(frozen, workflow.LatestPublished!.Commands, user.Id, now);
+            var version = workflow.Republish(frozen, workflow.LatestPublished!.Commands, workflow.LatestPublished!.ExcelTemplates, user.Id, now);
             db.AuditEntries.Add(AuditEntry.Record(
                 WorkflowService.Actions.Published, WorkflowService.EntityType, workflow.Id.ToString(), user.Id, user.Name, now,
                 JsonSerializer.Serialize(new

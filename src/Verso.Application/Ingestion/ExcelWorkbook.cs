@@ -359,7 +359,7 @@ public static class ExcelWorkbook
     }
 
     /// <summary>Excel's built-in date and time formats (14–22, 45–47) and the East Asian ones (27–36, 50–58).</summary>
-    private static bool IsBuiltInDate(int id) => id is (>= 14 and <= 22) or (>= 27 and <= 36) or (>= 45 and <= 47) or (>= 50 and <= 58);
+    internal static bool IsBuiltInDate(int id) => id is (>= 14 and <= 22) or (>= 27 and <= 36) or (>= 45 and <= 47) or (>= 50 and <= 58);
 
     /// <summary>
     /// A custom format shows a date or time when, outside quoted text, escaped characters and [colour] / [condition] / [$-locale]

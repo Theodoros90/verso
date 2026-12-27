@@ -74,6 +74,10 @@ Add rows to Excel joins `NodeCatalog.ChangesOutsideWorld`: it is never retried a
 
 Two palette entries (Document: Generate Excel, Output: Add rows to Excel) with spreadsheet icons. The forms come from the schemas. The design-time checks cover the list path, the columns, the sheet name and, for Add rows to Excel, the location key, the sub-folder and the `.xlsx` file name.
 
+## Addendum 1: Excel templates (2026-12-27)
+
+Generate Excel can also fill a workbook designed in Excel, with its own layout, formats, totals, charts and sheets: a new `source` setting, `columns` (the default and every step saved before) or `template`. See [ADR 0078](0078-excel-templates.md). Add rows to Excel is unchanged.
+
 ## Consequences
 
 - The Worker's service account needs Modify on each location, and reaches a network share only as far as that account can. No credentials are stored.

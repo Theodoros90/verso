@@ -137,23 +137,25 @@ public sealed partial class ExecutionEngine(
         FormatOptions formats;
         IReadOnlyList<ScriptFile>? library;
         IReadOnlyDictionary<string, Workflows.FrozenCommand> commands; // ADR 0052: likewise the shared database commands
+        IReadOnlyDictionary<string, Workflows.FrozenExcelTemplate> excelTemplates; // ADR 0078: and the files of the Excel templates
         if (execution.TestDefinition is { } testDefinition)
         {
             definition = testDefinition;
             var workflowFormatKey = await db.Workflows.AsNoTracking().Where(w => w.Id == execution.WorkflowId).Select(w => w.FormatKey).SingleOrDefaultAsync(ct);
             formats = await Configuration.FormatSettingsService.ResolveAsync(db, workflowFormatKey, ct); // the format its workflow chose, as it is now (ADR 0053)
             library = (await Workflows.ScriptLibraryFreezer.CurrentAsync(db, ct))?.Files;
-            commands = WorkflowDefinitionParser.Parse(definition).Definition is { } tested
-                ? await Workflows.DatabaseCommandFreezer.CurrentAsync(db, tested, ct)
-                : new Dictionary<string, Workflows.FrozenCommand>(); // an invalid definition is reported just below
+            var tested = WorkflowDefinitionParser.Parse(definition).Definition; // an invalid definition is reported just below
+            commands = tested is null ? new Dictionary<string, Workflows.FrozenCommand>() : await Workflows.DatabaseCommandFreezer.CurrentAsync(db, tested, ct);
+            excelTemplates = tested is null ? new Dictionary<string, Workflows.FrozenExcelTemplate>() : await Workflows.ExcelTemplateFreezer.CurrentAsync(db, tested, ct);
         }
         else
         {
-            var version = await db.WorkflowVersions.AsNoTracking().Where(v => v.Id == execution.WorkflowVersionId).Select(v => new { v.Definition, v.Formats, v.Scripts, v.Commands }).SingleAsync(ct);
+            var version = await db.WorkflowVersions.AsNoTracking().Where(v => v.Id == execution.WorkflowVersionId).Select(v => new { v.Definition, v.Formats, v.Scripts, v.Commands, v.ExcelTemplates }).SingleAsync(ct);
             definition = version.Definition;
             formats = FormatOptions.OrDefault(version.Formats);
             library = Workflows.ScriptLibraryFreezer.Read(version.Scripts)?.Files;
             commands = Workflows.DatabaseCommandFreezer.Read(version.Commands);
+            excelTemplates = Workflows.ExcelTemplateFreezer.Read(version.ExcelTemplates);
         }
 
         var plan = ExecutionPlan.Create(WorkflowDefinitionParser.Parse(definition).Definition
@@ -163,7 +165,7 @@ public sealed partial class ExecutionEngine(
         _usesDedup = !execution.IsTest && plan.Ordered.Any(n => n.Type == NodeCatalog.Deduplicate && DeduplicateStep.Mode(n.Config) == DeduplicateStep.ModeReal);
         using var input = JsonDocument.Parse(execution.InputPayload);
         var run = new Run(execution, plan, plan.StartOf(execution.Steps.Select(s => s.NodeId)), input.RootElement,
-            JsonSerializer.Deserialize<Dictionary<string, Guid>>(execution.ResolvedTemplateVersions) ?? [], formats, library, commands);
+            JsonSerializer.Deserialize<Dictionary<string, Guid>>(execution.ResolvedTemplateVersions) ?? [], formats, library, commands) { ExcelTemplates = excelTemplates };
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(RunTimeout);
@@ -833,6 +835,8 @@ public sealed partial class ExecutionEngine(
         public IReadOnlyList<ScriptFile>? Library { get; } = library;
         /// <summary>The shared database commands its Run command steps use, by key (ADR 0052).</summary>
         public IReadOnlyDictionary<string, Workflows.FrozenCommand> Commands { get; } = commands;
+        /// <summary>Which file of each Excel template its Generate Excel steps fill, by key (ADR 0078).</summary>
+        public required IReadOnlyDictionary<string, Workflows.FrozenExcelTemplate> ExcelTemplates { get; init; }
         /// <summary>The submitted data; a Parse step replaces it with the parsed record.</summary>
         public JsonElement Data { get; set; } = data;
         public IReadOnlyDictionary<string, Guid> Templates { get; } = templates;
@@ -3047,6 +3051,11 @@ public sealed partial class ExecutionEngine(
             return new Outcome(GenerateExcelStep.Success, DocumentResult(existing, []));
         }
 
+        if (GenerateExcelStep.FromTemplate(node.Config))
+        {
+            return await FillExcelTemplateAsync(run, node, ct);
+        }
+
         var (columns, columnsProblem) = ExcelRows.ParseColumns(GenerateExcelStep.Columns(node.Config));
         var sheetName = GenerateExcelStep.SheetName(node.Config);
         if (columnsProblem is not null || ExcelWorkbookWriter.ValidateSheetName(sheetName) is not null)
@@ -3061,21 +3070,56 @@ public sealed partial class ExecutionEngine(
             return new Outcome(GenerateExcelStep.Failed, new { issues });
         }
 
-        var content = ExcelWorkbookWriter.Create(sheetName, [.. columns.Select(c => c.Header)], rows);
-        var key = DocumentKeys.Staging(execution.Id, node.Id, run.Iteration, DocumentNames.Xlsx);
+        var (document, warnings) = await StoreWorkbookAsync(run, node, ExcelWorkbookWriter.Create(sheetName, [.. columns.Select(c => c.Header)], rows), ct);
+        return new Outcome(GenerateExcelStep.Success, new
+        {
+            documentId = document.Id, document.FileName, document.SizeBytes, document.Sha256, rows = rows.Count, columns = columns.Count, warnings,
+        });
+    }
+
+    /// <summary>
+    /// Generate Excel from a template (ADR 0078): the file frozen on the workflow version (the current one in a test run) with the run's data in its cells. Data
+    /// that can't fill it takes 'failed' with issues that name the sheet, cell and item. A file that is gone, changed or no longer accepted fails the run.
+    /// </summary>
+    private async Task<Outcome> FillExcelTemplateAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        var key = GenerateExcelStep.Template(node.Config);
+        var content = run.ExcelTemplates.TryGetValue(key, out var frozen)
+            ? await db.ExcelTemplateRevisions.AsNoTracking().Where(r => r.Id == frozen.Id).Select(r => r.Content).SingleOrDefaultAsync(ct)
+            : null;
+        if (content is null || DocumentKeys.Sha256Hex(content) != frozen!.Sha256)
+        {
+            throw new StepException("excel.template_unavailable", $"The Excel template '{key}' of step '{node.Title}' is missing or not the file it was published with.", retryable: false);
+        }
+
+        var filled = Ingestion.ExcelTemplate.Fill(content, run.Data, run.Formats, ct)
+            ?? throw new StepException("excel.template_unavailable", $"The Excel template '{key}' of step '{node.Title}' can't be used. An administrator can upload it again to see why.", retryable: false);
+        if (filled.Content is null)
+        {
+            return new Outcome(GenerateExcelStep.Failed, new { issues = filled.Issues });
+        }
+
+        var (document, warnings) = await StoreWorkbookAsync(run, node, filled.Content, ct);
+        return new Outcome(GenerateExcelStep.Success, new
+        {
+            documentId = document.Id, document.FileName, document.SizeBytes, document.Sha256, template = key, templateRevision = frozen.Revision,
+            rows = filled.Rows.Sum(r => r.Rows), sheets = filled.Rows.Select(r => new { sheet = r.Sheet, rows = r.Rows }), warnings,
+        });
+    }
+
+    /// <summary>Stores a workbook as the run's current document, named from the step's file name pattern.</summary>
+    private async Task<(Document Document, IEnumerable<string> Warnings)> StoreWorkbookAsync(Run run, Workflows.WorkflowNode node, byte[] content, CancellationToken ct)
+    {
+        var key = DocumentKeys.Staging(run.Execution.Id, node.Id, run.Iteration, DocumentNames.Xlsx);
         await store.WriteAsync(key, content, ct);
 
         var pattern = PatternText.Resolve(GenerateExcelStep.Text(node.Config, "fileName"), run.Data, run.Formats);
         var document = Document.Generate(
-            execution.Id, node.Id, templateVersionId: null, DocumentNames.FileName(pattern.Text, DocumentNames.Xlsx), content.LongLength,
+            run.Execution.Id, node.Id, templateVersionId: null, DocumentNames.FileName(pattern.Text, DocumentNames.Xlsx), content.LongLength,
             DocumentKeys.Sha256Hex(content), store.Provider, key, clock.GetUtcNow(), iteration: run.Iteration, contentType: Document.XlsxContentType);
         db.Documents.Add(document);
         run.Document = document;
-        return new Outcome(GenerateExcelStep.Success, new
-        {
-            documentId = document.Id, document.FileName, document.SizeBytes, document.Sha256, rows = rows.Count, columns = columns.Count,
-            warnings = pattern.Missing.Select(p => $"fileName: no value for '{p}'"),
-        });
+        return (document, pattern.Missing.Select(p => $"fileName: no value for '{p}'"));
     }
 
     /// <summary>

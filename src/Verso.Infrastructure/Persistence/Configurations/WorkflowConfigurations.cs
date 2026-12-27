@@ -46,6 +46,7 @@ internal sealed class WorkflowVersionConfiguration : IEntityTypeConfiguration<Wo
         builder.Property(v => v.PublishedBy).HasMaxLength(200);
         builder.Property(v => v.Formats).HasMaxLength(1000);
         builder.Property(v => v.Commands); // nvarchar(max): the shared database commands frozen at publish (ADR 0052)
+        builder.Property(v => v.ExcelTemplates); // nvarchar(max): which file of each Excel template, frozen at publish (ADR 0078)
         builder.Property(v => v.Scripts); // nvarchar(max): the shared JavaScript functions frozen at publish (ADR 0051)
         builder.Property(v => v.RowVersion).IsRowVersion();
 
@@ -73,6 +74,38 @@ internal sealed class DatabaseCommandConfiguration : IEntityTypeConfiguration<Da
         builder.Property(c => c.RowVersion).IsRowVersion();
         builder.Ignore(c => c.Content);
         builder.HasIndex(c => c.Key).IsUnique();
+    }
+}
+
+internal sealed class ExcelTemplateConfiguration : IEntityTypeConfiguration<ExcelTemplate>
+{
+    public void Configure(EntityTypeBuilder<ExcelTemplate> builder)
+    {
+        builder.ToTable("ExcelTemplates", Schemas.Workflows);
+        builder.HasKey(t => t.Id);
+        builder.Property(t => t.Id).ValueGeneratedNever();
+        builder.Property(t => t.Key).HasMaxLength(48).IsUnicode(false).IsRequired();
+        builder.Property(t => t.Name).HasMaxLength(100).IsRequired();
+        builder.Property(t => t.CreatedBy).HasMaxLength(200).IsRequired();
+        builder.Property(t => t.UpdatedBy).HasMaxLength(200).IsRequired();
+        builder.Property(t => t.RowVersion).IsRowVersion();
+        builder.HasIndex(t => t.Key).IsUnique();
+    }
+}
+
+internal sealed class ExcelTemplateRevisionConfiguration : IEntityTypeConfiguration<ExcelTemplateRevision>
+{
+    public void Configure(EntityTypeBuilder<ExcelTemplateRevision> builder)
+    {
+        builder.ToTable("ExcelTemplateRevisions", Schemas.Workflows);
+        builder.HasKey(r => r.Id);
+        builder.Property(r => r.Id).ValueGeneratedNever();
+        builder.Property(r => r.Content).HasColumnType("varbinary(max)").IsRequired();
+        builder.Property(r => r.Sha256).HasMaxLength(64).IsFixedLength().IsUnicode(false).IsRequired();
+        builder.Property(r => r.Sheets).IsRequired(); // nvarchar(max) JSON: what the upload check found
+        builder.Property(r => r.CreatedBy).HasMaxLength(200).IsRequired();
+        builder.HasOne<ExcelTemplate>().WithMany().HasForeignKey(r => r.ExcelTemplateId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasIndex(r => new { r.ExcelTemplateId, r.Number }).IsUnique();
     }
 }
 
