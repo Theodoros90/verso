@@ -1312,6 +1312,7 @@ public sealed class GraphValidatorTests
                 NodeCatalog.QueryDatabase or NodeCatalog.WriteDatabase or NodeCatalog.CallProcedure or NodeCatalog.FetchApi or NodeCatalog.SendSms => ["connection"],
                 NodeCatalog.CallSoap => ["connection", "effect"], // the author must say whether the operation changes data (ADR 0082)
                 NodeCatalog.PrintDocument => ["connection"], // the printer (ADR 0084)
+                NodeCatalog.SealPdf => ["seal"], // the key of a seal configured in the Worker (ADR 0085)
                 NodeCatalog.FtpsFolder or NodeCatalog.UploadFtps => ["connection"], // FTPS folder (ADR 0064) and Upload to FTPS (ADR 0080): no simulated mode, an FTPS connection is required
                 NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiDraft => ["connection", "model"], // the bank's model server and the model it runs (ADR 0027)
                 // Deliver via API (ADR 0041): a connection OR a simulated address, which the graph rules ask for (DeliverApiNodeTests), not the schema.

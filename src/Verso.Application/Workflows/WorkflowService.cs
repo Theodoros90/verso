@@ -748,6 +748,9 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
             })
             .ToList();
         // Protect PDF steps (ADR 0056): how each password is made. Only the TEMPLATE of a data password, never a value or a generated password.
+        var pdfSeals = parsed.Nodes.Where(n => n.Type == NodeCatalog.SealPdf)
+            .Select(n => new { nodeId = n.Id, seal = Executions.SealPdfStep.Seal(n.Config), reason = Executions.SealPdfStep.Reason(n.Config) })
+            .ToList();
         var pdfProtections = parsed.Nodes.Where(n => n.Type == NodeCatalog.ProtectPdf)
             .Select(n =>
             {
@@ -982,6 +985,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (textFiles.Count > 0)
         {
             details["textFiles"] = textFiles;
+        }
+
+        if (pdfSeals.Count > 0)
+        {
+            details["pdfSeals"] = pdfSeals;
         }
 
         if (pdfProtections.Count > 0)

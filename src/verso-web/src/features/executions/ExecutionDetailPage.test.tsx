@@ -786,6 +786,16 @@ describe('Execution detail', () => {
     expect(outcome).toHaveTextContent('The printer changed or ignored some of the step')
   })
 
+  it('shows the certificate a document was sealed with, and nothing for a test run', async () => {
+    const result = { certificate: 'Synthetic Bank Seal', certificateExpires: '2030-01-01T00:00:00Z', level: 'PAdES B-T', timestampedAt: '2026-12-27T12:00:00Z' }
+    stubApi(execution('Succeeded', [step('seal', 'seal-pdf', 'Succeeded', { title: 'Seal PDF', outputPort: 'success', result }), step('again', 'seal-pdf', 'Succeeded', { title: 'Seal again', outputPort: 'success', result: { simulated: true, test: true } })]), [])
+    open()
+
+    const outcome = await screen.findByTestId('seal-outcome') // one only
+    expect(outcome).toHaveTextContent('Sealed with Synthetic Bank Seal (PAdES B-T, timestamp ')
+    expect(outcome).toHaveTextContent('The certificate is valid until ')
+  })
+
   it('says so when the execution does not exist', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => (url === '/api/health' ? json({ status: 'Healthy', totalDurationMs: 1, checks: [] }) : json({ code: 'execution.not_found' }, 404))))
     open()

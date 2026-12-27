@@ -49,6 +49,7 @@ public sealed class ExecutionWorkerFixture : IAsyncLifetime
         builder.Services.AddSingleton<IPdfCombiner, FakePdfCombiner>();
         builder.Services.AddSingleton<Verso.Rendering.IPdfProtector, FakePdfProtector>(); // the engine needs one (Protect PDF step, ADR 0056); never called here
         builder.Services.AddSingleton<Verso.Application.Executions.IPdfPasswords, FakePdfPasswords>(); // likewise
+        builder.Services.AddSingleton<Verso.Application.Sealing.IPdfSeals, FakePdfSeals>(); // likewise (Seal PDF step, ADR 0085)
         builder.Services.AddSingleton<IEmailSender, FakeEmailSender>();
         builder.Services.AddSingleton<IPrintSpooler, FakePrintSpooler>();
         builder.Services.AddSingleton<IMetadataFolderWriter, FakeMetadataFolderWriter>(); // Write metadata file, local location (ADR 0046)

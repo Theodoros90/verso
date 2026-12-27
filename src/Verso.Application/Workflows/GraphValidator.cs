@@ -358,6 +358,11 @@ public static class GraphValidator
             {
                 issues.AddRange(ProtectPdfRules(definition, node, templates));
             }
+
+            if (type.Type == NodeCatalog.SealPdf)
+            {
+                issues.AddRange(SealPdfRules(definition, node));
+            }
         }
 
         issues.AddRange(EmailFileRules.Validate(definition));
@@ -482,6 +487,52 @@ public static class GraphValidator
             {
                 yield return new(Warning, "protect.pack_after",
                     "This step comes after Protect PDF and can't read the locked copy, so the run would fail here. Put Protect PDF after the pack or combine.", NodeId: pack.Id);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Seal PDF (ADR 0085), graph level: changing a sealed PDF breaks its seal, and sealing a signed one breaks that signature. Followed until a step makes
+    /// another document; after a Wait for branches it depends on both paths which document goes on, so the run decides there (seal.already_signed).
+    /// </summary>
+    private static IEnumerable<WorkflowIssueDto> SealPdfRules(ParsedDefinition definition, WorkflowNode node)
+    {
+        var types = definition.Nodes.ToDictionary(n => n.Id, StringComparer.Ordinal);
+        var known = definition.Edges.Where(e => types.ContainsKey(e.Source) && types.ContainsKey(e.Target)).ToList();
+        HashSet<string> GetsDocumentOf(WorkflowNode from, string? port) => [.. LoopAnalysis.Reach(
+            from.Id, known.Where(e => e.Source != from.Id || port is null || e.SourcePort == port).ToList(),
+            id => id != from.Id && (types[id].Type == NodeCatalog.WaitBranches || EmailFileRules.MakesDocument(types[id])))];
+
+        foreach (var other in definition.Nodes.Where(n => n.Id != node.Id))
+        {
+            if (other.Type == NodeCatalog.ProtectPdf && GetsDocumentOf(other, Executions.ProtectPdfStep.Success).Contains(node.Id))
+            {
+                yield return new(Error, "seal.protected_pdf", "This Seal PDF comes after Protect PDF, so it would get the locked copy, which can't be sealed. A document can't be both locked and sealed.", NodeId: node.Id);
+            }
+            else if ((other.Type == NodeCatalog.SealPdf && GetsDocumentOf(other, null).Contains(node.Id))
+                || (other.Type == NodeCatalog.RequestSignature && Executions.RequestSignatureStep.IsReal(other.Config) && GetsDocumentOf(other, Executions.RequestSignatureStep.SignedPort).Contains(node.Id)))
+            {
+                yield return new(Error, "seal.already_signed", $"This Seal PDF would get the document '{other.Title}' signed, and sealing it would break that signature. Seal another document.", NodeId: node.Id);
+            }
+        }
+
+        var sealedCopy = GetsDocumentOf(node, null);
+        var after = LoopAnalysis.Reach(node.Id, known, _ => false);
+        foreach (var other in definition.Nodes.Where(n => n.Id != node.Id))
+        {
+            if (other.Type == NodeCatalog.ProtectPdf && sealedCopy.Contains(other.Id))
+            {
+                yield return new(Error, "seal.changed_after", "This Protect PDF would lock the sealed copy, which breaks its seal. A document can't be both locked and sealed.", NodeId: other.Id);
+            }
+            else if (other.Type == NodeCatalog.RequestSignature && Executions.RequestSignatureStep.IsReal(other.Config) && sealedCopy.Contains(other.Id))
+            {
+                yield return new(Warning, "seal.signature_after", "This sends the sealed copy for signature. Whether the signed document that comes back still has the bank's seal has not been checked.", NodeId: other.Id);
+            }
+            else if (after.Contains(other.Id) && (other.Type == NodeCatalog.CombinePdfs
+                || (other.Type == NodeCatalog.AssemblePack && Executions.AssemblePackStep.Mode(other.Config) == Executions.AssemblePackStep.ModeReal && Setting(other.Config, "format") == "pdf")))
+            {
+                // These take every PDF of the run, not only the path's current one.
+                yield return new(Error, "seal.changed_after", "This step comes after Seal PDF and joins the sealed copy into a new PDF without its seal. Combine first and seal last.", NodeId: other.Id);
             }
         }
     }
@@ -1077,6 +1128,14 @@ public static class GraphValidator
                 if (Executions.UploadSftpStep.ValidateFileNameTemplate(Executions.UploadSftpStep.Text(c, "fileName")) is { } ftpsNameProblem)
                 {
                     yield return new(Error, "config.invalid", ftpsNameProblem, NodeId: node.Id, Field: "fileName");
+                }
+
+                break;
+
+            case NodeCatalog.SealPdf:
+                if (Executions.SealPdfStep.ValidateReason(Executions.SealPdfStep.Reason(c)) is { } reasonProblem)
+                {
+                    yield return new(Error, "config.invalid", reasonProblem, NodeId: node.Id, Field: "reason");
                 }
 
                 break;

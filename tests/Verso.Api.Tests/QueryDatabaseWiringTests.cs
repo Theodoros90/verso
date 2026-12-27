@@ -51,6 +51,8 @@ public sealed class QueryDatabaseWiringTests
         services.AddSingleton<IDocxWriter, FakeDocxWriter>();
         services.AddSingleton<IPdfCombiner, FakePdfCombiner>();
         services.AddSingleton<Verso.Rendering.IPdfProtector, FakePdfProtector>(); // Protect PDF (ADR 0056): PDFsharp in the Worker; IPdfPasswords comes from AddVersoPersistence
+        services.AddSingleton<Verso.Rendering.IPdfSealer, Verso.Rendering.PdfCombine.PdfSharpSealer>(); // Seal PDF (ADR 0085)
+        services.AddVersoSealing(configuration);
         services.AddSingleton<IPdfTextReader, FakePdfTextReader>(); // Extract fields (ADR 0027): PdfPig in the Worker
         services.AddSingleton<Verso.Rendering.IOcrReader, FakeOcrReader>(); // OCR of scanned documents (ADR 0068): Tesseract in the Worker
         services.AddSingleton<IEmailSender, FakeEmailSender>();
@@ -403,6 +405,8 @@ public sealed class QueryDatabaseWiringTests
         services.AddSingleton<IDocxWriter, FakeDocxWriter>();
         services.AddSingleton<IPdfCombiner, FakePdfCombiner>();
         services.AddSingleton<Verso.Rendering.IPdfProtector, FakePdfProtector>(); // Protect PDF (ADR 0056): PDFsharp in the Worker; IPdfPasswords comes from AddVersoPersistence
+        services.AddSingleton<Verso.Rendering.IPdfSealer, Verso.Rendering.PdfCombine.PdfSharpSealer>(); // Seal PDF (ADR 0085)
+        services.AddVersoSealing(configuration);
         services.AddSingleton<IPdfTextReader, FakePdfTextReader>(); // Extract fields (ADR 0027): PdfPig in the Worker
         services.AddSingleton<Verso.Rendering.IOcrReader, FakeOcrReader>(); // OCR of scanned documents (ADR 0068): Tesseract in the Worker
         services.AddSingleton<IEmailSender, FakeEmailSender>();

@@ -64,6 +64,32 @@ public static class DependencyInjection
         return services;
     }
 
+    /// <summary>Worker only: the seals (<c>Sealing:Seals:{key}</c>) of the Seal PDF step (ADR 0085). The API never touches a certificate.</summary>
+    public static IServiceCollection AddVersoSealing(this IServiceCollection services, IConfiguration configuration)
+    {
+        var options = new Sealing.SealingOptions();
+        foreach (var child in configuration.GetSection(Sealing.SealingOptions.Section).GetSection(nameof(Sealing.SealingOptions.Seals)).GetChildren())
+        {
+            var location = child[nameof(Sealing.SealOptions.StoreLocation)];
+            options.Seals[child.Key] = new Sealing.SealOptions
+            {
+                Thumbprint = child[nameof(Sealing.SealOptions.Thumbprint)] ?? "",
+                StoreLocation = string.IsNullOrEmpty(location) || location == "LocalMachine" ? System.Security.Cryptography.X509Certificates.StoreLocation.LocalMachine
+                    : location == "CurrentUser" ? System.Security.Cryptography.X509Certificates.StoreLocation.CurrentUser
+                    : throw new InvalidOperationException($"Sealing:Seals:{child.Key}:StoreLocation must be LocalMachine or CurrentUser."),
+                TimestampUrl = child[nameof(Sealing.SealOptions.TimestampUrl)] ?? "",
+                Workflows = [.. child.GetSection(nameof(Sealing.SealOptions.Workflows)).GetChildren().Select(c => c.Value ?? "").Where(v => v.Length > 0)],
+            };
+        }
+
+        services.AddSingleton(Options.Create(options));
+        services.AddSingleton<Sealing.ISealCertificates, Sealing.WindowsSealCertificates>();
+        services.AddSingleton<Sealing.ITimestampClient, Sealing.HttpTimestampClient>();
+        services.AddSingleton<Sealing.CertificatePdfSeals>();
+        services.AddSingleton<Application.Sealing.IPdfSeals>(sp => sp.GetRequiredService<Sealing.CertificatePdfSeals>());
+        return services;
+    }
+
     /// <summary>Worker only: the local locations (<c>FileOutput:Locations:{key}:Path</c>) of the Write metadata file step (ADR 0046). The API never writes to them.</summary>
     public static IServiceCollection AddVersoFileOutput(this IServiceCollection services, IConfiguration configuration)
     {

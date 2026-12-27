@@ -35,7 +35,7 @@ public sealed class StepException(string code, string message, bool retryable) :
 /// Hangfire's own retry is off for this job); data problems end the run as Rejected.
 /// </summary>
 public sealed partial class ExecutionEngine(
-    IVersoDbContext db, IPdfPrinter printer, IDocxWriter docx, IPdfCombiner combiner, IPdfProtector protector, IPdfPasswords passwords, IEmailSender email, IPrintSpooler spooler, IDatabaseQuery query, IDatabaseWrite write, IApiFetch apiFetch, IApiDelivery apiDelivery, ISoapCall soap, IAiExtract aiExtract, ISmsSend sms, Sftp.ISftpUpload sftp, Ftps.IFtpsUpload ftps, IMetadataFolderWriter metadataFolder, Signatures.ISignatureSend signatures, Printing.IPrintDocuments printing, IScriptRunner scripts, IDedupKeys dedup, IDocumentStore store, IExecutionJobs jobs, TimeProvider clock, ILogger<ExecutionEngine> logger, Forms.FormLinkSettings? formLinks = null)
+    IVersoDbContext db, IPdfPrinter printer, IDocxWriter docx, IPdfCombiner combiner, IPdfProtector protector, IPdfPasswords passwords, Sealing.IPdfSeals seals, IEmailSender email, IPrintSpooler spooler, IDatabaseQuery query, IDatabaseWrite write, IApiFetch apiFetch, IApiDelivery apiDelivery, ISoapCall soap, IAiExtract aiExtract, ISmsSend sms, Sftp.ISftpUpload sftp, Ftps.IFtpsUpload ftps, IMetadataFolderWriter metadataFolder, Signatures.ISignatureSend signatures, Printing.IPrintDocuments printing, IScriptRunner scripts, IDedupKeys dedup, IDocumentStore store, IExecutionJobs jobs, TimeProvider clock, ILogger<ExecutionEngine> logger, Forms.FormLinkSettings? formLinks = null)
 {
     /// <summary>Attempts per step (plan §6.3), within one execution attempt.</summary>
     public const int MaxStepAttempts = 3;
@@ -1066,6 +1066,7 @@ public sealed partial class ExecutionEngine(
         NodeCatalog.AppendExcel => AppendExcelAsync(run, node, ct),
         NodeCatalog.CombinePdfs => CombinePdfsAsync(run, node, ct),
         NodeCatalog.ProtectPdf => ProtectPdfAsync(run, node, ct),
+        NodeCatalog.SealPdf => SealPdfAsync(run, node, ct),
         NodeCatalog.SendEmail => SendEmailAsync(run, node, ct),
         NodeCatalog.QueryDatabase => QueryDatabaseAsync(run, node, ct),
         NodeCatalog.WriteDatabase => WriteDatabaseAsync(run, node, ct),
@@ -1602,6 +1603,84 @@ public sealed partial class ExecutionEngine(
     }
 
     /// <summary>
+    /// Seal PDF (ADR 0085): signs a copy of the run's current PDF with a certificate the administrator set up; the copy becomes the run's document. Nothing in
+    /// the data can make it fail, so every problem fails the run, and there is never an unsealed document instead. An existing one of this step and item is reused.
+    /// </summary>
+    private async Task<Outcome> SealPdfAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        var execution = run.Execution;
+        if (await FindDocumentAsync(execution.Id, node.Id, run.Iteration, ct) is { } existing)
+        {
+            run.Document = existing;
+            return new Outcome(SealPdfStep.Success, DocumentResult(existing, []));
+        }
+
+        var source = run.Document
+            ?? throw new StepException("seal.no_document", "There is no generated document to seal: put a Generate PDF step before Seal PDF on this path.", retryable: false);
+        if (source.ContentType != Document.PdfContentType)
+        {
+            throw new StepException("seal.not_pdf", $"'{source.FileName}' is not a PDF; Seal PDF can only seal a PDF.", retryable: false);
+        }
+
+        if (run.Plan.Ordered.Any(n => n.Id == source.NodeId && n.Type == NodeCatalog.ProtectPdf))
+        {
+            throw new StepException("seal.protected_pdf", "The document is locked with a password, so it can't be sealed.", retryable: false);
+        }
+
+        if (source.SizeBytes > SealPdfStep.MaxBytes)
+        {
+            throw new StepException("seal.too_large", $"'{source.FileName}' is larger than {SealPdfStep.MaxBytes / (1024 * 1024)} MB.", retryable: false);
+        }
+
+        var bytes = await store.ReadAsync(source.StorageKey, ct)
+            ?? throw new StepException("storage.missing", "The generated document is missing from storage.", retryable: true);
+        if (DocumentKeys.Sha256Hex(bytes) != source.Sha256)
+        {
+            throw new StepException("storage.integrity", "The stored document doesn't match its recorded SHA-256.", retryable: true);
+        }
+
+        var seal = SealPdfStep.Seal(node.Config);
+        Sealing.PdfSealResult result;
+        try
+        {
+            result = await seals.SealAsync(new Sealing.PdfSealRequest(bytes, seal, execution.WorkflowKey, SealPdfStep.Reason(node.Config)), ct);
+        }
+        catch (Sealing.PdfSealException ex)
+        {
+            throw new StepException(ex.Code, ex.Message, ex.Retryable);
+        }
+
+        var key = DocumentKeys.Staging(execution.Id, node.Id, run.Iteration, DocumentNames.Pdf);
+        await store.WriteAsync(key, result.Pdf, ct);
+
+        var template = SealPdfStep.FileName(node.Config);
+        var pattern = PatternText.Resolve(template, run.Data, run.Formats);
+        var fileName = template.Length == 0 || pattern.Text.Trim().Length == 0 ? source.FileName : DocumentNames.FileName(pattern.Text, DocumentNames.Pdf);
+        var document = Document.Generate(
+            execution.Id, node.Id, templateVersionId: null, fileName, result.Pdf.LongLength,
+            DocumentKeys.Sha256Hex(result.Pdf), store.Provider, key, clock.GetUtcNow(), iteration: run.Iteration, contentType: Document.PdfContentType);
+        db.Documents.Add(document);
+        run.Document = document;
+
+        // Saved with the document and the step's success (the same SaveChanges in RunStepAsync).
+        db.AuditEntries.Add(AuditEntry.Record(
+            ExecutionService.Actions.DocumentSealed, ExecutionService.EntityType, execution.Id.ToString(), ActorId, ActorName, clock.GetUtcNow(),
+            JsonSerializer.Serialize(new
+            {
+                executionId = execution.Id, nodeId = node.Id, iteration = run.Iteration, documentId = document.Id, sourceDocumentId = source.Id,
+                seal, thumbprint = result.Thumbprint, level = result.Level, timestampedAt = result.TimestampedAt, sha256 = document.Sha256,
+            }),
+            execution.CorrelationId));
+        return new Outcome(SealPdfStep.Success, new
+        {
+            documentId = document.Id, fileName = document.FileName, sizeBytes = document.SizeBytes, sha256 = document.Sha256, sourceDocumentId = source.Id,
+            seal, certificate = result.CertificateName, thumbprint = result.Thumbprint, certificateExpires = result.CertificateExpires,
+            level = result.Level, timestampedAt = result.TimestampedAt,
+            warnings = pattern.Missing.Select(p => $"fileName: no value for '{p}'").ToList(),
+        });
+    }
+
+    /// <summary>
     /// Protect PDF (ADR 0056): writes an AES-256 encrypted copy of the run's current PDF as a new document, which becomes the run's document; the source is
     /// left as it is. The password is generated (derived from the master key, the execution, the step and the loop item, so a resumed run rebuilds it; merged
     /// into the data as <c>{ password }</c> under the result name) or built from the run data (nothing merged; a value the data can't give takes 'failed').
@@ -1644,6 +1723,12 @@ public sealed partial class ExecutionEngine(
         if (source.ContentType != Document.PdfContentType)
         {
             throw new StepException("protect.not_pdf", $"'{source.FileName}' is not a PDF; Protect PDF can only lock a PDF.", retryable: false);
+        }
+
+        if (run.Plan.Ordered.Any(n => n.Id == source.NodeId && n.Type == NodeCatalog.SealPdf))
+        {
+            // The designer reports this too, except after a Wait for branches, where only the run knows which document goes on (ADR 0085).
+            throw new StepException("seal.changed_after", "The document is sealed, and locking it would break its seal. A document can't be both locked and sealed.", retryable: false);
         }
 
         if (source.SizeBytes > ProtectPdfStep.MaxBytes)

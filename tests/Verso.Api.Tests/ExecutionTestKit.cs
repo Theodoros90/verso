@@ -674,13 +674,13 @@ internal sealed class ExecutionTestKit(VersoApiFactory factory, HttpClient clien
     }
 
     /// <summary>One job run of the execution, as the Worker's Hangfire job would do it.</summary>
-    public async Task RunEngineAsync(Guid executionId, IPdfPrinter printer, IDocumentStore store, RecordingExecutionJobs jobs, IDocxWriter? docx = null, IPdfCombiner? combiner = null, IEmailSender? email = null, IPrintSpooler? spooler = null, IDatabaseQuery? query = null, IDatabaseWrite? write = null, IApiFetch? apiFetch = null, ISmsSend? sms = null, IAiExtract? aiExtract = null, bool captureLogs = false, Verso.Application.Sftp.ISftpUpload? sftp = null, Verso.Application.Ftps.IFtpsUpload? ftps = null, IMetadataFolderWriter? metadataFolder = null, IApiDelivery? apiDelivery = null, ISoapCall? soap = null, Verso.Application.Signatures.ISignatureSend? signatures = null, IPdfProtector? protector = null, IPdfPasswords? passwords = null, Verso.Application.Forms.FormLinkSettings? formLinks = null, Verso.Application.Printing.IPrintDocuments? printing = null, CancellationToken ct = default)
+    public async Task RunEngineAsync(Guid executionId, IPdfPrinter printer, IDocumentStore store, RecordingExecutionJobs jobs, IDocxWriter? docx = null, IPdfCombiner? combiner = null, IEmailSender? email = null, IPrintSpooler? spooler = null, IDatabaseQuery? query = null, IDatabaseWrite? write = null, IApiFetch? apiFetch = null, ISmsSend? sms = null, IAiExtract? aiExtract = null, bool captureLogs = false, Verso.Application.Sftp.ISftpUpload? sftp = null, Verso.Application.Ftps.IFtpsUpload? ftps = null, IMetadataFolderWriter? metadataFolder = null, IApiDelivery? apiDelivery = null, ISoapCall? soap = null, Verso.Application.Signatures.ISignatureSend? signatures = null, IPdfProtector? protector = null, IPdfPasswords? passwords = null, Verso.Application.Sealing.IPdfSeals? seals = null, Verso.Application.Forms.FormLinkSettings? formLinks = null, Verso.Application.Printing.IPrintDocuments? printing = null, CancellationToken ct = default)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<VersoDbContext>();
         // captureLogs: the engine logs through the host's logger, so the test host's capture (factory.Logs) sees every line.
         var logger = captureLogs ? scope.ServiceProvider.GetRequiredService<ILogger<ExecutionEngine>>() : NullLogger<ExecutionEngine>.Instance;
-        await new ExecutionEngine(db, printer, docx ?? new FakeDocxWriter(), combiner ?? new FakePdfCombiner(), protector ?? new FakePdfProtector(), passwords ?? new FakePdfPasswords(), email ?? new FakeEmailSender(), spooler ?? new FakePrintSpooler(), query ?? new FakeDatabaseQuery(), write ?? new FakeDatabaseWrite(), apiFetch ?? new FakeApiFetch(), apiDelivery ?? new FakeApiDelivery(), soap ?? new FakeSoapCall(), aiExtract ?? new FakeAiExtract(), sms ?? new FakeSmsSend(), sftp ?? new FakeSftpUpload(), ftps ?? new FakeFtpsUpload(), metadataFolder ?? new FakeMetadataFolderWriter(), signatures ?? new FakeSignatureSend(), printing ?? new FakePrintDocuments(), new Verso.Scripting.JintScriptRunner(), scope.ServiceProvider.GetRequiredService<IDedupKeys>(), store, jobs, TimeProvider.System, logger, formLinks).RunAsync(executionId, ct);
+        await new ExecutionEngine(db, printer, docx ?? new FakeDocxWriter(), combiner ?? new FakePdfCombiner(), protector ?? new FakePdfProtector(), passwords ?? new FakePdfPasswords(), seals ?? new FakePdfSeals(), email ?? new FakeEmailSender(), spooler ?? new FakePrintSpooler(), query ?? new FakeDatabaseQuery(), write ?? new FakeDatabaseWrite(), apiFetch ?? new FakeApiFetch(), apiDelivery ?? new FakeApiDelivery(), soap ?? new FakeSoapCall(), aiExtract ?? new FakeAiExtract(), sms ?? new FakeSmsSend(), sftp ?? new FakeSftpUpload(), ftps ?? new FakeFtpsUpload(), metadataFolder ?? new FakeMetadataFolderWriter(), signatures ?? new FakeSignatureSend(), printing ?? new FakePrintDocuments(), new Verso.Scripting.JintScriptRunner(), scope.ServiceProvider.GetRequiredService<IDedupKeys>(), store, jobs, TimeProvider.System, logger, formLinks).RunAsync(executionId, ct);
     }
 
     public async Task<T> WithDbAsync<T>(Func<VersoDbContext, Task<T>> action)
@@ -869,6 +869,22 @@ internal sealed class FakePdfProtector : IPdfProtector
         }
 
         return [.. pdf, .. "%PROTECTED"u8.ToArray()];
+    }
+}
+
+/// <summary>Stands in for the certificate seals (ADR 0085): appends a marker and records every request, or fails as told.</summary>
+internal sealed class FakePdfSeals : Verso.Application.Sealing.IPdfSeals
+{
+    public List<Verso.Application.Sealing.PdfSealRequest> Requests { get; } = [];
+
+    public Verso.Application.Sealing.PdfSealException? Failure { get; set; }
+
+    public Task<Verso.Application.Sealing.PdfSealResult> SealAsync(Verso.Application.Sealing.PdfSealRequest request, CancellationToken ct)
+    {
+        Requests.Add(request);
+        return Failure is { } failure
+            ? Task.FromException<Verso.Application.Sealing.PdfSealResult>(failure)
+            : Task.FromResult(new Verso.Application.Sealing.PdfSealResult([.. request.Pdf, .. "%SEALED"u8], "Synthetic Bank Seal", new string('a', 64), new DateTimeOffset(2030, 1, 1, 0, 0, 0, TimeSpan.Zero), null));
     }
 }
 

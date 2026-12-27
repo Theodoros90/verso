@@ -334,6 +334,19 @@ function SignaturePanel({ step: s }: { step: ExecutionStepDto }) {
   )
 }
 
+/** What a Seal PDF step used (ADR 0085): the certificate, when it ends, and the timestamp. Nothing for a test run, which seals nothing. */
+function SealResult({ result }: { result: unknown }) {
+  const r = (result ?? {}) as { certificate?: string; certificateExpires?: string; level?: string; timestampedAt?: string | null }
+  if (!r.level) return null
+  return (
+    <p className="mt-1.5 rounded-md bg-surface-2 px-2.5 py-1.5 text-xs text-ink-2" data-testid="seal-outcome">
+      Sealed with <span className="font-medium text-ink">{r.certificate}</span> ({r.level}
+      {r.timestampedAt && <>, timestamp {formatDateTime(r.timestampedAt)}</>}).
+      {r.certificateExpires && <> The certificate is valid until {formatDateTime(r.certificateExpires)}.</>}
+    </p>
+  )
+}
+
 interface PrintResult {
   connection?: string
   jobName?: string
@@ -566,6 +579,7 @@ function Step({ step: s, executionId, onChanged }: { step: ExecutionStepDto; exe
         {s.type === 'wait-event' && <EventWaitPanel step={s} />}
         {s.type === 'request-signature' && <SignaturePanel step={s} />}
         {s.type === 'print-document' && <PrintPanel step={s} />}
+        {s.type === 'seal-pdf' && <SealResult result={s.result} />}
         {s.type === 'file-upload' && result?.fileName && (
           <p className="mt-1 text-xs text-ink-2">
             Uploaded file: <span className="font-medium text-ink">{result.fileName}</span>

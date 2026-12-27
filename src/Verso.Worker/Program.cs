@@ -43,6 +43,10 @@ builder.Services.AddSingleton<IPdfCombiner, PdfSharpCombiner>();
 // Protect PDF: AES-256 encryption of a PDF the run made (PDFsharp; ADR 0056). Its passwords come from IPdfPasswords (Infrastructure).
 builder.Services.AddSingleton<IPdfProtector, PdfSharpProtector>();
 
+// Seal PDF: signs a PDF with a certificate in the Windows store, named in Sealing:Seals (ADR 0085); authors only name a seal key.
+builder.Services.AddSingleton<IPdfSealer, PdfSharpSealer>();
+builder.Services.AddVersoSealing(builder.Configuration);
+
 // Extract fields: reads the text layer and form field values of uploaded or emailed PDFs (PdfPig; nothing in the PDF runs; ADR 0027, ADR 0066).
 builder.Services.AddSingleton<IPdfTextReader, PdfPigTextReader>();
 
@@ -111,6 +115,8 @@ if (TesseractOcrReader.SetupProblem(ocrOptions) is { } ocrProblem)
 {
     OcrLog.NotSetUp(host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Verso.Worker.Ocr"), ocrProblem);
 }
+
+host.Services.GetRequiredService<Verso.Infrastructure.Sealing.CertificatePdfSeals>().LogSetup(); // a missing, expired or soon-ending certificate shows at start-up
 
 if (devModelUrl is not null)
 {

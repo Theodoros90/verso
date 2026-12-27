@@ -519,6 +519,26 @@ An administrator can add a printer in **Configuration, Connections, New connecti
    - "The printer has stopped and needs attention" on a waiting run: paper, a jam or a pause. The run goes on by itself once the printer does.
 9. **Check on each new printer model:** Test connection, one double-sided job, one job with the tray empty, and one job cancelled at the printer, all with "The step is done when" set to finished. If finished jobs end as `print.result_unknown`, the printer forgets them too quickly: use "The printer accepts the job" for it.
 
+### B9c. Seals and the Seal PDF step
+
+A Seal PDF step signs the run's PDF with a certificate of the bank ([ADR 0085](adr/0085-seal-pdf.md)). **Tested only with synthetic certificates, not with a real one, a hardware module, a real timestamp server or Adobe Reader**: do the check in item 6 before relying on it. No migration and no new grants.
+
+1. **Get a certificate** from the bank's certificate team: for digital signatures, with an RSA key of at least 3072 bits or an ECDSA P-256 / P-384 key. For recipients outside the bank to see it as trusted, it must come from an issuer their PDF reader trusts. Whether a seal is *qualified* depends on the certificate, the device that holds its key and the provider: ask legal.
+2. **Install it on every Worker server** in `Local Computer\Personal`, with the private key marked **not exportable** or held on the hardware module. Install its intermediate certificates too: Verso downloads nothing. Give the Worker's service account **Read** on the private key (certlm.msc, All Tasks, Manage Private Keys). The key must work without a PIN window.
+3. **Set up the seal** in the Worker's configuration and restart the Worker:
+
+   ```json
+   "Sealing": { "Seals": { "bank": { "Thumbprint": "<SHA-256, 64 hex characters>", "TimestampUrl": "", "Workflows": [ "invoices" ] } } }
+   ```
+
+   - The thumbprint is the certificate's **SHA-256**, not the SHA-1 that Windows shows: `(Get-Item Cert:\LocalMachine\My\<sha1>).GetCertHashString('SHA256')`.
+   - `Workflows` holds workflow **keys**; an empty list allows none. List only workflows that already exist, and take a key out when its workflow is deleted: the key becomes free and someone else could use it.
+   - `StoreLocation` may be `CurrentUser` for the service account's own store.
+4. **Timestamps** are off until `TimestampUrl` names an RFC 3161 server the bank approved. It gets a hash of the signature, never the document. Its issuer must be trusted by Windows on the Worker for timestamping. When it doesn't answer, the step is retried and then the run fails; Verso never seals without the timestamp instead.
+5. **Watch the Worker's log at start-up**: it names a seal that can't be used, and one whose certificate ends within 60 days. To renew, install the new certificate and change the thumbprint. Documents sealed before stay as they are.
+6. **Check:** seal a synthetic document, open it in Adobe Acrobat Reader and look at the signature panel. Then check it with the European Commission's DSS validator, with synthetic data only.
+7. **Limits:** a sealed PDF can't be locked with a password or combined, and a document a customer signed can't be sealed. Checking a seal many years later needs long-term data (PAdES B-LT) that Verso doesn't add.
+
 ### B10. File upload
 
 The `file-upload` step ([ADR 0023](adr/0023-file-upload-step.md)) lets a signed-in **Operator or Admin** upload one file from the workflow list (the card's menu, **Upload file…**) to a published, active workflow that starts with a File upload step. The **API** checks the file (type by extension **and** leading bytes, size, empty file) and keeps the bytes in the database (`ingestion.Uploads`, `varbinary(max)`); it never writes the document folder. The **Worker** copies the file into the document store when the run starts and drops the database copy. Types: PDF, XML, CSV, JSON, TXT, PNG, JPG, TIFF (`.tif` or `.tiff`, read page by page through OCR by Extract fields and Classify document, [ADR 0068](adr/0068-ocr-scanned-documents.md) addendum 1), XLSX (an Excel workbook is checked by reading it, and the run gets its first sheet as CSV text, [ADR 0063](adr/0063-excel-workbooks.md)). There is **no portal** (staff only) and **no malware scanning** (owner decision): a harmful file whose type, size and leading bytes check out passes through to later steps and recipients.
