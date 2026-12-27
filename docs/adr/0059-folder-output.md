@@ -1,6 +1,6 @@
 # ADR 0059: Folder output step (the document saved as a file in a folder)
 
-- Status: accepted and implemented (2026-12-21), awaiting acceptance. Owner request the same day ("need a step under Output to have Folder output when generate a PDF i can have the option to flow to the folder"), approved with the design below ("do").
+- Status: accepted and implemented (2026-12-21); implementation accepted by the owner 2026-12-27. Owner request the same day ("need a step under Output to have Folder output when generate a PDF i can have the option to flow to the folder"), approved with the design below ("do").
 - New package: none. Migration: none. Endpoint change: none (the step is a catalog entry; the designer form is built from its schema). OpenAPI snapshot unchanged.
 
 ## Context
