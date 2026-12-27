@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
@@ -23,6 +23,7 @@ const connection = (over: Partial<FtpsConnectionDto> = {}): FtpsConnectionDto =>
   isActive: true,
   hasPassword: true,
   allowReading: false,
+  allowUploads: false,
   updatedAt: '2026-12-23T10:00:00Z',
   updatedBy: 'dev.admin',
   ...over,
@@ -53,8 +54,8 @@ function ftpsApi(initial: FtpsConnectionDto[], outcome: Record<string, unknown> 
 describe('ftpsBody and validateFtps', () => {
   it('normalises the thumbprint, sends null for an empty password and leaves the switch to the server when untouched', () => {
     const pasted = PINNED.toLowerCase().match(/../g)!.join(':')
-    const body = ftpsBody({ ...blankFtps, key: 'p', host: ' ftps.example.test ', userName: 'u', certificateThumbprint: ` ${pasted} `, readingTouched: false }, ' Name ')
-    expect(body).toMatchObject({ name: 'Name', host: 'ftps.example.test', port: 0, encryption: 'explicit', certificateThumbprint: PINNED, password: null, allowReading: null })
+    const body = ftpsBody({ ...blankFtps, key: 'p', host: ' ftps.example.test ', userName: 'u', certificateThumbprint: ` ${pasted} `, readingTouched: false, uploadsTouched: false }, ' Name ')
+    expect(body).toMatchObject({ name: 'Name', host: 'ftps.example.test', port: 0, encryption: 'explicit', certificateThumbprint: PINNED, password: null, allowReading: null, allowUploads: null })
   })
 
   it('checks host, thumbprint, login and port', () => {
@@ -98,7 +99,7 @@ describe('FTPS connections (real servers in the Connections tab)', () => {
 
     expect(await within(drawer).findByText(/FTPS connection “Partner FTPS” created/)).toBeInTheDocument()
     expect(api.bodies).toHaveLength(1)
-    expect(api.bodies[0]).toMatchObject({ encryption: 'implicit', password: 'pw-not-real', key: 'partner-ftps', certificateThumbprint: PINNED, allowReading: false, port: 0 })
+    expect(api.bodies[0]).toMatchObject({ encryption: 'implicit', password: 'pw-not-real', key: 'partner-ftps', certificateThumbprint: PINNED, allowReading: false, allowUploads: false, port: 0 })
     expect(document.body.textContent).not.toContain('pw-not-real')
   }, 15000)
 
@@ -116,6 +117,24 @@ describe('FTPS connections (real servers in the Connections tab)', () => {
     await userEvent.click(within(dialog).getByRole('switch', { name: 'Allow workflows to read files' }))
     await userEvent.click(within(within(dialog).getByRole('group', { name: 'Confirm reading' })).getByRole('button', { name: 'Allow reading' }))
     expect(within(dialog).getByRole('switch', { name: 'Allow workflows to read files' })).toBeChecked()
+  })
+
+  it('asks before allowing uploads, and sends only the switch that was changed', async () => {
+    const api = ftpsApi([connection()])
+    const drawer = await openConfiguration('Connections', api.handler)
+    await userEvent.click(await within(drawer).findByRole('button', { name: 'Configure Partner FTPS' }))
+    const dialog = screen.getByRole('dialog', { name: 'Partner FTPS' })
+
+    await userEvent.click(within(dialog).getByRole('switch', { name: 'Allow workflows to upload' }))
+    const confirm = within(dialog).getByRole('group', { name: 'Confirm uploads' })
+    expect(within(confirm).getByRole('button', { name: 'Keep uploads off' })).toHaveFocus()
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Allow uploads' }))
+    expect(within(dialog).getByRole('switch', { name: 'Allow workflows to upload' })).toBeChecked()
+    expect(within(dialog).getByRole('switch', { name: 'Allow workflows to read files' })).not.toBeChecked()
+
+    await userEvent.click(within(dialog).getByRole('button', { name: /^Save/ }))
+    await waitFor(() => expect(api.bodies).toHaveLength(1))
+    expect(api.bodies[0]).toMatchObject({ allowUploads: true, allowReading: null })
   })
 
   it('marks a connection that workflows may read from', async () => {

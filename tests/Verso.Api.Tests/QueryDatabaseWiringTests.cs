@@ -9,6 +9,7 @@ using Verso.Application.Connections;
 using Verso.Application.Documents;
 using Verso.Application.Executions;
 using Verso.Databases;
+using Verso.Ftp;
 using Verso.Infrastructure;
 using Verso.Rendering;
 using Verso.Rendering.Docx;
@@ -41,6 +42,8 @@ public sealed class QueryDatabaseWiringTests
         services.AddVersoSmsConnections(configuration);
         services.AddVersoSftpConnections(configuration); // Upload to SFTP (ADR 0040)
         services.AddVersoSftpClient();
+        services.AddVersoFtpsConnections(configuration); // Upload to FTPS (ADR 0080)
+        services.AddVersoFtpsClient();
         services.AddVersoScripting(); // Transform data JavaScript rules (ADR 0048)
         services.AddVersoSignatureConnections(configuration); // Request e-signature (ADR 0042)
         services.AddSingleton<IPdfPrinter, FakePdfPrinter>();
@@ -205,6 +208,7 @@ public sealed class QueryDatabaseWiringTests
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<ExecutionEngine>());
             Assert.IsType<Verso.Application.Sftp.SftpUploadService>(scope.ServiceProvider.GetRequiredService<Verso.Application.Sftp.ISftpUpload>());
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<Verso.Application.Sftp.SftpConnectionTestRunner>());
+            Assert.IsType<Verso.Application.Ftps.FtpsUploadService>(scope.ServiceProvider.GetRequiredService<Verso.Application.Ftps.IFtpsUpload>()); // Upload to FTPS (ADR 0080)
         }
 
         var withoutSftp = WorkerServices();
@@ -367,6 +371,8 @@ public sealed class QueryDatabaseWiringTests
         services.AddVersoSmsConnections(configuration);
         services.AddVersoSftpConnections(configuration); // Upload to SFTP (ADR 0040)
         services.AddVersoSftpClient();
+        services.AddVersoFtpsConnections(configuration); // Upload to FTPS (ADR 0080)
+        services.AddVersoFtpsClient();
         services.AddVersoScripting(); // Transform data JavaScript rules (ADR 0048)
         services.AddVersoSignatureConnections(configuration); // Request e-signature (ADR 0042)
         services.AddSingleton<IPdfPrinter, FakePdfPrinter>();

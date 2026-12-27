@@ -619,6 +619,17 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 ifExists = Executions.UploadSftpStep.Overwrite(n.Config) ? Executions.UploadSftpStep.IfExistsOverwrite : Executions.UploadSftpStep.IfExistsFail,
             })
             .ToList();
+        // Upload to FTPS steps (ADR 0080): the same facts as for SFTP uploads.
+        var ftpsUploads = parsed.Nodes.Where(n => n.Type == NodeCatalog.UploadFtps)
+            .Select(n => new
+            {
+                nodeId = n.Id,
+                connection = Executions.UploadSftpStep.Connection(n.Config),
+                folder = Executions.UploadSftpStep.Text(n.Config, "folder"),
+                fileName = Executions.UploadSftpStep.Text(n.Config, "fileName"),
+                ifExists = Executions.UploadSftpStep.Overwrite(n.Config) ? Executions.UploadSftpStep.IfExistsOverwrite : Executions.UploadSftpStep.IfExistsFail,
+            })
+            .ToList();
         // Write metadata file steps (ADR 0046): where a workflow writes run data to, the file-name TEMPLATE, the format and the file TEMPLATE (structure and field paths, no values).
         var metadataFiles = parsed.Nodes.Where(n => n.Type == NodeCatalog.WriteMetadata)
             .Select(n => new
@@ -948,6 +959,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (sftpUploads.Count > 0)
         {
             details["sftpUploads"] = sftpUploads;
+        }
+
+        if (ftpsUploads.Count > 0)
+        {
+            details["ftpsUploads"] = ftpsUploads;
         }
 
         if (sftpReads.Count > 0)

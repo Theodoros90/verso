@@ -1,7 +1,7 @@
 namespace Verso.Domain.Connections;
 
 /// <summary>
-/// An FTPS connection created in Configuration, Connections (ADR 0064): an FTP server reached over TLS that an FTPS folder input reads from.
+/// An FTPS connection created in Configuration, Connections (ADR 0064): an FTP server reached over TLS that an FTPS folder input reads from and an Upload to FTPS step (ADR 0080) writes to.
 /// Deactivated, never deleted. The password is never held in clear: <see cref="PasswordProtected"/> is the encrypted text. Plain FTP does not exist
 /// here: <see cref="Encryption"/> is always explicit or implicit TLS. <see cref="CertificateThumbprint"/> optionally pins the server's certificate;
 /// without it the certificate must be trusted by the Worker's Windows and name the host. Field rules are enforced by the service.
@@ -26,6 +26,8 @@ public sealed class FtpsConnection
     public int TimeoutSeconds { get; private set; }
     /// <summary>Whether FTPS folder inputs may read (and move) files on this server. Off by default; only an administrator changes it.</summary>
     public bool AllowReading { get; private set; }
+    /// <summary>Whether Upload to FTPS steps may put files on this server (ADR 0080). Off by default; only an administrator changes it.</summary>
+    public bool AllowUploads { get; private set; }
     public bool IsActive { get; private set; }
     public string? PasswordProtected { get; private set; }
     public DateTimeOffset CreatedAt { get; private set; }
@@ -75,6 +77,12 @@ public sealed class FtpsConnection
     public void SetAllowReading(bool allow, string actor, DateTimeOffset now)
     {
         AllowReading = allow;
+        Touch(actor, now);
+    }
+
+    public void SetAllowUploads(bool allow, string actor, DateTimeOffset now)
+    {
+        AllowUploads = allow;
         Touch(actor, now);
     }
 

@@ -10883,6 +10883,7 @@
           "isActive",
           "hasPassword",
           "allowReading",
+          "allowUploads",
           "updatedAt",
           "updatedBy"
         ],
@@ -10935,6 +10936,9 @@
           "allowReading": {
             "type": "boolean"
           },
+          "allowUploads": {
+            "type": "boolean"
+          },
           "updatedAt": {
             "type": "string",
             "format": "date-time"
@@ -10948,7 +10952,8 @@
         "required": [
           "key",
           "name",
-          "allowsReading"
+          "allowsReading",
+          "allowsUploads"
         ],
         "type": "object",
         "properties": {
@@ -10959,6 +10964,9 @@
             "type": "string"
           },
           "allowsReading": {
+            "type": "boolean"
+          },
+          "allowsUploads": {
             "type": "boolean"
           }
         }
@@ -13003,6 +13011,12 @@
             ]
           },
           "allowReading": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "allowUploads": {
             "type": [
               "null",
               "boolean"

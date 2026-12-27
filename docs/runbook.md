@@ -335,7 +335,7 @@ An SFTP folder input with an SFTP connection reads a partner's files and starts 
 5. **What happens to a file.** `.json` (an object) is the run's data; `.xml` and `.csv` become `{ "content": "..." }` for a Parse step, `.xlsx` the CSV text of its first sheet, and `.txt` / `.dat` (such as a fixed-width file, ADR 0069) `{ "content", "contentEncoding" }`, untrimmed text or, when not UTF-8, its bytes as base64 for the Parse step's Encoding; the file is then moved to the processed folder. Anything else (another type, empty, invalid JSON, too large, over the run data limit) is moved to the failed folder and audited `SftpFileRejected` with the reason. A name already present in the target folder gets 8 characters of the run key before its extension. Nothing is deleted: clean the folders on the partner's side.
 6. **A failing poll** keeps its code (`sftp.host_key_mismatch`, `sftp.login_failed`, `sftp.folder_not_found`, `sftp.permission_denied`, `sftp.workflow_unavailable`, ...) and is audited `SftpPollFailed` once per outage; it is tried again at the step's next interval. A file that started a run but could not be moved is moved at the next poll, never run twice.
 
-### B8g3. FTPS connections and the FTPS folder input
+### B8g3. FTPS connections, the FTPS folder input and Upload to FTPS
 
 An administrator can add an FTPS connection in **Configuration, Connections, New connection, authentication FTPS (FTP over TLS)**, and an FTPS folder input with it reads a partner's files and starts one run per file ([ADR 0064](adr/0064-ftps-folder-input.md)). Only FTPS (explicit AUTH TLS or implicit TLS, TLS 1.2+); plain FTP is never used. **Nothing is verified against a live FTPS server.**
 
@@ -349,6 +349,15 @@ An administrator can add an FTPS connection in **Configuration, Connections, New
 8. **Settings** (Worker, section `FtpsInput`, all optional): `MaxFilesPerPoll` (25), `MaxListedPerPoll` (1000), `MaxFileBytes` (10485760), `MinFileAge` (`00:01:00`), `Lease` (`00:05:00`).
 9. **What happens to a file** is as in B8g2 item 5, with `FtpsFileRejected`. Change times are asked for in UTC (MLSD or MDTM); a server that offers neither may make the one-minute settle check early or late by its time-zone offset, and a file with no time at all is read at the next poll.
 10. **A failing poll** keeps its code and is audited `FtpsPollFailed` once per outage; it is tried again at the step's next interval. A file that started a run but could not be moved is moved at the next poll, never run twice.
+
+**Upload to FTPS** ([ADR 0080](adr/0080-upload-to-ftps.md)) sends a run's document through the same connections. **Tested only against a scripted server on the same computer, not a real FTPS server.**
+
+1. **Apply the migration** `FtpsConnectionAllowUploads` (one column; no change to the grants).
+2. **Ask the partner** for a login limited to its drop folder that can **list, write, rename and delete** there. A write-only drop box won't work. The folder must exist. The partner's software should ignore names starting with `.verso-` (`.part` is a file being written, `.old` a previous version moved aside), and nobody else should write the same names to the folder: some FTP servers replace a file silently when another is renamed to its name.
+3. **Test connection writes nothing,** so it doesn't prove that the login may write. Make one upload to the partner's test folder before going live.
+4. **Switch "Allow workflows to upload" on** (off by default, separate from reading, audited). Off, runs fail with `ftps.uploads_not_allowed` before anything connects.
+5. **`ftps.data_connection_refused`:** Verso signed in but the connection for the file was refused. Check that the passive ports are open; some servers also require TLS session reuse.
+6. **`ftps.outcome_unknown`:** the rename was sent but not clearly answered. The run is never retried automatically. Look in the partner's folder: if the file is there with the right size, it was delivered. If only a `.verso-….old` file is there, it is the previous version: rename it back, or retry the run, which puts the new file in place. Then remove leftover `.verso-` files.
 
 ### B8h. E-signature connections (DocuSign) and the Request e-signature step
 

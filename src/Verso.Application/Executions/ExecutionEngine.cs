@@ -35,7 +35,7 @@ public sealed class StepException(string code, string message, bool retryable) :
 /// Hangfire's own retry is off for this job); data problems end the run as Rejected.
 /// </summary>
 public sealed partial class ExecutionEngine(
-    IVersoDbContext db, IPdfPrinter printer, IDocxWriter docx, IPdfCombiner combiner, IPdfProtector protector, IPdfPasswords passwords, IEmailSender email, IPrintSpooler spooler, IDatabaseQuery query, IDatabaseWrite write, IApiFetch apiFetch, IApiDelivery apiDelivery, IAiExtract aiExtract, ISmsSend sms, Sftp.ISftpUpload sftp, IMetadataFolderWriter metadataFolder, Signatures.ISignatureSend signatures, IScriptRunner scripts, IDedupKeys dedup, IDocumentStore store, IExecutionJobs jobs, TimeProvider clock, ILogger<ExecutionEngine> logger, Forms.FormLinkSettings? formLinks = null)
+    IVersoDbContext db, IPdfPrinter printer, IDocxWriter docx, IPdfCombiner combiner, IPdfProtector protector, IPdfPasswords passwords, IEmailSender email, IPrintSpooler spooler, IDatabaseQuery query, IDatabaseWrite write, IApiFetch apiFetch, IApiDelivery apiDelivery, IAiExtract aiExtract, ISmsSend sms, Sftp.ISftpUpload sftp, Ftps.IFtpsUpload ftps, IMetadataFolderWriter metadataFolder, Signatures.ISignatureSend signatures, IScriptRunner scripts, IDedupKeys dedup, IDocumentStore store, IExecutionJobs jobs, TimeProvider clock, ILogger<ExecutionEngine> logger, Forms.FormLinkSettings? formLinks = null)
 {
     /// <summary>Attempts per step (plan §6.3), within one execution attempt.</summary>
     public const int MaxStepAttempts = 3;
@@ -791,7 +791,7 @@ public sealed partial class ExecutionEngine(
         (NodeCatalog.Validate, "invalid") or (NodeCatalog.ParseContent, "failed") or (NodeCatalog.MapFields, "failed")
         or (NodeCatalog.TransformData, "failed") or (NodeCatalog.MergeData, "failed") or (NodeCatalog.GeneratePdf or NodeCatalog.GenerateDocx or NodeCatalog.GenerateEmail or NodeCatalog.CombinePdfs or NodeCatalog.SendEmail, "failed")
         or (NodeCatalog.QueryDatabase, "failed") or (NodeCatalog.RunCommand, RunCommandStep.Failed) or (NodeCatalog.WriteDatabase, "failed") or (NodeCatalog.CallProcedure, StoredProcedureStep.Failed) or (NodeCatalog.FetchApi, "failed") or (NodeCatalog.SendSms, "failed") or (NodeCatalog.EmailInbox, "failed")
-        or (NodeCatalog.UploadSftp, UploadSftpStep.Failed)
+        or (NodeCatalog.UploadSftp or NodeCatalog.UploadFtps, UploadSftpStep.Failed)
         or (NodeCatalog.WriteMetadata, MetadataFileStep.Failed)
         or (NodeCatalog.FolderOutput, FolderOutputStep.Failed)
         or (NodeCatalog.GenerateExcel, GenerateExcelStep.Failed)
@@ -1059,6 +1059,7 @@ public sealed partial class ExecutionEngine(
         NodeCatalog.PrintQueue => PrintQueueAsync(run, node, ct),
         NodeCatalog.UploadSftp => UploadSftpStep.IsReal(node.Config) ? UploadSftpAsync(run, node, ct) : Task.FromResult(UploadSftp(node)),
         NodeCatalog.WriteMetadata => WriteMetadataAsync(run, node, ct),
+        NodeCatalog.UploadFtps => UploadFtpsAsync(run, node, ct),
         NodeCatalog.FolderOutput => FolderOutputAsync(run, node, ct),
         NodeCatalog.DeliverApi => DeliverApiStep.IsReal(node.Config) ? DeliverApiAsync(run, node, ct) : Task.FromResult(DeliverApi(node)),
         NodeCatalog.RequestSignature => RequestSignatureStep.IsReal(node.Config) ? RequestSignatureAsync(run, node, ct) : Task.FromResult(RequestSignature(node)),
@@ -2817,6 +2818,8 @@ public sealed partial class ExecutionEngine(
                 $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the message may or may not have been sent. Check the SMS provider's log before retrying."),
             NodeCatalog.UploadSftp => ("sftp.outcome_unknown", Sftp.SftpMessages.OutcomeUnknown,
                 $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the file may or may not be in the SFTP folder. Check the folder before retrying."),
+            NodeCatalog.UploadFtps => ("ftps.outcome_unknown", Ftps.FtpsMessages.OutcomeUnknown,
+                $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the file may or may not be in the FTPS folder. Check the folder before retrying."),
             NodeCatalog.WriteMetadata => ("metadata.outcome_unknown", MetadataMessages.OutcomeUnknown,
                 $"Step '{node.Title}' was started but never recorded as finished (the Worker stopped or crashed): the metadata file may or may not be in the folder. Check the folder before retrying."),
             NodeCatalog.FolderOutput => ("folder.outcome_unknown", FolderOutputMessages.OutcomeUnknown,
@@ -2900,6 +2903,65 @@ public sealed partial class ExecutionEngine(
         // Audited when the file is known to be in place; saved with the step's success (the same SaveChanges in RunStepAsync).
         db.AuditEntries.Add(AuditEntry.Record(
             ExecutionService.Actions.SftpFileUploaded, ExecutionService.EntityType, run.Execution.Id.ToString(), ActorId, ActorName, clock.GetUtcNow(),
+            JsonSerializer.Serialize(new { executionId = run.Execution.Id, nodeId = node.Id, iteration = run.Iteration, connection, folder, fileName, sizeBytes = bytes.Length, replaced = result.Replaced }),
+            run.Execution.CorrelationId));
+        return new Outcome(UploadSftpStep.Success, new { connection, folder, fileName, sizeBytes = bytes.Length, replaced = result.Replaced, durationMs = result.DurationMs });
+    }
+
+    /// <summary>
+    /// Upload to FTPS (ADR 0080): <see cref="UploadSftpAsync"/> for an FTPS connection, with the same rules: 'failed' only for a file name the data can't make or
+    /// a file already there, network trouble before the rename retried, an unknown outcome after it never retried, the content never recorded.
+    /// </summary>
+    private async Task<Outcome> UploadFtpsAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        var connection = UploadSftpStep.Connection(node.Config);
+        var folder = UploadSftpStep.Text(node.Config, "folder");
+        if (!UploadSftpStep.IsValidFolder(folder))
+        {
+            throw new StepException("ftps.folder_invalid", $"Step '{node.Title}' has no valid folder (it starts with / and has no '..').", retryable: false);
+        }
+
+        var document = run.Document
+            ?? throw new StepException("ftps.no_document", "There is no generated document to upload: put a Generate PDF, Generate DOCX, Generate HTML email or Combine PDFs step before Upload to FTPS on this path.", retryable: false);
+        var (fileName, issues) = UploadSftpStep.ResolveFileName(UploadSftpStep.Text(node.Config, "fileName"), run.Data, document.FileName, "ftps");
+        if (issues.Count > 0)
+        {
+            return new Outcome(UploadSftpStep.Failed, new { issues });
+        }
+
+        var bytes = await store.ReadAsync(document.StorageKey, ct)
+            ?? throw new StepException("storage.missing", "The generated document is missing from storage.", retryable: true);
+        if (DocumentKeys.Sha256Hex(bytes) != document.Sha256)
+        {
+            throw new StepException("storage.integrity", "The stored document doesn't match its recorded SHA-256.", retryable: true);
+        }
+
+        var plan = new Sftp.SftpUploadPlan(folder, fileName!, UploadSftpStep.TempName(run.Execution.Id, node.Id, run.Iteration), bytes, UploadSftpStep.Overwrite(node.Config));
+        Ftps.FtpsUploadResult result;
+        try
+        {
+            result = await ftps.RunAsync(connection, plan, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The service reports failures as results; anything else is unexpected and may have come after the rename was sent.
+            throw new StepException("ftps.outcome_unknown", Ftps.FtpsMessages.OutcomeUnknown, retryable: false);
+        }
+
+        if (!result.Ok)
+        {
+            if (!result.OutcomeUnknown && result.Code == "ftps.file_exists")
+            {
+                // Nothing replaced and nothing left behind: a data issue (the name the run built is taken), the run ends Rejected unless handled.
+                return new Outcome(UploadSftpStep.Failed, new { issues = new[] { new { code = result.Code, message = result.Message, field = "fileName" } } });
+            }
+
+            throw new StepException(result.Code!, result.Message ?? Ftps.FtpsMessages.For(result.Code!), retryable: result.Retryable && !result.OutcomeUnknown);
+        }
+
+        // Audited when the file is known to be in place; saved with the step's success (the same SaveChanges in RunStepAsync).
+        db.AuditEntries.Add(AuditEntry.Record(
+            ExecutionService.Actions.FtpsFileUploaded, ExecutionService.EntityType, run.Execution.Id.ToString(), ActorId, ActorName, clock.GetUtcNow(),
             JsonSerializer.Serialize(new { executionId = run.Execution.Id, nodeId = node.Id, iteration = run.Iteration, connection, folder, fileName, sizeBytes = bytes.Length, replaced = result.Replaced }),
             run.Execution.CorrelationId));
         return new Outcome(UploadSftpStep.Success, new { connection, folder, fileName, sizeBytes = bytes.Length, replaced = result.Replaced, durationMs = result.DurationMs });
@@ -4542,6 +4604,10 @@ public sealed partial class ExecutionEngine(
                 execution.Reject("data.folder_invalid", $"The file can't be saved in step '{last.Title}' (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
+            case (NodeCatalog.UploadFtps, UploadSftpStep.Failed):
+                execution.Reject("data.ftps_invalid", $"The file can't be uploaded in step '{last.Title}' (see its issues).", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
             case (NodeCatalog.UploadSftp, UploadSftpStep.Failed):
                 execution.Reject("data.sftp_invalid", $"The file can't be uploaded in step '{last.Title}' (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
@@ -4663,6 +4729,7 @@ public sealed partial class ExecutionEngine(
             {
                 NodeCatalog.SendSms => (SmsSendMessages.OutcomeUnknown, "sms.unreachable", "the message was being sent"),
                 NodeCatalog.UploadSftp => (Sftp.SftpMessages.OutcomeUnknown, "sftp.outcome_unknown", "the file was being uploaded"),
+                NodeCatalog.UploadFtps => (Ftps.FtpsMessages.OutcomeUnknown, "ftps.outcome_unknown", "the file was being uploaded"),
                 NodeCatalog.WriteMetadata => (MetadataMessages.OutcomeUnknown, "metadata.outcome_unknown", "the metadata file was being written"),
                 NodeCatalog.FolderOutput => (FolderOutputMessages.OutcomeUnknown, "folder.outcome_unknown", "the file was being saved"),
                 NodeCatalog.AppendExcel => (ExcelMessages.OutcomeUnknown, "excel.outcome_unknown", "the workbook was being updated"),

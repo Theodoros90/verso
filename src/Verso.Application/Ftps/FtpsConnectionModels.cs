@@ -11,15 +11,15 @@ namespace Verso.Application.Ftps;
 /// </summary>
 public sealed record SaveFtpsConnectionRequest(
     string? Key, string? Name, string? Host, int? Port, string? UserName, string? Encryption, string? CertificateThumbprint, int? TimeoutSeconds,
-    string? Password, bool? ClearPassword, bool? AllowReading);
+    string? Password, bool? ClearPassword, bool? AllowReading, bool? AllowUploads = null);
 
 /// <summary>An FTPS connection as the Configuration screen sees it. No password: only whether one is stored.</summary>
 public sealed record FtpsConnectionDto(
     Guid Id, string Key, string Name, string Host, int Port, string UserName, string Encryption, string CertificateThumbprint, int TimeoutSeconds,
-    bool IsActive, bool HasPassword, bool AllowReading, DateTimeOffset UpdatedAt, string UpdatedBy);
+    bool IsActive, bool HasPassword, bool AllowReading, bool AllowUploads, DateTimeOffset UpdatedAt, string UpdatedBy);
 
-/// <summary>One choice in the FTPS connection dropdown of an FTPS folder input: key, name and the reading switch. Nothing else.</summary>
-public sealed record FtpsConnectionOptionDto(string Key, string Name, bool AllowsReading);
+/// <summary>One choice in the FTPS connection dropdown of an FTPS folder input or an Upload to FTPS step: key, name and the two switches. Nothing else.</summary>
+public sealed record FtpsConnectionOptionDto(string Key, string Name, bool AllowsReading, bool AllowsUploads);
 
 /// <summary>
 /// The state of a connection test: never the host, the login or the password. <see cref="PresentedThumbprint"/> is the SHA-256 of the server's (public)
@@ -50,8 +50,31 @@ public sealed record FtpsProbeResult(bool Ok, string? Code, string? Message, int
 }
 
 /// <summary>
-/// Talks FTPS (FluentFTP, in <c>Verso.Ftp</c>, Worker only). It does NOT check the "Allow workflows to read files" switch or the allowed servers: only
-/// <see cref="FtpsConnectionTestRunner"/> and <see cref="FtpsFolderPolling"/> call it. It always resolves the host once, refuses
+/// The outcome of one upload (ADR 0080). <see cref="Message"/> is Verso's wording for <see cref="Code"/>, never the server's. <see cref="OutcomeUnknown"/>:
+/// the rename was sent and not clearly answered, so the file may be in place (never retried). <see cref="Retryable"/>: nothing appeared under the final name.
+/// </summary>
+public sealed record FtpsUploadResult(string? Code, string? Message, bool OutcomeUnknown, bool Retryable, bool Replaced, long DurationMs)
+{
+    public bool Ok => Code is null;
+
+    public static FtpsUploadResult Success(bool replaced, long durationMs) => new(null, null, false, false, replaced, durationMs);
+
+    /// <summary>A failure that left nothing new under the final name.</summary>
+    public static FtpsUploadResult Known(string code, bool retryable, long durationMs = 0) => new(code, FtpsMessages.For(code), false, retryable, false, durationMs);
+
+    /// <summary>A failure after the rename was sent: the file may or may not be there.</summary>
+    public static FtpsUploadResult Unknown(long durationMs = 0) => new("ftps.outcome_unknown", FtpsMessages.OutcomeUnknown, true, false, false, durationMs);
+}
+
+/// <summary>Worker side of the Upload to FTPS step: checks the connection, decrypts the password and uploads one file (Worker only).</summary>
+public interface IFtpsUpload
+{
+    Task<FtpsUploadResult> RunAsync(string connectionKey, SftpUploadPlan plan, CancellationToken ct);
+}
+
+/// <summary>
+/// Talks FTPS (FluentFTP, in <c>Verso.Ftp</c>, Worker only). It does NOT check the connection's switches or the allowed servers: only
+/// <see cref="FtpsConnectionTestRunner"/>, <see cref="FtpsFolderPolling"/> and <see cref="FtpsUploadService"/> call it. It always resolves the host once, refuses
 /// <see cref="SftpAddresses.IsBlocked"/> addresses, uses TLS 1.2 or 1.3 on the control and data connections and checks the certificate
 /// (<see cref="FtpsCertificates.Check"/>) before signing in.
 /// </summary>
@@ -65,11 +88,20 @@ public interface IFtpsClient
     /// with an <c>ftps.</c> code) when it can't. The session is the folder input's protocol-neutral <see cref="ISftpFolderSession"/>.
     /// </summary>
     Task<ISftpFolderSession> OpenFolderAsync(FtpsSettings settings, CancellationToken ct);
+
+    /// <summary>
+    /// Writes the plan's content to its temporary name, checks its size, then renames it (ADR 0080, point 4). An FTP rename may replace a file, so without
+    /// <see cref="SftpUploadPlan.Overwrite"/> the name is checked first, ignoring case. Failures are results, never exceptions (except cancellation).
+    /// </summary>
+    Task<FtpsUploadResult> UploadAsync(FtpsSettings settings, SftpUploadPlan plan, CancellationToken ct);
 }
 
 /// <summary>Verso's own wording for each code. Servers' messages can name paths, users or hosts, so they are never passed on.</summary>
 public static class FtpsMessages
 {
+    public const string OutcomeUnknown =
+        "The outcome is unknown: the file may or may not have been put in the folder. Check the FTPS folder, including for a file ending in .old (the previous version, moved aside), before running this step again.";
+
     public static string For(string code) => code switch
     {
         "ftps.login_failed" => "The server rejected the login or the password.",
@@ -82,13 +114,20 @@ public static class FtpsMessages
         "ftps.server_not_allowed" => "The administrator has not allowed the Worker to connect to this server (FtpsConnections:AllowedServers).",
         "ftps.secret_unreadable" => "The stored password can't be read: there is none, or the Worker's Secrets:MasterKey is missing or differs from the API's.",
         "ftps.protocol_error" => "The server's answer was not understood.",
-        "ftps.permission_denied" => "The login may not list, read or move files in this folder.",
+        "ftps.permission_denied" => "The login may not list, read, write or move files in this folder.",
         "ftps.folder_not_found" => "The folder does not exist on the server. Verso does not create folders.",
         "ftps.connection_unavailable" => "The FTPS connection no longer exists or is switched off.",
         "ftps.reading_not_allowed" => "An administrator has not allowed workflows to read files on this server (Configuration, Connections).",
         "ftps.read_failed" => "The server refused to list, read or move a file.",
         "ftps.workflow_unavailable" => "The workflow is switched off or has no published version.",
         "ftps.run_not_started" => "A run could not be started for a file.",
+        "ftps.uploads_not_allowed" => "An administrator has not allowed workflows to upload to this server (Configuration, Connections).",
+        "ftps.file_exists" => "A file with this name is already in the folder, and the step says not to overwrite.",
+        "ftps.data_connection_refused" => "Verso signed in, but the connection for the file was refused. A firewall may block the server's passive ports, or the server may require TLS session reuse.",
+        "ftps.size_mismatch" => "The file on the server does not have the expected size after writing.",
+        "ftps.size_unavailable" => "The server does not say how large the written file is, so the upload can't be checked. The file was not put in place.",
+        "ftps.write_failed" => "The server refused to write or rename the file.",
+        "ftps.outcome_unknown" => OutcomeUnknown,
         _ => "The FTPS server could not be used.",
     };
 }

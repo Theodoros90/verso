@@ -784,6 +784,7 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
     [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[FtpsConnections]")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "DELETE FROM [connections].[FtpsConnections]")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "UPDATE [connections].[FtpsConnections] SET [AllowReading] = 1")]
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "UPDATE [connections].[FtpsConnections] SET [AllowUploads] = 1")]
     [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[FtpsConnectionTests]")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "INSERT INTO [connections].[FtpsConnectionTests] ([Id], [ConnectionId], [ConnectionKey], [Status], [RequestedBy], [RequestedAt]) VALUES (NEWID(), NEWID(), N'x', N'Queued', N'x', SYSDATETIMEOFFSET())")]
     [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[MappingSuggestions]")]
@@ -832,7 +833,7 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
     private async Task RunAsWorkerAsync(Guid executionId)
     {
         await using var db = grants.WorkerDb();
-        await new ExecutionEngine(db, new FakePdfPrinter(), new FakeDocxWriter(), new FakePdfCombiner(), new FakePdfProtector(), new FakePdfPasswords(), new FakeEmailSender(), new FakePrintSpooler(), new FakeDatabaseQuery(), new FakeDatabaseWrite(), new FakeApiFetch(), new FakeApiDelivery(), new FakeAiExtract(), new FakeSmsSend(), new FakeSftpUpload(), new FakeMetadataFolderWriter(), new FakeSignatureSend(), new Verso.Scripting.JintScriptRunner(), new Verso.Infrastructure.Ingestion.DedupKeyStore(db), _store, new RecordingExecutionJobs(), TimeProvider.System, NullLogger<ExecutionEngine>.Instance)
+        await new ExecutionEngine(db, new FakePdfPrinter(), new FakeDocxWriter(), new FakePdfCombiner(), new FakePdfProtector(), new FakePdfPasswords(), new FakeEmailSender(), new FakePrintSpooler(), new FakeDatabaseQuery(), new FakeDatabaseWrite(), new FakeApiFetch(), new FakeApiDelivery(), new FakeAiExtract(), new FakeSmsSend(), new FakeSftpUpload(), new FakeFtpsUpload(), new FakeMetadataFolderWriter(), new FakeSignatureSend(), new Verso.Scripting.JintScriptRunner(), new Verso.Infrastructure.Ingestion.DedupKeyStore(db), _store, new RecordingExecutionJobs(), TimeProvider.System, NullLogger<ExecutionEngine>.Instance)
             .RunAsync(executionId, CancellationToken.None);
     }
 }

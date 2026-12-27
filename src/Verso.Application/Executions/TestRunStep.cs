@@ -20,6 +20,7 @@ public static class TestRunStep
         [NodeCatalog.CallProcedure] = "Test run: the procedure changes data, so it was not called.",
         [NodeCatalog.PrintQueue] = "Test run: nothing was sent to the print queue.",
         [NodeCatalog.UploadSftp] = "Test run: no file was uploaded.",
+        [NodeCatalog.UploadFtps] = "Test run: no file was uploaded.",
         [NodeCatalog.FolderOutput] = "Test run: no file was saved in the folder.",
         [NodeCatalog.WriteMetadata] = "Test run: no metadata file was written.",
         [NodeCatalog.AppendExcel] = "Test run: no rows were added to the workbook.",

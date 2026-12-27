@@ -307,6 +307,7 @@ public static class DependencyInjection
             AllowedServers = [.. configuration.GetSection(Application.Ftps.FtpsConnectionOptions.Section).GetSection(nameof(Application.Ftps.FtpsConnectionOptions.AllowedServers)).GetChildren().Select(c => c.Value ?? "").Where(v => v.Length > 0)],
         });
         services.AddScoped<Application.Ftps.FtpsConnectionTestRunner>();
+        services.AddScoped<Application.Ftps.IFtpsUpload, Application.Ftps.FtpsUploadService>(); // Upload to FTPS step (ADR 0080)
 
         var inputSection = configuration.GetSection(Application.Ftps.FtpsInputOptions.Section);
         var input = new Application.Ftps.FtpsInputOptions();

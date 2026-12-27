@@ -37,11 +37,15 @@ export interface FtpsForm {
   allowReading: boolean
   /** The switch was changed in this dialog. Only then is allowReading sent when saving an existing connection. */
   readingTouched: boolean
+  /** Workflows may put files on this server (Upload to FTPS step, ADR 0080). */
+  allowUploads: boolean
+  /** As readingTouched, for allowUploads. */
+  uploadsTouched: boolean
 }
 
 export const blankFtps: FtpsForm = {
   key: '', host: '', port: '', userName: '', encryption: 'explicit', certificateThumbprint: '', timeoutSeconds: '20',
-  password: '', clearPassword: false, allowReading: false, readingTouched: true,
+  password: '', clearPassword: false, allowReading: false, readingTouched: true, allowUploads: false, uploadsTouched: true,
 }
 
 export const toFtpsForm = (c: FtpsConnectionDto): FtpsForm => {
@@ -58,6 +62,8 @@ export const toFtpsForm = (c: FtpsConnectionDto): FtpsForm => {
     clearPassword: false,
     allowReading: c.allowReading === true,
     readingTouched: false,
+    allowUploads: c.allowUploads === true,
+    uploadsTouched: false,
   }
 }
 
@@ -91,6 +97,7 @@ export function ftpsBody(form: FtpsForm, name: string) {
     password: form.password === '' ? null : form.password,
     clearPassword: form.clearPassword,
     allowReading: form.readingTouched ? form.allowReading : null, // null: the server keeps the saved value
+    allowUploads: form.uploadsTouched ? form.allowUploads : null,
   }
 }
 
@@ -106,17 +113,15 @@ export function ftpsErrorsOf(error: unknown, fallback: string): FtpsErrors {
   return { form: fallback }
 }
 
-/** The fields (no name: the dialog above owns it). `existing` is the connection being edited, or null for a new one. */
-export function FtpsFields({
-  form,
-  errors,
-  existing,
-  onChange,
-}: {
-  form: FtpsForm
-  errors: FtpsErrors
-  existing: FtpsConnectionDto | null
-  onChange: (patch: Partial<FtpsForm>) => void
+/** A switch that asks before it goes on (the safe choice has focus, Escape keeps it off) and goes off at once. */
+function ConfirmedSwitch({ checked, label, groupLabel, question, allow, keep, onChange }: {
+  checked: boolean
+  label: string
+  groupLabel: string
+  question: string
+  allow: string
+  keep: string
+  onChange: (on: boolean) => void
 }) {
   const [confirming, setConfirming] = useState(false)
   const keepOff = useRef<HTMLButtonElement>(null)
@@ -132,6 +137,45 @@ export function FtpsFields({
     return () => window.removeEventListener('keydown', onKey, true)
   }, [confirming])
 
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Switch
+        checked={checked}
+        onCheckedChange={(on) => {
+          setConfirming(on)
+          if (!on) onChange(false)
+        }}
+        label={label}
+      />
+      {confirming && (
+        <div role="group" aria-label={groupLabel} className="flex flex-col gap-2 rounded-md border border-warn/50 bg-warn-soft p-3 text-[13px] text-ink">
+          <p className="m-0">{question}</p>
+          <div className="flex gap-2">
+            <Button type="button" size="sm" variant="primary" onClick={() => { setConfirming(false); onChange(true) }}>
+              {allow}
+            </Button>
+            <Button ref={keepOff} type="button" size="sm" onClick={() => setConfirming(false)}>
+              {keep}
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** The fields (no name: the dialog above owns it). `existing` is the connection being edited, or null for a new one. */
+export function FtpsFields({
+  form,
+  errors,
+  existing,
+  onChange,
+}: {
+  form: FtpsForm
+  errors: FtpsErrors
+  existing: FtpsConnectionDto | null
+  onChange: (patch: Partial<FtpsForm>) => void
+}) {
   return (
     <>
       <div className="grid grid-cols-[1fr_6.5rem] gap-3">
@@ -178,33 +222,24 @@ export function FtpsFields({
           <Input id="ft-timeout" inputMode="numeric" value={form.timeoutSeconds} onChange={(e) => onChange({ timeoutSeconds: e.target.value.replace(/\D/g, '') })} />
         </Field>
       </div>
-      <div className="flex flex-col gap-1.5">
-        <Switch
-          checked={form.allowReading}
-          onCheckedChange={(on) => {
-            if (on) {
-              setConfirming(true) // turning reading on asks first
-            } else {
-              setConfirming(false)
-              onChange({ allowReading: false, readingTouched: true })
-            }
-          }}
-          label="Allow workflows to read files"
-        />
-        {confirming && (
-          <div role="group" aria-label="Confirm reading" className="flex flex-col gap-2 rounded-md border border-warn/50 bg-warn-soft p-3 text-[13px] text-ink">
-            <p className="m-0">FTPS folder inputs will be able to read the files in their folders on this server and move each one to their processed or failed folder after reading it.</p>
-            <div className="flex gap-2">
-              <Button type="button" size="sm" variant="primary" onClick={() => { setConfirming(false); onChange({ allowReading: true, readingTouched: true }) }}>
-                Allow reading
-              </Button>
-              <Button ref={keepOff} type="button" size="sm" onClick={() => setConfirming(false)}>
-                Keep reading off
-              </Button>
-            </div>
-          </div>
-        )}
-      </div>
+      <ConfirmedSwitch
+        checked={form.allowReading}
+        label="Allow workflows to read files"
+        groupLabel="Confirm reading"
+        question="FTPS folder inputs will be able to read the files in their folders on this server and move each one to their processed or failed folder after reading it."
+        allow="Allow reading"
+        keep="Keep reading off"
+        onChange={(allowReading) => onChange({ allowReading, readingTouched: true })}
+      />
+      <ConfirmedSwitch
+        checked={form.allowUploads}
+        label="Allow workflows to upload"
+        groupLabel="Confirm uploads"
+        question="Upload to FTPS steps will be able to put files on this server, and to replace a file of the same name when a step says to. A file once in place cannot be taken back by Verso."
+        allow="Allow uploads"
+        keep="Keep uploads off"
+        onChange={(allowUploads) => onChange({ allowUploads, uploadsTouched: true })}
+      />
       <p className="m-0 text-xs text-ink-3">The login is the real protection: a dedicated account limited to the delivery folders.</p>
       {errors.form && <p role="alert" className="text-[13px] text-err">{errors.form}</p>}
     </>

@@ -29,6 +29,14 @@ internal sealed class RecordingFtpsClient : IFtpsClient
     public List<FtpsSettings> Opened { get; } = [];
     public string? OpenFailure { get; set; }
     public string? MoveFailure { get; set; }
+    public List<(FtpsSettings Settings, SftpUploadPlan Plan)> Uploaded { get; } = [];
+    public Exception? UploadThrows { get; set; }
+
+    public Task<FtpsUploadResult> UploadAsync(FtpsSettings settings, SftpUploadPlan plan, CancellationToken ct)
+    {
+        Uploaded.Add((settings, plan));
+        return UploadThrows is null ? Task.FromResult(FtpsUploadResult.Success(false, 5)) : throw UploadThrows;
+    }
 
     public Task<FtpsProbeResult> ProbeAsync(FtpsSettings settings, CancellationToken ct)
     {
@@ -91,8 +99,8 @@ public sealed class FtpsTests(MigratedDatabaseFixture fixture) : IDisposable
 
     private static string UniqueKey() => $"ftps-{Guid.NewGuid():N}"[..20];
 
-    private static object Body(string key, string? password = Password, string encryption = "explicit", string? thumbprint = null, bool? allowReading = null, int port = 0) =>
-        new { key, name = "Partner " + key, host = Host, port, userName = "svc-verso-ftps", encryption, certificateThumbprint = thumbprint, timeoutSeconds = 15, password, allowReading };
+    private static object Body(string key, string? password = Password, string encryption = "explicit", string? thumbprint = null, bool? allowReading = null, int port = 0, bool? allowUploads = null) =>
+        new { key, name = "Partner " + key, host = Host, port, userName = "svc-verso-ftps", encryption, certificateThumbprint = thumbprint, timeoutSeconds = 15, password, allowReading, allowUploads };
 
     private async Task<JsonElement> CreateAsync(object body)
     {
@@ -232,6 +240,63 @@ public sealed class FtpsTests(MigratedDatabaseFixture fixture) : IDisposable
 
         using var author = fixture.Factory.CreateClientAs("dev.workflow-author");
         Assert.Equal(HttpStatusCode.OK, (await author.GetAsync(new Uri("/api/v1/ftps-connection-options", UriKind.Relative))).StatusCode);
+    }
+
+    // ---- Uploads (ADR 0080) --------------------------------------------------------------------------------------------------------------------
+
+    private async Task<FtpsUploadResult> UploadAsync(string connection, RecordingFtpsClient server, FtpsConnectionOptions? options = null)
+    {
+        using var scope = fixture.Factory.Services.CreateScope();
+        return await new FtpsUploadService(scope.ServiceProvider.GetRequiredService<IVersoDbContext>(), fixture.Factory.Services.GetRequiredService<ISecretProtector>(),
+            server, options ?? new FtpsConnectionOptions()).RunAsync(connection, new SftpUploadPlan("/in", "a.pdf", ".verso-x.part", [1], false), CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task The_upload_switch_is_off_by_default_separate_from_reading_audited_and_kept_when_left_out()
+    {
+        var key = UniqueKey();
+        var created = await CreateAsync(Body(key, allowReading: true));
+        Assert.False(created.GetProperty("allowUploads").GetBoolean());
+        Assert.Empty(await AuditAsync(FtpsConnectionService.Actions.UploadsChanged, key));
+
+        async Task<JsonElement> UpdateAsync(bool? allowUploads)
+        {
+            using var response = await _client.PutAsJsonAsync($"/api/v1/ftps-connections/{created.GetProperty("id").GetGuid()}",
+                new { name = "Partner", host = Host, userName = "svc-verso-ftps", encryption = "explicit", allowUploads });
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            return await response.Content.ReadFromJsonAsync<JsonElement>();
+        }
+
+        Assert.True((await UpdateAsync(true)).GetProperty("allowUploads").GetBoolean());
+        var kept = await UpdateAsync(null);
+        Assert.True(kept.GetProperty("allowUploads").GetBoolean());
+        Assert.True(kept.GetProperty("allowReading").GetBoolean());
+        Assert.Contains("\"allowUploads\":true", Assert.Single(await AuditAsync(FtpsConnectionService.Actions.UploadsChanged, key)), StringComparison.Ordinal);
+
+        var options = await _client.GetFromJsonAsync<JsonElement>("/api/v1/ftps-connection-options");
+        Assert.True(options.EnumerateArray().Single(o => o.GetProperty("key").GetString() == key).GetProperty("allowsUploads").GetBoolean());
+    }
+
+    [Fact]
+    public async Task An_upload_is_checked_before_anything_connects()
+    {
+        var server = new RecordingFtpsClient();
+        async Task<string> KeyAsync(bool? allowUploads = true, string? password = Password) =>
+            (await CreateAsync(Body(UniqueKey(), password: password, allowUploads: allowUploads, allowReading: true))).GetProperty("key").GetString()!;
+
+        Assert.Equal("ftps.connection_unavailable", (await UploadAsync("no-such-connection", server)).Code);
+        Assert.Equal("ftps.uploads_not_allowed", (await UploadAsync(await KeyAsync(allowUploads: null), server)).Code); // the reading switch is not enough
+        Assert.Equal("ftps.server_not_allowed", (await UploadAsync(await KeyAsync(), server, new FtpsConnectionOptions { AllowedServers = ["other.example"] })).Code);
+        Assert.Equal("ftps.secret_unreadable", (await UploadAsync(await KeyAsync(password: null), server)).Code);
+        Assert.Empty(server.Uploaded);
+
+        Assert.True((await UploadAsync(await KeyAsync(), server)).Ok);
+        Assert.Equal((Password, Host), (Assert.Single(server.Uploaded).Settings.Password, server.Uploaded[0].Settings.Host));
+
+        server.UploadThrows = new InvalidOperationException("server said /secret/path");
+        var surprise = await UploadAsync(await KeyAsync(), server);
+        Assert.True(surprise.OutcomeUnknown);
+        Assert.DoesNotContain("/secret", surprise.Message, StringComparison.Ordinal);
     }
 
     // ---- The FTPS folder input ---------------------------------------------------------------------------------------------------------------

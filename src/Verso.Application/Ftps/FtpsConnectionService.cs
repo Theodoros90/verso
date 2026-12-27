@@ -21,6 +21,7 @@ public sealed class FtpsConnectionService(IVersoDbContext db, ICurrentUser user,
         public const string Updated = "FtpsConnectionUpdated";
         public const string SecretChanged = "FtpsConnectionSecretChanged";
         public const string ReadingChanged = "FtpsConnectionReadingChanged";
+        public const string UploadsChanged = "FtpsConnectionUploadsChanged";
         public const string Deactivated = "FtpsConnectionDeactivated";
         public const string Activated = "FtpsConnectionActivated";
     }
@@ -36,10 +37,10 @@ public sealed class FtpsConnectionService(IVersoDbContext db, ICurrentUser user,
         return (await query.OrderBy(c => c.Key).ToListAsync(ct)).Select(ToDto).ToList();
     }
 
-    /// <summary>What a workflow author needs to pick a connection in an FTPS folder input: active connections, by name. Never the host or the login.</summary>
+    /// <summary>What a workflow author needs to pick a connection in an FTPS folder input or an Upload to FTPS step: active connections, by name. Never the host or the login.</summary>
     public async Task<IReadOnlyList<FtpsConnectionOptionDto>> ListOptionsAsync(CancellationToken ct) =>
         await db.FtpsConnections.AsNoTracking().Where(c => c.IsActive).OrderBy(c => c.Name)
-            .Select(c => new FtpsConnectionOptionDto(c.Key, c.Name, c.AllowReading)).ToListAsync(ct);
+            .Select(c => new FtpsConnectionOptionDto(c.Key, c.Name, c.AllowReading, c.AllowUploads)).ToListAsync(ct);
 
     public async Task<Result<FtpsConnectionDto>> CreateAsync(SaveFtpsConnectionRequest request, CancellationToken ct)
     {
@@ -69,11 +70,22 @@ public sealed class FtpsConnectionService(IVersoDbContext db, ICurrentUser user,
             connection.SetAllowReading(true, user.Id, now);
         }
 
+        var allowUploads = request.AllowUploads == true;
+        if (allowUploads)
+        {
+            connection.SetAllowUploads(true, user.Id, now);
+        }
+
         db.FtpsConnections.Add(connection);
         Audit(Actions.Created, connection.Id, now, new { key, name = f.Name, encryption = f.Encryption, certificatePinned = f.Thumbprint.Length > 0, hasPassword });
         if (allowReading)
         {
             Audit(Actions.ReadingChanged, connection.Id, now, new { key, allowReading });
+        }
+
+        if (allowUploads)
+        {
+            Audit(Actions.UploadsChanged, connection.Id, now, new { key, allowUploads });
         }
 
         if (hasPassword)
@@ -139,6 +151,12 @@ public sealed class FtpsConnectionService(IVersoDbContext db, ICurrentUser user,
         {
             connection.SetAllowReading(reading, user.Id, now);
             Audit(Actions.ReadingChanged, id, now, new { key = connection.Key, allowReading = reading });
+        }
+
+        if (request.AllowUploads is { } uploads && uploads != connection.AllowUploads)
+        {
+            connection.SetAllowUploads(uploads, user.Id, now);
+            Audit(Actions.UploadsChanged, id, now, new { key = connection.Key, allowUploads = uploads });
         }
 
         if (request.ClearPassword == true && connection.PasswordProtected is not null)
@@ -266,7 +284,7 @@ public sealed class FtpsConnectionService(IVersoDbContext db, ICurrentUser user,
 
     internal static FtpsConnectionDto ToDto(FtpsConnection c) => new(
         c.Id, c.Key, c.Name, c.Host, c.Port, c.UserName, c.Encryption, c.CertificateThumbprint, c.TimeoutSeconds, c.IsActive,
-        c.PasswordProtected is not null, c.AllowReading, c.UpdatedAt, c.UpdatedBy);
+        c.PasswordProtected is not null, c.AllowReading, c.AllowUploads, c.UpdatedAt, c.UpdatedBy);
 
     private void Audit(string action, Guid id, DateTimeOffset now, object details) =>
         db.AuditEntries.Add(AuditEntry.Record(
@@ -381,10 +399,37 @@ public sealed class FtpsConnectionTestRunner(IVersoDbContext db, ISecretProtecto
     }
 }
 
+/// <summary>
+/// Worker side of the Upload to FTPS step (ADR 0080, point 3): the connection is active, uploads are allowed, the host is allowed, and ONLY THEN is the
+/// password decrypted and the file handed to the client. Failures are results with a code, never exceptions (except cancellation).
+/// </summary>
+internal sealed class FtpsUploadService(IVersoDbContext db, ISecretProtector secrets, IFtpsClient client, FtpsConnectionOptions options) : IFtpsUpload
+{
+    public async Task<FtpsUploadResult> RunAsync(string connectionKey, Sftp.SftpUploadPlan plan, CancellationToken ct)
+    {
+        var connection = await db.FtpsConnections.AsNoTracking().SingleOrDefaultAsync(c => c.Key == connectionKey, ct);
+        var (settings, code) = FtpsConnectionChecks.Settings(connection, options, secrets, requireReading: false, requireUploads: true);
+        if (code is not null)
+        {
+            return FtpsUploadResult.Known(code, retryable: false);
+        }
+
+        try
+        {
+            return await client.UploadAsync(settings!, plan, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // A client should not throw; if it does, the rename may have been sent. Say nothing about why (its text could name paths on the server).
+            return FtpsUploadResult.Unknown();
+        }
+    }
+}
+
 /// <summary>The checks before any connection (ADR 0064, point 3), in order; the password is decrypted last, and only when everything else passed.</summary>
 internal static class FtpsConnectionChecks
 {
-    public static (FtpsSettings? Settings, string? Code) Settings(FtpsConnection? connection, FtpsConnectionOptions options, ISecretProtector secrets, bool requireReading)
+    public static (FtpsSettings? Settings, string? Code) Settings(FtpsConnection? connection, FtpsConnectionOptions options, ISecretProtector secrets, bool requireReading, bool requireUploads = false)
     {
         if (connection is null || !connection.IsActive)
         {
@@ -394,6 +439,11 @@ internal static class FtpsConnectionChecks
         if (requireReading && !connection.AllowReading)
         {
             return (null, "ftps.reading_not_allowed");
+        }
+
+        if (requireUploads && !connection.AllowUploads)
+        {
+            return (null, "ftps.uploads_not_allowed");
         }
 
         if (!options.Allows(connection.Host) || !FtpsRules.IsValidHost(connection.Host))

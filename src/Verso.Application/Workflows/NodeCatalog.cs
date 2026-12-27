@@ -77,6 +77,7 @@ public static class NodeCatalog
     public const string SendEmail = "send-email";
     public const string PrintQueue = "print-queue";
     public const string UploadSftp = "upload-sftp";
+    public const string UploadFtps = "upload-ftps";
     public const string FolderOutput = "folder-output";
     public const string WriteMetadata = "write-metadata";
     public const string DeliverApi = "deliver-api";
@@ -101,7 +102,7 @@ public static class NodeCatalog
     /// a final failure, a succeeded one is only replayed on resume, and a For each containing one checks that its list is unchanged before resuming (ADR 0020).
     /// (A step may still ask for a retry with a retryable <c>StepException</c> when it knows nothing has changed yet, as Upload to SFTP does before its rename.)
     /// </summary>
-    public static bool ChangesOutsideWorld(string type) => type is WriteDatabase or SendSms or WriteMetadata or FolderOutput or AppendExcel;
+    public static bool ChangesOutsideWorld(string type) => type is WriteDatabase or SendSms or WriteMetadata or FolderOutput or AppendExcel or UploadFtps;
 
     /// <summary>
     /// <see cref="ChangesOutsideWorld(string)"/> for one node: also a Call stored procedure step whose effect is "Changes data" (ADR 0039) and an Upload to SFTP
@@ -1472,6 +1473,24 @@ public static class NodeCatalog
               "required": ["folder"] }
             """,
             """{ "connection": "", "host": "", "folder": "/in", "fileName": "", "ifExists": "fail" }"""),
+
+        Node(UploadFtps, "Upload to FTPS", "output",
+            "Puts the generated document in a folder on an FTP server reached over TLS (FTPS; plain FTP is never used), through an FTPS connection an administrator created and allowed uploads for (ADR 0080). The file is written under a temporary name and renamed when complete; once renamed it is never uploaded again automatically.",
+            [In], [new PortDto(Executions.UploadSftpStep.Success, "Success", true), new PortDto(Executions.UploadSftpStep.Failed, "Failed", false)],
+            $$"""
+            { "type": "object",
+              "properties": {
+                "connection": { "type": "string", "title": "FTPS connection", "minLength": 1, "maxLength": 64, "pattern": "{{Escape(Ftps.FtpsRules.KeyPattern)}}", "x-widget": "ftps-connection", "x-requires-uploads": true,
+                  "description": "Which FTPS connection to upload through. Connections are created once in Configuration, Connections (authentication FTPS)." },
+                "folder": { "type": "string", "title": "Folder", "minLength": 1, "maxLength": 300, "pattern": "{{Escape(FolderPattern)}}", "x-widget": "mono",
+                  "description": "The folder on the server, starting with /, such as /in. It must already exist: Verso never creates folders." },
+                "fileName": { "type": "string", "title": "File name (optional)", "maxLength": {{Executions.UploadSftpStep.MaxFileNameTemplateLength}}, "x-widget": "pattern",
+                  "description": "Use fields such as INV-{{FileNameExample}}.pdf. Letters, digits, spaces, '.', '-' and '_' only. Leave empty to use the document's own file name." },
+                "ifExists": { "type": "string", "title": "If the file is already there", "enum": {{JsonSerializer.Serialize(Executions.UploadSftpStep.IfExists.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.UploadSftpStep.IfExists.Values)}}, "default": "{{Executions.UploadSftpStep.IfExistsFail}}",
+                  "description": "Fail takes the Failed output (the run ends Rejected when it isn't connected) and leaves the old file as it is." } },
+              "required": ["connection", "folder"] }
+            """,
+            """{ "connection": "", "folder": "/in", "fileName": "", "ifExists": "fail" }"""),
 
         Node(WriteMetadata, "Write metadata file", "output",
             "Writes one file of your own design (a control or metadata file in XML, JSON, CSV or plain text) to an SFTP server or a local folder an administrator set up (ADR 0046). Put it after the step that sends the document, so a receiver that polls the folder sees the document first. The file is written under a temporary name and renamed when complete; once renamed it is never written again automatically. It contains the run data you put in it, exactly as it is.",

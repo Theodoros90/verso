@@ -283,6 +283,7 @@ internal sealed class FtpsConnectionConfiguration : IEntityTypeConfiguration<Ftp
         builder.Property(c => c.Encryption).HasMaxLength(16).IsRequired();
         builder.Property(c => c.CertificateThumbprint).HasMaxLength(64).IsRequired();
         builder.Property(c => c.AllowReading).HasDefaultValue(false);
+        builder.Property(c => c.AllowUploads).HasDefaultValue(false); // ADR 0080
         builder.Property(c => c.PasswordProtected).HasMaxLength(4000);
         builder.Property(c => c.CreatedBy).HasMaxLength(200).IsRequired();
         builder.Property(c => c.UpdatedBy).HasMaxLength(200).IsRequired();

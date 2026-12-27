@@ -55,6 +55,7 @@ public sealed partial class ExecutionService(IVersoDbContext db, IExecutionJobs 
         public const string SmsSent = "SmsSent";
         /// <summary>An Upload to SFTP step put a file in place (by the Worker, ADR 0040): <c>{ executionId, nodeId, iteration, connection, folder, fileName, sizeBytes, replaced }</c>; never the content.</summary>
         public const string SftpFileUploaded = "SftpFileUploaded";
+        public const string FtpsFileUploaded = "FtpsFileUploaded";
         /// <summary>A Write metadata file step put a file in place (by the Worker, ADR 0046): <c>{ executionId, nodeId, iteration, target, key, folder, fileName, sizeBytes, sha256, replaced }</c>; never the XML or a value in it.</summary>
         public const string MetadataFileWritten = "MetadataFileWritten";
         /// <summary>A Folder output step saved the document as a file in a local location (by the Worker, ADR 0059): <c>{ executionId, nodeId, iteration, key, folder, fileName, sizeBytes, sha256, replaced }</c>; never the content.</summary>

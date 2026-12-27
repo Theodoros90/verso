@@ -597,6 +597,7 @@ export interface FtpsConnectionDto {
   isActive: boolean
   hasPassword: boolean
   allowReading: boolean
+  allowUploads: boolean
   updatedAt: string
   updatedBy: string
 }
@@ -605,6 +606,7 @@ export interface FtpsConnectionOptionDto {
   key: string
   name: string
   allowsReading: boolean
+  allowsUploads: boolean
 }
 
 export interface FtpsConnectionTestDto {
@@ -1001,6 +1003,7 @@ export interface SaveFtpsConnectionRequest {
   password: string | null
   clearPassword: boolean | null
   allowReading: boolean | null
+  allowUploads?: boolean | null
 }
 
 export interface SaveMailboxConnectionRequest {

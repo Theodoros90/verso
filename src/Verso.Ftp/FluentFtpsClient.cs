@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Authentication;
@@ -78,6 +79,235 @@ internal sealed class FluentFtpsClient(Func<string, CancellationToken, Task<IPAd
         }
 
         return error is not null ? throw new SftpInputException(error) : new FolderSession(client!);
+    }
+
+    public async Task<FtpsUploadResult> UploadAsync(FtpsSettings settings, SftpUploadPlan plan, CancellationToken ct)
+    {
+        var clock = Stopwatch.StartNew();
+        var seen = new CertificateBox(reportTrust: false);
+        var (client, error) = await OpenAsync(settings, seen, ct);
+        if (error is not null)
+        {
+            return FtpsUploadResult.Known(error, error is "ftps.unreachable" or "ftps.timeout" or "ftps.protocol_error", clock.ElapsedMilliseconds);
+        }
+
+        await using (client!)
+        {
+            var result = await WriteAsync(client!, settings, plan, seen, ct);
+            await QuietlyAsync(async () =>
+            {
+                using var deadline = Finishing(settings);
+                await client!.Disconnect(deadline.Token);
+            });
+            return result with { DurationMs = clock.ElapsedMilliseconds };
+        }
+    }
+
+    private static async Task<FtpsUploadResult> WriteAsync(AsyncFtpClient client, FtpsSettings settings, SftpUploadPlan plan, CertificateBox seen, CancellationToken ct)
+    {
+        var folder = FtpPaths.Folder(plan.Folder);
+        var final = FtpPaths.Join(folder, plan.FileName);
+        var temp = FtpPaths.Join(folder, plan.TempName);
+        FtpListItem? existing;
+        try
+        {
+            // CWD says whether the folder exists: some servers answer a listing of a missing folder with an empty one.
+            try
+            {
+                await client.SetWorkingDirectory(folder, ct);
+            }
+            catch (FtpCommandException ex) when (ex.CompletionCode == "550")
+            {
+                return FtpsUploadResult.Known("ftps.folder_not_found", retryable: false);
+            }
+
+            // Names are compared ignoring case: on a Windows server INV-1.pdf and inv-1.PDF are the same file.
+            var taken = (await client.GetListing(folder, ct)).Where(i => string.Equals(i.Name, plan.FileName, StringComparison.OrdinalIgnoreCase)).ToList();
+            existing = taken.FirstOrDefault(i => i.Name == plan.FileName) ?? taken.FirstOrDefault();
+            if (existing is not null && !plan.Overwrite)
+            {
+                return FtpsUploadResult.Known("ftps.file_exists", retryable: false);
+            }
+
+            if (existing is { Type: not FtpObjectType.File })
+            {
+                return FtpsUploadResult.Known("ftps.write_failed", retryable: false); // a folder (or link) has this name: never replaced
+            }
+
+            // The bytes under a temporary name (STOR replaces the step's own temporary file on a retry), then their size as the server sees it.
+            using (var content = new MemoryStream(plan.Content, writable: false))
+            {
+                if (await client.UploadStream(content, temp, FtpRemoteExists.NoCheck, createRemoteDir: false, progress: null, token: ct) != FtpStatus.Success)
+                {
+                    await DeleteQuietlyAsync(client, settings, temp);
+                    return FtpsUploadResult.Known("ftps.write_failed", retryable: true);
+                }
+            }
+
+            var size = await client.GetFileSize(temp, -1, ct);
+            if (size < 0)
+            {
+                size = (await client.GetListing(folder, ct)).FirstOrDefault(i => i.Name == plan.TempName)?.Size ?? -1;
+            }
+
+            if (size != plan.Content.LongLength)
+            {
+                await DeleteQuietlyAsync(client, settings, temp);
+                return size < 0 ? FtpsUploadResult.Known("ftps.size_unavailable", retryable: false) : FtpsUploadResult.Known("ftps.size_mismatch", retryable: true);
+            }
+
+            // An FTP rename may silently replace a file, so without "overwrite" the name is checked once more right before it.
+            if (!plan.Overwrite && await client.FileExists(final, ct))
+            {
+                await DeleteQuietlyAsync(client, settings, temp);
+                return FtpsUploadResult.Known("ftps.file_exists", retryable: false);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            await DeleteQuietlyAsync(client, settings, temp);
+            var (code, retryable) = WriteFailure(ex, seen);
+            return FtpsUploadResult.Known(code, retryable);
+        }
+
+        ct.ThrowIfCancellationRequested();
+        return await PutInPlaceAsync(client, settings, existing, temp, final, plan.TempName, folder);
+    }
+
+    /// <summary>
+    /// The renames (ADR 0080, points 4 and 5). Not stopped by a shutdown half-way (bounded by its own deadline). A rename the server clearly refused did not
+    /// happen; one without a clear answer leaves the outcome unknown.
+    /// </summary>
+    private static async Task<FtpsUploadResult> PutInPlaceAsync(AsyncFtpClient client, FtpsSettings settings, FtpListItem? existing, string temp, string final, string tempName, string folder)
+    {
+        using var deadline = Finishing(settings);
+        switch (await RenameAsync(client, temp, final, deadline.Token))
+        {
+            case Renamed.Yes:
+                return FtpsUploadResult.Success(existing is not null, 0);
+            case Renamed.Unknown:
+                return FtpsUploadResult.Unknown();
+        }
+
+        if (existing is null)
+        {
+            await DeleteQuietlyAsync(client, settings, temp);
+            return FtpsUploadResult.Known("ftps.write_failed", retryable: false);
+        }
+
+        // Overwrite on a server that refuses to rename onto a file: the old one is moved aside, never deleted first.
+        var old = FtpPaths.Join(folder, existing.Name);
+        var aside = FtpPaths.Join(folder, Path.ChangeExtension(tempName, ".old"));
+        await DeleteQuietlyAsync(client, settings, aside); // left by an earlier attempt of this step; the current file is still in place
+        switch (await RenameAsync(client, old, aside, deadline.Token))
+        {
+            case Renamed.Unknown:
+                return FtpsUploadResult.Unknown();
+            case Renamed.Refused:
+                await DeleteQuietlyAsync(client, settings, temp);
+                return FtpsUploadResult.Known("ftps.write_failed", retryable: false);
+        }
+
+        switch (await RenameAsync(client, temp, final, deadline.Token))
+        {
+            case Renamed.Yes:
+                await DeleteQuietlyAsync(client, settings, aside);
+                return FtpsUploadResult.Success(replaced: true, 0);
+            case Renamed.Unknown:
+                return FtpsUploadResult.Unknown();
+        }
+
+        if (await RenameAsync(client, aside, old, deadline.Token) != Renamed.Yes)
+        {
+            return FtpsUploadResult.Unknown(); // the old file is still under its .old name: a person has to look
+        }
+
+        await DeleteQuietlyAsync(client, settings, temp);
+        return FtpsUploadResult.Known("ftps.write_failed", retryable: false);
+    }
+
+    private enum Renamed
+    {
+        Yes,
+        Refused,
+        Unknown,
+    }
+
+    private static async Task<Renamed> RenameAsync(AsyncFtpClient client, string from, string to, CancellationToken ct)
+    {
+        try
+        {
+            await client.Rename(from, to, ct);
+            return Renamed.Yes;
+        }
+        catch (FtpCommandException ex) when (ex.CompletionCode is { Length: 3 } code && code[0] is '4' or '5' && ex.CompletionCode != "421")
+        {
+            return Renamed.Refused; // 421 (closing the connection) and an empty answer say nothing about the rename
+        }
+        catch (Exception)
+        {
+            return Renamed.Unknown;
+        }
+    }
+
+    private static CancellationTokenSource Finishing(FtpsSettings settings) => new(settings.Timeout + TimeSpan.FromSeconds(10));
+
+    private static async Task QuietlyAsync(Func<Task> action)
+    {
+        try
+        {
+            await action();
+        }
+        catch (Exception)
+        {
+            // cleaning up after the outcome is already known
+        }
+    }
+
+    private static Task DeleteQuietlyAsync(AsyncFtpClient client, FtpsSettings settings, string path) => QuietlyAsync(async () =>
+    {
+        if (client.IsConnected)
+        {
+            using var deadline = Finishing(settings);
+            await client.DeleteFile(path, deadline.Token);
+        }
+    });
+
+    /// <summary>Verso's code for a failure after signing in and before the rename, and whether trying again can help.</summary>
+    private static (string Code, bool Retryable) WriteFailure(Exception ex, CertificateBox seen)
+    {
+        if (seen.Refused is not null)
+        {
+            return (seen.Refused, false);
+        }
+
+        for (var e = ex; e is not null; e = e.InnerException)
+        {
+            switch (e)
+            {
+                case FtpCommandException { CompletionCode: "425" }:
+                    return ("ftps.data_connection_refused", true);
+                case FtpCommandException { CompletionCode: "522" }:
+                case AuthenticationException:
+                    return ("ftps.data_connection_refused", false);
+                case FtpCommandException { CompletionCode: "530" or "532" or "550" or "553" }:
+                    return ("ftps.permission_denied", false);
+                case FtpCommandException { CompletionCode: "421" or "426" }:
+                    return ("ftps.unreachable", true);
+                case FtpCommandException c:
+                    return ("ftps.write_failed", c.CompletionCode is not { Length: > 0 } code || code[0] != '5');
+                case TimeoutException:
+                case OperationCanceledException:
+                    return ("ftps.timeout", true);
+                case SocketException { SocketErrorCode: SocketError.ConnectionRefused or SocketError.HostUnreachable or SocketError.NetworkUnreachable or SocketError.TimedOut }:
+                    return ("ftps.data_connection_refused", true); // signed in already: only the data connection is opened now
+                case SocketException:
+                case IOException:
+                    return ("ftps.unreachable", true);
+            }
+        }
+
+        return ("ftps.write_failed", true);
     }
 
     /// <summary>One signed-in client for an FTPS folder poll. Failures become <see cref="SftpInputException"/> with Verso's codes, never the server's text.</summary>

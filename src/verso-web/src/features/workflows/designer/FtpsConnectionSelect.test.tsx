@@ -15,8 +15,8 @@ function stubOptions(options: unknown, status = 200) {
 }
 
 const options = [
-  { key: 'partner', name: 'Partner FTPS', allowsReading: true },
-  { key: 'archive', name: 'Archive FTPS', allowsReading: false },
+  { key: 'partner', name: 'Partner FTPS', allowsReading: true, allowsUploads: false },
+  { key: 'archive', name: 'Archive FTPS', allowsReading: false, allowsUploads: true },
 ]
 
 describe('FtpsConnectionSelect', () => {
@@ -39,6 +39,15 @@ describe('FtpsConnectionSelect', () => {
     render(<FtpsConnectionSelect aria-label="FTPS connection" value="archive" onChange={() => {}} />)
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Reading files is switched off for this connection.')
+  })
+
+  it('looks at the uploads switch for an upload step', async () => {
+    stubOptions(options)
+    render(<FtpsConnectionSelect aria-label="FTPS connection" value="partner" onChange={() => {}} requiresUploads />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Uploads are switched off for this connection.')
+    expect(screen.getByRole('option', { name: 'Partner FTPS, uploads off' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Archive FTPS' })).toBeInTheDocument()
   })
 
   it('keeps a saved key that is no longer listed, marked as unknown', async () => {

@@ -69,6 +69,7 @@ export function FtpsCard({ connection, onToggle, onConfigure }: { connection: Ft
         </StatusPill>
         <span>{connection.certificateThumbprint ? 'Certificate pinned' : 'Trusted certificate authorities'}</span>
         {connection.allowReading && <StatusPill tone="warn">Reading on</StatusPill>}
+        {connection.allowUploads && <StatusPill tone="warn">Uploads on</StatusPill>}
         <Button type="button" size="sm" className="ml-auto" onClick={onConfigure} aria-label={`Configure ${connection.name}`}>
           Configure
         </Button>

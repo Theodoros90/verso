@@ -1,6 +1,7 @@
 # ADR 0064: FTPS connections and an FTPS folder input
 
 - Status: accepted and implemented (2026-12-23); awaiting acceptance.
+- Extended by [ADR 0080](0080-upload-to-ftps.md) (2026-12-27): an "Allow workflows to upload" switch and an Upload to FTPS step.
 - Requested by the product owner on 2026-12-23 ("from FTP / FTPS: retrieve files from remote servers?", then "proceed"). Owner decisions the same day: FluentFTP 55.1.0 approved (MIT, no dependencies, pinned, Worker only, in a new project `Verso.Ftp`); **FTPS only**, plain FTP is never used; **folder input only** in this change (uploading to an FTPS server may follow later).
 - One new package (FluentFTP). One migration (which also lets the ADR 0057 delete procedure remove an FTPS watch row). New endpoints `/api/v1/ftps-connections` and `/api/v1/ftps-connection-options`.
 

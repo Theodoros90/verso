@@ -586,7 +586,7 @@ public static class GraphValidator
         (NodeCatalog.CallProcedure, "not-found") => "A procedure that returns no row ends the run here.",
         (NodeCatalog.CombinePdfs, "failed") => "A run with fewer than two PDFs to combine ends here as Rejected.",
         (NodeCatalog.ProtectPdf, "failed") => "A password the data can't make will end the run as Rejected.",
-        (NodeCatalog.UploadSftp, "failed") => "A file name the data can't make, or a file already in the folder (when not overwriting), will end the run as Rejected.",
+        (NodeCatalog.UploadSftp or NodeCatalog.UploadFtps, "failed") => "A file name the data can't make, or a file already in the folder (when not overwriting), will end the run as Rejected.",
         (NodeCatalog.FolderOutput, "failed") => "A file name the data can't make, or a file already in the folder (when not overwriting), will end the run as Rejected.",
         (NodeCatalog.WriteMetadata, "failed") => "A value the data can't give, or a file already in the folder (when not overwriting), will end the run as Rejected.",
         (NodeCatalog.DeliverApi, "failed") => "Data that can't make the request (a missing path value or data path), or a delivery the API refuses as invalid, will end the run as Rejected.",
@@ -1020,6 +1020,21 @@ public static class GraphValidator
                 if (Executions.UploadSftpStep.ValidateFileNameTemplate(Executions.UploadSftpStep.Text(c, "fileName")) is { } fileNameProblem)
                 {
                     yield return new(Error, "config.invalid", fileNameProblem, NodeId: node.Id, Field: "fileName");
+                }
+
+                break;
+
+            case NodeCatalog.UploadFtps:
+                // ADR 0080. The schema requires the connection; whether it exists (or allows uploads) is not checked here.
+                var ftpsUploadFolder = Executions.UploadSftpStep.Text(c, "folder");
+                if (ftpsUploadFolder.Length > 0 && !Executions.UploadSftpStep.IsValidFolder(ftpsUploadFolder))
+                {
+                    yield return new(Error, "config.invalid", "The folder starts with / and has no empty, '.' or '..' part, such as /in/invoices.", NodeId: node.Id, Field: "folder");
+                }
+
+                if (Executions.UploadSftpStep.ValidateFileNameTemplate(Executions.UploadSftpStep.Text(c, "fileName")) is { } ftpsNameProblem)
+                {
+                    yield return new(Error, "config.invalid", ftpsNameProblem, NodeId: node.Id, Field: "fileName");
                 }
 
                 break;
