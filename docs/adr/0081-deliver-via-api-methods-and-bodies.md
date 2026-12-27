@@ -1,6 +1,6 @@
 # ADR 0081: Deliver via API: PUT, PATCH and DELETE, form uploads and JSON of the author's own
 
-- Status: implemented (2026-12-27); awaiting acceptance.
+- Status: implemented (2026-12-27); **implementation accepted by the owner 2026-12-27**.
 - Requested by the product owner on 2026-12-27, after the question "does the app support REST API: send documents or data to external systems?" listed what the step could not do ("ok do for those"). Extends [ADR 0041](0041-deliver-via-api.md); everything there that isn't named here is unchanged.
 - No new package. One migration, `ApiConnectionAllowModifying`.
 
