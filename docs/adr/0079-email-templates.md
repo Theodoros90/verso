@@ -1,6 +1,6 @@
 # ADR 0079: Email templates: design an HTML email once, publish it and use it in any workflow
 
-- Status: **accepted** (2026-12-27, the owner said yes to building it with the defaults below); implemented the same day, awaiting acceptance. See [Implementation notes](#implementation-notes-2026-12-27).
+- Status: **accepted** (2026-12-27, the owner said yes to building it with the defaults below); implemented the same day; implementation accepted by the owner 2026-12-27. See [Implementation notes](#implementation-notes-2026-12-27).
 - Requested by the product owner on 2026-12-27, after asking whether the app supports HTML for web documents and email templates. Claude answered that an email's text is typed into each workflow and has no logo, images or rows, and the owner asked for this ADR.
 - Extends ADR 0004 (Generate HTML email) and changes its decision 1, "no new template kind". Uses ADR 0049 / 0053 (formats), ADR 0050 (shared images) and ADR 0062 (Show when). Affects ADR 0006 and ADR 0077 (Send email) and ADR 0056 (Protect PDF).
 - New package: none. Migration: `TemplateKind` (one column with a default). No new endpoint; some template requests and answers gain fields, so the OpenAPI snapshot and generated types change.

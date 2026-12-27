@@ -1,6 +1,6 @@
 # ADR 0078: Excel templates: Generate Excel fills a workbook designed in Excel
 
-- Status: **accepted** (2026-12-27, "yes, build it with the defaults") and **implemented the same day; awaiting acceptance of the implementation**. What was built differently is under [Implementation notes](#implementation-notes).
+- Status: **accepted** (2026-12-27, "yes, build it with the defaults") and **implemented the same day; implementation accepted by the owner 2026-12-27**. What was built differently is under [Implementation notes](#implementation-notes).
 - Requested by the product owner on 2026-12-27, after asking whether the app supports Excel for reports and spreadsheets. Claude answered that Verso writes data tables but not formatted reports, and the owner asked for this ADR.
 - Extends ADR 0065 (Generate Excel). Follows ADR 0050 (shared images) for keeping, freezing and republishing.
 - New package: none. Migration: `ExcelTemplates` (adds two tables and one nullable column). New endpoints: `/api/v1/excel-templates`. The OpenAPI snapshot and generated types change.
