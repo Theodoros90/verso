@@ -162,6 +162,11 @@ namespace Verso.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<bool>("AllowModifying")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
                     b.Property<bool>("AllowSending")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bit")

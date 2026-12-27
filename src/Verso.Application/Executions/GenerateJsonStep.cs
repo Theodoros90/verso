@@ -96,7 +96,14 @@ public sealed partial class JsonDocumentTemplate
     /// <summary>The values Verso fills in under <c>verso.</c>, the same as Generate XML's; <see cref="Position"/> only inside a <c>v:each</c>.</summary>
     public static IReadOnlyList<string> ReservedNames => XmlDocumentTemplate.ReservedNames;
 
-    private static readonly HashSet<string> NumericReserved = new(StringComparer.Ordinal) { "verso.workflowVersion" };
+    /// <summary>The run's document, only in the JSON body of a Deliver via API step (ADR 0081): a file can't hold itself.</summary>
+    public static readonly IReadOnlyList<string> DocumentNames =
+        ["verso.document.fileName", "verso.document.contentType", "verso.document.sizeBytes", "verso.document.sha256", DocumentContent];
+
+    /// <summary>The document's bytes in base64.</summary>
+    public const string DocumentContent = "verso.document.content";
+
+    private static readonly HashSet<string> NumericReserved = new(StringComparer.Ordinal) { "verso.workflowVersion", "verso.document.sizeBytes" };
 
     private abstract record Node;
 
@@ -132,11 +139,11 @@ public sealed partial class JsonDocumentTemplate
     private JsonDocumentTemplate(Node root) => _root = root;
 
     /// <summary>The template checked without data: valid JSON once its pieces are filled, pieces only as values or inside strings, valid directives.</summary>
-    public static (JsonDocumentTemplate? Template, JsonTemplateProblem? Problem) Parse(string? text)
+    public static (JsonDocumentTemplate? Template, JsonTemplateProblem? Problem) Parse(string? text, bool allowDocument = false)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
-            return (null, new("json.template_invalid", "Type the JSON of the document."));
+            return (null, new("json.template_invalid", allowDocument ? "Type the JSON to send." : "Type the JSON of the document."));
         }
 
         if (text.Length > GenerateJsonStep.MaxTemplateLength)
@@ -153,6 +160,11 @@ public sealed partial class JsonDocumentTemplate
         if (problem is not null)
         {
             return (null, problem);
+        }
+
+        if (!allowDocument && pieces.FirstOrDefault(p => DocumentNames.Contains(p.Path)).Path is { } documentPath)
+        {
+            return (null, new("json.reserved_unknown", $"'{documentPath}' can't be used here: this step makes the document."));
         }
 
         JsonElement root;
@@ -439,7 +451,7 @@ public sealed partial class JsonDocumentTemplate
             return;
         }
 
-        if (!ReservedNames.Contains(path))
+        if (!ReservedNames.Contains(path) && !DocumentNames.Contains(path))
         {
             throw Error("json.reserved_unknown", $"At {at}: '{Short(path)}' isn't a value Verso fills in. Choose one from the list.");
         }

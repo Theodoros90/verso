@@ -75,6 +75,7 @@ export function ApiCard({ connection, onToggle, onConfigure }: { connection: Api
           {!connection.isActive ? 'Off' : missingSecret ? 'No secret' : 'Ready'}
         </StatusPill>
         {connection.allowSending && <StatusPill tone="warn">Sending on</StatusPill>}
+        {connection.allowSending && connection.allowModifying && <StatusPill tone="warn">Changing on</StatusPill>}
         {connection.hasSecret && <span>Secret saved</span>}
         <Button type="button" size="sm" className="ml-auto" onClick={onConfigure} aria-label={`Configure ${connection.name}`}>
           Configure

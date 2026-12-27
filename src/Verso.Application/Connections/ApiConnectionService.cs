@@ -25,6 +25,7 @@ public sealed partial class ApiConnectionService(IVersoDbContext db, ICurrentUse
         public const string Deactivated = "ApiConnectionDeactivated";
         public const string Activated = "ApiConnectionActivated";
         public const string SendingChanged = "ApiConnectionSendingChanged";
+        public const string ModifyingChanged = "ApiConnectionModifyingChanged";
     }
 
     public async Task<IReadOnlyList<ApiConnectionDto>> ListAsync(bool includeInactive, CancellationToken ct)
@@ -38,10 +39,10 @@ public sealed partial class ApiConnectionService(IVersoDbContext db, ICurrentUse
         return (await query.OrderBy(c => c.Key).ToListAsync(ct)).Select(ToDto).ToList();
     }
 
-    /// <summary>What a workflow author needs to pick a connection in a Fetch from API or Deliver via API step: active connections, by name, with the host and the sending switch only (never the path, authentication or secret).</summary>
+    /// <summary>What a workflow author needs to pick a connection in a Fetch from API or Deliver via API step: active connections, by name, with the host and the sending switches only (never the path, authentication or secret).</summary>
     public async Task<IReadOnlyList<ApiConnectionOptionDto>> ListOptionsAsync(CancellationToken ct) =>
-        (await db.ApiConnections.AsNoTracking().Where(c => c.IsActive).OrderBy(c => c.Name).Select(c => new { c.Key, c.Name, c.BaseUrl, c.AllowSending }).ToListAsync(ct))
-        .Select(c => new ApiConnectionOptionDto(c.Key, c.Name, ApiUrls.HostOf(c.BaseUrl) ?? "", c.AllowSending)).ToList();
+        (await db.ApiConnections.AsNoTracking().Where(c => c.IsActive).OrderBy(c => c.Name).Select(c => new { c.Key, c.Name, c.BaseUrl, c.AllowSending, c.AllowModifying }).ToListAsync(ct))
+        .Select(c => new ApiConnectionOptionDto(c.Key, c.Name, ApiUrls.HostOf(c.BaseUrl) ?? "", c.AllowSending, c.AllowModifying)).ToList();
 
     public async Task<Result<ApiConnectionDto>> CreateAsync(SaveApiConnectionRequest request, CancellationToken ct)
     {
@@ -71,6 +72,12 @@ public sealed partial class ApiConnectionService(IVersoDbContext db, ICurrentUse
             connection.SetAllowSending(true, user.Id, now);
         }
 
+        var allowModifying = request.AllowModifying == true;
+        if (allowModifying)
+        {
+            connection.SetAllowModifying(true, user.Id, now);
+        }
+
         db.ApiConnections.Add(connection);
         Audit(Actions.Created, connection.Id, now, new { key, name = f.Name, authType = f.AuthType, hasSecret });
         if (hasSecret)
@@ -81,6 +88,11 @@ public sealed partial class ApiConnectionService(IVersoDbContext db, ICurrentUse
         if (allowSending)
         {
             Audit(Actions.SendingChanged, connection.Id, now, new { key, allowSending });
+        }
+
+        if (allowModifying)
+        {
+            Audit(Actions.ModifyingChanged, connection.Id, now, new { key, allowModifying });
         }
 
         try
@@ -153,6 +165,12 @@ public sealed partial class ApiConnectionService(IVersoDbContext db, ICurrentUse
         {
             connection.SetAllowSending(wanted, user.Id, now);
             Audit(Actions.SendingChanged, id, now, new { key = connection.Key, allowSending = wanted });
+        }
+
+        if (request.AllowModifying is { } modifying && modifying != connection.AllowModifying) // null keeps the saved value
+        {
+            connection.SetAllowModifying(modifying, user.Id, now);
+            Audit(Actions.ModifyingChanged, id, now, new { key = connection.Key, allowModifying = modifying });
         }
 
         await db.SaveChangesAsync(ct);
@@ -304,7 +322,7 @@ public sealed partial class ApiConnectionService(IVersoDbContext db, ICurrentUse
 
     private static ApiConnectionDto ToDto(ApiConnection c) => new(
         c.Id, c.Key, c.Name, c.BaseUrl, c.TestPath, c.AuthType, c.AuthName, c.TokenUrl, c.Scope, c.TimeoutSeconds, c.IsActive,
-        c.SecretProtected is not null, c.UpdatedAt, c.UpdatedBy, c.AllowSending);
+        c.SecretProtected is not null, c.UpdatedAt, c.UpdatedBy, c.AllowSending, c.AllowModifying);
 
     private void Audit(string action, Guid id, DateTimeOffset now, object details) =>
         db.AuditEntries.Add(AuditEntry.Record(

@@ -415,6 +415,17 @@ public static class GraphValidator
                     continue;
                 }
 
+                // The author's own JSON or form fields (ADR 0081) next to the document itself.
+                if (other.Type == NodeCatalog.DeliverApi && after.Contains(other.Id) && Executions.DeliverApiStep.IsReal(other.Config)
+                    && Executions.DeliverApiStep.BodyPaths(other.Config).Any(p => p.Length > 0 && HoldsPassword(p)))
+                {
+                    yield return Executions.DeliverApiStep.SendsDocument(other.Config)
+                        ? new(Error, "protect.password_with_document",
+                            $"This delivery sends the protected document together with its password ('{needle}'), so the lock protects nothing. Remove '{resultName}' from what it sends.", NodeId: other.Id)
+                        : new(Warning, "protect.password_used_elsewhere", elsewhere, NodeId: other.Id);
+                    continue;
+                }
+
                 if (other.Type == NodeCatalog.HumanReviewStep && after.Contains(other.Id) && Setting(other.Config, "field") is { Length: > 0 } field && HoldsPassword(field))
                 {
                     yield return new(Warning, "protect.password_used_elsewhere",
@@ -1195,6 +1206,18 @@ public static class GraphValidator
                 if (deliverDataPath.Length > 0 && Executions.DeliverApiStep.SendsData(Executions.DeliverApiStep.Body(c)) && !Verso.Rendering.Binding.DataPath.IsValid(deliverDataPath))
                 {
                     yield return new(Error, "config.invalid", "The data path isn't valid (such as invoice or invoice.lines).", NodeId: node.Id, Field: "dataPath");
+                }
+
+                if (Executions.DeliverApiStep.Body(c) == Executions.DeliverApiStep.BodyJson
+                    && Executions.JsonDocumentTemplate.Parse(Executions.DeliverApiStep.Text(c, "json"), allowDocument: true).Problem is { } deliverJsonProblem)
+                {
+                    yield return new(Error, deliverJsonProblem.Code, deliverJsonProblem.Message, NodeId: node.Id, Field: "json");
+                }
+
+                if (Executions.DeliverApiStep.Body(c) == Executions.DeliverApiStep.BodyForm
+                    && Executions.DeliverApiStep.ParseForm(Executions.DeliverApiStep.Text(c, "formFields")).Problem is { } deliverFormProblem)
+                {
+                    yield return new(Error, "config.invalid", deliverFormProblem, NodeId: node.Id, Field: "formFields");
                 }
 
                 if (Executions.DeliverApiStep.Text(c, "resultName") == "iteration")

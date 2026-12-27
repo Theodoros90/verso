@@ -215,6 +215,20 @@ public sealed class ProtectPdfNodeTests
         Assert.DoesNotContain(result.Issues, i => i.Code.StartsWith("protect.", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("json", "{ \"f\": \"{{verso.document.content}}\", \"p\": \"{{protection.password}}\" }", "protect.password_with_document")]
+    [InlineData("json", "{ \"f\": \"{{verso.document.content}}\", \"p\": {{protection}} }", "protect.password_with_document")]
+    [InlineData("json", "{ \"p\": \"{{protection.password}}\" }", "protect.password_used_elsewhere")]
+    [InlineData("form", "p = {{protection.password}}", "protect.password_with_document")]
+    public void Deliver_via_api_whose_own_body_holds_the_password_is_reported(string body, string text, string code)
+    {
+        var config = Deliver(body, "");
+        config[body == "json" ? "json" : "formFields"] = text;
+
+        var issue = Assert.Single(Validate(Protect(), ("d", "deliver-api", config)).Issues, i => i.Code.StartsWith("protect.", StringComparison.Ordinal));
+        Assert.Equal((code, "d"), (issue.Code, issue.NodeId));
+    }
+
     [Fact]
     public void Simulated_deliver_via_api_is_clean()
     {

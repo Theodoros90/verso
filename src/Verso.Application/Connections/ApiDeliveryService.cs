@@ -4,7 +4,7 @@ namespace Verso.Application.Connections;
 
 /// <summary>
 /// Worker side of the Deliver via API step (ADR 0041). Checks in order: the path, the connection (exists, active, stored addresses valid, hosts allowed),
-/// the connection's "Allow workflows to send" switch, and only then decrypts the secret (in memory) and hands one POST to the sender. Failures are results
+/// the connection's "Allow workflows to send" switch, for PUT, PATCH and DELETE also its "replace, change and delete" switch (ADR 0081), and only then decrypts the secret (in memory) and hands one request to the sender. Failures are results
 /// with a code, never exceptions (except the caller's cancellation). Nothing is retried here; a sender's surprise is an unknown outcome.
 /// </summary>
 public sealed class ApiDeliveryService(IVersoDbContext db, ISecretProtector secrets, IApiDeliverySender sender, ApiConnectionOptions options) : IApiDelivery
@@ -24,7 +24,7 @@ public sealed class ApiDeliveryService(IVersoDbContext db, ISecretProtector secr
             Timeout = timeout,
         };
 
-        if (!ApiFetchService.IsValidPath(request.Path))
+        if (!ApiFetchService.IsValidPath(request.Path) || !Executions.DeliverApiStep.Methods.ContainsKey(request.Method))
         {
             return ApiDeliveryResult.NotDelivered("api.bad_request");
         }
@@ -43,6 +43,11 @@ public sealed class ApiDeliveryService(IVersoDbContext db, ISecretProtector secr
         if (!connection.AllowSending)
         {
             return ApiDeliveryResult.NotDelivered("api.sending_not_allowed"); // before the secret is decrypted
+        }
+
+        if (request.Method != Executions.DeliverApiStep.MethodPost && !connection.AllowModifying)
+        {
+            return ApiDeliveryResult.NotDelivered("api.modifying_not_allowed"); // likewise
         }
 
         var (settings, secretProblem) = ApiConnectionResolver.Settings(connection, secrets, timeout);

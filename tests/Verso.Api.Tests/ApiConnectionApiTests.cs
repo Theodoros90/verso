@@ -82,7 +82,7 @@ public sealed class ApiConnectionApiTests(MigratedDatabaseFixture fixture) : IDi
         Assert.Contains(options, o => o.GetProperty("key").GetString() == active);
         Assert.DoesNotContain(options, o => o.GetProperty("key").GetString() == inactive);
         var option = options.Single(o => o.GetProperty("key").GetString() == active);
-        Assert.Equal(["allowsSending", "host", "key", "name"], option.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(["allowsModifying", "allowsSending", "host", "key", "name"], option.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
         Assert.False(option.GetProperty("allowsSending").GetBoolean());
         Assert.Equal(Host, option.GetProperty("host").GetString());
         Assert.Equal("API " + active, option.GetProperty("name").GetString());
@@ -228,6 +228,29 @@ public sealed class ApiConnectionApiTests(MigratedDatabaseFixture fixture) : IDi
 
         var audit = (await _client.GetFromJsonAsync<JsonElement>($"/api/v1/audit?entityType=ApiConnection&entityId={id}")).GetRawText();
         Assert.Equal(2, audit.Split("ApiConnectionSendingChanged").Length - 1);
+    }
+
+    [Fact]
+    public async Task Modifying_IsItsOwnSwitch_OffByDefault_KeptWhenLeftOut_AuditedAndShownInTheOptions()
+    {
+        var key = UniqueKey();
+        object Edit(bool? sending, bool? modifying) => new { name = "API " + key, baseUrl = $"https://{Host}/v1", testPath = "/status", authType = "Bearer", allowSending = sending, allowModifying = modifying };
+        var id = (await CreateAsync(key)).GetProperty("id").GetGuid();
+        async Task<bool> SaveAsync(bool? sending, bool? modifying) =>
+            (await (await _client.PutAsJsonAsync($"/api/v1/api-connections/{id}", Edit(sending, modifying))).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("allowModifying").GetBoolean();
+
+        Assert.False(await SaveAsync(true, null)); // sending alone never switches it on
+        Assert.True(await SaveAsync(null, true));
+        Assert.True(await SaveAsync(null, null));
+        using (var author = fixture.Factory.CreateClientAs("dev.workflow-author"))
+        {
+            var options = (await author.GetFromJsonAsync<JsonElement>("/api/v1/api-connection-options")).EnumerateArray();
+            Assert.True(options.Single(o => o.GetProperty("key").GetString() == key).GetProperty("allowsModifying").GetBoolean());
+        }
+
+        Assert.False(await SaveAsync(null, false));
+        var audit = (await _client.GetFromJsonAsync<JsonElement>($"/api/v1/audit?entityType=ApiConnection&entityId={id}")).GetRawText();
+        Assert.Equal(2, audit.Split("ApiConnectionModifyingChanged").Length - 1);
     }
 
     [Fact]

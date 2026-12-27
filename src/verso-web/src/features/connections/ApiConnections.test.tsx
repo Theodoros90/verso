@@ -24,6 +24,7 @@ const connection = (over: Partial<ApiConnectionDto> = {}): ApiConnectionDto => (
   updatedAt: '2026-11-17T10:00:00Z',
   updatedBy: 'dev.admin',
   allowSending: false,
+  allowModifying: false,
   ...over,
 })
 
@@ -56,7 +57,7 @@ function apiApi(initial: ApiConnectionDto[], fail?: () => Response | undefined, 
     const failure = fail?.()
     if (failure) return failure
     if (method === 'POST') {
-      const created = connection({ id: `a-${items.length + 1}`, key: String(body.key), name: String(body.name), baseUrl: String(body.baseUrl), testPath: String(body.testPath), authType: String(body.authType), hasSecret: !!body.secret, allowSending: body.allowSending === true })
+      const created = connection({ id: `a-${items.length + 1}`, key: String(body.key), name: String(body.name), baseUrl: String(body.baseUrl), testPath: String(body.testPath), authType: String(body.authType), hasSecret: !!body.secret, allowSending: body.allowSending === true, allowModifying: body.allowModifying === true })
       items.push(created)
       return json(created, 201)
     }
@@ -66,6 +67,7 @@ function apiApi(initial: ApiConnectionDto[], fail?: () => Response | undefined, 
       authType: body.authType,
       hasSecret: body.clearSecret || body.authType === 'None' ? false : body.secret ? true : c.hasSecret,
       allowSending: typeof body.allowSending === 'boolean' ? body.allowSending : c.allowSending,
+      allowModifying: typeof body.allowModifying === 'boolean' ? body.allowModifying : c.allowModifying,
     })
     return json(c)
   }
@@ -305,6 +307,43 @@ describe('API connections (real HTTP APIs in the Connections tab)', () => {
       await userEvent.click(within(again).getByRole('button', { name: 'Save settings' }))
       await within(drawer).findByText('Settings saved for Frankfurter.')
       expect(api.bodies[1]).toMatchObject({ allowSending: false })
+    })
+  })
+
+  describe('Allow workflows to replace, change and delete (ADR 0081)', () => {
+    const switchName = 'Allow workflows to replace, change and delete'
+    const open = async (api: ReturnType<typeof apiApi>) => {
+      const drawer = await openConfiguration('Connections', api.handler)
+      await userEvent.click(await within(drawer).findByRole('button', { name: 'Configure Frankfurter' }))
+      return { drawer, dialog: screen.getByRole('dialog', { name: 'Frankfurter' }) }
+    }
+
+    it('is shown only when sending is on', async () => {
+      const { dialog } = await open(apiApi([connection()]))
+      expect(within(dialog).queryByRole('switch', { name: switchName })).not.toBeInTheDocument()
+    })
+
+    it('asks before turning on, then saves only itself and the card shows it', async () => {
+      const api = apiApi([connection({ allowSending: true })])
+      const { drawer, dialog } = await open(api)
+      await userEvent.click(within(dialog).getByRole('switch', { name: switchName }))
+      expect(within(dialog).getByRole('button', { name: 'Keep changes off' })).toHaveFocus()
+      expect(within(dialog).getByRole('switch', { name: switchName })).toHaveAttribute('aria-checked', 'false')
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Allow changes' }))
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Save settings' }))
+
+      await within(drawer).findByText('Settings saved for Frankfurter.')
+      expect(api.bodies[0]).toMatchObject({ allowSending: null, allowModifying: true })
+      expect(within(within(drawer).getByRole('heading', { name: 'Frankfurter' }).closest('li')!).getByText('Changing on')).toBeInTheDocument()
+    })
+
+    it('goes off together with sending', async () => {
+      const api = apiApi([connection({ allowSending: true, allowModifying: true })])
+      const { drawer, dialog } = await open(api)
+      await userEvent.click(within(dialog).getByRole('switch', { name: 'Allow workflows to send' }))
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Save settings' }))
+      await within(drawer).findByText('Settings saved for Frankfurter.')
+      expect(api.bodies[0]).toMatchObject({ allowSending: false, allowModifying: false })
     })
   })
 

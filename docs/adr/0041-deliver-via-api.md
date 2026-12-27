@@ -3,6 +3,7 @@
 - Status: accepted and implemented (2026-12-13); awaiting acceptance.
 - Requested by the product owner on 2026-12-13 ("fix Deliver via API"). Approved on 2026-12-06 with the other simulated steps: "Deliver via API: real POSTs approved, only through API connections with an admin switch 'Allow workflows to send' (off by default), never retried automatically."
 - No new package (`HttpClient`, as Fetch from API). One migration.
+- Extended on 2026-12-27 by [ADR 0081](0081-deliver-via-api-methods-and-bodies.md): PUT, PATCH and DELETE behind a second switch, form uploads, JSON of the author's own, and no body.
 
 ## Context
 

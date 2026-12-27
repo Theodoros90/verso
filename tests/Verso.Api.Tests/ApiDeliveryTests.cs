@@ -69,7 +69,7 @@ public sealed class ApiDeliveryTests(MigratedDatabaseFixture fixture)
         return (result, handler);
     }
 
-    private async Task<string> CreateConnectionAsync(bool allowSending = true, bool active = true, string? secret = Secret)
+    private async Task<string> CreateConnectionAsync(bool allowSending = true, bool allowModifying = false, bool active = true, string? secret = Secret)
     {
         var key = $"dlv-{Guid.NewGuid():N}"[..20];
         var now = DateTimeOffset.UtcNow;
@@ -80,6 +80,7 @@ public sealed class ApiDeliveryTests(MigratedDatabaseFixture fixture)
         }
 
         connection.SetAllowSending(allowSending, "tests", now);
+        connection.SetAllowModifying(allowModifying, "tests", now);
         if (!active)
         {
             connection.Deactivate("tests", now);
@@ -127,6 +128,33 @@ public sealed class ApiDeliveryTests(MigratedDatabaseFixture fixture)
         Assert.Empty(sender.Seen);
         Assert.Equal(0, protector.Unprotects);
     }
+
+    [Theory]
+    [InlineData("PUT")]
+    [InlineData("PATCH")]
+    [InlineData("DELETE")]
+    public async Task Service_needs_the_second_switch_for_put_patch_and_delete_before_decrypting(string method)
+    {
+        var postOnly = await CreateConnectionAsync();
+        var sendingOff = await CreateConnectionAsync(allowSending: false, allowModifying: true);
+        var both = await CreateConnectionAsync(allowModifying: true);
+        var sender = new RecordingSender();
+        var protector = new CountingProtector(Protector);
+
+        Assert.Equal("api.modifying_not_allowed", (await RunAsync(Request(postOnly) with { Method = method }, sender, protector: protector)).Code);
+        Assert.Equal("api.sending_not_allowed", (await RunAsync(Request(sendingOff) with { Method = method }, sender, protector: protector)).Code);
+        Assert.Equal(0, protector.Unprotects);
+        Assert.Empty(sender.Seen);
+        Assert.True((await RunAsync(Request(postOnly), sender)).Ok); // POST needs only the first
+        Assert.True((await RunAsync(Request(both) with { Method = method }, sender)).Ok);
+    }
+
+    [Theory]
+    [InlineData("GET")]
+    [InlineData("TRACE")]
+    [InlineData("post")]
+    public async Task Service_refuses_any_other_method(string method) =>
+        Assert.Equal("api.bad_request", (await RunAsync(Request("no-such-connection") with { Method = method }, new RecordingSender())).Code);
 
     [Fact]
     public async Task Service_refuses_an_inactive_or_unknown_connection_and_a_host_not_allowed()
@@ -199,6 +227,43 @@ public sealed class ApiDeliveryTests(MigratedDatabaseFixture fixture)
         Assert.Equal("INV-1.pdf", request.Content.Headers.ContentDisposition.FileNameStar);
         Assert.Equal("%PDF-1.7 test", Encoding.ASCII.GetString(Assert.Single(handler.Bodies)));
         Assert.Equal(13, result.BytesSent);
+    }
+
+    [Theory]
+    [InlineData("PUT")]
+    [InlineData("PATCH")]
+    public async Task Sender_uses_the_method_with_the_body(string method)
+    {
+        var (result, handler) = await SendAsync((_, _) => Task.FromResult(Answer(HttpStatusCode.NoContent)), Request() with { Method = method });
+
+        Assert.True(result.Ok);
+        Assert.Equal(method, Assert.Single(handler.Requests).Method.Method);
+        Assert.Equal("%PDF-1.7 test", Encoding.ASCII.GetString(Assert.Single(handler.Bodies)));
+    }
+
+    [Fact]
+    public async Task Sender_sends_no_body_and_no_content_type_when_there_is_none()
+    {
+        var empty = Request(body: "", type: "", fileName: null);
+        var (deleted, delete) = await SendAsync((_, _) => Task.FromResult(Answer(HttpStatusCode.NoContent)), empty with { Method = "DELETE" });
+        var (posted, post) = await SendAsync((_, _) => Task.FromResult(Answer(HttpStatusCode.NoContent)), empty);
+
+        Assert.True(deleted.Ok);
+        Assert.Equal(HttpMethod.Delete, Assert.Single(delete.Requests).Method);
+        Assert.Null(delete.Requests[0].Content);
+        Assert.Single(delete.Requests[0].Headers.GetValues("Idempotency-Key"));
+        Assert.True(posted.Ok);
+        Assert.Equal(0, Assert.Single(post.Requests).Content!.Headers.ContentLength); // Content-Length: 0
+        Assert.Null(post.Requests[0].Content!.Headers.ContentType);
+    }
+
+    [Fact]
+    public async Task Sender_keeps_the_multipart_boundary()
+    {
+        var (_, handler) = await SendAsync((_, _) => Task.FromResult(Answer(HttpStatusCode.OK)), Request(type: "multipart/form-data; boundary=verso-01ab", fileName: null));
+
+        Assert.Equal("multipart/form-data; boundary=verso-01ab", Assert.Single(handler.Requests).Content!.Headers.ContentType!.ToString());
+        Assert.Null(handler.Requests[0].Content!.Headers.ContentDisposition);
     }
 
     [Theory]

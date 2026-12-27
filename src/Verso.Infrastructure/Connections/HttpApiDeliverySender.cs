@@ -7,7 +7,7 @@ using Verso.Application.Connections;
 namespace Verso.Infrastructure.Connections;
 
 /// <summary>
-/// Sends the one POST of the Deliver via API step (ADR 0041) with <c>HttpClient</c> (no new package), through the guards every API call uses
+/// Sends the one request of the Deliver via API step (ADR 0041, POST; ADR 0081, also PUT, PATCH and DELETE) with <c>HttpClient</c> (no new package), through the guards every API call uses
 /// (<see cref="ApiHttp"/>): HTTPS only, no redirects, no cookies, connects only to allowed addresses, TLS 1.2 / 1.3, the address on the connection's host.
 /// Never retried. What is known about the outcome decides the result: a failure before the request could leave (bad address, token, blocked address,
 /// connection or TLS not established) or a 3xx / 4xx answer is "not delivered"; a timeout, a connection lost after it started, a 5xx or anything else is
@@ -27,7 +27,7 @@ public sealed class HttpApiDeliverySender(Func<HttpMessageHandler>? handlerFacto
             return ApiDeliveryResult.NotDelivered("api.bad_request");
         }
 
-        // ONE deadline for the whole call: the token request, the POST and the answer.
+        // ONE deadline for the whole call: the token request, the delivery and the answer.
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(request.Timeout);
         var token = deadline.Token;
@@ -54,24 +54,11 @@ public sealed class HttpApiDeliverySender(Func<HttpMessageHandler>? handlerFacto
             }
         }
 
-        using var message = new HttpRequestMessage(HttpMethod.Post, uri);
+        using var message = new HttpRequestMessage(new HttpMethod(request.Method), uri);
         message.Headers.Accept.ParseAdd("application/json");
         message.Headers.TryAddWithoutValidation("Idempotency-Key", request.IdempotencyKey);
         ApiHttp.ApplyAuth(message, settings, bearer);
-        var content = new ByteArrayContent(request.Body);
-        content.Headers.ContentType = MediaTypeHeaderValue.TryParse(request.ContentType, out var type) ? type : new MediaTypeHeaderValue("application/octet-stream");
-        if (request.FileName is { Length: > 0 } fileName)
-        {
-            var disposition = new ContentDispositionHeaderValue("attachment") { FileNameStar = fileName };
-            if (fileName.All(c => c is >= ' ' and < (char)127 and not '"' and not '\\'))
-            {
-                disposition.FileName = "\"" + fileName + "\""; // plain ASCII: also as filename= for receivers that ignore filename*
-            }
-
-            content.Headers.ContentDisposition = disposition;
-        }
-
-        message.Content = content;
+        message.Content = request.ContentType.Length > 0 ? Content(request) : request.Method == "DELETE" ? null : new ByteArrayContent([]); // no body: Content-Length: 0
         try
         {
             using var response = await http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, token);
@@ -105,6 +92,24 @@ public sealed class HttpApiDeliverySender(Func<HttpMessageHandler>? handlerFacto
                 ? ApiDeliveryResult.NotDelivered(known, null, clock.ElapsedMilliseconds)
                 : ApiDeliveryResult.Unknown(null, request.Body.Length, clock.ElapsedMilliseconds);
         }
+    }
+
+    private static ByteArrayContent Content(ApiDeliveryRequest request)
+    {
+        var content = new ByteArrayContent(request.Body);
+        content.Headers.ContentType = MediaTypeHeaderValue.TryParse(request.ContentType, out var type) ? type : new MediaTypeHeaderValue("application/octet-stream");
+        if (request.FileName is { Length: > 0 } fileName)
+        {
+            var disposition = new ContentDispositionHeaderValue("attachment") { FileNameStar = fileName };
+            if (fileName.All(c => c is >= ' ' and < (char)127 and not '"' and not '\\'))
+            {
+                disposition.FileName = "\"" + fileName + "\""; // plain ASCII: also as filename= for receivers that ignore filename*
+            }
+
+            content.Headers.ContentDisposition = disposition;
+        }
+
+        return content;
     }
 
     /// <summary>

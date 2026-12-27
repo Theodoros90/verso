@@ -28,6 +28,8 @@ public sealed class ApiConnection
     public string? SecretProtected { get; private set; }
     /// <summary>Whether a Deliver via API step may POST through this connection (ADR 0041). Off by default; only an administrator changes it.</summary>
     public bool AllowSending { get; private set; }
+    /// <summary>Whether a Deliver via API step may also use PUT, PATCH and DELETE (ADR 0081), on top of <see cref="AllowSending"/>. Off by default; only an administrator changes it.</summary>
+    public bool AllowModifying { get; private set; }
     public DateTimeOffset CreatedAt { get; private set; }
     public string CreatedBy { get; private set; } = "";
     public DateTimeOffset UpdatedAt { get; private set; }
@@ -79,6 +81,12 @@ public sealed class ApiConnection
     public void SetAllowSending(bool allow, string actor, DateTimeOffset now)
     {
         AllowSending = allow;
+        Touch(actor, now);
+    }
+
+    public void SetAllowModifying(bool allow, string actor, DateTimeOffset now)
+    {
+        AllowModifying = allow;
         Touch(actor, now);
     }
 

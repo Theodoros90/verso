@@ -119,7 +119,7 @@ export function SchemaForm({
           parent={value}
           required={schema.required?.includes(name) ?? false}
           writes={props.some(([, f]) => f['x-requires-writes'] === true)}
-          sends={props.some(([, f]) => f['x-requires-sending'] === true)}
+          sends={props.some(([, f]) => f['x-widget'] === 'sms-connection' && f['x-requires-sending'] === true)}
           onChange={(v, key) => set(name, v, key)}
           ctx={ctx}
           listId={listId}
@@ -131,6 +131,7 @@ export function SchemaForm({
 
 function shown(rule: FieldSchema['x-showWhen'], value: Value, properties: Record<string, FieldSchema>): boolean {
   if (!rule) return true
+  if (!shown(properties[rule.field]?.['x-showWhen'], value, properties)) return false // a setting of a hidden choice is hidden with it
   const other = value[rule.field] ?? properties[rule.field]?.default // a step saved before the setting existed has its default
   if (rule.filled !== undefined)
     return (typeof other === 'string' ? other.trim().length > 0 : Array.isArray(other) ? other.length > 0 : other !== undefined && other !== null) === rule.filled
@@ -159,7 +160,7 @@ function PropertyField({
   required: boolean
   /** The step changes data (one of its fields has x-requires-writes). */
   writes: boolean
-  /** The step sends messages (one of its fields has x-requires-sending). */
+  /** The step sends SMS messages (its SMS connection field has x-requires-sending): its text box counts characters. */
   sends: boolean
   onChange: (v: unknown, key: string) => void
   ctx: FormContext
@@ -391,6 +392,7 @@ function StringInput({
         {...common}
         allowNone={field['x-allow-none'] === true}
         requiresSending={field['x-requires-sending'] === true}
+        requiresModifying={field['x-requires-sending'] === true && typeof parent.method === 'string' && parent.method !== 'POST'}
         value={value}
         onChange={(v) => onChange(v, path)}
       />

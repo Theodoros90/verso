@@ -56,7 +56,7 @@ describe('applySuggestions', () => {
 describe('SuggestMappingsDialog', () => {
   beforeEach(() => {
     localStorage.clear()
-    vi.spyOn(apiConnectionsApi, 'listOptions').mockResolvedValue([{ key: 'model-server', name: 'Model server', host: 'ai.bank.internal', allowsSending: false }])
+    vi.spyOn(apiConnectionsApi, 'listOptions').mockResolvedValue([{ key: 'model-server', name: 'Model server', host: 'ai.bank.internal', allowsSending: false, allowsModifying: false }])
   })
   afterEach(() => vi.restoreAllMocks())
 

@@ -100,6 +100,91 @@ public sealed class DeliverApiNodeTests
     [InlineData("other", "document")]
     public void Body_kind_defaults_to_the_document(string body, string expected) => Assert.Equal(expected, DeliverApiStep.Body(Element(Config(body: body))));
 
+    private static JsonObject With(JsonObject config, params (string Name, string Value)[] settings)
+    {
+        foreach (var (name, value) in settings)
+        {
+            config[name] = value;
+        }
+
+        return config;
+    }
+
+    [Theory]
+    [InlineData("", "POST")]
+    [InlineData("PUT", "PUT")]
+    [InlineData("PATCH", "PATCH")]
+    [InlineData("DELETE", "DELETE")]
+    public void Method_defaults_to_post_and_a_delete_has_no_body(string method, string expected)
+    {
+        var config = Element(With(Config(body: "document-and-data"), ("method", method)));
+
+        Assert.Equal(expected, DeliverApiStep.Method(config));
+        Assert.Equal(expected == "DELETE" ? "none" : "document-and-data", DeliverApiStep.Body(config));
+        Assert.Equal(expected != "DELETE", DeliverApiStep.NeedsDocument(config));
+    }
+
+    [Fact]
+    public void A_method_not_on_the_list_is_an_error() => Assert.NotEmpty(Errors(With(Config(), ("method", "GET"))));
+
+    [Fact]
+    public void The_default_json_is_valid_and_sends_the_document()
+    {
+        var json = NodeCatalog.Find(NodeCatalog.DeliverApi)!.Defaults.GetProperty("json").GetString()!;
+        var config = With(Config(body: "json"), ("json", json));
+
+        Assert.Empty(Errors(config));
+        Assert.True(DeliverApiStep.SendsDocument(Element(config)));
+    }
+
+    [Theory]
+    [InlineData("{ \"a\": {{invoice.number}} }", false, false)]
+    [InlineData("{ \"a\": \"{{verso.document.sha256}}\" }", true, false)]
+    [InlineData("{ \"a\": \"{{ verso.document.content }}\" }", true, true)]
+    public void Json_needs_the_document_only_when_it_uses_it(string json, bool needs, bool sends)
+    {
+        var config = With(Config(body: "json"), ("json", json));
+
+        Assert.Empty(Errors(config));
+        Assert.Equal(needs, DeliverApiStep.NeedsDocument(Element(config)));
+        Assert.Equal(sends, DeliverApiStep.SendsDocument(Element(config)));
+    }
+
+    [Fact]
+    public void Generate_json_still_refuses_the_document_values() =>
+        Assert.Equal("json.reserved_unknown", JsonDocumentTemplate.Parse("{ \"a\": \"{{verso.document.content}}\" }").Problem?.Code);
+
+    [Theory]
+    [InlineData("json", "")]
+    [InlineData("json", "{ \"a\": ")]
+    [InlineData("json", "{ \"a\": \"{{verso.unknown}}\" }")]
+    [InlineData("formFields", "no equals sign")]
+    [InlineData("formFields", "bad name\" = x")]
+    [InlineData("formFields", "a = {{not a path}}")]
+    [InlineData("formFields", "a = {{customer.id")]
+    [InlineData("formFields", "a = {{verso.document.content}}")]
+    public void A_bad_json_or_form_is_an_error_only_when_it_is_used(string field, string text)
+    {
+        var body = field == "json" ? "json" : "form";
+        Assert.Contains(Errors(With(Config(body: body), (field, text))), i => i.Field == field);
+        Assert.Empty(Errors(With(Config(), (field, text))));
+    }
+
+    [Fact]
+    public void A_form_has_at_most_30_fields_and_names_may_repeat()
+    {
+        Assert.Null(DeliverApiStep.ParseForm(string.Join('\n', Enumerable.Repeat("tag[] = x", 30))).Problem);
+        Assert.NotNull(DeliverApiStep.ParseForm(string.Join('\n', Enumerable.Repeat("tag[] = x", 31))).Problem);
+    }
+
+    [Fact]
+    public void A_file_name_cant_break_out_of_its_header()
+    {
+        var (body, _) = DeliverApiStep.Multipart([], "file", "a\"\r\nX-Evil: 1.pdf", "application/pdf", [1], "b");
+
+        Assert.Contains("filename=\"a%22%0D%0AX-Evil: 1.pdf\"\r\n", System.Text.Encoding.UTF8.GetString(body), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void The_idempotency_key_is_stable_per_run_step_and_item()
     {

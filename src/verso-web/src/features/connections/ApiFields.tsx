@@ -41,9 +41,12 @@ export interface ApiForm {
   allowSending: boolean
   /** The switch was changed in this dialog. Only then is allowSending sent when saving an existing connection, so an unrelated edit never overwrites a change made by someone else. */
   sendingTouched: boolean
+  /** Deliver via API steps may also PUT, PATCH and DELETE (ADR 0081). Touched as above. */
+  allowModifying: boolean
+  modifyingTouched: boolean
 }
 
-export const blankApi: ApiForm = { key: '', baseUrl: '', testPath: '', authType: 'None', authName: '', tokenUrl: '', scope: '', secret: '', clearSecret: false, timeoutSeconds: '15', allowSending: false, sendingTouched: true }
+export const blankApi: ApiForm = { key: '', baseUrl: '', testPath: '', authType: 'None', authName: '', tokenUrl: '', scope: '', secret: '', clearSecret: false, timeoutSeconds: '15', allowSending: false, sendingTouched: true, allowModifying: false, modifyingTouched: true }
 
 const asAuth = (t: string): ApiAuthType => (API_AUTH_TYPES.some((a) => a.id === t) ? (t as ApiAuthType) : 'None')
 
@@ -60,6 +63,8 @@ export const toApiForm = (c: ApiConnectionDto): ApiForm => ({
   timeoutSeconds: String(c.timeoutSeconds),
   allowSending: c.allowSending === true,
   sendingTouched: false,
+  allowModifying: c.allowModifying === true,
+  modifyingTouched: false,
 })
 
 /**
@@ -120,6 +125,7 @@ export function apiBody(form: ApiForm, name: string) {
     secret: form.authType === 'None' || form.secret === '' ? null : form.secret,
     clearSecret: form.clearSecret,
     allowSending: form.sendingTouched ? form.allowSending : null, // null: the server keeps the saved value
+    allowModifying: form.modifyingTouched ? form.allowModifying : null,
   }
 }
 
@@ -152,19 +158,21 @@ export function ApiFields({
   const namePlaceholder = t === 'ApiKeyHeader' ? 'X-API-Key' : t === 'ApiKeyQuery' ? 'api_key' : ''
   const secretLabel = t === 'Bearer' ? 'Bearer token' : t === 'Basic' ? 'Password' : t === 'OAuthClientCredentials' ? 'Client secret' : 'API key'
   const [confirmingSending, setConfirmingSending] = useState(false)
+  const [confirmingModifying, setConfirmingModifying] = useState(false)
   const keepOff = useRef<HTMLButtonElement>(null)
   useEffect(() => {
-    if (!confirmingSending) return
+    if (!confirmingSending && !confirmingModifying) return
     keepOff.current?.focus() // the safe choice has focus
     // Escape cancels the question only; the window listener runs before the dialog's own Escape handling.
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
       e.stopPropagation()
       setConfirmingSending(false)
+      setConfirmingModifying(false)
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [confirmingSending])
+  }, [confirmingSending, confirmingModifying])
   return (
     <>
       <Field
@@ -252,11 +260,13 @@ export function ApiFields({
         <Switch
           checked={form.allowSending}
           onCheckedChange={(on) => {
+            setConfirmingModifying(false)
             if (on) {
               setConfirmingSending(true) // turning sending on asks first
             } else {
               setConfirmingSending(false)
-              onChange({ allowSending: false, sendingTouched: true })
+              // Changing needs sending: it goes off with it, so switching sending on again never brings it back unasked.
+              onChange({ allowSending: false, sendingTouched: true, ...(form.allowModifying ? { allowModifying: false, modifyingTouched: true } : {}) })
             }
           }}
           label="Allow workflows to send"
@@ -280,6 +290,32 @@ export function ApiFields({
             : 'Off: workflows cannot post through this connection. Fetch from API steps and Test connection still work.'}
         </p>
       </div>
+      {form.allowSending && (
+        <div className="flex flex-col gap-1.5">
+          <Switch
+            checked={form.allowModifying}
+            onCheckedChange={(on) => {
+              setConfirmingModifying(on) // turning it on asks first
+              if (!on) onChange({ allowModifying: false, modifyingTouched: true })
+            }}
+            label="Allow workflows to replace, change and delete"
+          />
+          {confirmingModifying && (
+            <div role="group" aria-label="Confirm changing" className="flex flex-col gap-2 rounded-md border border-warn/50 bg-warn-soft p-3 text-[13px] text-ink">
+              <p className="m-0">Deliver via API steps will be able to replace, change and delete what this API holds (PUT, PATCH and DELETE). Verso cannot undo it.</p>
+              <div className="flex gap-2">
+                <Button type="button" size="sm" variant="primary" onClick={() => { setConfirmingModifying(false); onChange({ allowModifying: true, modifyingTouched: true }) }}>
+                  Allow changes
+                </Button>
+                <Button ref={keepOff} type="button" size="sm" onClick={() => setConfirmingModifying(false)}>
+                  Keep changes off
+                </Button>
+              </div>
+            </div>
+          )}
+          <p className="m-0 text-xs text-ink-3">{form.allowModifying ? 'Steps can use POST, PUT, PATCH and DELETE.' : 'Off: steps can only add with POST.'}</p>
+        </div>
+      )}
       <Field label="Connection key" htmlFor="api-key" error={errors.key} hint="A short name for this connection in workflows later. It cannot change.">
         <Input id="api-key" className="font-mono" value={form.key} disabled={!!existing} onChange={(e) => onChange({ key: e.target.value.toLowerCase() })} aria-invalid={!!errors.key} placeholder="frankfurter" />
       </Field>

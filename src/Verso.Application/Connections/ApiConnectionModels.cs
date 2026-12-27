@@ -8,15 +8,15 @@ namespace Verso.Application.Connections;
 /// </summary>
 public sealed record SaveApiConnectionRequest(
     string? Key, string? Name, string? BaseUrl, string? TestPath, string? AuthType, string? AuthName, string? TokenUrl, string? Scope,
-    int? TimeoutSeconds, string? Secret, bool? ClearSecret, bool? AllowSending = null);
+    int? TimeoutSeconds, string? Secret, bool? ClearSecret, bool? AllowSending = null, bool? AllowModifying = null);
 
 /// <summary>An API connection as the Configuration screen sees it. No secret: only whether one is stored.</summary>
 public sealed record ApiConnectionDto(
     Guid Id, string Key, string Name, string BaseUrl, string TestPath, string AuthType, string AuthName, string TokenUrl, string Scope,
-    int TimeoutSeconds, bool IsActive, bool HasSecret, DateTimeOffset UpdatedAt, string UpdatedBy, bool AllowSending);
+    int TimeoutSeconds, bool IsActive, bool HasSecret, DateTimeOffset UpdatedAt, string UpdatedBy, bool AllowSending, bool AllowModifying);
 
-/// <summary>What a workflow author needs to pick an API connection in a Fetch from API or Deliver via API step: key, name, the host and whether workflows may send through it (ADR 0041). Never the address path, the authentication or a secret.</summary>
-public sealed record ApiConnectionOptionDto(string Key, string Name, string Host, bool AllowsSending);
+/// <summary>What a workflow author needs to pick an API connection in a Fetch from API or Deliver via API step: key, name, the host and whether workflows may send through it (ADR 0041) and replace, change or delete (ADR 0081). Never the address path, the authentication or a secret.</summary>
+public sealed record ApiConnectionOptionDto(string Key, string Name, string Host, bool AllowsSending, bool AllowsModifying);
 
 /// <summary>The state of an API connection test. Never carries the response body, headers, the URL or a secret.</summary>
 public sealed record ApiConnectionTestDto(

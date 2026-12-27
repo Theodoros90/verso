@@ -17,6 +17,7 @@ export interface ApiConnectionDto {
   updatedAt: string
   updatedBy: string
   allowSending: boolean
+  allowModifying: boolean
 }
 
 export interface ApiConnectionOptionDto {
@@ -24,6 +25,7 @@ export interface ApiConnectionOptionDto {
   name: string
   host: string
   allowsSending: boolean
+  allowsModifying: boolean
 }
 
 export interface ApiConnectionTestDto {
@@ -924,6 +926,7 @@ export interface SaveApiConnectionRequest {
   secret: string | null
   clearSecret: boolean | null
   allowSending?: boolean | null
+  allowModifying?: boolean | null
 }
 
 export interface SaveDatabaseCommandRequest {

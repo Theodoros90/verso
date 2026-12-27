@@ -3903,7 +3903,7 @@ public sealed partial class ExecutionEngine(
     }
 
     /// <summary>
-    /// Deliver via API with a connection (ADR 0041): one POST of the run's document, its data as JSON, or both, to the connection's host at the path built from
+    /// Deliver via API with a connection (ADR 0041, ADR 0081): one POST, PUT, PATCH or DELETE with the run's document, its data as JSON, both, the author's own JSON, a form upload or no body, to the connection's host at the path built from
     /// the run data, with an idempotency key derived from (execution, step, iteration). A path value or data path the data can't give, or an API that refuses
     /// the request as invalid (400, 404, 409, 410, 413, 415, 422), is the data's fault: port 'failed' (the run ends Rejected unless handled). Every other
     /// failure fails the run and is never retried: known not delivered, or outcome unknown. The result and the audit entry hold the connection, the status, the
@@ -3913,6 +3913,7 @@ public sealed partial class ExecutionEngine(
     {
         var config = node.Config;
         var connection = DeliverApiStep.Connection(config);
+        var method = DeliverApiStep.Method(config);
         var body = DeliverApiStep.Body(config);
         var resultName = DeliverApiStep.Text(config, "resultName");
         var dataPath = DeliverApiStep.Text(config, "dataPath");
@@ -3927,6 +3928,22 @@ public sealed partial class ExecutionEngine(
         if (DeliverApiStep.SendsData(body) && dataPath.Length > 0 && !Verso.Rendering.Binding.DataPath.IsValid(dataPath))
         {
             throw new StepException("deliver.bad_data_path", $"Step '{node.Title}' has a data path that isn't valid.", retryable: false);
+        }
+
+        JsonDocumentTemplate? jsonBody = null;
+        if (body == DeliverApiStep.BodyJson)
+        {
+            (jsonBody, var jsonProblem) = JsonDocumentTemplate.Parse(DeliverApiStep.Text(config, "json"), allowDocument: true);
+            if (jsonBody is null)
+            {
+                throw new StepException("deliver.bad_json", $"Step '{node.Title}' has a JSON body that can't be used ({jsonProblem!.Code}).", retryable: false);
+            }
+        }
+
+        var (formItems, formProblem) = body == DeliverApiStep.BodyForm ? DeliverApiStep.ParseForm(DeliverApiStep.Text(config, "formFields")) : ([], null);
+        if (formProblem is not null)
+        {
+            throw new StepException("deliver.bad_form", $"Step '{node.Title}' has form fields that can't be used.", retryable: false);
         }
 
         if (resultName.Length > 0)
@@ -3960,7 +3977,7 @@ public sealed partial class ExecutionEngine(
 
         Document? document = null;
         byte[]? bytes = null;
-        if (DeliverApiStep.NeedsDocument(body))
+        if (DeliverApiStep.NeedsDocument(config))
         {
             document = run.Document
                 ?? throw new StepException("deliver.no_document", "There is no generated document to deliver: put a Generate PDF, Generate DOCX, Generate HTML email or Combine PDFs step before Deliver via API on this path, or send data only.", retryable: false);
@@ -3977,8 +3994,45 @@ public sealed partial class ExecutionEngine(
             }
         }
 
+        var idempotencyKey = DeliverApiStep.IdempotencyKey(run.Execution.Id, node.Id, run.Iteration);
+        (byte[] Body, string ContentType) composed = ([], "");
+        if (body is DeliverApiStep.BodyJson or DeliverApiStep.BodyForm)
+        {
+            var reserved = MetadataFileStep.ReservedValues(
+                run.Execution.Id, run.Execution.WorkflowKey, run.Execution.WorkflowVersionNumber, run.Execution.StartedAt ?? clock.GetUtcNow(),
+                document is null ? null : (document.FileName, document.SizeBytes, document.Sha256, document.ContentType));
+            IReadOnlyList<object> bodyIssues;
+            if (jsonBody is not null)
+            {
+                if (DeliverApiStep.SendsDocument(config))
+                {
+                    if ((bytes!.LongLength + 2) / 3 * 4 > ApiDeliveryService.MaxBodyBytes)
+                    {
+                        throw new StepException("api.body_too_large", ApiDeliveryMessages.For("api.body_too_large"), retryable: false); // base64 is a third larger
+                    }
+
+                    reserved[JsonDocumentTemplate.DocumentContent] = Convert.ToBase64String(bytes);
+                }
+
+                var rendered = jsonBody.Render(run.Data, reserved, indent: false, ct);
+                bodyIssues = rendered.Issues;
+                composed = (rendered.Bytes ?? [], "application/json");
+            }
+            else
+            {
+                (var fields, bodyIssues) = DeliverApiStep.ResolveForm(formItems, run.Data, reserved);
+                composed = DeliverApiStep.Multipart(fields, DeliverApiStep.FilePart(config), document!.FileName, document.ContentType, bytes!, idempotencyKey);
+            }
+
+            if (bodyIssues.Count > 0)
+            {
+                return new Outcome(DeliverApiStep.Failed, new { issues = bodyIssues }); // nothing sent
+            }
+        }
+
         var (content, contentType, fileName) = body switch
         {
+            DeliverApiStep.BodyJson or DeliverApiStep.BodyForm or DeliverApiStep.BodyNone => (composed.Body, composed.ContentType, null),
             DeliverApiStep.BodyData => (System.Text.Encoding.UTF8.GetBytes(payload!.Value.GetRawText()), "application/json", (string?)null),
             DeliverApiStep.BodyDocumentAndData => (DocumentAndData(document!, bytes!, payload!.Value), "application/json", null),
             _ => (bytes!, document!.ContentType, document.FileName),
@@ -3988,11 +4042,10 @@ public sealed partial class ExecutionEngine(
             throw new StepException("api.body_too_large", ApiDeliveryMessages.For("api.body_too_large"), retryable: false);
         }
 
-        var idempotencyKey = DeliverApiStep.IdempotencyKey(run.Execution.Id, node.Id, run.Iteration);
         var request = new ApiDeliveryRequest(
             connection, path, content, contentType, fileName, idempotencyKey,
             Math.Clamp(DeliverApiStep.Number(config, "maxResponseKB", DeliverApiStep.DefaultMaxResponseKB), 1, 256) * 1024,
-            TimeSpan.FromSeconds(Math.Clamp(DeliverApiStep.Number(config, "timeoutSeconds", DeliverApiStep.DefaultTimeoutSeconds), 1, 60)));
+            TimeSpan.FromSeconds(Math.Clamp(DeliverApiStep.Number(config, "timeoutSeconds", DeliverApiStep.DefaultTimeoutSeconds), 1, 60)), method);
 
         ApiDeliveryResult result;
         try
@@ -4041,11 +4094,11 @@ public sealed partial class ExecutionEngine(
 
         db.AuditEntries.Add(AuditEntry.Record(
             ExecutionService.Actions.ApiDeliverySent, ExecutionService.EntityType, run.Execution.Id.ToString(), ActorId, ActorName, clock.GetUtcNow(),
-            JsonSerializer.Serialize(new { executionId = run.Execution.Id, nodeId = node.Id, iteration = run.Iteration, connection, status = result.HttpStatus, bytesSent = result.BytesSent, idempotencyKey }),
+            JsonSerializer.Serialize(new { executionId = run.Execution.Id, nodeId = node.Id, iteration = run.Iteration, connection, method, status = result.HttpStatus, bytesSent = result.BytesSent, idempotencyKey }),
             run.Execution.CorrelationId));
         return new Outcome(DeliverApiStep.Delivered, new
         {
-            connection, body, status = result.HttpStatus, bytesSent = result.BytesSent, responseBytes = result.ResponseBytes, durationMs = result.DurationMs,
+            connection, method, body, status = result.HttpStatus, bytesSent = result.BytesSent, responseBytes = result.ResponseBytes, durationMs = result.DurationMs,
             idempotencyKey, answerKept, answer = kept,
         });
     }

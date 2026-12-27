@@ -536,7 +536,7 @@ public sealed class WorkflowApiTests(MigratedDatabaseFixture fixture)
         var entry = Assert.Single(await db.AuditEntries.AsNoTracking().Where(a => a.EntityId == id.ToString() && a.Action == "WorkflowPublished").ToListAsync());
         using var details = JsonDocument.Parse(entry.Details!);
         var delivery = Assert.Single(details.RootElement.GetProperty("apiDeliveries").EnumerateArray()); // the simulated step sends nothing
-        Assert.Equal(["body", "connection", "dataPath", "nodeId", "path", "resultName"], delivery.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(["body", "connection", "dataPath", "filePart", "formFields", "json", "method", "nodeId", "path", "resultName"], delivery.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
         Assert.Equal("real", delivery.GetProperty("nodeId").GetString());
         Assert.Equal("partner-api", delivery.GetProperty("connection").GetString());
         Assert.Equal("/customers/{{customer.id}}/documents", delivery.GetProperty("path").GetString());

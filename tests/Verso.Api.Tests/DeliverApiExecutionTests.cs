@@ -103,7 +103,7 @@ public sealed class DeliverApiExecutionTests(MigratedDatabaseFixture fixture) : 
 
         var audit = Assert.Single(await DeliveryAuditAsync(id));
         using var details = JsonDocument.Parse(audit!);
-        Assert.Equal(["executionId", "nodeId", "iteration", "connection", "status", "bytesSent", "idempotencyKey"], details.RootElement.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(["executionId", "nodeId", "iteration", "connection", "method", "status", "bytesSent", "idempotencyKey"], details.RootElement.EnumerateObject().Select(p => p.Name));
     }
 
     [Fact]
@@ -135,6 +135,98 @@ public sealed class DeliverApiExecutionTests(MigratedDatabaseFixture fixture) : 
         Assert.Equal(bytes.Length, document.GetProperty("sizeBytes").GetInt32());
         Assert.Equal(Verso.Application.Documents.DocumentKeys.Sha256Hex(bytes), document.GetProperty("sha256").GetString());
         Assert.Equal("INV-2026-003901", sent.RootElement.GetProperty("data").GetProperty("invoice").GetProperty("number").GetString());
+    }
+
+    private static JsonObject With(JsonObject config, params (string Name, string Value)[] settings)
+    {
+        foreach (var (name, value) in settings)
+        {
+            config[name] = value;
+        }
+
+        return config;
+    }
+
+    [Fact]
+    public async Task Json_of_my_own_carries_data_and_the_document_in_base64()
+    {
+        var (id, done) = await RunAsync(With(Deliver(body: "json"), ("method", "PUT"), ("json", """
+            { "ref": "INV:{{invoice.number}}", "customer": {{customer}}, "run": "{{verso.executionId}}",
+              "file": { "name": "{{verso.document.fileName}}", "bytes": {{verso.document.sizeBytes}}, "sha256": "{{verso.document.sha256}}", "content": "{{verso.document.content}}" } }
+            """)));
+
+        Assert.Equal("Succeeded", done.GetProperty("status").GetString());
+        var request = Assert.Single(_api.Requests);
+        Assert.Equal("PUT", request.Method);
+        Assert.Equal("application/json", request.ContentType);
+        Assert.Null(request.FileName);
+        using var sent = JsonDocument.Parse(request.Body);
+        Assert.Equal("INV:INV-2026-003901", sent.RootElement.GetProperty("ref").GetString());
+        Assert.Equal(ExecutionTestKit.Sample["customer"]!["name"]!.GetValue<string>(), sent.RootElement.GetProperty("customer").GetProperty("name").GetString());
+        Assert.Equal(id.ToString("D"), sent.RootElement.GetProperty("run").GetString());
+        var file = sent.RootElement.GetProperty("file");
+        var bytes = file.GetProperty("content").GetBytesFromBase64();
+        Assert.StartsWith("%PDF-1.7", Encoding.ASCII.GetString(bytes), StringComparison.Ordinal);
+        Assert.Equal(bytes.Length, file.GetProperty("bytes").GetInt32());
+        Assert.Equal(Verso.Application.Documents.DocumentKeys.Sha256Hex(bytes), file.GetProperty("sha256").GetString());
+
+        var result = Step(done, "deliver").GetProperty("result");
+        Assert.Equal("PUT", result.GetProperty("method").GetString());
+        Assert.DoesNotContain("INV:", result.GetRawText(), StringComparison.Ordinal); // never the body
+        using var audit = JsonDocument.Parse(Assert.Single(await DeliveryAuditAsync(id))!);
+        Assert.Equal("PUT", audit.RootElement.GetProperty("method").GetString());
+    }
+
+    [Fact]
+    public async Task A_form_upload_can_be_read_back_by_a_multipart_reader()
+    {
+        var (_, done) = await RunAsync(With(Deliver(body: "form"), ("filePart", "upload"), ("formFields", "type = INVOICE\nref = {{invoice.number}} ({{verso.document.contentType}})")));
+
+        Assert.Equal("Succeeded", done.GetProperty("status").GetString());
+        var request = Assert.Single(_api.Requests);
+        Assert.Equal("POST", request.Method);
+        var boundary = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(request.ContentType).Parameters.Single(p => p.Name == "boundary").Value!;
+        var form = await new Microsoft.AspNetCore.Http.Features.FormFeature(new Microsoft.AspNetCore.Http.DefaultHttpContext
+        {
+            Request = { ContentType = request.ContentType, Body = new MemoryStream(request.Body), ContentLength = request.Body.Length },
+        }.Request).ReadFormAsync(CancellationToken.None);
+        Assert.Equal(request.IdempotencyKey, boundary);
+        Assert.Equal("INVOICE", form["type"].ToString());
+        Assert.Equal("INV-2026-003901 (application/pdf)", form["ref"].ToString());
+        var file = Assert.Single(form.Files);
+        Assert.Equal(("upload", "INV-2026-003901.pdf", "application/pdf"), (file.Name, file.FileName, file.ContentType));
+        using var copy = new MemoryStream();
+        await file.CopyToAsync(copy);
+        Assert.StartsWith("%PDF-1.7", Encoding.ASCII.GetString(copy.ToArray()), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("DELETE", "document")] // a DELETE never has a body, whatever the setting says
+    [InlineData("POST", "none")]
+    public async Task A_delete_or_an_empty_body_sends_nothing_but_the_path(string method, string body)
+    {
+        var (_, done) = await RunAsync(With(Deliver(body: body), ("method", method)));
+
+        Assert.Equal("Succeeded", done.GetProperty("status").GetString());
+        var request = Assert.Single(_api.Requests);
+        Assert.Equal(method, request.Method);
+        Assert.Empty(request.Body);
+        Assert.Equal("", request.ContentType);
+        Assert.Equal("none", Step(done, "deliver").GetProperty("result").GetProperty("body").GetString());
+    }
+
+    [Theory]
+    [InlineData("json", "{ \"a\": \"{{invoice.missing}}\" }", "json.value_missing")]
+    [InlineData("form", "a = {{invoice.missing}}", "deliver.value_missing")]
+    [InlineData("form", "a = {{customer}}", "deliver.value_invalid")]
+    public async Task A_body_the_data_cant_fill_rejects_without_calling(string body, string text, string code)
+    {
+        var (_, done) = await RunAsync(With(Deliver(body: body), ("json", text), ("formFields", text)));
+
+        Assert.Equal("Rejected", done.GetProperty("status").GetString());
+        Assert.Equal("data.deliver_invalid", done.GetProperty("failureCode").GetString());
+        Assert.Equal(code, Assert.Single(Step(done, "deliver").GetProperty("result").GetProperty("issues").EnumerateArray()).GetProperty("code").GetString());
+        Assert.Equal(0, _api.CallCount);
     }
 
     [Fact]

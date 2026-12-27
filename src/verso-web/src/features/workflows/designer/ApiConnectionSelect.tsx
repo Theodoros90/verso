@@ -9,23 +9,26 @@ import type { ApiConnectionOptionDto } from '@/lib/api/generated'
  * The API connection of a Fetch from API or Deliver via API step: a dropdown of the active API connections (key, name, host and the sending switch only).
  * A saved key that is not in the list (deleted or switched off) stays selected and is marked, so an old workflow doesn't silently change.
  * `allowNone` adds "None (simulated)" for steps that stay simulated without a connection (Deliver via API, ADR 0041); `requiresSending` warns when the
- * chosen connection does not allow workflows to send.
+ * chosen connection does not allow workflows to send, and `requiresModifying` (a PUT, PATCH or DELETE, ADR 0081) when it only allows POST.
  */
 export function ApiConnectionSelect({
   value,
   onChange,
   allowNone = false,
   requiresSending = false,
+  requiresModifying = false,
   ...rest
 }: Omit<ComponentProps<typeof Select>, 'value' | 'onChange'> & {
   value: string
   onChange: (v: string) => void
   allowNone?: boolean
   requiresSending?: boolean
+  requiresModifying?: boolean
 }) {
   const [options, setOptions] = useState<ApiConnectionOptionDto[] | null>(null)
   const errorId = useId()
   const sendingId = useId()
+  const modifyingId = useId()
   const [failed, setFailed] = useState(false)
   useEffect(() => {
     const controller = new AbortController()
@@ -43,7 +46,8 @@ export function ApiConnectionSelect({
   const list = options ?? []
   const selected = list.find((o) => o.key === value)
   const sendingOff = requiresSending && selected !== undefined && !selected.allowsSending
-  const describedBy = [failed && errorId, sendingOff && sendingId].filter(Boolean).join(' ') || undefined
+  const modifyingOff = requiresModifying && selected !== undefined && !selected.allowsModifying
+  const describedBy = [failed && errorId, sendingOff && sendingId, modifyingOff && modifyingId].filter(Boolean).join(' ') || undefined
   return (
     <div className="flex flex-col gap-1">
       <Select {...rest} aria-describedby={describedBy} value={value} onChange={(e) => onChange(e.target.value)}>
@@ -65,6 +69,11 @@ export function ApiConnectionSelect({
       {sendingOff && (
         <p id={sendingId} role="alert" className="text-xs text-err">
           Sending is switched off for this connection. An administrator can switch "Allow workflows to send" on in Configuration, Connections; until then runs fail at this step.
+        </p>
+      )}
+      {modifyingOff && (
+        <p id={modifyingId} role="alert" className="text-xs text-err">
+          This connection only allows POST. An administrator can switch "Allow workflows to replace, change and delete" on in Configuration, Connections; until then runs fail at this step.
         </p>
       )}
     </div>

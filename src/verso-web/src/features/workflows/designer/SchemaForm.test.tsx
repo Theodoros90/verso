@@ -169,3 +169,35 @@ describe('SchemaForm template lists by kind (ADR 0079)', () => {
     expect(options()).toContain('Invoice (not an email template)')
   })
 })
+
+describe('SchemaForm settings that depend on a hidden choice (Deliver via API, ADR 0081)', () => {
+  const deliver: FieldSchema = {
+    type: 'object',
+    properties: {
+      connection: { type: 'string', title: 'API connection', 'x-widget': 'api-connection', 'x-allow-none': true, 'x-requires-sending': true },
+      method: { type: 'string', title: 'Method', enum: ['POST', 'DELETE'], default: 'POST', 'x-showWhen': { field: 'connection', filled: true } },
+      body: { type: 'string', title: 'What to send', enum: ['document', 'json'], default: 'document', 'x-showWhen': { field: 'method', notEquals: 'DELETE' } },
+      json: { type: 'string', title: 'JSON to send', 'x-widget': 'multiline', 'x-showWhen': { field: 'body', equals: 'json' } },
+    },
+    required: [],
+  }
+  const show = (value: Record<string, unknown>) => {
+    stubOptions()
+    render(<SchemaForm schema={deliver} value={value} onChange={() => {}} ctx={ctx} />)
+  }
+
+  it('shows the JSON box, without the SMS character count', () => {
+    show({ connection: 'partner', method: 'POST', body: 'json', json: '{}' })
+    expect(screen.getByLabelText('JSON to send')).toBeInTheDocument()
+    expect(screen.queryByText(/is one SMS/)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['a DELETE', { connection: 'partner', method: 'DELETE', body: 'json' }],
+    ['a simulated step', { connection: '', method: 'POST', body: 'json' }],
+  ])('hides the body and its JSON for %s', (_, value) => {
+    show(value)
+    expect(screen.queryByLabelText('What to send')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('JSON to send')).not.toBeInTheDocument()
+  })
+})

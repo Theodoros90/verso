@@ -785,7 +785,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 nodeId = n.Id,
                 connection = Executions.DeliverApiStep.Connection(n.Config),
                 path = Executions.DeliverApiStep.Text(n.Config, "path"),
+                method = Executions.DeliverApiStep.Method(n.Config),
                 body = Executions.DeliverApiStep.Body(n.Config),
+                json = Executions.DeliverApiStep.Body(n.Config) == Executions.DeliverApiStep.BodyJson ? Executions.DeliverApiStep.Text(n.Config, "json") : null,
+                formFields = Executions.DeliverApiStep.Body(n.Config) == Executions.DeliverApiStep.BodyForm ? Executions.DeliverApiStep.Text(n.Config, "formFields") : null,
+                filePart = Executions.DeliverApiStep.Body(n.Config) == Executions.DeliverApiStep.BodyForm ? Executions.DeliverApiStep.FilePart(n.Config) : null,
                 dataPath = Executions.DeliverApiStep.Text(n.Config, "dataPath"),
                 resultName = Executions.DeliverApiStep.Text(n.Config, "resultName"),
             })

@@ -79,6 +79,20 @@ describe('ApiConnectionSelect', () => {
     expect(screen.getByRole('combobox', { name: 'API connection' })).toHaveAccessibleDescription(/Sending is switched off/)
   })
 
+  it('with requiresModifying warns when the chosen connection only allows POST', async () => {
+    stubOptions([
+      { key: 'post', name: 'Post only', host: 'a.example.test', allowsSending: true, allowsModifying: false },
+      { key: 'all', name: 'All', host: 'b.example.test', allowsSending: true, allowsModifying: true },
+    ])
+    const { rerender } = render(<ApiConnectionSelect aria-label="API connection" value="post" onChange={() => {}} allowNone requiresSending requiresModifying />)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/only allows POST/)
+    expect(screen.getByRole('combobox', { name: 'API connection' })).toHaveAccessibleDescription(/only allows POST/)
+    rerender(<ApiConnectionSelect aria-label="API connection" value="all" onChange={() => {}} allowNone requiresSending requiresModifying />)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    rerender(<ApiConnectionSelect aria-label="API connection" value="post" onChange={() => {}} allowNone requiresSending />)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('cancels the request when it is removed before the answer arrives', async () => {
     const fetchMock = vi.fn((_url: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))))
     vi.stubGlobal('fetch', fetchMock)
