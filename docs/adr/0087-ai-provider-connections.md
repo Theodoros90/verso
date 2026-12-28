@@ -1,6 +1,6 @@
 # ADR 0087: AI provider connections: self-hosted models and Azure OpenAI
 
-- Status: **accepted** (implemented 2026-12-28, awaiting acceptance). The owner answered "build ADR 0087 with its defaults" the same day, which approves open question 1 (Azure OpenAI under the controls in section 2) and the defaults of questions 2 to 4.
+- Status: **accepted** (implemented 2026-12-28); **accepted by the owner 2026-12-28**. The owner answered "build ADR 0087 with its defaults" the same day, which approves open question 1 (Azure OpenAI under the controls in section 2) and the defaults of questions 2 to 4.
 - **Not tried with a real Azure OpenAI resource or a real model server.** All tests use scripted answers. See [Implementation notes](#implementation-notes) and [Not confirmed yet](#not-confirmed-yet).
 - Requested by the product owner on 2026-12-28, after asking whether the app supports cloud AI providers as well as local and self-hosted AI.
 - Changes ADR 0027, 0028, 0030, 0031 and 0045, which allow only a model on the bank's own server. Uses the address rules of ADR 0017.
