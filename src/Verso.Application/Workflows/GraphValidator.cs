@@ -318,6 +318,11 @@ public static class GraphValidator
                     continue; // a step without a form checks nothing, so it never takes Failed (ADR 0043)
                 }
 
+                if (type.Type == NodeCatalog.ReturnDocument)
+                {
+                    continue; // the run may end here: the document is returned whether or not a step follows (ADR 0086)
+                }
+
                 if (type.Type == NodeCatalog.ForEach && port.Id == Executions.ForEach.Done)
                 {
                     continue; // nothing to run after the last item is the normal case (ADR 0061)
@@ -366,6 +371,7 @@ public static class GraphValidator
         }
 
         issues.AddRange(EmailFileRules.Validate(definition));
+        issues.AddRange(ReturnDocumentRules(definition, loops));
 
         return new WorkflowValidationDto(issues.All(i => i.Severity != Error), issues);
     }
@@ -487,6 +493,51 @@ public static class GraphValidator
             {
                 yield return new(Warning, "protect.pack_after",
                     "This step comes after Protect PDF and can't read the locked copy, so the run would fail here. Put Protect PDF after the pack or combine.", NodeId: pack.Id);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Return document (ADR 0086), graph level: a run has one answer, so the step can't be repeated by a loop, follow another one or sit on both parallel paths.
+    /// Warnings: a later step locks or seals the document (the caller would get it as it was before), or no input is one a calling system submits to.
+    /// </summary>
+    private static IEnumerable<WorkflowIssueDto> ReturnDocumentRules(ParsedDefinition definition, IReadOnlyList<LoopInfo> loops)
+    {
+        var returns = definition.Nodes.Where(n => n.Type == NodeCatalog.ReturnDocument).ToList();
+        if (returns.Count == 0)
+        {
+            yield break;
+        }
+
+        var nodes = definition.Nodes.ToDictionary(n => n.Id, StringComparer.Ordinal);
+        var known = definition.Edges.Where(e => nodes.ContainsKey(e.Source) && nodes.ContainsKey(e.Target)).ToList();
+        HashSet<string> From(string id, string port) => LoopAnalysis.Reach(id, known.Where(e => e.Source != id || e.SourcePort == port).ToList(), _ => false);
+        var branches = definition.Nodes.Where(n => n.Type == NodeCatalog.ParallelBranches)
+            .Select(f => (A: From(f.Id, Executions.Fanout.A), B: From(f.Id, Executions.Fanout.B))).ToList();
+        var hasCaller = definition.Nodes.Any(n => n.Type is NodeCatalog.ApiTrigger or NodeCatalog.ErpConnector);
+
+        foreach (var node in returns)
+        {
+            if (loops.FirstOrDefault(l => l.Body.Contains(node.Id)) is { } loop)
+            {
+                yield return new(Error, "return.in_loop", $"A run returns one document, and this step is inside the loop of '{loop.ForEach.Title}'. Connect it to the '{Executions.ForEach.DefaultDoneLabel}' output, after a document pack of the whole run.", NodeId: node.Id);
+            }
+
+            if (returns.FirstOrDefault(o => o.Id != node.Id && (LoopAnalysis.Reach(o.Id, known, _ => false).Contains(node.Id)
+                || branches.Any(b => (b.A.Contains(o.Id) && b.B.Contains(node.Id)) || (b.B.Contains(o.Id) && b.A.Contains(node.Id))))) is { } other)
+            {
+                yield return new(Error, "return.multiple", $"'{other.Title}' can run in the same run as this step, and a run returns one document. Keep one of them, or put the files in a document pack.", NodeId: node.Id);
+            }
+
+            if (!hasCaller)
+            {
+                yield return new(Warning, "return.no_caller", "This workflow has no API submission input. Verso starts its runs itself or a person does, so usually no system is there to get the document.", NodeId: node.Id);
+            }
+
+            foreach (var later in LoopAnalysis.Reach(node.Id, known, id => id != node.Id && EmailFileRules.MakesDocument(nodes[id])).Select(id => nodes[id])
+                .Where(n => n.Type is NodeCatalog.ProtectPdf or NodeCatalog.SealPdf))
+            {
+                yield return new(Warning, "return.changed_after", $"'{later.Title}' comes later, so the document is returned as it was before that step. Put Return document after it to return the {(later.Type == NodeCatalog.SealPdf ? "sealed" : "locked")} copy.", NodeId: node.Id);
             }
         }
     }

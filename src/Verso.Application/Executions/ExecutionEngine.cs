@@ -1067,6 +1067,7 @@ public sealed partial class ExecutionEngine(
         NodeCatalog.CombinePdfs => CombinePdfsAsync(run, node, ct),
         NodeCatalog.ProtectPdf => ProtectPdfAsync(run, node, ct),
         NodeCatalog.SealPdf => SealPdfAsync(run, node, ct),
+        NodeCatalog.ReturnDocument => Task.FromResult(ReturnDocument(run)),
         NodeCatalog.SendEmail => SendEmailAsync(run, node, ct),
         NodeCatalog.QueryDatabase => QueryDatabaseAsync(run, node, ct),
         NodeCatalog.WriteDatabase => WriteDatabaseAsync(run, node, ct),
@@ -1600,6 +1601,27 @@ public sealed partial class ExecutionEngine(
             documents = sources.Count, pages = combined.PageCount,
             warnings = pattern.Missing.Select(p => $"fileName: no value for '{p}'"),
         });
+    }
+
+    /// <summary>
+    /// Return document (ADR 0086): the run's current document becomes its answer, saved with the step's success. Nothing is sent: the API hands the file to the
+    /// run's submitter once the run has succeeded. Also real in a test run, where nobody waits.
+    /// </summary>
+    private static Outcome ReturnDocument(Run run)
+    {
+        var document = run.Document
+            ?? throw new StepException("return.no_document", "There is no generated document to return: put a step that makes one before Return document on this path.", retryable: false);
+        if (document.SizeBytes > ReturnDocumentStep.MaxBytes)
+        {
+            throw new StepException("return.too_large", $"'{document.FileName}' is larger than {ReturnDocumentStep.MaxBytes / (1024 * 1024)} MB.", retryable: false);
+        }
+
+        if (!run.Execution.TryReturn(document.Id))
+        {
+            throw new StepException("return.already_set", "The run already returns another document; it can return one. Put several files in a document pack.", retryable: false);
+        }
+
+        return new Outcome(ReturnDocumentStep.Success, new { documentId = document.Id, fileName = document.FileName, sizeBytes = document.SizeBytes, sha256 = document.Sha256 });
     }
 
     /// <summary>

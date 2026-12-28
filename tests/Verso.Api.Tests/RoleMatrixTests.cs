@@ -205,6 +205,7 @@ public sealed class RoleMatrixTests(MigratedDatabaseFixture fixture)
         { "GET", "/api/v1/executions/", "/api/v1/executions", AnyRole },
         { "GET", "/api/v1/executions/{id:guid}", $"/api/v1/executions/{Id}", AnyRole },
         { "GET", "/api/v1/executions/{id:guid}/events", $"/api/v1/executions/{Id}/events", AnyRole },
+        { "GET", "/api/v1/executions/{id:guid}/document", $"/api/v1/executions/{Id}/document", "OX" }, // and only the run's own submitter, checked in the service (ADR 0086)
         { "GET", "/api/v1/executions/{id:guid}/input", $"/api/v1/executions/{Id}/input", "AX" },
         { "POST", "/api/v1/executions/{id:guid}/retry", $"/api/v1/executions/{Id}/retry", "OX" },
         { "POST", "/api/v1/executions/{id:guid}/approvals/{nodeId}", $"/api/v1/executions/{Id}/approvals/approve", AnyRole }, // the step's approver role is checked in the service

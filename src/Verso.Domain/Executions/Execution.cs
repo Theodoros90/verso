@@ -94,6 +94,9 @@ public sealed class Execution
     /// <summary>The workflow definition a test run runs, copied when it was started (the draft may change afterwards). Null for every other run.</summary>
     public string? TestDefinition { get; private set; }
 
+    /// <summary>The document a Return document step chose as the run's answer to its submitter (ADR 0086). Null: the run returns none. By value: no foreign key.</summary>
+    public Guid? ReturnDocumentId { get; private set; }
+
     public IReadOnlyList<ExecutionStep> Steps => _steps;
 
     public bool IsFinished => Status is ExecutionStatus.Succeeded or ExecutionStatus.Rejected or ExecutionStatus.Failed;
@@ -236,6 +239,14 @@ public sealed class Execution
         LockedUntil = null;
         DispatchedAt = now;
         return step;
+    }
+
+    /// <summary>Makes a document the run's answer (ADR 0086). False when the run already has another one: a run returns one document.</summary>
+    public bool TryReturn(Guid documentId)
+    {
+        EnsureNotFinished();
+        ReturnDocumentId ??= documentId;
+        return ReturnDocumentId == documentId;
     }
 
     public void Succeed(DateTimeOffset now) => Finish(ExecutionStatus.Succeeded, null, null, now, skipPending: true);

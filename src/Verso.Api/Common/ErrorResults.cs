@@ -19,6 +19,7 @@ public static class ErrorResults
         {
             ErrorKind.Forbidden => StatusCodes.Status403Forbidden,
             ErrorKind.TooManyRequests => StatusCodes.Status429TooManyRequests,
+            ErrorKind.Gone => StatusCodes.Status410Gone,
             ErrorKind.NotFound => StatusCodes.Status404NotFound,
             ErrorKind.Conflict => StatusCodes.Status409Conflict,
             ErrorKind.PreconditionRequired => StatusCodes.Status428PreconditionRequired,

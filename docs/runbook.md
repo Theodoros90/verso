@@ -124,6 +124,7 @@ Publish with `dotnet publish src/Verso.Api -c Release -o <folder>`, create an II
 | `Documents__RootPath` | the document folder (read-only for this account) |
 | `Cors__AllowedOrigins__0` | only if the SPA is served from another origin |
 | `Limits__SubmissionsPerMinute` | per-user submission limit (default 120); `Limits__MaxRequestBodyBytes` (default 2 MB) |
+| `Limits__MaxWaitSeconds` / `Limits__MaxWaitingRequests` / `Limits__MaxWaitingRequestsPerUser` / `Limits__ReturnedDocumentHours` | answering a submission with its document (defaults 30, 50, 10, 24); see B9d |
 | `Limits__MaxUploadBytes` / `Limits__UploadsPerMinute` | largest uploaded file (default 26214400 = 25 MB) and per-user upload limit (default 30); see B10 |
 
 The API never runs Chromium, and the OpenAPI document isn't served outside Development and Testing.
@@ -538,6 +539,17 @@ A Seal PDF step signs the run's PDF with a certificate of the bank ([ADR 0085](a
 5. **Watch the Worker's log at start-up**: it names a seal that can't be used, and one whose certificate ends within 60 days. To renew, install the new certificate and change the thumbprint. Documents sealed before stay as they are.
 6. **Check:** seal a synthetic document, open it in Adobe Acrobat Reader and look at the signature panel. Then check it with the European Commission's DSS validator, with synthetic data only.
 7. **Limits:** a sealed PDF can't be locked with a password or combined, and a document a customer signed can't be sealed. Checking a seal many years later needs long-term data (PAdES B-LT) that Verso doesn't add.
+
+### B9d. Return document: answering a submission with its file
+
+A system can submit data and get the generated document in the same call ([ADR 0086](adr/0086-return-document.md); the contract is in [api.md](api.md#waiting-for-the-document)). **Not tried behind a real reverse proxy or with a real Entra application token**: do the check in item 4 before relying on it.
+
+1. **Database first:** apply the migration `ReturnDocument` (one empty column on `executions.Executions`) before the new API and Worker start. No new grants.
+2. **The calling system** needs its own Entra app registration with the **Operator** app role assigned to the *application* (client credentials). Give each system its own: only the identity that submitted a run can collect its document.
+3. **Time limits:** every proxy in front of the API (ARR, a load balancer, the caller's own client) must wait longer than `Limits:MaxWaitSeconds` (30, at most 60). A proxy that gives up first shows its own error; the run goes on and the same request can be sent again.
+4. **Check:** submit synthetic data with `Prefer: wait=20` through the proxy, as the calling system. Expect 200, `Verso-Result: document` and the PDF.
+5. **Many 202 answers** mean runs take longer than the wait, or all waiting places are taken (then the answer has no `Preference-Applied` header). Look at the run times in history, then at `Worker:JobWorkers`. It isn't meant for large batches.
+6. **What leaves Verso:** a document the workflow doesn't archive can be collected by its submitter for `Limits:ReturnedDocumentHours` (24). The audit entry `DocumentReturned` is the lasting record. After that the API refuses it, but the file stays in `Documents:RootPath/staging`: Verso doesn't clean up unarchived documents yet.
 
 ### B10. File upload
 

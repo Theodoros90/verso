@@ -34,7 +34,7 @@ public sealed partial class MvpScenarioTests(E2EEnvironment env)
         await page.GetByLabel("Key").FillAsync(templateKey);
         await page.GetByLabel("Name").FillAsync($"E2E invoice {tag}");
         await page.GetByRole(AriaRole.Button, new() { Name = "Create", Exact = true }).ClickAsync();
-        await page.WaitForURLAsync(new Regex("/templates/[0-9a-f-]{36}$"));
+        await Assertions.Expect(page).ToHaveURLAsync(new Regex("/templates/[0-9a-f-]{36}$"), new() { Timeout = 20_000 });
         await page.GetByLabel("Sample data file").SetInputFilesAsync(E2EEnvironment.Fixture("invoice/sample.json"));
         foreach (var field in new[] { "invoice.number", "invoice.date", "customer.name", "totals.gross" })
         {
@@ -54,7 +54,7 @@ public sealed partial class MvpScenarioTests(E2EEnvironment env)
         await page.GetByLabel("Key").FillAsync(workflowKey);
         await page.GetByLabel("Name").FillAsync($"E2E invoice standard {tag}");
         await page.GetByRole(AriaRole.Button, new() { Name = "Create", Exact = true }).ClickAsync();
-        await page.WaitForURLAsync(new Regex("/workflows/[0-9a-f-]{36}$"));
+        await Assertions.Expect(page).ToHaveURLAsync(new Regex("/workflows/[0-9a-f-]{36}$"), new() { Timeout = 20_000 });
         var canvas = page.GetByLabel("Workflow canvas");
         await canvas.GetByText("API submission", new() { Exact = true }).First.ClickAsync(); // card title (the type label below says the same)
         await page.GetByRole(AriaRole.Button, new() { Name = "Expand all" }).ClickAsync(); // the palette's categories start collapsed

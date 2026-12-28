@@ -580,6 +580,11 @@ function Step({ step: s, executionId, onChanged }: { step: ExecutionStepDto; exe
         {s.type === 'request-signature' && <SignaturePanel step={s} />}
         {s.type === 'print-document' && <PrintPanel step={s} />}
         {s.type === 'seal-pdf' && <SealResult result={s.result} />}
+        {s.type === 'return-document' && result?.fileName && (
+          <p className="mt-1 text-xs text-ink-2" data-testid="returned-document">
+            Returned to the submitting system once the run succeeds: <span className="font-medium text-ink">{result.fileName}</span>
+          </p>
+        )}
         {s.type === 'file-upload' && result?.fileName && (
           <p className="mt-1 text-xs text-ink-2">
             Uploaded file: <span className="font-medium text-ink">{result.fileName}</span>

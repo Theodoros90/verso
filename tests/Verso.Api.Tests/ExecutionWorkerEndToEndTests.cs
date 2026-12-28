@@ -1,5 +1,9 @@
+using System.Net;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -115,6 +119,41 @@ public sealed class ExecutionWorkerEndToEndTests(ExecutionWorkerFixture worker) 
 
         Assert.Equal("Rejected", rejected.GetProperty("status").GetString());
         Assert.Empty(rejected.GetProperty("documents").EnumerateArray());
+    }
+
+    /// <summary>ADR 0086 with the real job queue: one request, nothing called by hand, and the answer is the file.</summary>
+    [Fact]
+    public async Task Submit_that_waits_is_answered_with_the_document()
+    {
+        await using var host = worker.Factory.WithWebHostBuilder(b => b.UseSetting("Documents:RootPath", worker.StoreRoot)); // the store the Worker writes to
+        using var client = host.CreateClientAs("dev.admin");
+        var kit = new ExecutionTestKit(worker.Factory, client);
+        var templateId = await kit.PublishInvoiceTemplateAsync();
+        static JsonObject Node(string id, string type, JsonObject config) =>
+            new() { ["id"] = id, ["type"] = type, ["title"] = id, ["position"] = new JsonObject { ["x"] = 0, ["y"] = 0 }, ["config"] = config };
+        static JsonObject Edge(string source, string port, string target) =>
+            new() { ["id"] = source + "-" + target, ["source"] = source, ["sourcePort"] = port, ["target"] = target, ["targetPort"] = "in" };
+        var key = await kit.PublishDefinitionAsync(new JsonObject
+        {
+            ["nodes"] = new JsonArray(
+                Node("trigger", "api-trigger", new JsonObject { ["path"] = "/hooks/invoices", ["auth"] = "hmac-sha256" }),
+                Node("pdf", "generate-pdf", new JsonObject { ["templateId"] = templateId.ToString(), ["templateVersion"] = "latest-published", ["fileName"] = "{{invoice.number}}.pdf" }),
+                Node("return", "return-document", [])),
+            ["edges"] = new JsonArray(Edge("trigger", "out", "pdf"), Edge("pdf", "success", "return")),
+        });
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri($"/api/v1/workflows/{key}/executions", UriKind.Relative))
+        {
+            Content = JsonContent.Create(new JsonObject { ["data"] = ExecutionTestKit.Sample }),
+        };
+        request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        request.Headers.Add("Prefer", "wait=30");
+        using var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("document", Assert.Single(response.Headers.GetValues("Verso-Result")));
+        Assert.Equal("application/pdf", response.Content.Headers.ContentType?.MediaType);
+        Assert.NotEmpty(await response.Content.ReadAsByteArrayAsync());
     }
 
     private static async Task<JsonElement> WaitForFinishAsync(ExecutionTestKit kit, Guid id)

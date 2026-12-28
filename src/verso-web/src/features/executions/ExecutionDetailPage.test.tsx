@@ -796,6 +796,13 @@ describe('Execution detail', () => {
     expect(outcome).toHaveTextContent('The certificate is valid until ')
   })
 
+  it('names the document a Return document step gives back', async () => {
+    stubApi(execution('Succeeded', [step('return', 'return-document', 'Succeeded', { title: 'Return document', outputPort: 'success', result: { documentId: 'd1', fileName: 'INV-1.pdf', sizeBytes: 10, sha256: 'a' } })]), [])
+    open()
+
+    expect(await screen.findByTestId('returned-document')).toHaveTextContent('INV-1.pdf')
+  })
+
   it('says so when the execution does not exist', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => (url === '/api/health' ? json({ status: 'Healthy', totalDurationMs: 1, checks: [] }) : json({ code: 'execution.not_found' }, 404))))
     open()

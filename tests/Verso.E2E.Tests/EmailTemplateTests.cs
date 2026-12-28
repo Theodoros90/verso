@@ -22,7 +22,7 @@ public sealed class EmailTemplateTests(E2EEnvironment env)
         await page.GetByLabel("Key").FillAsync($"EML-{tag}");
         await page.GetByLabel("Name").FillAsync($"E2E email {tag}");
         await page.GetByRole(AriaRole.Button, new() { Name = "Create", Exact = true }).ClickAsync();
-        await page.WaitForURLAsync(new Regex("/templates/[0-9a-f-]{36}$"));
+        await Assertions.Expect(page).ToHaveURLAsync(new Regex("/templates/[0-9a-f-]{36}$"), new() { Timeout = 20_000 });
 
         // The starter message is on the canvas; its subject is edited beside it.
         var email = page.GetByRole(AriaRole.Region, new() { Name = "Email message", Exact = true });

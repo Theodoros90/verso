@@ -21,6 +21,7 @@ using Verso.Api.Webhooks;
 using Verso.Api.Workflows;
 using Verso.Application;
 using Verso.Application.Assistant;
+using Verso.Application.Executions;
 using Verso.Infrastructure;
 using Verso.Infrastructure.Documents;
 using Verso.Infrastructure.Jobs;
@@ -103,13 +104,17 @@ var corsOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<st
 if (corsOrigins.Length > 0)
 {
     builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.WithOrigins(corsOrigins).AllowAnyHeader().AllowAnyMethod().AllowCredentials()
-        .WithExposedHeaders("ETag", "Location", CorrelationId.Header)));
+        .WithExposedHeaders("ETag", "Location", CorrelationId.Header, ExecutionEndpoints.ExecutionIdHeader, ExecutionEndpoints.ResultHeader, ExecutionEndpoints.PreferenceApplied)));
 }
 
 builder.Services.AddOpenApi();
 // The Assistant's model server (ADR 0045): an API connection key and a model name, set by administrators; without both the page says it is not set up.
 builder.Services.AddSingleton(builder.Configuration.GetSection(AssistantOptions.Section).Get<AssistantOptions>() ?? new AssistantOptions());
 builder.Services.AddVersoApplication();
+// Answering a submission with its document (ADR 0086): only the API waits, so only the API has these.
+builder.Services.AddSingleton(limits.Get<ReturnDocumentOptions>() ?? new ReturnDocumentOptions());
+builder.Services.AddSingleton<WaitingPlaces>();
+builder.Services.AddScoped<ReturnedDocumentService>();
 builder.Services.AddVersoArchives(); // the 7z and RAR reader File upload unpacks with (Verso.Archives, ADR 0072 addendum 1)
 builder.Services.AddVersoPersistence(builder.Configuration);
 builder.Services.AddHealthChecks().AddVersoDatabaseCheck();

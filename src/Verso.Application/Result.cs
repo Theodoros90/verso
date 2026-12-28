@@ -11,6 +11,9 @@ public enum ErrorKind
 
     /// <summary>A limit on how often something may be done (ADR 0071: a customer form's daily cap).</summary>
     TooManyRequests,
+
+    /// <summary>It existed and can no longer be had (ADR 0086: a returned document after its time).</summary>
+    Gone,
 }
 
 /// <summary>An expected failure of a use case. <see cref="Code"/> is stable and documented; clients can rely on it.</summary>
