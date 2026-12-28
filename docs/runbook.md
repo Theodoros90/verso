@@ -444,6 +444,31 @@ The `write-metadata` step ([ADR 0046](adr/0046-write-metadata-file.md)) writes *
 - **A Worker that restarts while reading a scan:** OCR runs native code on files from outside. A malformed picture that crashes it stops the Worker process; the Windows service restarts it and the run is tried again, at most three times, then ends Failed. If that happens, keep the file and report it.
 - **Accuracy:** 300 DPI office scans read well; phone photos, low resolution, stamps over text and handwriting read poorly (handwriting is not supported). Leave Extract fields' "When the document was scanned" on **Always send it to review** unless tests on the bank's own documents show otherwise.
 
+### B8k2. AI connections (model servers in the bank and Azure OpenAI)
+
+An administrator adds one in **Configuration, Connections, New connection, authentication AI provider** ([ADR 0087](adr/0087-ai-provider-connections.md)). **Not tried with a real Azure OpenAI resource or a real model server**: do item 6 before relying on it.
+
+1. **Before the upgrade:** look for workflows, and `Assistant:Connection`, that reach a model server with a **public** address. They stop with `ai.address_not_internal` until its network is listed (item 3).
+2. **Apply the migration** `AiConnections` (adds `connections.AiConnections` and `connections.AiConnectionTests`) and run `tools/db/least-privilege.sql` again **before** starting the new Worker.
+3. **Worker settings:**
+
+   ```json
+   "AiConnections": {
+     "CloudEnabled": false,
+     "InternalNetworks": [ "203.0.113.0/24" ]
+   }
+   ```
+
+   `CloudEnabled` is the main switch for cloud providers and is off by default. `InternalNetworks` lists the bank's own networks that use public addresses; leave it empty otherwise. The Worker doesn't start with a value it can't read.
+4. **Azure OpenAI** needs the bank's own approval first (outsourcing, data protection). Use a Data Zone or Standard deployment: a Global one may process data in any region. The Worker needs outbound https to the resource and, for a Microsoft Entra application, to `login.microsoftonline.com`. Set a spending limit in Azure; Verso has none.
+5. **What may use it:** a cloud connection allows nothing until an administrator chooses workflows, Suggest mappings or the Assistant. Documents are **not** masked. Every request is in the audit twice: `AiCloudRequestSent` before it leaves, `AiCloudRequestAnswered` with the outcome.
+6. **Test connection** sends one made-up invoice to the model you choose. Test every approved model, then run each workflow on synthetic documents.
+7. **When runs fail:**
+   - `ai.cloud_disabled`, `ai.use_not_allowed`, `ai.model_not_allowed`: a setting above. Fix it, then retry the run.
+   - `ai.address_not_internal`: the server's address is outside the bank's networks (item 3), or an Azure address was used without an Azure connection.
+   - `ai.content_filtered`, `ai.refused`: the provider blocked the text or the model declined. The step takes `failed`; connect it to a person's review. Retrying normally gives the same answer.
+   - `ai.answer_truncated` on a reasoning model: check that its kind is Reasoning.
+
 ### B8l. Generate XML (an XML document of the author's design)
 
 [ADR 0073](adr/0073-generate-xml.md). The `generate-xml` step needs nothing set up: it fills the author's XML template from the run's data and the file becomes the run's document (`application/xml`), so Folder output, Upload to SFTP, Send email, Deliver via API and Archive take it. Print queue, Request e-signature, Protect PDF and Combine PDFs don't (PDF or Word only).

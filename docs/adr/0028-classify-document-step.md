@@ -1,6 +1,7 @@
 # ADR 0028: Classify document step (a local AI model sorts the run's document into one of the author's categories)
 
 - Status: accepted (implemented 2026-12-03, awaiting acceptance).
+- **Changed by [ADR 0087](0087-ai-provider-connections.md) (2026-12-28):** the model is reached through an AI connection: a server inside the bank or, when an administrator allows it, Azure OpenAI. An API connection still works, only for a server with a private or listed address.
 - Requested by the product owner on 2026-12-03 ("continue with the other module AI"; then chose to build all four remaining AI steps, Classify document first). It reuses every decision of [ADR 0027](0027-extract-fields-step.md) (Extract fields): the model runs on the bank's own server, reached through an API connection (ADR 0017), or in Development through `AiExtract:DevModelUrl` (ADR 0027 addendum 1); PdfPig reads the PDF text; scans are not supported. No new owner decision was needed.
 - CLAUDE.md is amended in the same change: the approved-integrations list and the AI exception name this step too.
 

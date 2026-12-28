@@ -195,6 +195,7 @@ app.MapApiConnectionEndpoints();
 app.MapSmsConnectionEndpoints();
 app.MapPdfPreviewEndpoints();
 app.MapWorkflowEndpoints();
+app.MapAiConnectionEndpoints();
 app.MapMappingSuggestionEndpoints();
 app.MapWebhookEndpoints();
 app.MapAssistantEndpoints();

@@ -49,7 +49,8 @@ public sealed class ExtractFieldsNodeTests
         Assert.Equal(["extracted", "needs-review", "failed"], type.Outputs.Select(p => p.Id));
         Assert.Equal([true, false, false], type.Outputs.Select(p => p.Required));
         var properties = type.ConfigSchema.GetProperty("properties");
-        Assert.Equal("api-connection", properties.GetProperty("connection").GetProperty("x-widget").GetString());
+        Assert.Equal("ai-connection", properties.GetProperty("connection").GetProperty("x-widget").GetString());
+        Assert.Equal("ai-model", properties.GetProperty("model").GetProperty("x-widget").GetString());
         Assert.Equal(["upload", "attachment"], properties.GetProperty("source").GetProperty("enum").EnumerateArray().Select(e => e.GetString()));
         Assert.Equal("attachment", properties.GetProperty("attachment").GetProperty("x-showWhen").GetProperty("equals").GetString());
         Assert.Equal(120, properties.GetProperty("timeoutSeconds").GetProperty("maximum").GetInt32());

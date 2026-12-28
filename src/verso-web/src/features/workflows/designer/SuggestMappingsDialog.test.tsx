@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { aiConnectionsApi } from '@/lib/api/aiConnections'
 import { apiConnectionsApi } from '@/lib/api/apiConnections'
 import type { MappingSuggestionDto } from '@/lib/api/generated'
 import { mappingSuggestionsApi } from '@/lib/api/mappingSuggestions'
@@ -56,6 +57,7 @@ describe('applySuggestions', () => {
 describe('SuggestMappingsDialog', () => {
   beforeEach(() => {
     localStorage.clear()
+    vi.spyOn(aiConnectionsApi, 'listOptions').mockResolvedValue([])
     vi.spyOn(apiConnectionsApi, 'listOptions').mockResolvedValue([{ key: 'model-server', name: 'Model server', host: 'ai.bank.internal', allowsSending: false, allowsModifying: false }])
   })
   afterEach(() => vi.restoreAllMocks())
@@ -93,9 +95,9 @@ describe('SuggestMappingsDialog', () => {
     const user = userEvent.setup()
 
     expect(screen.getByLabelText('Source fields')).toHaveValue('inv_no\ncust.nm')
-    await screen.findByRole('option', { name: 'Model server (ai.bank.internal)' })
+    await screen.findByRole('option', { name: 'Model server (ai.bank.internal), older setup' })
     expect(screen.getByRole('button', { name: /Suggest/ })).toBeDisabled() // no connection or model yet
-    await user.selectOptions(screen.getByLabelText('Model server connection'), 'model-server')
+    await user.selectOptions(screen.getByLabelText('AI connection'), 'model-server')
     await user.type(screen.getByLabelText('Model'), 'qwen2.5:7b-instruct')
     await user.click(screen.getByRole('button', { name: /Suggest/ }))
 
@@ -124,7 +126,7 @@ describe('SuggestMappingsDialog', () => {
     const onAccept = renderDialog()
     const user = userEvent.setup()
 
-    await screen.findByRole('option', { name: 'Model server (ai.bank.internal)' })
+    await screen.findByRole('option', { name: 'Model server (ai.bank.internal), older setup' })
     expect(screen.getByLabelText('Model')).toHaveValue('llama3') // remembered
     await user.click(screen.getByRole('button', { name: /Suggest/ }))
 
@@ -139,7 +141,7 @@ describe('SuggestMappingsDialog', () => {
     renderDialog()
     const user = userEvent.setup()
 
-    await screen.findByRole('option', { name: 'Model server (ai.bank.internal)' })
+    await screen.findByRole('option', { name: 'Model server (ai.bank.internal), older setup' })
     await user.type(screen.getByLabelText('Source fields'), '\nDROP TABLE x;')
     expect(screen.getByText(/Not a field path: DROP TABLE x;/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Suggest/ })).toBeDisabled()

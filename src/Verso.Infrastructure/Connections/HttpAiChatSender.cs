@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Text;
+using System.Text.Json;
 using Verso.Application.Connections;
 
 namespace Verso.Infrastructure.Connections;
@@ -13,8 +14,10 @@ namespace Verso.Infrastructure.Connections;
 /// the POST and reading the answer, which is read at most to the limit + 1 bytes and must be JSON (read exactly as Fetch from API reads its answer). Results
 /// carry Verso's codes, never the address, the body, the answer's text (except the parsed body) or a secret.
 /// </summary>
-public sealed class HttpAiChatSender(Func<HttpMessageHandler>? handlerFactory = null) : IAiChatSender
+public sealed class HttpAiChatSender(Func<HttpMessageHandler>? handlerFactory = null) : IGuardedAiChatSender
 {
+    private const int MaxErrorBytes = 16 * 1024;
+
     public async Task<ApiFetchResult> PostAsync(ApiConnectionSettings settings, string path, string body, int maxResponseBytes, TimeSpan timeout, CancellationToken ct)
     {
         var clock = Stopwatch.StartNew();
@@ -30,14 +33,16 @@ public sealed class HttpAiChatSender(Func<HttpMessageHandler>? handlerFactory = 
         deadline.CancelAfter(timeout);
         var token = deadline.Token;
 
-        using var http = new HttpClient(handlerFactory?.Invoke() ?? ApiHttp.CreateHandler(timeout)) { Timeout = timeout };
+        using var http = new HttpClient(handlerFactory?.Invoke() ?? ApiHttp.CreateHandler(timeout, settings.OnlyNetworks)) { Timeout = timeout };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("Verso-extract/1.0");
         try
         {
             string? bearer = null;
             if (settings.AuthType == ApiAuthTypes.OAuthClientCredentials)
             {
-                bearer = await ApiHttp.RequestTokenAsync(http, settings, token);
+                // Its own connection: the token endpoint may be outside the bank, the model server may not.
+                using var signIn = new HttpClient(handlerFactory?.Invoke() ?? ApiHttp.CreateHandler(timeout)) { Timeout = timeout };
+                bearer = await ApiHttp.RequestTokenAsync(signIn, settings, token);
                 if (bearer is null)
                 {
                     return Fail("api.token_failed", null, clock);
@@ -55,6 +60,11 @@ public sealed class HttpAiChatSender(Func<HttpMessageHandler>? handlerFactory = 
                 return ApiFetchResult.Success(404, null, 0, clock.ElapsedMilliseconds); // the caller says what a missing endpoint means; the body is never read
             }
 
+            if (status == 400 && await IsContentFilterAsync(response, token))
+            {
+                return Fail("ai.content_filtered", status, clock);
+            }
+
             if (status is < 200 or >= 300)
             {
                 return Fail(ApiHttp.CodeForStatus(status), status, clock);
@@ -66,10 +76,29 @@ public sealed class HttpAiChatSender(Func<HttpMessageHandler>? handlerFactory = 
         {
             return Fail("api.timeout", null, clock);
         }
-        catch (Exception ex) when (ex is HttpRequestException or SocketException or AuthenticationException or BlockedAddressException or InvalidOperationException or UriFormatException or IOException)
+        catch (Exception ex) when (ex is HttpRequestException or SocketException or AuthenticationException or BlockedAddressException or InvalidOperationException or UriFormatException or AddressNotInternalException or IOException)
         {
             ct.ThrowIfCancellationRequested();
             return Fail(deadline.IsCancellationRequested ? "api.timeout" : ApiHttp.CodeForException(ex), null, clock);
+        }
+    }
+
+    /// <summary>Whether a 400 answer is the provider's content filter (ADR 0087): at most 16 KB is read, only its error code is looked at, nothing is kept.</summary>
+    private static async Task<bool> IsContentFilterAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        await using var stream = await response.Content.ReadAsStreamAsync(ct);
+        using var limited = new MemoryStream();
+        await ApiHttp.CopyLimitedAsync(stream, limited, MaxErrorBytes, ct);
+        limited.Position = 0;
+        try
+        {
+            using var body = await JsonDocument.ParseAsync(limited, cancellationToken: ct);
+            return body.RootElement.ValueKind == JsonValueKind.Object && body.RootElement.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object
+                && error.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.String && code.GetString() == "content_filter";
+        }
+        catch (JsonException)
+        {
+            return false;
         }
     }
 

@@ -345,6 +345,25 @@ public sealed class ExtractFieldsExecutionTests(MigratedDatabaseFixture fixture)
         }
     }
 
+    [Theory]
+    [InlineData("ai.content_filtered")]
+    [InlineData("ai.refused")]
+    public async Task A_blocked_or_declined_document_leaves_by_failed_and_is_not_retried(string code)
+    {
+        _model.Failure = AiExtractResult.Failure(code, retryable: false) with { Provider = AiProviders.AzureOpenAi, PromptTokens = 10 };
+
+        var (id, done) = await UploadAndRunAsync(Invoice());
+
+        Assert.Equal(("Rejected", "data.extract_invalid"), (done.GetProperty("status").GetString(), done.GetProperty("failureCode").GetString()));
+        var step = Step(done, "extract");
+        Assert.Equal("failed", step.GetProperty("outputPort").GetString());
+        Assert.Equal(code, Assert.Single(step.GetProperty("result").GetProperty("issues").EnumerateArray()).GetProperty("code").GetString());
+        Assert.Equal("azure-openai", step.GetProperty("result").GetProperty("provider").GetString());
+        var use = Assert.Single(_model.Requests).Use!;
+        var workflowId = await WithDb(db => db.Executions.Where(e => e.Id == id).Select(e => e.WorkflowId).SingleAsync());
+        Assert.Equal((AiUse.ExtractFields, id.ToString(), (Guid?)workflowId, "extract"), (use.Feature, use.EntityId, use.WorkflowId, use.NodeId));
+    }
+
     [Fact]
     public async Task A_bad_answer_fails_the_run_at_once_and_a_timeout_is_retried()
     {

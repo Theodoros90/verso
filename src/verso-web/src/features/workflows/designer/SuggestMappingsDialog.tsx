@@ -3,13 +3,13 @@ import { useEffect, useId, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
-import { Field, Input, Textarea } from '@/components/ui/form'
+import { Field, Textarea } from '@/components/ui/form'
 import { inferSchema, scalarPaths, schemaFields } from '@/features/templates/model/schema'
 import { ApiError } from '@/lib/api/client'
 import type { MappingSuggestionDto, MappingSuggestionRowDto } from '@/lib/api/generated'
 import { mappingSuggestionsApi } from '@/lib/api/mappingSuggestions'
 
-import { ApiConnectionSelect } from './ApiConnectionSelect'
+import { AiConnectionSelect, AiModelSelect } from './AiConnectionSelect'
 
 export const SUGGEST_POLL_MS = 1000
 /** The Worker gives the model 90 seconds; poll a little longer than that. */
@@ -52,7 +52,7 @@ type State =
   | { kind: 'done'; result: MappingSuggestionDto; picked: boolean[] }
 
 /**
- * Suggest mappings (ADR 0031): the model on the bank's server proposes which source field fills which template field of this Map fields step. Only field
+ * Suggest mappings (ADR 0031): an AI model proposes which source field fills which template field of this Map fields step. Only field
  * names go to it. The author ticks the suggestions to keep and adds them as rows; nothing is changed until they do, and saving the workflow is still theirs.
  */
 export function SuggestMappingsDialog({
@@ -161,7 +161,7 @@ export function SuggestMappingsDialog({
       open={open}
       onOpenChange={onOpenChange}
       title="Suggest mappings"
-      description="The model on your bank's server proposes which source field fills each template field. Only field names are sent, never values. You choose what to add."
+      description="An AI model proposes which source field fills each template field. Only field names are sent, never values. You choose what to add."
       footer={footer}
       className="max-w-xl"
     >
@@ -197,11 +197,11 @@ export function SuggestMappingsDialog({
         </div>
       ) : (
         <div className="flex flex-col gap-3.5">
-          <Field label="Model server connection" htmlFor={ids.connection} error={fieldError('connection')} hint="An API connection to the model server's OpenAI-compatible address.">
-            <ApiConnectionSelect id={ids.connection} value={connection} onChange={setConnection} disabled={state.kind === 'running'} />
+          <Field label="AI connection" htmlFor={ids.connection} error={fieldError('connection')}>
+            <AiConnectionSelect id={ids.connection} forMappings value={connection} onChange={setConnection} disabled={state.kind === 'running'} />
           </Field>
           <Field label="Model" htmlFor={ids.model} error={fieldError('model')}>
-            <Input id={ids.model} value={model} maxLength={100} placeholder="qwen2.5:7b-instruct" disabled={state.kind === 'running'} onChange={(e) => setModel(e.target.value)} />
+            <AiModelSelect id={ids.model} connection={connection} value={model} disabled={state.kind === 'running'} onChange={setModel} />
           </Field>
           <Field
             label="Source fields"

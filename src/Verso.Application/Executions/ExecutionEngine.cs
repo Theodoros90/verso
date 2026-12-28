@@ -2469,11 +2469,16 @@ public sealed partial class ExecutionEngine(
         AiExtractResult answered;
         try
         {
-            answered = await aiExtract.RunAsync(new AiExtractRequest(connection, model, fields, document.Text!, timeout), ct);
+            answered = await aiExtract.RunAsync(new AiExtractRequest(connection, model, fields, document.Text!, timeout) { Use = Use(AiUse.ExtractFields, run, node) }, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             throw new StepException("api.unreachable", AiExtractMessages.For("api.unreachable"), retryable: false); // unexpected; its text is not kept
+        }
+
+        if (answered.Declined)
+        {
+            return new Outcome("failed", DeclinedResult(connection, model, answered));
         }
 
         if (!answered.Ok)
@@ -2492,7 +2497,7 @@ public sealed partial class ExecutionEngine(
         run.Data = WithResult(run.Data, QuerySetting(node, "resultName"), values.DeepClone(), "extract.data_not_object");
         return new Outcome(issues.Count == 0 ? "extracted" : "needs-review", new
         {
-            connection, model, durationMs = answered.DurationMs, characters = document.Characters, pages = document.Pages, truncated = document.Truncated,
+            connection, provider = answered.Provider, model, durationMs = answered.DurationMs, tokens = TokensOf(answered), characters = document.Characters, pages = document.Pages, truncated = document.Truncated,
             ocr = OcrResult(document.Ocr), fields = values, issues,
         });
     }
@@ -2541,11 +2546,16 @@ public sealed partial class ExecutionEngine(
         AiExtractResult answered;
         try
         {
-            answered = await aiExtract.ClassifyAsync(new AiClassifyRequest(connection, model, categories, document.Text!, timeout), ct);
+            answered = await aiExtract.ClassifyAsync(new AiClassifyRequest(connection, model, categories, document.Text!, timeout) { Use = Use(AiUse.ClassifyDocument, run, node) }, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             throw new StepException("api.unreachable", AiExtractMessages.For("api.unreachable"), retryable: false); // unexpected; its text is not kept
+        }
+
+        if (answered.Declined)
+        {
+            return new Outcome(ClassifyDocumentStep.Failed, DeclinedResult(connection, model, answered));
         }
 
         if (!answered.Ok)
@@ -2557,7 +2567,7 @@ public sealed partial class ExecutionEngine(
         run.Data = WithResult(run.Data, QuerySetting(node, "resultName"), new JsonObject { ["category"] = category }, "classify.data_not_object");
         return new Outcome(category, new
         {
-            connection, model, category, durationMs = answered.DurationMs, characters = document.Characters, pages = document.Pages, truncated = document.Truncated,
+            connection, provider = answered.Provider, model, category, durationMs = answered.DurationMs, tokens = TokensOf(answered), characters = document.Characters, pages = document.Pages, truncated = document.Truncated,
             ocr = OcrResult(document.Ocr),
         });
     }
@@ -2590,11 +2600,16 @@ public sealed partial class ExecutionEngine(
         AiExtractResult answered;
         try
         {
-            answered = await aiExtract.DraftAsync(new AiDraftRequest(connection, model, QuerySetting(node, "instructions"), facts, maxWords, timeout), ct);
+            answered = await aiExtract.DraftAsync(new AiDraftRequest(connection, model, QuerySetting(node, "instructions"), facts, maxWords, timeout) { Use = Use(AiUse.DraftText, run, node) }, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             throw new StepException("api.unreachable", AiExtractMessages.For("api.unreachable"), retryable: false); // unexpected; its text is not kept
+        }
+
+        if (answered.Declined)
+        {
+            return new Outcome(DraftTextStep.Failed, DeclinedResult(connection, model, answered));
         }
 
         if (!answered.Ok)
@@ -2609,8 +2624,22 @@ public sealed partial class ExecutionEngine(
         }
 
         run.Data = WithResult(run.Data, QuerySetting(node, "resultName"), new JsonObject { ["text"] = text }, "draft.data_not_object");
-        return new Outcome(DraftTextStep.Drafted, new { connection, model, words, truncated, durationMs = answered.DurationMs, facts = facts.Select(f => f.Label), text });
+        return new Outcome(DraftTextStep.Drafted, new { connection, provider = answered.Provider, model, words, truncated, durationMs = answered.DurationMs, tokens = TokensOf(answered), facts = facts.Select(f => f.Label), text });
     }
+
+    /// <summary>Who asks the model, for the AI connection's permissions and the audit of requests that leave the bank (ADR 0087).</summary>
+    private static AiUse Use(string feature, Run run, Workflows.WorkflowNode node) =>
+        new(feature, ExecutionService.EntityType, run.Execution.Id.ToString(), run.Execution.WorkflowId, node.Id, run.Iteration);
+
+    /// <summary>The provider's content filter blocked the text or the model declined (ADR 0087): the step's 'failed' output, so a person can take over.</summary>
+    private static object DeclinedResult(string connection, string model, AiExtractResult answered) => new
+    {
+        connection, provider = answered.Provider, model, durationMs = answered.DurationMs, tokens = TokensOf(answered),
+        issues = new[] { new ExtractIssue(null, answered.Code!, answered.Message ?? AiExtractMessages.For(answered.Code!)) },
+    };
+
+    private static object? TokensOf(AiExtractResult answered) =>
+        answered.PromptTokens is null && answered.AnswerTokens is null ? null : new { prompt = answered.PromptTokens, answer = answered.AnswerTokens };
 
     /// <summary>
     /// The document's text (ADR 0027), its scanned pages and images read through OCR (ADR 0068). An <c>ocr.*</c> problem is technical (OCR not set up, out
@@ -5152,7 +5181,7 @@ public sealed partial class ExecutionEngine(
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
             case (NodeCatalog.AiExtract, "failed"):
-                execution.Reject("data.extract_invalid", $"The document can't be read in step '{last.Title}' (see its issues).", now);
+                execution.Reject("data.extract_invalid", $"The document can't be used in step '{last.Title}' (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
             case (NodeCatalog.AiExtract, "needs-review"):
@@ -5165,7 +5194,7 @@ public sealed partial class ExecutionEngine(
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
             case (NodeCatalog.AiClassify, ClassifyDocumentStep.Failed):
-                execution.Reject("data.classify_invalid", $"The document can't be read in step '{last.Title}' (see its issues).", now);
+                execution.Reject("data.classify_invalid", $"The document can't be used in step '{last.Title}' (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
             case (NodeCatalog.AiClassify, ClassifyDocumentStep.Unsure):

@@ -238,7 +238,13 @@ public static class DependencyInjection
         services.AddScoped<Application.Webhooks.WebhookSending>();
         // The Extract fields step (ADR 0027): one chat-completions POST to a model server behind an API connection. The service also needs an IPdfTextReader,
         // which the Worker registers (PdfPig, Verso.Rendering.PdfCombine).
-        services.AddSingleton<Application.Connections.IAiChatSender>(new Connections.HttpAiChatSender());
+        var ai = configuration.GetSection(Application.Connections.AiConnectionOptions.Section);
+        services.AddSingleton(Application.Connections.AiConnectionOptions.Create(
+            ai[nameof(Application.Connections.AiConnectionOptions.CloudEnabled)],
+            ai.GetSection(nameof(Application.Connections.AiConnectionOptions.InternalNetworks)).GetChildren().Select(c => c.Value ?? "")));
+        var chat = new Connections.HttpAiChatSender();
+        services.AddSingleton<Application.Connections.IGuardedAiChatSender>(chat);
+        services.AddSingleton<Application.Connections.IAiChatSender>(chat);
         services.AddScoped<Application.Connections.IAiExtract, Application.Connections.AiExtractService>();
         return services;
     }

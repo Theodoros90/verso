@@ -1,0 +1,56 @@
+import { render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { aiConnectionsApi } from '@/lib/api/aiConnections'
+import { apiConnectionsApi } from '@/lib/api/apiConnections'
+
+import { AiConnectionSelect, AiModelSelect, countSchemaProperties } from './AiConnectionSelect'
+
+const models = [{ name: 'gpt-main', label: 'Main', kind: 'standard' }]
+
+describe('AiConnectionSelect and AiModelSelect', () => {
+  beforeEach(() => {
+    vi.spyOn(aiConnectionsApi, 'listOptions').mockResolvedValue([
+      { key: 'bank-llm', name: 'Bank LLM', provider: 'self-hosted', models: [{ name: 'qwen', label: '', kind: 'standard' }], allWorkflows: true, workflowIds: [], allowsMappings: true },
+      { key: 'azure-eu', name: 'Azure EU', provider: 'azure-openai', models, allWorkflows: false, workflowIds: ['w-1'], allowsMappings: false },
+    ])
+    vi.spyOn(apiConnectionsApi, 'listOptions').mockResolvedValue([{ key: 'old', name: 'Old server', host: 'ai.bank.internal', allowsSending: false, allowsModifying: false }])
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  it('lists AI connections first and marks the cloud and the older setup', async () => {
+    render(<AiConnectionSelect aria-label="AI" value="bank-llm" onChange={vi.fn()} workflowId="w-1" />)
+    await screen.findByRole('option', { name: 'Azure EU (Azure OpenAI, cloud)' })
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Choose a connection…', 'Bank LLM (Model server in the bank)', 'Azure EU (Azure OpenAI, cloud)', 'Old server (ai.bank.internal), older setup',
+    ])
+    expect(screen.queryByText(/outside the bank/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('says when text leaves the bank and warns when the workflow is not on the list', async () => {
+    const view = render(<AiConnectionSelect aria-label="AI" value="azure-eu" onChange={vi.fn()} workflowId="w-1" />)
+    expect(await screen.findByText(/goes to Azure OpenAI, outside the bank, without masking/)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    view.rerender(<AiConnectionSelect aria-label="AI" value="azure-eu" onChange={vi.fn()} workflowId="w-2" />)
+    expect(screen.getByRole('alert')).toHaveTextContent('does not allow this workflow')
+    view.rerender(<AiConnectionSelect aria-label="AI" value="azure-eu" onChange={vi.fn()} forMappings />)
+    expect(screen.getByRole('alert')).toHaveTextContent('does not allow Suggest mappings')
+  })
+
+  it('warns about more fields than a cloud provider takes, counting the columns of lists', async () => {
+    const list = `lines: list(${Array.from({ length: 20 }, (_, i) => `c${i}: text`).join(', ')}) required`
+    expect(countSchemaProperties(`a: text\n\n${list}`)).toBe(22)
+    const fields = Array.from({ length: 5 }, () => list).join('\n')
+    render(<AiConnectionSelect aria-label="AI" value="azure-eu" onChange={vi.fn()} workflowId="w-1" fields={fields} />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('more than 100 fields')
+  })
+
+  it('offers the approved models only, and typing for the older setup', async () => {
+    const view = render(<AiModelSelect aria-label="Model" connection="azure-eu" value="gpt-old" onChange={vi.fn()} />)
+    expect(await screen.findByRole('option', { name: 'gpt-old (not approved)' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Main (gpt-main)' })).toBeInTheDocument()
+    view.rerender(<AiModelSelect aria-label="Model" connection="old" value="llama3" onChange={vi.fn()} />)
+    expect(screen.getByRole('textbox', { name: 'Model' })).toHaveValue('llama3')
+  })
+})

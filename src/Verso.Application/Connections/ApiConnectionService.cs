@@ -53,7 +53,7 @@ public sealed partial class ApiConnectionService(IVersoDbContext db, ICurrentUse
         }
 
         var key = request.Key!.Trim();
-        if (await db.ApiConnections.AnyAsync(c => c.Key == key, ct))
+        if (await db.ApiConnections.AnyAsync(c => c.Key == key, ct) || await db.AiConnections.AnyAsync(c => c.Key == key, ct)) // AI steps name either by key (ADR 0087)
         {
             return KeyTaken(key);
         }
@@ -331,7 +331,7 @@ public sealed partial class ApiConnectionService(IVersoDbContext db, ICurrentUse
 
     private static AppError NotFound(Guid id) => AppError.NotFound("api_connection.not_found", $"API connection {id} was not found.");
 
-    private static AppError KeyTaken(string key) => AppError.Conflict("api_connection.key_taken", $"An API connection with the key '{key}' already exists.");
+    private static AppError KeyTaken(string key) => AppError.Conflict("api_connection.key_taken", $"An API or AI connection with the key '{key}' already exists.");
 
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9_\-]{0,63}$", RegexOptions.CultureInvariant)]
     private static partial Regex HeaderNameRegex();

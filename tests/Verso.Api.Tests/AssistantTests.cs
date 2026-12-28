@@ -97,6 +97,28 @@ public sealed class AssistantTests(MigratedDatabaseFixture fixture)
         await (await client.GetAsync($"/api/v1/assistant/messages/{id}")).Content.ReadFromJsonAsync<JsonElement>();
 
     [Fact]
+    public async Task The_page_says_which_provider_answers()
+    {
+        var key = $"ai-{Guid.NewGuid():N}"[..20];
+        using (var admin = fixture.Factory.CreateClient())
+        using (var created = await admin.PostAsJsonAsync("/api/v1/ai-connections", new
+        {
+            key, name = "Cloud", provider = "azure-openai", address = "bank-ai.openai.azure.com", authType = "api-key", secret = "not-a-real-key", processingLocation = "EU",
+            models = new[] { new { name = Model, label = "", kind = "standard" } },
+        }))
+        {
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        }
+
+        await using var cloud = SetUp(key);
+        using var viewer = cloud.CreateClient();
+        Assert.Equal("azure-openai", (await viewer.GetFromJsonAsync<JsonElement>("/api/v1/assistant")).GetProperty("provider").GetString());
+        await using var older = SetUp();
+        using var second = older.CreateClient();
+        Assert.Equal(JsonValueKind.Null, (await second.GetFromJsonAsync<JsonElement>("/api/v1/assistant")).GetProperty("provider").ValueKind);
+    }
+
+    [Fact]
     public async Task Without_a_model_server_the_assistant_says_it_is_not_set_up_and_takes_no_question()
     {
         using var viewer = fixture.Factory.CreateClientAs("dev.viewer");

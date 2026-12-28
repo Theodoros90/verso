@@ -1106,7 +1106,7 @@ function NodeSettings({
             schema={nodeType.configSchema as FieldSchema}
             value={node.config}
             onChange={(config, key) => onChange({ config }, key)}
-            ctx={{ templates, dataPaths, errorsFor: fieldErrors, readOnly }}
+            ctx={{ templates, dataPaths, errorsFor: fieldErrors, readOnly, workflowId }}
           />
         ) : (
           <p className="text-[12.5px] text-err">Unknown step type '{node.type}'. Delete it or replace it with a supported step.</p>

@@ -19,6 +19,7 @@ import { Link, useNavigate } from 'react-router'
 import { usePermissions, useSession } from '@/app/AuthGate'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
+import { aiProviderName, isCloudProvider } from '@/features/connections/AiFields'
 import { assistantApi } from '@/lib/api/assistant'
 import { ApiError } from '@/lib/api/client'
 import { executionsApi } from '@/lib/api/executions'
@@ -44,7 +45,7 @@ export const SUGGESTIONS = [
 const pending = (m: AssistantMessageDto) => m.status === 'Queued' || m.status === 'Running'
 
 /**
- * The Assistant (ADR 0045): questions about this workspace, answered by the model on the bank's own server from what the person's role can see.
+ * The Assistant (ADR 0045): questions about this workspace, answered from what the person's role can see by the model an administrator chose: on the bank's own server, or at a cloud provider (ADR 0087), which the page then says.
  * It changes nothing: actions it proposes (open a run, workflow or template; retry a failed run) are applied by the person, a retry after a confirmation.
  */
 export function AssistantPage({ pollMs = ASSISTANT_POLL_MS }: { pollMs?: number }) {
@@ -253,7 +254,10 @@ export function AssistantPage({ pollMs = ASSISTANT_POLL_MS }: { pollMs?: number 
             <Guardrail icon={<Lock />}>Personal data is masked before it reaches the model</Guardrail>
             <Guardrail icon={<ShieldCheck />}>Nothing changes until you confirm it, with your own permissions</Guardrail>
             <Guardrail icon={<Server />}>
-              Answers come from your bank’s own model server{state.model ? ` (${state.model})` : ''}
+              {state.provider && isCloudProvider(state.provider)
+                ? `Questions and what the assistant can see go to ${aiProviderName(state.provider)}, outside the bank`
+                : 'Answers come from your bank’s own model server'}
+              {state.model ? ` (${state.model})` : ''}
             </Guardrail>
             <Guardrail icon={<Sparkles />}>Conversations are kept for 24 hours, only for you</Guardrail>
           </ul>

@@ -80,6 +80,7 @@ GRANT UPDATE ON OBJECT::connections.PrinterConnections (Capabilities) TO verso_w
 GRANT UPDATE, DELETE         ON OBJECT::connections.SignatureConnectionTests TO verso_worker;  -- runs the test and records the result; 24 h cleanup (ADR 0042)
 GRANT INSERT, UPDATE, DELETE ON OBJECT::connections.WebhookDeliveries       TO verso_worker;  -- event webhooks: written with the run, sent, removed after 30 days (ADR 0083)
 GRANT UPDATE ON OBJECT::connections.Webhooks (FailuresInRow, LastCode, LastDeliveredAt, PausedUntil, LockId, LockedUntil) TO verso_worker;  -- sending state only, never what an administrator set
+GRANT UPDATE, DELETE         ON OBJECT::connections.AiConnectionTests       TO verso_worker;  -- runs the test and records the result; 24 h cleanup (ADR 0087)
 GRANT UPDATE, DELETE         ON OBJECT::connections.MappingSuggestions      TO verso_worker;  -- Suggest mappings: runs the model call and records the result; 24 h cleanup (ADR 0031)
 
 -- ----- Write-once and no-delete rules (DENY wins over any GRANT, including future ones) -----
@@ -132,6 +133,10 @@ DENY INSERT         ON OBJECT::connections.SignatureConnectionTests TO verso_wor
 DENY DELETE         ON OBJECT::connections.Webhooks                TO verso_api, verso_worker;  -- webhooks are switched off, never deleted (ADR 0083)
 DENY INSERT         ON OBJECT::connections.Webhooks                TO verso_worker;               -- only the API creates one
 DENY DELETE         ON OBJECT::connections.WebhookDeliveries       TO verso_api;                  -- only the Worker cleans up messages
+DENY DELETE         ON OBJECT::connections.AiConnections           TO verso_api, verso_worker;  -- connections are deactivated, never deleted (ADR 0087)
+DENY UPDATE         ON OBJECT::connections.AiConnections           TO verso_worker;               -- only the API changes a connection
+DENY DELETE         ON OBJECT::connections.AiConnectionTests       TO verso_api;                  -- only the Worker cleans up tests
+DENY INSERT         ON OBJECT::connections.AiConnectionTests       TO verso_worker;               -- only the API requests a test
 DENY DELETE         ON OBJECT::connections.MappingSuggestions      TO verso_api;                  -- only the Worker cleans up suggestion requests
 DENY INSERT         ON OBJECT::connections.MappingSuggestions      TO verso_worker;               -- only the API records a request
 DENY DELETE         ON SCHEMA::assistant                    TO verso_api;                  -- only the Worker cleans up Assistant messages (ADR 0045)

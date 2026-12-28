@@ -495,14 +495,14 @@ interface Call {
 }
 
 const extractFieldsType: NodeTypeDto = {
-  type: 'ai-extract', label: 'Extract fields', category: 'ai', description: 'Reads values from the run\'s PDF or text file with an AI model on the bank\'s own model server.',
+  type: 'ai-extract', label: 'Extract fields', category: 'ai', description: 'Reads values from the run\'s PDF or text file with an AI model on the bank\'s server or at an approved cloud provider.',
   inputs: [{ id: 'in', label: 'In', required: true }],
   outputs: [{ id: 'extracted', label: 'Extracted', required: true }, { id: 'needs-review', label: 'Needs review', required: false }, { id: 'failed', label: 'Failed', required: false }],
   configSchema: {
     type: 'object',
     properties: {
-      connection: { type: 'string', title: 'Model server (API connection)', 'x-widget': 'api-connection' },
-      model: { type: 'string', title: 'Model', 'x-widget': 'mono' },
+      connection: { type: 'string', title: 'AI connection', 'x-widget': 'ai-connection' },
+      model: { type: 'string', title: 'Model', 'x-widget': 'ai-model' },
       source: { type: 'string', title: 'Document', enum: ['upload', 'attachment'], 'x-enumLabels': ['The uploaded file', 'An email attachment'] },
       attachment: { type: 'integer', title: 'Which attachment', minimum: 1, maximum: 20, 'x-showWhen': { field: 'source', equals: 'attachment' } },
       fields: { type: 'string', title: 'Fields (one per line)', 'x-widget': 'multiline' },

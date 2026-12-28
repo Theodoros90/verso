@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
+using Verso.Application.Connections;
 using Verso.Application.Executions;
 
 namespace Verso.Api.Tests;
@@ -123,6 +124,22 @@ public sealed class DraftTextExecutionTests(MigratedDatabaseFixture fixture) : I
         var issue = Assert.Single(Step(done, "draft").GetProperty("result").GetProperty("issues").EnumerateArray());
         Assert.Equal("draft.fact_missing", issue.GetProperty("code").GetString());
         Assert.Empty(_model.DraftRequests);
+    }
+
+    [Fact]
+    public async Task A_declined_draft_leaves_by_failed()
+    {
+        _model.DraftResult = AiExtractResult.Failure("ai.refused", retryable: false);
+        var key = await Kit.PublishDefinitionAsync(Definition());
+        var id = await Kit.SubmitNewAsync(key, Data());
+
+        await RunEngineAsync(id);
+
+        var done = await Kit.GetExecutionAsync(id);
+        Assert.Equal(("Rejected", "data.draft_invalid"), (done.GetProperty("status").GetString(), done.GetProperty("failureCode").GetString()));
+        var use = Assert.Single(_model.DraftRequests).Use!;
+        Assert.Equal((AiUse.DraftText, id.ToString()), (use.Feature, use.EntityId));
+        Assert.NotNull(use.WorkflowId);
     }
 
     [Fact]

@@ -349,6 +349,49 @@ internal sealed class PrinterConnectionTestConfiguration : IEntityTypeConfigurat
     }
 }
 
+internal sealed class AiConnectionConfiguration : IEntityTypeConfiguration<AiConnection>
+{
+    public void Configure(EntityTypeBuilder<AiConnection> builder)
+    {
+        builder.ToTable("AiConnections", Schemas.Connections);
+        builder.HasKey(c => c.Id);
+        builder.Property(c => c.Id).ValueGeneratedNever();
+        builder.Property(c => c.Key).HasMaxLength(64).IsRequired().UseCollation("Latin1_General_100_CI_AS");
+        builder.HasIndex(c => c.Key).IsUnique().HasDatabaseName("UX_AiConnections_Key");
+        builder.Property(c => c.Name).HasMaxLength(100).IsRequired();
+        builder.Property(c => c.Provider).HasMaxLength(32).IsRequired();
+        builder.Property(c => c.Address).HasMaxLength(500).IsRequired();
+        builder.Property(c => c.AuthType).HasMaxLength(16).IsRequired();
+        builder.Property(c => c.TenantId).HasMaxLength(36).IsRequired();
+        builder.Property(c => c.ClientId).HasMaxLength(36).IsRequired();
+        builder.Property(c => c.SecretProtected).HasMaxLength(4000);
+        builder.Property(c => c.Models).IsRequired(); // nvarchar(max): up to 20 models as JSON
+        builder.Property(c => c.ProcessingLocation).HasMaxLength(100).IsRequired();
+        builder.Property(c => c.WorkflowIds).HasMaxLength(2000).IsRequired(); // up to 50 ids
+        builder.Property(c => c.CreatedBy).HasMaxLength(200).IsRequired();
+        builder.Property(c => c.UpdatedBy).HasMaxLength(200).IsRequired();
+        builder.Ignore(c => c.Content);
+        builder.Ignore(c => c.Permissions);
+    }
+}
+
+internal sealed class AiConnectionTestConfiguration : IEntityTypeConfiguration<AiConnectionTest>
+{
+    public void Configure(EntityTypeBuilder<AiConnectionTest> builder)
+    {
+        builder.ToTable("AiConnectionTests", Schemas.Connections);
+        builder.HasKey(t => t.Id);
+        builder.Property(t => t.Id).ValueGeneratedNever();
+        builder.Property(t => t.ConnectionKey).HasMaxLength(64).IsRequired();
+        builder.Property(t => t.Model).HasMaxLength(100).IsRequired();
+        builder.Property(t => t.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(t => t.Code).HasMaxLength(64);
+        builder.Property(t => t.Message).HasMaxLength(AiConnectionTest.MaxMessageLength);
+        builder.Property(t => t.RequestedBy).HasMaxLength(200).IsRequired();
+        builder.HasIndex(t => t.RequestedAt).HasDatabaseName("IX_AiConnectionTests_RequestedAt"); // cleanup
+    }
+}
+
 internal sealed class WebhookConfiguration : IEntityTypeConfiguration<Webhook>
 {
     public void Configure(EntityTypeBuilder<Webhook> builder)

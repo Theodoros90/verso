@@ -550,12 +550,18 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 return new { nodeId = n.Id, key = Text("key"), scope = Text("scope"), retention = Text("retention") };
             })
             .ToList();
+        // The provider of each AI connection the AI steps name (ADR 0087); none for an API connection of the older setup.
+        var aiKeys = parsed.Nodes.Where(n => n.Type is NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiDraft)
+            .Select(n => n.Config.TryGetProperty("connection", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null).Where(k => k is not null).Distinct().ToList();
+        var aiProviders = aiKeys.Count == 0 ? [] : await db.AiConnections.AsNoTracking().Where(c => aiKeys.Contains(c.Key)).ToDictionaryAsync(c => c.Key, c => c.Provider, StringComparer.OrdinalIgnoreCase, ct);
+        string? ProviderOf(WorkflowNode n) => n.Config.TryGetProperty("connection", out var c) && c.ValueKind == JsonValueKind.String ? aiProviders.GetValueOrDefault(c.GetString()!) : null;
         // Extract fields steps (ADR 0027): which model server and model will read which run's document, and the field NAMES asked for.
         var aiExtractions = parsed.Nodes.Where(n => n.Type == NodeCatalog.AiExtract)
             .Select(n => new
             {
                 nodeId = n.Id,
                 connection = n.Config.TryGetProperty("connection", out var connection) && connection.ValueKind == JsonValueKind.String ? connection.GetString() : null,
+                provider = ProviderOf(n),
                 model = n.Config.TryGetProperty("model", out var model) && model.ValueKind == JsonValueKind.String ? model.GetString() : null,
                 source = n.Config.TryGetProperty("source", out var source) && source.ValueKind == JsonValueKind.String ? source.GetString() : null,
                 fields = Executions.ExtractFieldsStep.ParseFields(n.Config.TryGetProperty("fields", out var fields) && fields.ValueKind == JsonValueKind.String ? fields.GetString() : null)
@@ -570,6 +576,7 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
             {
                 nodeId = n.Id,
                 connection = n.Config.TryGetProperty("connection", out var connection) && connection.ValueKind == JsonValueKind.String ? connection.GetString() : null,
+                provider = ProviderOf(n),
                 model = n.Config.TryGetProperty("model", out var model) && model.ValueKind == JsonValueKind.String ? model.GetString() : null,
                 source = n.Config.TryGetProperty("source", out var source) && source.ValueKind == JsonValueKind.String ? source.GetString() : null,
                 categories = Executions.ClassifyDocumentStep.ParseCategories(n.Config.TryGetProperty("categories", out var categories) && categories.ValueKind == JsonValueKind.String ? categories.GetString() : null)
@@ -582,6 +589,7 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
             {
                 nodeId = n.Id,
                 connection = n.Config.TryGetProperty("connection", out var connection) && connection.ValueKind == JsonValueKind.String ? connection.GetString() : null,
+                provider = ProviderOf(n),
                 model = n.Config.TryGetProperty("model", out var model) && model.ValueKind == JsonValueKind.String ? model.GetString() : null,
                 instructions = n.Config.TryGetProperty("instructions", out var instructions) && instructions.ValueKind == JsonValueKind.String ? instructions.GetString() : null,
                 facts = Executions.DraftTextStep.ParseFacts(n.Config.TryGetProperty("facts", out var facts) && facts.ValueKind == JsonValueKind.String ? facts.GetString() : null)

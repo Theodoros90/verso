@@ -233,6 +233,8 @@ public sealed class QueryDatabaseWiringTests
             Assert.IsType<Verso.Application.Ftps.FtpsUploadService>(scope.ServiceProvider.GetRequiredService<Verso.Application.Ftps.IFtpsUpload>()); // Upload to FTPS (ADR 0080)
             Assert.IsType<Verso.Application.Printing.PrintDocumentService>(scope.ServiceProvider.GetRequiredService<Verso.Application.Printing.IPrintDocuments>()); // Print document (ADR 0084)
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<Verso.Application.Printing.PrintJobPolling>());
+            Assert.NotNull(scope.ServiceProvider.GetRequiredService<Verso.Application.Connections.AiConnectionTestRunner>()); // AI connections (ADR 0087)
+            Assert.False(scope.ServiceProvider.GetRequiredService<Verso.Application.Connections.AiConnectionOptions>().CloudEnabled); // off unless configured
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<Verso.Application.Printing.PrinterConnectionTestRunner>());
         }
 

@@ -1,0 +1,132 @@
+import type { ComponentProps } from 'react'
+import { useEffect, useId, useState } from 'react'
+
+import { Input, Select } from '@/components/ui/form'
+import { aiProviderName, isCloudProvider } from '@/features/connections/AiFields'
+import { aiConnectionsApi } from '@/lib/api/aiConnections'
+import { apiConnectionsApi } from '@/lib/api/apiConnections'
+import type { AiConnectionOptionDto, ApiConnectionOptionDto } from '@/lib/api/generated'
+
+/** At most this many schema properties are taken by a cloud provider (AiModelClient.MaxSchemaProperties). */
+export const MAX_CLOUD_PROPERTIES = 100
+
+/** The active AI connections and the API connections of the older setup. `null` while loading. */
+function useAiOptions() {
+  const [ai, setAi] = useState<AiConnectionOptionDto[] | null>(null)
+  const [older, setOlder] = useState<ApiConnectionOptionDto[]>([])
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    const controller = new AbortController()
+    Promise.all([aiConnectionsApi.listOptions(controller.signal), apiConnectionsApi.listOptions(controller.signal)])
+      .then(([connections, apis]) => {
+        setOlder(Array.isArray(apis) ? apis : [])
+        setAi(Array.isArray(connections) ? connections : [])
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return
+        setFailed(true)
+        setAi([])
+      })
+    return () => controller.abort()
+  }, [])
+  return { ai, older, failed }
+}
+
+/** How many schema properties an Extract fields list makes: one per line, plus one per column of a list(…). */
+export function countSchemaProperties(fields: string): number {
+  return fields.split(/\r?\n/).filter((l) => l.trim() !== '').reduce((sum, line) => {
+    const columns = /:\s*list\s*\((.*)\)/i.exec(line)?.[1]
+    return sum + 1 + (columns ? columns.split(',').filter((c) => c.trim() !== '').length : 0)
+  }, 0)
+}
+
+/**
+ * The AI connection of an AI step or of Suggest mappings (ADR 0087): AI connections first, then API connections marked "older setup". A saved key that is
+ * not in the list stays selected and is marked. Says when text will leave the bank, and warns when the connection doesn't allow this use.
+ * `workflowId`: the workflow that will run the step; `forMappings`: Suggest mappings asks, not a step.
+ */
+export function AiConnectionSelect({ value, onChange, workflowId, forMappings = false, fields = '', ...rest }: Omit<ComponentProps<typeof Select>, 'value' | 'onChange'> & {
+  value: string
+  onChange: (v: string) => void
+  workflowId?: string
+  forMappings?: boolean
+  /** The field list of an Extract fields step, to warn about one a cloud provider won't take. */
+  fields?: string
+}) {
+  const { ai, older, failed } = useAiOptions()
+  const noteId = useId()
+  const list = ai ?? []
+  const selected = list.find((o) => o.key === value)
+  const known = selected !== undefined || older.some((o) => o.key === value)
+  const cloud = selected !== undefined && isCloudProvider(selected.provider)
+  const notAllowed = selected !== undefined && (forMappings ? !selected.allowsMappings : workflowId !== undefined && !selected.allWorkflows && !selected.workflowIds.includes(workflowId))
+  const tooMany = cloud && countSchemaProperties(fields) > MAX_CLOUD_PROPERTIES
+  return (
+    <div className="flex flex-col gap-1">
+      <Select {...rest} aria-describedby={failed || cloud || notAllowed ? noteId : undefined} value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">{ai === null ? 'Loading…' : 'Choose a connection…'}</option>
+        {value && !known && <option value={value}>{ai === null ? value : `Unknown connection (${value})`}</option>}
+        {list.map((o) => (
+          <option key={o.key} value={o.key}>
+            {o.name} ({aiProviderName(o.provider)}{isCloudProvider(o.provider) ? ', cloud' : ''})
+          </option>
+        ))}
+        {older.map((o) => (
+          <option key={o.key} value={o.key}>
+            {o.name} ({o.host}), older setup
+          </option>
+        ))}
+      </Select>
+      <div id={noteId} className="flex flex-col gap-1 empty:hidden">
+        {failed && <p role="alert" className="text-xs text-err">The connections could not be loaded.</p>}
+        {cloud && (
+          <p className="text-xs text-warn">
+            {forMappings ? 'The field names go' : 'The text this step reads goes'} to {aiProviderName(selected.provider)}, outside the bank{forMappings ? '' : ', without masking'}.
+          </p>
+        )}
+        {notAllowed && (
+          <p role="alert" className="text-xs text-err">
+            This connection does not allow {forMappings ? 'Suggest mappings' : 'this workflow'}. An administrator can allow it in Configuration, Connections; until then {forMappings ? 'requests fail' : 'runs fail at this step'}.
+          </p>
+        )}
+        {tooMany && (
+          <p role="alert" className="text-xs text-err">
+            This step asks for more than {MAX_CLOUD_PROPERTIES} fields and columns together, more than the provider takes. Ask for fewer.
+          </p>
+        )}
+      </div>
+      {ai !== null && list.length === 0 && older.length === 0 && !failed && (
+        <p className="text-xs text-ink-3">No AI connections yet. An administrator creates one in Configuration, Connections.</p>
+      )}
+    </div>
+  )
+}
+
+/** The model: one of the AI connection's approved models, or typed for an API connection of the older setup. */
+export function AiModelSelect({ connection, value, onChange, id, disabled, 'aria-label': ariaLabel, 'aria-invalid': invalid }: {
+  connection: string
+  value: string
+  onChange: (v: string) => void
+  id?: string
+  disabled?: boolean
+  'aria-label'?: string
+  'aria-invalid'?: boolean
+}) {
+  const { ai } = useAiOptions()
+  const common = { id, disabled, 'aria-label': ariaLabel, 'aria-invalid': invalid }
+  const selected = ai?.find((o) => o.key === connection)
+  if (!selected) {
+    return <Input {...common} className="font-mono" maxLength={100} value={value} onChange={(e) => onChange(e.target.value)} placeholder="qwen2.5:7b-instruct" autoComplete="off" spellCheck={false} />
+  }
+  return (
+    <Select {...common} value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">Choose a model…</option>
+      {value && !selected.models.some((m) => m.name === value) && <option value={value}>{value} (not approved)</option>}
+      {selected.models.map((m) => (
+        <option key={m.name} value={m.name}>
+          {m.label ? `${m.label} (${m.name})` : m.name}
+        </option>
+      ))}
+    </Select>
+  )
+}

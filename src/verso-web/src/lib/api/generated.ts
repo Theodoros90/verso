@@ -1,6 +1,61 @@
 // GENERATED from docs/openapi/v1.json by scripts/generate-api-types.mjs. Do not edit; run `npm run gen:api`.
 /* eslint-disable */
 
+export interface AiConnectionDto {
+  id: string
+  key: string
+  name: string
+  provider: string
+  address: string
+  authType: string
+  tenantId: string
+  clientId: string
+  hasSecret: boolean
+  models: AiModelDto[]
+  processingLocation: string
+  allWorkflows: boolean
+  workflows: AiConnectionWorkflowDto[]
+  allowMappings: boolean
+  allowAssistant: boolean
+  isActive: boolean
+  updatedAt: string
+  updatedBy: string
+}
+
+export interface AiConnectionOptionDto {
+  key: string
+  name: string
+  provider: string
+  models: AiModelDto[]
+  allWorkflows: boolean
+  workflowIds: string[]
+  allowsMappings: boolean
+}
+
+export interface AiConnectionTestDto {
+  id: string
+  connectionKey: string
+  model: string
+  status: string
+  code: string | null
+  message: string | null
+  elapsedMs: number | null
+  requestedAt: string
+  completedAt: string | null
+}
+
+export interface AiConnectionWorkflowDto {
+  id: string
+  key: string
+  name: string
+}
+
+export interface AiModelDto {
+  name: string
+  label: string
+  kind: string
+}
+
 export interface ApiConnectionDto {
   id: string
   key: string
@@ -86,6 +141,7 @@ export interface AssistantActionDto {
 export interface AssistantDto {
   enabled: boolean
   model: string | null
+  provider: string | null
   seen: AssistantSeenDto
   conversation: AssistantMessageDto[]
 }
@@ -958,6 +1014,10 @@ export interface RepublishedWorkflowDto {
   versionNumber: number
 }
 
+export interface RequestAiConnectionTestRequest {
+  model: string | null
+}
+
 export interface RequestMappingSuggestionsRequest {
   connection: string | null
   model: string | null
@@ -967,6 +1027,24 @@ export interface RequestMappingSuggestionsRequest {
 
 export interface RequestSmsConnectionTest {
   recipient: string | null
+}
+
+export interface SaveAiConnectionRequest {
+  key: string | null
+  name: string | null
+  provider: string | null
+  address: string | null
+  authType: string | null
+  tenantId: string | null
+  clientId: string | null
+  secret: string | null
+  clearSecret: boolean | null
+  models: AiModelDto[] | null
+  processingLocation: string | null
+  allWorkflows: boolean | null
+  workflowIds: string[] | null
+  allowMappings: boolean | null
+  allowAssistant: boolean | null
 }
 
 export interface SaveApiConnectionRequest {

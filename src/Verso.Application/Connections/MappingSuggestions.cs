@@ -157,7 +157,7 @@ public static partial class MappingSuggest
         var errors = new Dictionary<string, string[]>();
         if (!DatabaseServers.IsValidKey(connection?.Trim()))
         {
-            errors["connection"] = ["Choose the API connection of the model server."];
+            errors["connection"] = ["Choose the AI connection to ask."];
         }
 
         if (string.IsNullOrWhiteSpace(model) || !Regex.IsMatch(model.Trim(), ExtractFieldsStep.ModelPattern, RegexOptions.CultureInvariant))
@@ -278,7 +278,8 @@ public sealed class MappingSuggestionService(IVersoDbContext db, ICurrentUser us
 /// the rows Verso's check accepts. Never retried (the author can ask again). Nothing here logs the field lists or the answer.
 /// </summary>
 public sealed class MappingSuggestionRunner(
-    IVersoDbContext db, ISecretProtector secrets, IAiChatSender sender, ApiConnectionOptions options, TimeProvider clock, AiExtractDevModel? devModel = null)
+    IVersoDbContext db, ISecretProtector secrets, IAiChatSender sender, ApiConnectionOptions options, TimeProvider clock, AiExtractDevModel? devModel = null,
+    AiConnectionOptions? ai = null)
 {
     public async Task RunAsync(Guid id, CancellationToken ct)
     {
@@ -302,44 +303,18 @@ public sealed class MappingSuggestionRunner(
                 return;
             }
 
-            var (settings, problem) = await SettingsAsync(suggestion.ConnectionKey, ct);
-            if (settings is null)
+            var result = await new AiModelClient(db, secrets, sender, options, ai ?? new AiConnectionOptions(), clock, devModel).AskAsync(
+                suggestion.ConnectionKey, suggestion.Model, MappingSuggest.RequestBody(suggestion.Model, sources, targets),
+                new AiUse(AiUse.SuggestMappings, MappingSuggestionService.EntityType, suggestion.Id.ToString()), MappingSuggest.MaxResponseBytes, MappingSuggest.Timeout, ct);
+            duration = result.DurationMs > 0 ? (int)Math.Min(int.MaxValue, result.DurationMs) : null;
+            if (result.Ok)
             {
-                Fail(suggestion, problem!, null);
-                await db.SaveChangesAsync(CancellationToken.None);
-                return;
-            }
-
-            var body = MappingSuggest.RequestBody(suggestion.Model, sources, targets);
-            ApiFetchResult answered;
-            try
-            {
-                answered = await sender.PostAsync(settings, ExtractFieldsStep.ChatPath, body, MappingSuggest.MaxResponseBytes, MappingSuggest.Timeout, ct);
-            }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-            {
-                Fail(suggestion, "api.timeout", null);
-                await db.SaveChangesAsync(CancellationToken.None);
-                return;
-            }
-
-            duration = (int)Math.Min(int.MaxValue, answered.DurationMs);
-            if (!answered.Ok)
-            {
-                Fail(suggestion, answered.Code!, duration);
-            }
-            else if (answered.HttpStatus == 404)
-            {
-                Fail(suggestion, "ai.endpoint_not_found", duration);
-            }
-            else if (AiExtractService.Interpret(answered.Body, answered.DurationMs) is { Ok: true, Answer: { } answer })
-            {
-                var (rows, dropped) = MappingSuggest.Check(answer, sources, targets);
-                suggestion.Succeed(JsonSerializer.Serialize(rows, MappingSuggestionService.JsonOptions), dropped, duration, clock.GetUtcNow());
+                var (rows, dropped) = MappingSuggest.Check(result.Answer!.Value, sources, targets);
+                suggestion.Succeed(JsonSerializer.Serialize(rows, MappingSuggestionService.JsonOptions), dropped, duration ?? 0, clock.GetUtcNow());
             }
             else
             {
-                Fail(suggestion, AiExtractService.Interpret(answered.Body, answered.DurationMs).Code ?? "ai.bad_answer", duration);
+                Fail(suggestion, result.Code!, duration);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -348,18 +323,6 @@ public sealed class MappingSuggestionRunner(
         }
 
         await db.SaveChangesAsync(CancellationToken.None);
-    }
-
-    private async Task<(ApiConnectionSettings? Settings, string? Code)> SettingsAsync(string connectionKey, CancellationToken ct)
-    {
-        if (devModel is not null)
-        {
-            // Development only: the developer's local model server, no authentication, no stored connection or secret involved.
-            return (new ApiConnectionSettings(devModel.BaseUrl.ToString(), "", ApiAuthTypes.None, "", "", "", "", MappingSuggest.Timeout), null);
-        }
-
-        var (connection, problem) = await ApiConnectionResolver.FindAsync(db, options, connectionKey, ct);
-        return connection is null ? (null, problem) : ApiConnectionResolver.Settings(connection, secrets, MappingSuggest.Timeout);
     }
 
     private void Fail(MappingSuggestion suggestion, string code, int? durationMs) =>

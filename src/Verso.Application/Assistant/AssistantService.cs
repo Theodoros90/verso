@@ -17,7 +17,7 @@ public sealed class AssistantOptions
 {
     public const string Section = "Assistant";
 
-    /// <summary>The key of the API connection to the model server's OpenAI-compatible address.</summary>
+    /// <summary>The key of an AI connection (ADR 0087), or of an API connection to a model server inside the bank (the older setup).</summary>
     public string? Connection { get; set; }
 
     public string? Model { get; set; }
@@ -58,7 +58,8 @@ public sealed record AssistantMessageDto(
     string? Code, string? Message, int? DurationMs, DateTimeOffset AskedAt, DateTimeOffset? CompletedAt);
 
 /// <summary>The Assistant page: whether it is set up, what it can see for this person, and their latest conversation of the last 24 hours.</summary>
-public sealed record AssistantDto(bool Enabled, string? Model, AssistantSeenDto Seen, IReadOnlyList<AssistantMessageDto> Conversation);
+/// <param name="Provider">Of the AI connection it uses (ADR 0087), so the page can say when questions leave the bank; null for an API connection of the older setup.</param>
+public sealed record AssistantDto(bool Enabled, string? Model, string? Provider, AssistantSeenDto Seen, IReadOnlyList<AssistantMessageDto> Conversation);
 
 /// <summary>Queues the Worker's model call for a question.</summary>
 public interface IAssistantJobs
@@ -284,7 +285,9 @@ public sealed class AssistantService(
                 .OrderBy(m => m.AskedAt)
                 .ToListAsync(ct)
             : [];
-        return new AssistantDto(options.IsSetUp, options.IsSetUp ? options.Model!.Trim() : null, await contexts.SeenAsync(ct), [.. conversation.Select(ToDto)]);
+        var key = options.IsSetUp ? options.Connection!.Trim() : null;
+        var provider = key is null ? null : await db.AiConnections.AsNoTracking().Where(c => c.Key == key).Select(c => c.Provider).SingleOrDefaultAsync(ct);
+        return new AssistantDto(options.IsSetUp, options.IsSetUp ? options.Model!.Trim() : null, provider, await contexts.SeenAsync(ct), [.. conversation.Select(ToDto)]);
     }
 
     public async Task<Result<AssistantMessageDto>> AskAsync(AskAssistantRequest request, CancellationToken ct)
@@ -364,7 +367,7 @@ public sealed class AssistantService(
 /// </summary>
 public sealed class AssistantRunner(
     IVersoDbContext db, ISecretProtector secrets, IAiChatSender sender, ApiConnectionOptions options, TimeProvider clock, AiExtractDevModel? devModel = null,
-    AssistantOptions? assistant = null)
+    AssistantOptions? assistant = null, AiConnectionOptions? ai = null)
 {
     /// <summary>How long the Worker waits for the model: <c>Assistant:TimeoutSeconds</c> of the Worker's configuration (120 s by default, at most 300 s).</summary>
     private TimeSpan Timeout => TimeSpan.FromSeconds((assistant ?? new AssistantOptions()).TimeoutLimit);
@@ -382,14 +385,6 @@ public sealed class AssistantRunner(
         int? duration = null;
         try
         {
-            var (settings, problem) = await SettingsAsync(message.ConnectionKey, ct);
-            if (settings is null)
-            {
-                Fail(message, problem!, null);
-                await db.SaveChangesAsync(CancellationToken.None);
-                return;
-            }
-
             var history = (await db.AssistantMessages.AsNoTracking()
                     .Where(m => m.ConversationId == message.ConversationId && m.AskedBy == message.AskedBy && m.Id != message.Id
                                 && m.AskedAt < message.AskedAt && m.Status == AssistantMessageStatus.Succeeded)
@@ -402,42 +397,24 @@ public sealed class AssistantRunner(
                 .ToList();
 
             var body = AssistantPrompt.RequestBody(message.Model, message.Context, history, message.Question);
-            ApiFetchResult answered;
-            try
+            var result = await new AiModelClient(db, secrets, sender, options, ai ?? new AiConnectionOptions(), clock, devModel).AskAsync(
+                message.ConnectionKey, message.Model, body, new AiUse(AiUse.Assistant, AssistantService.EntityType, message.Id.ToString()), AssistantPrompt.MaxResponseBytes, Timeout, ct);
+            duration = result.DurationMs > 0 ? (int)Math.Min(int.MaxValue, result.DurationMs) : null;
+            if (!result.Ok)
             {
-                answered = await sender.PostAsync(settings, ExtractFieldsStep.ChatPath, body, AssistantPrompt.MaxResponseBytes, Timeout, ct);
+                Fail(message, result.Code!, duration);
             }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            else
             {
-                Fail(message, "api.timeout", null);
-                await db.SaveChangesAsync(CancellationToken.None);
-                return;
-            }
-
-            duration = (int)Math.Min(int.MaxValue, answered.DurationMs);
-            if (!answered.Ok)
-            {
-                Fail(message, answered.Code!, duration);
-            }
-            else if (answered.HttpStatus == 404)
-            {
-                Fail(message, "ai.endpoint_not_found", duration);
-            }
-            else if (AiExtractService.Interpret(answered.Body, answered.DurationMs) is { Ok: true, Answer: { } answer })
-            {
-                var (text, actions, dropped) = AssistantPrompt.Check(answer, AssistantPrompt.IdsOf(message.Context));
+                var (text, actions, dropped) = AssistantPrompt.Check(result.Answer!.Value, AssistantPrompt.IdsOf(message.Context));
                 if (text is null)
                 {
                     Fail(message, "ai.bad_answer", duration);
                 }
                 else
                 {
-                    message.Succeed(text, JsonSerializer.Serialize(actions, AssistantService.JsonOptions), dropped, duration, clock.GetUtcNow());
+                    message.Succeed(text, JsonSerializer.Serialize(actions, AssistantService.JsonOptions), dropped, duration ?? 0, clock.GetUtcNow());
                 }
-            }
-            else
-            {
-                Fail(message, AiExtractService.Interpret(answered.Body, answered.DurationMs).Code ?? "ai.bad_answer", duration);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -446,18 +423,6 @@ public sealed class AssistantRunner(
         }
 
         await db.SaveChangesAsync(CancellationToken.None);
-    }
-
-    private async Task<(ApiConnectionSettings? Settings, string? Code)> SettingsAsync(string connectionKey, CancellationToken ct)
-    {
-        if (devModel is not null)
-        {
-            // Development only: the developer's local model server, no authentication, no stored connection or secret involved.
-            return (new ApiConnectionSettings(devModel.BaseUrl.ToString(), "", ApiAuthTypes.None, "", "", "", "", Timeout), null);
-        }
-
-        var (connection, problem) = await ApiConnectionResolver.FindAsync(db, options, connectionKey, ct);
-        return connection is null ? (null, problem) : ApiConnectionResolver.Settings(connection, secrets, Timeout);
     }
 
     private void Fail(AssistantMessage message, string code, int? durationMs) =>

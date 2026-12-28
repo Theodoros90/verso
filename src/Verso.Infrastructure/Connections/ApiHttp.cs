@@ -18,24 +18,35 @@ internal static class ApiHttp
 {
     private const int MaxTokenBytes = 64 * 1024;
 
-    internal static SocketsHttpHandler CreateHandler(TimeSpan timeout) => new()
+    /// <param name="onlyNetworks">Not null: only private addresses and these networks, and no proxy (a model server inside the bank, ADR 0087).</param>
+    internal static SocketsHttpHandler CreateHandler(TimeSpan timeout, IReadOnlyList<IPNetwork>? onlyNetworks = null) => new()
     {
+        UseProxy = onlyNetworks is null,
         AllowAutoRedirect = false, // a redirect could lead somewhere the administrator never named
         UseCookies = false,
         ConnectTimeout = timeout,
         PooledConnectionLifetime = TimeSpan.FromSeconds(30),
         SslOptions = new SslClientAuthenticationOptions { EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13 },
-        ConnectCallback = ConnectGuardedAsync,
+        ConnectCallback = (context, ct) => ConnectGuardedAsync(context, onlyNetworks, ct),
     };
 
     /// <summary>Resolves the host and connects only to allowed addresses. Checked here, at connect time, so a name that resolves to a blocked address is refused.</summary>
-    private static async ValueTask<Stream> ConnectGuardedAsync(SocketsHttpConnectionContext context, CancellationToken ct)
+    private static async ValueTask<Stream> ConnectGuardedAsync(SocketsHttpConnectionContext context, IReadOnlyList<IPNetwork>? onlyNetworks, CancellationToken ct)
     {
         var addresses = await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, ct);
         var allowed = addresses.Where(IpGuard.IsAllowed).ToArray();
         if (allowed.Length == 0)
         {
             throw new BlockedAddressException();
+        }
+
+        if (onlyNetworks is not null)
+        {
+            allowed = [.. allowed.Where(a => AiNetworks.IsInternal(a, onlyNetworks))];
+            if (allowed.Length == 0)
+            {
+                throw new AddressNotInternalException();
+            }
         }
 
         var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
@@ -128,6 +139,8 @@ internal static class ApiHttp
             {
                 case BlockedAddressException:
                     return "api.blocked_address";
+                case AddressNotInternalException:
+                    return "ai.address_not_internal";
                 case AuthenticationException:
                     return "api.certificate_untrusted";
                 case TimeoutException:

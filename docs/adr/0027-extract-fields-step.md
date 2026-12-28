@@ -1,6 +1,7 @@
 # ADR 0027: Extract fields step (a local AI model reads values from the run's document)
 
 - Status: accepted (implemented 2026-12-01, awaiting acceptance).
+- **Changed by [ADR 0087](0087-ai-provider-connections.md) (2026-12-28):** the model is reached through an AI connection: a server inside the bank or, when an administrator allows it, Azure OpenAI. An API connection still works, only for a server with a private or listed address.
 - Requested by the product owner on 2026-12-01 ("start make it real the extract fields", then "just dive in"). Decisions of the owner the same day: the model runs **on a bank server without internet access** (an open-weight model behind an OpenAI-compatible server such as vLLM, Ollama or llama.cpp); the Worker reaches it through an **existing API connection** of [ADR 0017](0017-api-connections.md) (https, internal host allowed), not a new connection type; **PdfPig 0.1.16** (Apache-2.0, already approved for tests since M5) may now be used **by the Worker** to read the text of PDFs. Scanned images (no text layer) are out of scope: no OCR in this version.
 - First real AI feature of Verso (plan §9 deferred AI; the designer showed the AI steps as "Coming soon"). Only **Extract fields** becomes real; Suggest mappings, Classify document, Draft text and Human review stay previews that cannot be added.
 - CLAUDE.md is amended in the same change: the approved-integrations list names this step, the stack lists PdfPig for the Worker, and "AI features are deferred" now excepts this step.

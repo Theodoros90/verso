@@ -11,6 +11,9 @@ namespace Verso.Application.Connections;
 /// </summary>
 public sealed record AiExtractRequest(string ConnectionKey, string Model, IReadOnlyList<ExtractField> Fields, string DocumentText, TimeSpan Timeout)
 {
+    /// <summary>The run and step that ask, for the connection's permissions and the audit (ADR 0087).</summary>
+    public AiUse? Use { get; init; }
+
     /// <summary>The document text is customer data: never printed.</summary>
     private bool PrintMembers(StringBuilder builder)
     {
@@ -22,6 +25,9 @@ public sealed record AiExtractRequest(string ConnectionKey, string Model, IReadO
 /// <summary>One model call of the Classify document step (ADR 0028): same rules as <see cref="AiExtractRequest"/>, the answer is a category.</summary>
 public sealed record AiClassifyRequest(string ConnectionKey, string Model, IReadOnlyList<DocumentCategory> Categories, string DocumentText, TimeSpan Timeout)
 {
+    /// <summary>The run and step that ask, for the connection's permissions and the audit (ADR 0087).</summary>
+    public AiUse? Use { get; init; }
+
     private bool PrintMembers(StringBuilder builder)
     {
         builder.Append(CultureInfo.InvariantCulture, $"ConnectionKey = {ConnectionKey}, Model = {Model}, Categories = {Categories?.Count ?? 0}, DocumentText = [{DocumentText?.Length ?? 0} characters redacted], Timeout = {Timeout}");
@@ -32,6 +38,9 @@ public sealed record AiClassifyRequest(string ConnectionKey, string Model, IRead
 /// <summary>One model call of the Draft text step (ADR 0030): the author's instructions and the facts read from the run data; the answer is a draft.</summary>
 public sealed record AiDraftRequest(string ConnectionKey, string Model, string Instructions, IReadOnlyList<DraftFact> Facts, int MaxWords, TimeSpan Timeout)
 {
+    /// <summary>The run and step that ask, for the connection's permissions and the audit (ADR 0087).</summary>
+    public AiUse? Use { get; init; }
+
     private bool PrintMembers(StringBuilder builder)
     {
         builder.Append(CultureInfo.InvariantCulture, $"ConnectionKey = {ConnectionKey}, Model = {Model}, Facts = [{Facts?.Count ?? 0} redacted], MaxWords = {MaxWords}, Timeout = {Timeout}");
@@ -46,6 +55,17 @@ public sealed record AiDraftRequest(string ConnectionKey, string Model, string I
 public sealed record AiExtractResult(string? Code, string? Message, bool Retryable, JsonElement? Answer, long DurationMs)
 {
     public bool Ok => Code is null;
+
+    /// <summary>The AI connection's provider (ADR 0087); null for an API connection of the older setup or the Development model.</summary>
+    public string? Provider { get; init; }
+
+    /// <summary>Tokens of the request and the answer, when the server reports them.</summary>
+    public int? PromptTokens { get; init; }
+
+    public int? AnswerTokens { get; init; }
+
+    /// <summary>The document or text itself was blocked or declined: the step leaves by 'failed' instead of failing the run (ADR 0087).</summary>
+    public bool Declined => Code is "ai.content_filtered" or "ai.refused";
 
     public static AiExtractResult Success(JsonElement answer, long durationMs) => new(null, null, false, answer, durationMs);
 
@@ -111,6 +131,9 @@ public interface IAiChatSender
     Task<ApiFetchResult> PostAsync(ApiConnectionSettings settings, string path, string body, int maxResponseBytes, TimeSpan timeout, CancellationToken ct);
 }
 
+/// <summary>The sender with the guards of every API call, also where Development replaces <see cref="IAiChatSender"/> with a local model (ADR 0087).</summary>
+public interface IGuardedAiChatSender : IAiChatSender;
+
 public static class AiExtractMessages
 {
     public static string For(string code) => code switch
@@ -118,6 +141,14 @@ public static class AiExtractMessages
         "ai.endpoint_not_found" => "The model server has no chat endpoint at the connection's address (HTTP 404). Its base address should be the server's OpenAI-compatible root, usually ending in /v1.",
         "ai.bad_answer" => "The model did not answer with the JSON object the step asked for. Check that the model server supports JSON-schema answers, or try another model.",
         "ai.answer_truncated" => "The model's answer was cut off before it was complete. Ask for fewer fields.",
+        "ai.cloud_disabled" => "Sending to cloud AI providers is switched off on the Worker (AiConnections:CloudEnabled).",
+        "ai.use_not_allowed" => "This AI connection doesn't allow this use. An administrator chooses the workflows and features that may use it in Configuration, Connections.",
+        "ai.model_not_allowed" => "This model is not on the AI connection's list of approved models.",
+        "ai.address_not_internal" => "The model server's address is not inside the bank. A self-hosted server needs a private address, or its network in AiConnections:InternalNetworks; a cloud provider needs an AI connection of that provider.",
+        "ai.schema_too_large" => $"The step asks for more fields than the provider takes (at most {AiModelClient.MaxSchemaProperties}, counting each list and its columns). Ask for fewer.",
+        "ai.content_filtered" => "The AI provider's content filter blocked the text or the answer.",
+        "ai.refused" => "The model declined to answer.",
+        "api.token_failed" => "The sign-in to the AI provider failed (the client id, the secret or the tenant was refused).",
         "api.client_error" => "The model server rejected the request (an HTTP 4xx answer). Check the model name.",
         "api.response_too_large" => "The model server's answer is larger than the step allows.",
         "api.not_json" => "The model server answered with something that is not JSON.",

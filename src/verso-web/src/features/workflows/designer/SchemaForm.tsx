@@ -10,6 +10,7 @@ import { parseRetention, retentionUnits } from '@/lib/retention'
 import { cn } from '@/lib/utils'
 
 import { jsonObjectProblem } from '../model/payloadSchema'
+import { AiConnectionSelect, AiModelSelect } from './AiConnectionSelect'
 import { ApiConnectionSelect } from './ApiConnectionSelect'
 import { DatabaseCommandParameters, DatabaseCommandSelect } from './DatabaseCommandFields'
 import { ExcelTemplateSelect } from './ExcelTemplateSelect'
@@ -43,7 +44,7 @@ export interface FieldSchema {
   'x-requires-reading'?: boolean
   /** An FTPS connection the step uploads through (Upload to FTPS, ADR 0080): its uploads switch must be on. Without it, the step reads. */
   'x-requires-uploads'?: boolean
-  'x-widget'?: 'multiline' | 'template' | 'template-version' | 'data-path' | 'pattern' | 'json' | 'endpoint-path' | 'mono' | 'folder-path' | 'legacy' | 'conditions' | 'branches' | 'retention' | 'email-relay' | 'database-connection' | 'api-connection' | 'sms-connection' | 'mailbox-connection' | 'sftp-connection' | 'ftps-connection' | 'printer-connection' | 'printer-tray' | 'signature-connection' | 'sql' | 'script' | 'database-command' | 'command-parameters' | 'excel-template'
+  'x-widget'?: 'multiline' | 'template' | 'template-version' | 'data-path' | 'pattern' | 'json' | 'endpoint-path' | 'mono' | 'folder-path' | 'legacy' | 'conditions' | 'branches' | 'retention' | 'email-relay' | 'database-connection' | 'api-connection' | 'ai-connection' | 'ai-model' | 'sms-connection' | 'mailbox-connection' | 'sftp-connection' | 'ftps-connection' | 'printer-connection' | 'printer-tray' | 'signature-connection' | 'sql' | 'script' | 'database-command' | 'command-parameters' | 'excel-template'
   /** On a template field: it lists email templates (ADR 0079); without it, document templates. */
   'x-templateKind'?: 'email'
   /** On a database connection field: "None" is a choice (the step is then simulated, ADR 0025). */
@@ -75,6 +76,8 @@ export interface FormContext {
   /** Server issues for a settings path, e.g. `fileName` or `metadata[0].key`. */
   errorsFor: (field: string) => string[]
   readOnly: boolean
+  /** The workflow being edited, to warn when an AI connection doesn't allow it (ADR 0087). */
+  workflowId?: string
 }
 
 type Value = Record<string, unknown>
@@ -398,6 +401,13 @@ function StringInput({
         onChange={(v) => onChange(v, path)}
       />
     )
+  }
+
+  if (field['x-widget'] === 'ai-connection') {
+    return <AiConnectionSelect {...common} workflowId={ctx.workflowId} fields={typeof parent.fields === 'string' ? parent.fields : ''} value={value} onChange={(v) => onChange(v, path)} />
+  }
+  if (field['x-widget'] === 'ai-model') {
+    return <AiModelSelect {...common} connection={typeof parent.connection === 'string' ? parent.connection : ''} value={value} onChange={(v) => onChange(v, path)} />
   }
 
   if (field['x-widget'] === 'sms-connection') {

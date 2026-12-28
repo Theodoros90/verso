@@ -1,0 +1,208 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Verso.Application;
+using Verso.Application.Connections;
+using Verso.Application.Mail;
+using Verso.Infrastructure.Connections;
+
+namespace Verso.Api.Tests;
+
+/// <summary>AI connections (ADR 0087): administrators only, a write-only encrypted secret, the provider fixed, safe defaults per provider, audited, tested by the Worker (fake HTTP).</summary>
+[Collection(ApiTestGroup.Name)]
+public sealed class AiConnectionApiTests(MigratedDatabaseFixture fixture) : IDisposable
+{
+    private const string Secret = "ai-key-not-real-0123";
+    private const string Address = "https://ai.private-office.example/v1";
+    private static readonly object[] Models = [new { name = "m-1", label = "Small", kind = "standard" }, new { name = "m-2", label = "", kind = "reasoning" }];
+    private readonly HttpClient _client = fixture.Factory.CreateClient();
+    private ExecutionTestKit Kit => new(fixture.Factory, _client);
+
+    public void Dispose() => _client.Dispose();
+
+    private static string UniqueKey() => $"ai-{Guid.NewGuid():N}"[..20];
+
+    private static Dictionary<string, object?> Body(string key, bool azure = false) => new()
+    {
+        ["key"] = key, ["name"] = "AI " + key, ["provider"] = azure ? "azure-openai" : "self-hosted", ["address"] = azure ? "Bank-AI.openai.azure.com" : Address,
+        ["authType"] = "api-key", ["secret"] = Secret, ["models"] = Models, ["processingLocation"] = azure ? "EU Data Zone" : null,
+    };
+
+    private async Task<JsonElement> CreateAsync(object body)
+    {
+        using var response = await _client.PostAsJsonAsync("/api/v1/ai-connections", body);
+        Assert.True(response.StatusCode == HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+        return await ExecutionTestKit.ReadAsync(response);
+    }
+
+    private static async Task<HashSet<string>> ErrorsAsync(HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        return [.. (await ExecutionTestKit.ReadAsync(response)).GetProperty("errors").EnumerateObject().Select(e => e.Name)];
+    }
+
+    private async Task<Guid> WorkflowIdAsync()
+    {
+        var key = await Kit.PublishInvoiceWorkflowAsync();
+        return await Kit.WithDbAsync(db => db.Workflows.Where(w => w.Key == key).Select(w => w.Id).SingleAsync());
+    }
+
+    [Fact]
+    public async Task A_self_hosted_connection_allows_everything_and_a_cloud_one_nothing_until_an_administrator_says_so()
+    {
+        var local = await CreateAsync(Body(UniqueKey()));
+        Assert.True(local.GetProperty("allWorkflows").GetBoolean() && local.GetProperty("allowMappings").GetBoolean() && local.GetProperty("allowAssistant").GetBoolean());
+
+        var cloud = await CreateAsync(Body(UniqueKey(), azure: true));
+        Assert.False(cloud.GetProperty("allWorkflows").GetBoolean() || cloud.GetProperty("allowMappings").GetBoolean() || cloud.GetProperty("allowAssistant").GetBoolean());
+        Assert.Empty(cloud.GetProperty("workflows").EnumerateArray());
+        Assert.Equal("bank-ai.openai.azure.com", cloud.GetProperty("address").GetString());
+        Assert.Equal("EU Data Zone", cloud.GetProperty("processingLocation").GetString());
+    }
+
+    [Fact]
+    public async Task The_secret_is_stored_encrypted_and_stays_out_of_answers_options_and_audit()
+    {
+        var key = UniqueKey();
+        var created = await CreateAsync(Body(key));
+
+        Assert.True(created.GetProperty("hasSecret").GetBoolean());
+        Assert.DoesNotContain(Secret, created.GetRawText(), StringComparison.Ordinal);
+        var stored = await Kit.WithDbAsync(db => db.AiConnections.AsNoTracking().SingleAsync(c => c.Key == key));
+        Assert.DoesNotContain(Secret, stored.SecretProtected!, StringComparison.Ordinal);
+
+        using var author = fixture.Factory.CreateClientAs("dev.workflow-author");
+        var option = (await author.GetFromJsonAsync<JsonElement>("/api/v1/ai-connection-options")).EnumerateArray().Single(o => o.GetProperty("key").GetString() == key);
+        Assert.Equal(["m-1", "m-2"], option.GetProperty("models").EnumerateArray().Select(m => m.GetProperty("name").GetString()));
+        Assert.DoesNotContain("private-office", option.GetRawText(), StringComparison.Ordinal);
+
+        var audits = await Kit.WithDbAsync(db => db.AuditEntries.AsNoTracking().Where(a => a.Details!.Contains(key)).Select(a => new { a.Action, a.Details }).ToListAsync());
+        Assert.Equal(new HashSet<string> { "AiConnectionCreated", "AiConnectionPermissionsChanged", "AiConnectionSecretChanged" }, audits.Select(a => a.Action).ToHashSet());
+        Assert.All(audits, a => Assert.True(!a.Details!.Contains(Secret, StringComparison.Ordinal) && !a.Details.Contains("private-office", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task Bad_input_is_named_field_by_field()
+    {
+        async Task<HashSet<string>> With(bool azure, params (string Name, object? Value)[] changes)
+        {
+            var body = Body(UniqueKey(), azure);
+            foreach (var (name, value) in changes)
+            {
+                body[name] = value;
+            }
+
+            using var response = await _client.PostAsJsonAsync("/api/v1/ai-connections", body);
+            return await ErrorsAsync(response);
+        }
+
+        Assert.Equal(["provider"], await With(false, ("provider", "openai")));
+        Assert.Equal(["address"], await With(false, ("address", "https://bank-ai.openai.azure.com/openai/v1")));
+        Assert.Equal(["address"], await With(true, ("address", Address)));
+        Assert.Equal(["processingLocation"], await With(true, ("processingLocation", " ")));
+        Assert.Equal(["allWorkflows"], await With(true, ("allWorkflows", true)));
+        Assert.Equal(["authType"], await With(true, ("authType", "none"), ("secret", null)));
+        Assert.Equal(["clientId", "tenantId"], (await With(true, ("authType", "entra"))).Order());
+        Assert.Equal(["secret"], await With(false, ("secret", null)));
+        Assert.Equal(["models"], await With(false, ("models", Array.Empty<object>())));
+        Assert.Equal(["models"], await With(false, ("models", new[] { Models[0], Models[0] })));
+        Assert.Equal(["workflowIds"], await With(false, ("workflowIds", new[] { Guid.NewGuid() })));
+    }
+
+    [Fact]
+    public async Task A_key_belongs_to_one_connection_whichever_kind_it_is()
+    {
+        object Api(string key) => new { key, name = "API " + key, baseUrl = "https://api.example.test", testPath = "/", authType = "None" };
+        var (first, second) = (UniqueKey(), UniqueKey());
+
+        await CreateAsync(Body(first));
+        using var api = await _client.PostAsJsonAsync("/api/v1/api-connections", Api(first));
+        Assert.Equal(HttpStatusCode.Conflict, api.StatusCode);
+
+        using var older = await _client.PostAsJsonAsync("/api/v1/api-connections", Api(second));
+        Assert.True(older.StatusCode == HttpStatusCode.Created, await older.Content.ReadAsStringAsync());
+        using var ai = await _client.PostAsJsonAsync("/api/v1/ai-connections", Body(second));
+        Assert.Equal(HttpStatusCode.Conflict, ai.StatusCode);
+    }
+
+    [Fact]
+    public async Task The_provider_never_changes_a_new_sign_in_needs_a_new_secret_and_left_out_permissions_stay()
+    {
+        var workflow = await WorkflowIdAsync();
+        var key = UniqueKey();
+        var body = Body(key, azure: true);
+        body["workflowIds"] = new[] { workflow };
+        var created = await CreateAsync(body);
+        Assert.Equal(workflow, Assert.Single(created.GetProperty("workflows").EnumerateArray()).GetProperty("id").GetGuid());
+        var url = $"/api/v1/ai-connections/{created.GetProperty("id").GetGuid()}";
+
+        using (var moved = await _client.PutAsJsonAsync(url, Body(key)))
+        {
+            Assert.Contains("provider", await ErrorsAsync(moved));
+        }
+
+        var plain = Body(key, azure: true);
+        plain["secret"] = null;
+        plain["name"] = "Renamed";
+        using (var renamed = await _client.PutAsJsonAsync(url, plain))
+        {
+            var dto = await ExecutionTestKit.ReadAsync(renamed);
+            Assert.Equal(("Renamed", true, 1), (dto.GetProperty("name").GetString(), dto.GetProperty("hasSecret").GetBoolean(), dto.GetProperty("workflows").GetArrayLength()));
+        }
+
+        plain["authType"] = "entra";
+        (plain["tenantId"], plain["clientId"]) = (Guid.NewGuid(), Guid.NewGuid());
+        using var entra = await _client.PutAsJsonAsync(url, plain);
+        Assert.Equal(["secret"], await ErrorsAsync(entra));
+    }
+
+    [Theory]
+    [InlineData(true, "Succeeded", null)]
+    [InlineData(false, "Failed", "ai.cloud_disabled")]
+    public async Task Test_connection_sends_a_made_up_invoice_and_keeps_only_the_outcome(bool cloudEnabled, string status, string? code)
+    {
+        var created = await CreateAsync(Body(UniqueKey(), azure: true)); // no permission is on: a test needs none
+        var id = created.GetProperty("id").GetGuid();
+        using (var unknown = await _client.PostAsJsonAsync($"/api/v1/ai-connections/{id}/tests", new { model = "m-9" }))
+        {
+            Assert.Equal(["model"], await ErrorsAsync(unknown));
+        }
+
+        using var requested = await _client.PostAsJsonAsync($"/api/v1/ai-connections/{id}/tests", new { model = "m-2" });
+        Assert.Equal(HttpStatusCode.Accepted, requested.StatusCode);
+        var testId = (await ExecutionTestKit.ReadAsync(requested)).GetProperty("id").GetGuid();
+
+        const string answer = """{ "choices": [ { "finish_reason": "stop", "message": { "role": "assistant", "content": "{ \"invoiceNumber\": \"TEST-1001\", \"total\": 12.5 }" } } ] }""";
+        var handler = new ApiFetchTests.FakeHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(answer, Encoding.UTF8, "application/json") }));
+        using (var scope = fixture.Factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<IVersoDbContext>();
+            var client = new AiModelClient(db, fixture.Factory.Services.GetRequiredService<ISecretProtector>(), new HttpAiChatSender(() => handler), new ApiConnectionOptions(), new AiConnectionOptions { CloudEnabled = cloudEnabled }, TimeProvider.System);
+            await new AiConnectionTestRunner(db, client, TimeProvider.System).RunAsync(testId, CancellationToken.None);
+            await new AiConnectionTestRunner(db, client, TimeProvider.System).RunAsync(testId, CancellationToken.None); // a repeated job does nothing
+        }
+
+        var test = await _client.GetFromJsonAsync<JsonElement>($"/api/v1/ai-connections/tests/{testId}");
+        Assert.Equal((status, code), (test.GetProperty("status").GetString(), test.GetProperty("code").GetString()));
+        Assert.DoesNotContain("TEST-1001", test.GetRawText(), StringComparison.Ordinal);
+        Assert.Equal(cloudEnabled ? 1 : 0, handler.Bodies.Count);
+        Assert.All(handler.Bodies, b => Assert.Contains("TEST INVOICE", b, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_switched_off_connection_is_not_offered_and_can_not_be_tested()
+    {
+        var key = UniqueKey();
+        var id = (await CreateAsync(Body(key))).GetProperty("id").GetGuid();
+        using var off = await _client.PostAsync(new Uri($"/api/v1/ai-connections/{id}/deactivate", UriKind.Relative), null);
+        Assert.False((await ExecutionTestKit.ReadAsync(off)).GetProperty("isActive").GetBoolean());
+
+        using var test = await _client.PostAsJsonAsync($"/api/v1/ai-connections/{id}/tests", new { model = "m-1" });
+        Assert.Equal(HttpStatusCode.Conflict, test.StatusCode);
+        var options = await _client.GetFromJsonAsync<JsonElement>("/api/v1/ai-connection-options");
+        Assert.DoesNotContain(options.EnumerateArray(), o => o.GetProperty("key").GetString() == key);
+    }
+}

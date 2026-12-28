@@ -27,6 +27,12 @@ public sealed record ApiConnectionTestDto(
 public sealed record ApiConnectionSettings(
     string BaseUrl, string TestPath, string AuthType, string AuthName, string Secret, string TokenUrl, string Scope, TimeSpan Timeout)
 {
+    /// <summary>
+    /// Null: the usual address rules. Otherwise (a model server inside the bank, ADR 0087) connect only to private addresses and these networks, and never
+    /// through a proxy, which would hide where the request really goes. The token endpoint is not bound by it: it gets no bank data.
+    /// </summary>
+    public IReadOnlyList<System.Net.IPNetwork>? OnlyNetworks { get; init; }
+
     /// <summary>Holds the secret and the addresses: ToString shows only the authentication kind and the timeout.</summary>
     private bool PrintMembers(System.Text.StringBuilder builder)
     {

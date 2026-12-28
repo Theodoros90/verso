@@ -41,6 +41,7 @@ public static class HangfireJobs
         services.AddScoped<Verso.Application.Connections.IApiConnectionTestJobs, HangfireApiConnectionTestJobs>();
         services.AddScoped<Verso.Application.Connections.ISmsConnectionTestJobs, HangfireSmsConnectionTestJobs>();
         services.AddScoped<Verso.Application.Mailboxes.IMailboxConnectionTestJobs, HangfireMailboxConnectionTestJobs>();
+        services.AddScoped<Verso.Application.Connections.IAiConnectionTestJobs, HangfireAiConnectionTestJobs>();
         services.AddScoped<Verso.Application.Connections.IMappingSuggestionJobs, HangfireMappingSuggestionJobs>();
         services.AddScoped<Verso.Application.Assistant.IAssistantJobs, HangfireAssistantJobs>();
         services.AddScoped<Verso.Application.Sftp.ISftpConnectionTestJobs, HangfireSftpConnectionTestJobs>();
@@ -74,6 +75,8 @@ public static class HangfireJobs
         services.AddScoped<SmsConnectionTestCleanupJob>();
         services.AddScoped<MailboxConnectionTestJob>();
         services.AddScoped<MailboxConnectionTestCleanupJob>();
+        services.AddScoped<AiConnectionTestJob>();
+        services.AddScoped<AiConnectionTestCleanupJob>();
         services.AddScoped<MappingSuggestionJob>();
         services.AddScoped<MappingSuggestionCleanupJob>();
         services.AddScoped<AssistantJob>();
@@ -99,6 +102,7 @@ public static class HangfireJobs
         recurring.AddOrUpdate<ApiConnectionTestCleanupJob>(ApiConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<SmsConnectionTestCleanupJob>(SmsConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<MailboxConnectionTestCleanupJob>(MailboxConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
+        recurring.AddOrUpdate<AiConnectionTestCleanupJob>(AiConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<MappingSuggestionCleanupJob>(MappingSuggestionCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<AssistantCleanupJob>(AssistantCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<SftpConnectionTestCleanupJob>(SftpConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
@@ -114,6 +118,7 @@ public static class HangfireJobs
     public const string ApiConnectionTestCleanupJobId = "api-connection-test-cleanup";
     public const string SmsConnectionTestCleanupJobId = "sms-connection-test-cleanup";
     public const string MailboxConnectionTestCleanupJobId = "mailbox-connection-test-cleanup";
+    public const string AiConnectionTestCleanupJobId = "ai-connection-test-cleanup";
     public const string MappingSuggestionCleanupJobId = "mapping-suggestion-cleanup";
     public const string AssistantCleanupJobId = "assistant-cleanup";
     public const string SftpConnectionTestCleanupJobId = "sftp-connection-test-cleanup";
@@ -206,6 +211,25 @@ public sealed class DatabaseConnectionTestJob(Verso.Application.Connections.Data
 
 /// <summary>Hourly: deletes database connection tests older than 24 hours.</summary>
 public sealed class DatabaseConnectionTestCleanupJob(Verso.Application.Connections.DatabaseConnectionTestRunner runner)
+{
+    [AutomaticRetry(Attempts = 0)]
+    public Task RunAsync(CancellationToken cancellationToken) => runner.CleanupAsync(cancellationToken);
+}
+
+internal sealed class HangfireAiConnectionTestJobs(IBackgroundJobClient client) : Verso.Application.Connections.IAiConnectionTestJobs
+{
+    public void Enqueue(Guid testId) => client.Enqueue<AiConnectionTestJob>(j => j.RunAsync(testId, CancellationToken.None));
+}
+
+/// <summary>Hangfire entry point for "Test connection" of an AI connection (ADR 0087): one request with made-up text. Not retried (the user can test again).</summary>
+public sealed class AiConnectionTestJob(Verso.Application.Connections.AiConnectionTestRunner runner)
+{
+    [AutomaticRetry(Attempts = 0)]
+    public Task RunAsync(Guid testId, CancellationToken cancellationToken) => runner.RunAsync(testId, cancellationToken);
+}
+
+/// <summary>Hourly: deletes AI connection tests older than 24 hours.</summary>
+public sealed class AiConnectionTestCleanupJob(Verso.Application.Connections.AiConnectionTestRunner runner)
 {
     [AutomaticRetry(Attempts = 0)]
     public Task RunAsync(CancellationToken cancellationToken) => runner.CleanupAsync(cancellationToken);

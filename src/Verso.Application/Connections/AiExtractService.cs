@@ -9,8 +9,7 @@ namespace Verso.Application.Connections;
 /// <summary>
 /// Worker side of the Extract fields step (ADR 0027). <see cref="ReadTextAsync"/> turns a staged file into text (PDF through <see cref="IPdfTextReader"/>, its
 /// form field values first (ADR 0066), its scanned pages and PNG / JPEG images through <see cref="IOcrReader"/> (ADR 0068), text files as strict UTF-8).
-/// <see cref="RunAsync"/> resolves the API connection exactly as Fetch from API does (active, stored addresses
-/// valid, hosts allowed, secret decrypted last), posts one chat-completions request and returns the model's JSON object. Failures are results with a code, never
+/// <see cref="RunAsync"/> asks the model through <see cref="AiModelClient"/> (the connection's checks, one chat-completions request) and returns its JSON object. Failures are results with a code, never
 /// exceptions (except cancellation); nothing here logs the text, the answer or the secret.
 /// </summary>
 /// <remarks>
@@ -18,7 +17,8 @@ namespace Verso.Application.Connections;
 /// Without <paramref name="ocr"/> (the API, tests) scanned pages are not read: a PDF that is only a scan is <c>extract.no_text</c> and an image is
 /// <c>ocr.not_configured</c>.
 /// </remarks>
-public sealed class AiExtractService(IVersoDbContext db, ISecretProtector secrets, IAiChatSender sender, IPdfTextReader pdf, ApiConnectionOptions options, AiExtractDevModel? devModel = null, IOcrReader? ocr = null) : IAiExtract
+public sealed class AiExtractService(IVersoDbContext db, ISecretProtector secrets, IAiChatSender sender, IPdfTextReader pdf, ApiConnectionOptions options, AiExtractDevModel? devModel = null, IOcrReader? ocr = null,
+    AiConnectionOptions? ai = null, TimeProvider? clock = null) : IAiExtract
 {
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
@@ -299,7 +299,7 @@ public sealed class AiExtractService(IVersoDbContext db, ISecretProtector secret
             return AiExtractResult.Failure("api.bad_request", retryable: false);
         }
 
-        return await AskAsync(request.ConnectionKey, ExtractFieldsStep.RequestBody(request.Model, request.Fields, request.DocumentText), timeout, ct);
+        return await AskAsync(request.ConnectionKey, request.Model, ExtractFieldsStep.RequestBody(request.Model, request.Fields, request.DocumentText), request.Use, timeout, ct);
     }
 
     public async Task<AiExtractResult> ClassifyAsync(AiClassifyRequest request, CancellationToken ct)
@@ -312,7 +312,7 @@ public sealed class AiExtractService(IVersoDbContext db, ISecretProtector secret
             return AiExtractResult.Failure("api.bad_request", retryable: false);
         }
 
-        return await AskAsync(request.ConnectionKey, ClassifyDocumentStep.RequestBody(request.Model, request.Categories, request.DocumentText), timeout, ct);
+        return await AskAsync(request.ConnectionKey, request.Model, ClassifyDocumentStep.RequestBody(request.Model, request.Categories, request.DocumentText), request.Use, timeout, ct);
     }
 
     public async Task<AiExtractResult> DraftAsync(AiDraftRequest request, CancellationToken ct)
@@ -325,67 +325,16 @@ public sealed class AiExtractService(IVersoDbContext db, ISecretProtector secret
             return AiExtractResult.Failure("api.bad_request", retryable: false);
         }
 
-        return await AskAsync(request.ConnectionKey, DraftTextStep.RequestBody(request.Model, request.Instructions, request.Facts, request.MaxWords), timeout, ct);
+        return await AskAsync(request.ConnectionKey, request.Model, DraftTextStep.RequestBody(request.Model, request.Instructions, request.Facts, request.MaxWords), request.Use, timeout, ct);
     }
 
-    /// <summary>
-    /// What every AI step shares: the connection (or, in Development, the local model server), one chat-completions POST of <paramref name="body"/>, and the
-    /// answer's message content read as a JSON object. Failures are codes; the body and the answer are never logged.
-    /// </summary>
-    private async Task<AiExtractResult> AskAsync(string connectionKey, string body, TimeSpan timeout, CancellationToken ct)
-    {
-        ApiConnectionSettings settings;
-        if (devModel is not null)
-        {
-            // Development only: the developer's local model server, no authentication, no stored connection or secret involved.
-            settings = new ApiConnectionSettings(devModel.BaseUrl.ToString(), "", ApiAuthTypes.None, "", "", "", "", timeout);
-        }
-        else
-        {
-            var (connection, problem) = await ApiConnectionResolver.FindAsync(db, options, connectionKey, ct);
-            if (connection is null)
-            {
-                return AiExtractResult.Failure(problem!, retryable: false);
-            }
-
-            var (resolved, secretProblem) = ApiConnectionResolver.Settings(connection, secrets, timeout);
-            if (resolved is null)
-            {
-                return AiExtractResult.Failure(secretProblem!, retryable: false);
-            }
-
-            settings = resolved;
-        }
-
-        ApiFetchResult answered;
-        try
-        {
-            answered = await sender.PostAsync(settings, ExtractFieldsStep.ChatPath, body, ExtractFieldsStep.MaxResponseBytes, timeout, ct);
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            return AiExtractResult.Failure("api.timeout", retryable: true);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            return AiExtractResult.Failure("api.unreachable", retryable: true); // a sender should not throw; if it does, say nothing about why
-        }
-
-        if (!answered.Ok)
-        {
-            return AiExtractResult.Failure(answered.Code!, answered.Retryable, answered.DurationMs);
-        }
-
-        if (answered.HttpStatus == 404)
-        {
-            return AiExtractResult.Failure("ai.endpoint_not_found", retryable: false, answered.DurationMs);
-        }
-
-        return Interpret(answered.Body, answered.DurationMs);
-    }
+    private Task<AiExtractResult> AskAsync(string connectionKey, string model, string body, AiUse? use, TimeSpan timeout, CancellationToken ct) =>
+        new AiModelClient(db, secrets, sender, options, ai ?? new AiConnectionOptions(), clock ?? TimeProvider.System, devModel)
+            .AskAsync(connectionKey, model, body, use, ExtractFieldsStep.MaxResponseBytes, timeout, ct);
 
     /// <summary>
     /// The OpenAI chat-completions answer: <c>choices[0].message.content</c> must hold a JSON object; <c>finish_reason: "length"</c> means it was cut off.
+    /// A provider's content filter and a model that declines are answers of their own (ADR 0087): the same request would normally end the same way.
     /// </summary>
     internal static AiExtractResult Interpret(JsonElement? body, long durationMs)
     {
@@ -396,9 +345,21 @@ public sealed class AiExtractService(IVersoDbContext db, ISecretProtector secret
             return AiExtractResult.Failure("ai.bad_answer", retryable: false, durationMs);
         }
 
-        if (choice.TryGetProperty("finish_reason", out var finish) && finish.ValueKind == JsonValueKind.String && finish.GetString() == "length")
+        var usage = root.TryGetProperty("usage", out var u) && u.ValueKind == JsonValueKind.Object ? u : default;
+        AiExtractResult Failed(string code) => AiExtractResult.Failure(code, retryable: false, durationMs) with { PromptTokens = Tokens(usage, "prompt_tokens"), AnswerTokens = Tokens(usage, "completion_tokens") };
+
+        switch (choice.TryGetProperty("finish_reason", out var finish) && finish.ValueKind == JsonValueKind.String ? finish.GetString() : null)
         {
-            return AiExtractResult.Failure("ai.answer_truncated", retryable: false, durationMs);
+            case "content_filter":
+                return Failed("ai.content_filtered");
+            case "length":
+                return Failed("ai.answer_truncated");
+        }
+
+        if (choice.TryGetProperty("message", out var said) && said.ValueKind == JsonValueKind.Object
+            && said.TryGetProperty("refusal", out var refusal) && refusal.ValueKind == JsonValueKind.String && refusal.GetString()!.Length > 0)
+        {
+            return Failed("ai.refused");
         }
 
         var content = choice.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.Object
@@ -406,7 +367,10 @@ public sealed class AiExtractService(IVersoDbContext db, ISecretProtector secret
                 ? c.GetString()
                 : null;
         return ExtractFieldsStep.ParseAnswer(content) is { } answer
-            ? AiExtractResult.Success(answer, durationMs)
-            : AiExtractResult.Failure("ai.bad_answer", retryable: false, durationMs);
+            ? AiExtractResult.Success(answer, durationMs) with { PromptTokens = Tokens(usage, "prompt_tokens"), AnswerTokens = Tokens(usage, "completion_tokens") }
+            : Failed("ai.bad_answer");
     }
+
+    private static int? Tokens(JsonElement usage, string name) =>
+        usage.ValueKind == JsonValueKind.Object && usage.TryGetProperty(name, out var n) && n.ValueKind == JsonValueKind.Number && n.TryGetInt32(out var count) ? count : null;
 }

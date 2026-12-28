@@ -55,6 +55,8 @@ public interface IVersoDbContext
     DbSet<FolderWatch> FolderWatches { get; }
     DbSet<FolderFile> FolderFiles { get; }
     DbSet<FolderAccessTest> FolderAccessTests { get; }
+    DbSet<Verso.Domain.Connections.AiConnection> AiConnections { get; }
+    DbSet<Verso.Domain.Connections.AiConnectionTest> AiConnectionTests { get; }
     DbSet<Verso.Domain.Connections.MappingSuggestion> MappingSuggestions { get; }
     DbSet<Verso.Domain.Assistant.AssistantMessage> AssistantMessages { get; }
     DbSet<Upload> Uploads { get; }

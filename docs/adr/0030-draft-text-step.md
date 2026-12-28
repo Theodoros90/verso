@@ -1,6 +1,7 @@
 # ADR 0030: Draft text step (a local AI model drafts a short text from chosen facts; a person always reviews it)
 
 - Status: accepted (implemented 2026-12-03, awaiting acceptance).
+- **Changed by [ADR 0087](0087-ai-provider-connections.md) (2026-12-28):** the model is reached through an AI connection: a server inside the bank or, when an administrator allows it, Azure OpenAI. An API connection still works, only for a server with a private or listed address.
 - Requested by the product owner on 2026-12-03 ("yes start Draft text"), the third of the remaining AI assistance steps. When choosing the steps, the owner accepted the description "generated text could reach customers, so it would always go through review"; this ADR makes that a rule the validator enforces. It reuses ADR 0027's setup (the bank's model server through an API connection, or the Development local model of addendum 1) and ADR 0029's Human review for the review. No package, no migration, no endpoint change.
 
 ## Context

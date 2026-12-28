@@ -1,6 +1,7 @@
 # ADR 0045: Assistant (a local AI model answers questions about the workspace)
 
 - Status: accepted (stage 1 implemented 2026-12-14, awaiting acceptance).
+- **Changed by [ADR 0087](0087-ai-provider-connections.md) (2026-12-28):** the model is reached through an AI connection: a server inside the bank or, when an administrator allows it, Azure OpenAI. An API connection still works, only for a server with a private or listed address.
 - Requested by the product owner on 2026-12-14 ("start to implement assistant, see the design"). The owner decided the same day:
   1. **What the model may see:** run failures, template and workflow structure, counts and archive metadata, **and** run data values.
   2. **Changes:** the assistant may **propose changes that the person confirms**.

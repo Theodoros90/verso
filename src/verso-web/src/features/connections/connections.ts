@@ -5,12 +5,13 @@ export const CONNECTION_GROUPS = [
   { name: 'Data sources', description: 'Where document data comes from' },
   { name: 'Delivery channels', description: 'Where finished documents go' },
   { name: 'Signing & storage', description: 'Sealing, retention and copies' },
+  { name: 'AI models', description: 'What reads documents and drafts text' },
 ] as const
 
 export type ConnectionGroup = (typeof CONNECTION_GROUPS)[number]['name']
 export type ConnectionHealth = 'ok' | 'warn' | 'err'
 
-export const AUTH_METHODS = ['OAuth 2.0 client credentials', 'API key', 'Bearer token', 'Mutual TLS', 'Managed identity', 'SSH key', 'SMTP credentials', 'Database login', 'HTTP API', 'SMS (Brevo)', 'Mailbox (Email inbox)', 'SFTP (SSH)', 'FTPS (FTP over TLS)', 'Printer (IPP)', 'E-signature (DocuSign)', 'Certificate'] as const
+export const AUTH_METHODS = ['OAuth 2.0 client credentials', 'API key', 'Bearer token', 'Mutual TLS', 'Managed identity', 'SSH key', 'SMTP credentials', 'Database login', 'HTTP API', 'SMS (Brevo)', 'Mailbox (Email inbox)', 'SFTP (SSH)', 'FTPS (FTP over TLS)', 'Printer (IPP)', 'E-signature (DocuSign)', 'AI provider', 'Certificate'] as const
 
 
 export interface Connection {

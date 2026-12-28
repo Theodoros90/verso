@@ -6,6 +6,12 @@ using Verso.Application.Connections;
 
 namespace Verso.Infrastructure.Connections;
 
+/// <summary>Raised when a model server inside the bank resolves to an address outside it (ADR 0087).</summary>
+public sealed class AddressNotInternalException : Exception
+{
+    public AddressNotInternalException() : base("The address is not inside the bank.") { }
+}
+
 /// <summary>Raised when an address resolves to somewhere Verso never connects to.</summary>
 public sealed class BlockedAddressException : Exception
 {

@@ -229,6 +229,19 @@ public sealed class ClassifyDocumentExecutionTests(MigratedDatabaseFixture fixtu
     }
 
     [Fact]
+    public async Task A_blocked_document_leaves_by_failed()
+    {
+        _model.Failure = AiExtractResult.Failure("ai.content_filtered", retryable: false);
+
+        var (id, done) = await UploadAndRunAsync("Some document.");
+
+        Assert.Equal(("Rejected", "data.classify_invalid"), (done.GetProperty("status").GetString(), done.GetProperty("failureCode").GetString()));
+        var use = Assert.Single(_model.ClassifyRequests).Use!;
+        Assert.Equal((AiUse.ClassifyDocument, id.ToString()), (use.Feature, use.EntityId));
+        Assert.NotNull(use.WorkflowId);
+    }
+
+    [Fact]
     public async Task A_bad_answer_fails_the_run_at_once()
     {
         _model.Failure = AiExtractResult.Failure("ai.bad_answer", retryable: false);

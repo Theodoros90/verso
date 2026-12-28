@@ -34,6 +34,7 @@ const message = (extra: Partial<AssistantMessageDto> = {}): AssistantMessageDto 
 const assistant = (extra: Partial<AssistantDto> = {}): AssistantDto => ({
   enabled: true,
   model: 'qwen2.5:7b-instruct',
+  provider: null,
   seen: { templates: 4, workflows: 3, runs24h: 26, problems24h: 2, archived30d: 120, runData: true },
   conversation: [],
   ...extra,
@@ -67,6 +68,13 @@ function renderPage() {
 }
 
 describe('AssistantPage', () => {
+  it('says where the answers come from: the bank, or a cloud provider outside it', async () => {
+    stubApi(assistant({ provider: 'azure-openai', model: 'gpt-main' }))
+    renderPage()
+    expect(await screen.findByText(/go to Azure OpenAI, outside the bank \(gpt-main\)/)).toBeInTheDocument()
+    expect(screen.queryByText(/your bank’s own model server/)).not.toBeInTheDocument()
+  })
+
   it('says when it is not set up and takes no question', async () => {
     stubApi(assistant({ enabled: false, model: null }))
     renderPage()

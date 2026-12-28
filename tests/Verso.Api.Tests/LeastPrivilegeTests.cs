@@ -325,6 +325,41 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
     }
 
     [Fact]
+    public async Task AiConnectionTest_RunsUnderTheApiAndWorkerRoles_WithItsAudit()
+    {
+        using var client = grants.Api.CreateClient();
+        var key = $"lpai-{Guid.NewGuid():N}"[..20];
+        using var created = await client.PostAsJsonAsync(new Uri("/api/v1/ai-connections", UriKind.Relative), new                       // API: create, encrypted key
+        {
+            key, name = "LP ai", provider = "azure-openai", address = "lp-ai.openai.azure.com", authType = "api-key", secret = "lp-ai-key-not-real",
+            models = new[] { new { name = "m-1", label = "", kind = "standard" } }, processingLocation = "EU",
+        });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = (await ExecutionTestKit.ReadAsync(created)).GetProperty("id").GetGuid();
+        using var test = await client.PostAsJsonAsync(new Uri($"/api/v1/ai-connections/{id}/tests", UriKind.Relative), new { model = "m-1" }); // API: request a test
+        Assert.Equal(HttpStatusCode.Accepted, test.StatusCode);
+        var testId = (await ExecutionTestKit.ReadAsync(test)).GetProperty("id").GetGuid();
+
+        const string completion = """{ "choices": [ { "finish_reason": "stop", "message": { "content": "{ \"invoiceNumber\": \"TEST-1001\", \"total\": 12.5 }" } } ] }""";
+        var handler = new ApiFetchTests.FakeHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(completion, System.Text.Encoding.UTF8, "application/json") }));
+        var protector = grants.BaseFactory.Services.GetRequiredService<ISecretProtector>();
+        AiConnectionTestRunner Runner(Verso.Application.IVersoDbContext db, TimeProvider clock) => new(
+            db, new AiModelClient(db, protector, new Verso.Infrastructure.Connections.HttpAiChatSender(() => handler), new ApiConnectionOptions(), new AiConnectionOptions { CloudEnabled = true }, clock), clock);
+        await using (var db = grants.WorkerDb())
+        {
+            await Runner(db, TimeProvider.System).RunAsync(testId, CancellationToken.None); // Worker: read, audit, send (fake), record
+            Assert.Equal(2, db.AuditEntries.Count(a => a.EntityId == testId.ToString() && a.Action.StartsWith("AiCloudRequest")));
+        }
+
+        using var done = await client.GetAsync(new Uri($"/api/v1/ai-connections/tests/{testId}", UriKind.Relative));
+        Assert.Equal("Succeeded", (await ExecutionTestKit.ReadAsync(done)).GetProperty("status").GetString());
+        await using (var db = grants.WorkerDb())
+        {
+            Assert.True(await Runner(db, new ShiftedClock(TimeSpan.FromDays(2))).CleanupAsync(CancellationToken.None) >= 1); // Worker: cleanup
+        }
+    }
+
+    [Fact]
     public async Task SmsConnectionTest_RunsUnderTheApiAndWorkerRoles()
     {
         using var client = grants.Api.CreateClient();
@@ -879,6 +914,11 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
     [InlineData(LeastPrivilegeFixture.WorkerUser, "UPDATE [connections].[FtpsConnections] SET [AllowReading] = 1")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "UPDATE [connections].[FtpsConnections] SET [AllowUploads] = 1")]
     [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[FtpsConnectionTests]")]
+    [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[AiConnections]")]
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "DELETE FROM [connections].[AiConnections]")]
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "UPDATE [connections].[AiConnections] SET [AllowAssistant] = 1")]
+    [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[AiConnectionTests]")]
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "INSERT INTO [connections].[AiConnectionTests] ([Id], [ConnectionId], [ConnectionKey], [Model], [Status], [RequestedBy], [RequestedAt]) VALUES (NEWID(), NEWID(), N'x', N'm', N'Queued', N'x', SYSDATETIMEOFFSET())")]
     [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[PrinterConnections]")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "DELETE FROM [connections].[PrinterConnections]")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "UPDATE [connections].[PrinterConnections] SET [AllowPrinting] = 1")]
