@@ -397,7 +397,7 @@ public sealed partial class ExecutionEngine(
             {
                 await RestoreAsync(run, node, step, shutdown);
             }
-            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.RunCommand or NodeCatalog.CallProcedure or NodeCatalog.FetchApi or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.WaitBranches or NodeCatalog.DeliverApi or NodeCatalog.CallSoap or NodeCatalog.RequestSignature or NodeCatalog.ProtectPdf)
+            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.RunCommand or NodeCatalog.CallProcedure or NodeCatalog.FetchApi or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiPrompt or NodeCatalog.WaitBranches or NodeCatalog.DeliverApi or NodeCatalog.CallSoap or NodeCatalog.RequestSignature or NodeCatalog.ProtectPdf)
             {
                 // A query read again (or an API fetched again) on resume can fail for reasons outside the run (the database is down, the row is gone). The step stays Succeeded
                 // (it did succeed); the run fails technically, so an operator retry resumes here and reads again.
@@ -814,6 +814,7 @@ public sealed partial class ExecutionEngine(
         or (NodeCatalog.AiExtract, "failed" or "needs-review")
         or (NodeCatalog.AiClassify, ClassifyDocumentStep.Failed or ClassifyDocumentStep.Unsure)
         or (NodeCatalog.AiDraft, DraftTextStep.Failed)
+        or (NodeCatalog.AiPrompt, AiPromptStep.Failed or AiPromptStep.NeedsReview)
         or (NodeCatalog.LookupEnrich, "failed" or "missing")
         or (NodeCatalog.Deduplicate, "failed")
         or (NodeCatalog.AssemblePack, "failed")
@@ -1079,6 +1080,7 @@ public sealed partial class ExecutionEngine(
         NodeCatalog.AiExtract => ExtractFieldsAsync(run, node, ct),
         NodeCatalog.AiClassify => ClassifyDocumentAsync(run, node, ct),
         NodeCatalog.AiDraft => DraftTextAsync(run, node, ct),
+        NodeCatalog.AiPrompt => RunPromptAsync(run, node, ct),
         NodeCatalog.PrintQueue => PrintQueueAsync(run, node, ct),
         NodeCatalog.UploadSftp => UploadSftpStep.IsReal(node.Config) ? UploadSftpAsync(run, node, ct) : Task.FromResult(UploadSftp(node)),
         NodeCatalog.WriteMetadata => WriteMetadataAsync(run, node, ct),
@@ -2625,6 +2627,83 @@ public sealed partial class ExecutionEngine(
 
         run.Data = WithResult(run.Data, QuerySetting(node, "resultName"), new JsonObject { ["text"] = text }, "draft.data_not_object");
         return new Outcome(DraftTextStep.Drafted, new { connection, provider = answered.Provider, model, words, truncated, durationMs = answered.DurationMs, tokens = TokensOf(answered), facts = facts.Select(f => f.Label), text });
+    }
+
+    /// <summary>
+    /// Run AI prompt (ADR 0089): sends the author's prompt with the values it names (only those) and maybe the run's document, and checks the answer's types,
+    /// choices and required fields. The answer is merged under the result name. No issue: 'answered'; a missing or refused value, a cut text or document, or a
+    /// scanned document: 'needs-review' (the run ends Rejected unless handled). A value the data doesn't have, too much data or an unusable document: 'failed',
+    /// nothing is sent. The result holds the paths and the answer; never the values sent, the document's text or the raw answer.
+    /// </summary>
+    private async Task<Outcome> RunPromptAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        var prompt = QuerySetting(node, "prompt");
+        var (paths, promptProblem) = AiPromptStep.ParsePrompt(prompt);
+        var (fields, answerProblem) = AiPromptStep.ParseAnswer(QuerySetting(node, "answer"));
+        if ((promptProblem ?? answerProblem) is { } problem)
+        {
+            throw new StepException("prompt.bad_settings", problem, retryable: false); // checked at publish: only a definition changed outside Verso gets here
+        }
+
+        EnsureRecord(run.Data, "prompt.data_not_object");
+        var (values, unusable) = AiPromptStep.Resolve(paths, run.Data);
+        if (unusable.Count > 0)
+        {
+            return new Outcome(AiPromptStep.Failed, new { issues = unusable });
+        }
+
+        DocumentText? document = null;
+        if (QuerySetting(node, "source") is ExtractFieldsStep.SourceUpload or ExtractFieldsStep.SourceAttachment)
+        {
+            var source = await ExtractSourceAsync(run, node, ct);
+            if (source.Issue is { } missing)
+            {
+                return new Outcome(AiPromptStep.Failed, new { issues = new[] { missing } });
+            }
+
+            document = await ReadDocumentAsync(source, ct);
+            if (document.Problem is { } unreadable)
+            {
+                return new Outcome(AiPromptStep.Failed, new { issues = new[] { new ExtractIssue(null, unreadable, ExtractTextMessage(unreadable)) } });
+            }
+        }
+
+        var connection = QuerySetting(node, "connection");
+        var model = QuerySetting(node, "model");
+        var timeout = TimeSpan.FromSeconds(Math.Clamp(QueryNumber(node, "timeoutSeconds", ExtractFieldsStep.DefaultTimeoutSeconds), ExtractFieldsStep.MinTimeoutSeconds, ExtractFieldsStep.MaxTimeoutSeconds));
+        AiExtractResult answered;
+        try
+        {
+            answered = await aiExtract.PromptAsync(new AiPromptRequest(connection, model, prompt, fields, values, document?.Text, timeout) { Use = Use(AiUse.RunPrompt, run, node) }, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new StepException("api.unreachable", AiExtractMessages.For("api.unreachable"), retryable: false); // unexpected; its text is not kept
+        }
+
+        if (answered.Declined)
+        {
+            return new Outcome(AiPromptStep.Failed, DeclinedResult(connection, model, answered));
+        }
+
+        if (!answered.Ok)
+        {
+            throw new StepException(answered.Code!, answered.Message ?? AiExtractMessages.For(answered.Code!), answered.Retryable);
+        }
+
+        var (answer, issues) = AiPromptStep.Check(fields, answered.Answer!.Value);
+        if (document is { Truncated: true })
+        {
+            issues.Add(new ExtractIssue(null, "truncated", ExtractFieldsStep.MessageFor(null, "truncated")));
+        }
+
+        issues.AddRange(ExtractFieldsStep.OcrIssues(document?.Ocr, ExtractFieldsStep.OcrReviewAlways));
+        run.Data = WithResult(run.Data, QuerySetting(node, "resultName"), answer.DeepClone(), "prompt.data_not_object");
+        return new Outcome(issues.Count == 0 ? AiPromptStep.Answered : AiPromptStep.NeedsReview, new
+        {
+            connection, provider = answered.Provider, model, durationMs = answered.DurationMs, tokens = TokensOf(answered), paths,
+            characters = document?.Characters, pages = document?.Pages, truncated = document?.Truncated ?? false, ocr = OcrResult(document?.Ocr), fields = answer, issues,
+        });
     }
 
     /// <summary>Who asks the model, for the AI connection's permissions and the audit of requests that leave the bank (ADR 0087).</summary>
@@ -5009,6 +5088,13 @@ public sealed partial class ExecutionEngine(
                 ?? throw new StepException("extract.restore", $"Step '{node.Title}' extracted values before, but they can't be found in its result.", retryable: false),
                 "extract.data_not_object");
         }
+        else if (node.Type == NodeCatalog.AiPrompt && step.OutputPort is AiPromptStep.Answered or AiPromptStep.NeedsReview)
+        {
+            // The model is never asked twice (ADR 0089): the checked answer is in the step's result; a Human review then merges the person's version over it.
+            run.Data = WithResult(run.Data, QuerySetting(node, "resultName"), StoredExtraction(step)
+                ?? throw new StepException("prompt.restore", $"Step '{node.Title}' got an answer before, but it can't be found in its result.", retryable: false),
+                "prompt.data_not_object");
+        }
 
     }
 
@@ -5191,6 +5277,15 @@ public sealed partial class ExecutionEngine(
                 break;
             case (NodeCatalog.AiDraft, DraftTextStep.Failed):
                 execution.Reject("data.draft_invalid", $"The data can't give the facts step '{last.Title}' needs (see its issues).", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
+            case (NodeCatalog.AiPrompt, AiPromptStep.Failed):
+                execution.Reject("data.prompt_invalid", $"The data or the document can't be used in step '{last.Title}' (see its issues).", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
+            case (NodeCatalog.AiPrompt, AiPromptStep.NeedsReview):
+                // Never a success: an incomplete answer nobody checked must not flow on (ADR 0089).
+                execution.Reject("data.prompt_needs_review", $"The answer of step '{last.Title}' is incomplete or doubtful and needs a person's review (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
             case (NodeCatalog.AiClassify, ClassifyDocumentStep.Failed):

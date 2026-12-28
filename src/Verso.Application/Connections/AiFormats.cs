@@ -150,7 +150,8 @@ public static class AiFormats
         {
             if (schema[name] is { } value)
             {
-                result[name] = value.DeepClone();
+                // Google's enum holds text only; "may be empty" is said by nullable.
+                result[name] = name == "enum" ? new JsonArray([.. value.AsArray().Where(v => v is not null).Select(v => v!.DeepClone())]) : value.DeepClone();
             }
         }
 

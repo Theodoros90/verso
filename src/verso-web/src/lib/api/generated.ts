@@ -22,6 +22,7 @@ export interface AiConnectionDto {
   updatedBy: string
   requestTemplate: string
   answerPath: string
+  allowPrompts: boolean
 }
 
 export interface AiConnectionOptionDto {
@@ -32,6 +33,7 @@ export interface AiConnectionOptionDto {
   allWorkflows: boolean
   workflowIds: string[]
   allowsMappings: boolean
+  allowsPrompts: boolean
 }
 
 export interface AiConnectionTestDto {
@@ -1050,6 +1052,7 @@ export interface SaveAiConnectionRequest {
   allowAssistant: boolean | null
   requestTemplate?: string | null
   answerPath?: string | null
+  allowPrompts?: boolean | null
 }
 
 export interface SaveApiConnectionRequest {

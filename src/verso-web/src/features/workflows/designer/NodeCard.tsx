@@ -1,5 +1,5 @@
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
-import { Archive, Check, CircleCheck, CircleDashed, CircleX, Hourglass, LoaderCircle, TriangleAlert, ArrowLeftRight, CalendarClock, Circle, CloudDownload, Clock, CopyCheck, Database, DatabaseZap, ClipboardList, FileBraces, FileLock, FileCode, FileCode2, Files, FilePenLine, Folders, FolderOutput, FileSignature, FileText, LayoutTemplate, Link, FolderInput, FolderSync, GitBranch, GitFork, GitMerge, Inbox, Merge, Mail, MessageSquareText, MousePointerClick, PencilLine, PenLine, Printer, Repeat, Reply, ScanEye, ScanText, Send, Server, Shuffle, ShieldCheck, Search, Split, SquareFunction, SquareTerminal, Stamp, TableProperties, Tags, Upload, UserCheck, Webhook, Sheet, FileSpreadsheet, Table, type LucideIcon } from 'lucide-react'
+import { Archive, Check, CircleCheck, CircleDashed, CircleX, Hourglass, LoaderCircle, TriangleAlert, ArrowLeftRight, CalendarClock, Circle, CloudDownload, Clock, CopyCheck, Database, DatabaseZap, ClipboardList, FileBraces, FileLock, FileCode, FileCode2, Files, FilePenLine, Folders, FolderOutput, FileSignature, FileText, LayoutTemplate, Link, FolderInput, FolderSync, GitBranch, GitFork, GitMerge, Inbox, Merge, Mail, MessageSquareText, MousePointerClick, PencilLine, PenLine, Printer, Repeat, Reply, ScanEye, ScanText, Send, Server, Shuffle, ShieldCheck, Search, Sparkles, Split, SquareFunction, SquareTerminal, Stamp, TableProperties, Tags, Upload, UserCheck, Webhook, Sheet, FileSpreadsheet, Table, type LucideIcon } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 import type { NodeTypeDto, WorkflowIssueDto } from '@/lib/api/generated'
@@ -86,6 +86,7 @@ export const NODE_ICONS: Record<string, LucideIcon> = {
   'ai-classify': Tags,
   'human-review': ScanEye,
   'ai-draft': PenLine,
+  'ai-prompt': Sparkles,
 }
 
 /** The one-line summary of a Classify document step: its model and how many categories it sorts into (ADR 0028). */
@@ -238,6 +239,16 @@ export function NodeCard({ data, selected }: NodeProps<VersoFlowNode>) {
           <span className="inline-flex items-center rounded-full bg-warn-soft px-1.5 py-px text-[11px] font-medium text-warn">Reviewed by a person</span>
           <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-3">
             draft: {typeof node.config.model === 'string' && node.config.model.trim() ? node.config.model.trim() : '(no model)'}
+          </span>
+        </div>
+      )}
+      {node.type === 'ai-prompt' && (
+        <div className="flex items-center gap-1.5 px-2.5 pb-1.5">
+          <span className={`inline-flex items-center rounded-full px-1.5 py-px text-[11px] font-medium ${node.config.review === 'not-needed' ? 'bg-surface-2 text-ink-2' : 'bg-warn-soft text-warn'}`}>
+            {node.config.review === 'not-needed' ? 'Not reviewed' : 'Reviewed by a person'}
+          </span>
+          <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-3">
+            prompt: {typeof node.config.model === 'string' && node.config.model.trim() ? node.config.model.trim() : '(no model)'}
           </span>
         </div>
       )}

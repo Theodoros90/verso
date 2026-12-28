@@ -349,9 +349,14 @@ public static class GraphValidator
                 issues.AddRange(FolderRules(node, locations));
             }
 
-            if (type.Type is NodeCatalog.AiExtract or NodeCatalog.AiClassify && ExtractSourceProblem(definition, node) is { } sourceProblem)
+            if (type.Type is NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiPrompt && ExtractSourceProblem(definition, node) is { } sourceProblem)
             {
                 issues.Add(new(Error, "config.invalid", sourceProblem, NodeId: node.Id, Field: "source"));
+            }
+
+            if (type.Type == NodeCatalog.AiPrompt)
+            {
+                issues.AddRange(AiPromptRules(definition, node, loops));
             }
 
             if (type.Type == NodeCatalog.AiDraft && DraftReviewProblem(definition, node) is { } reviewProblem)
@@ -450,6 +455,14 @@ public static class GraphValidator
                 {
                     yield return new(Warning, "protect.password_used_elsewhere",
                         $"This review shows the generated PDF password ('{needle}') to the reviewer and keeps it in its step result. Review another field.", NodeId: other.Id);
+                    continue;
+                }
+
+                // A prompt may name the whole group that holds the password (ADR 0089).
+                if (other.Type == NodeCatalog.AiPrompt && Executions.AiPromptStep.ParsePrompt(Setting(other.Config, "prompt")).Paths.Any(HoldsPassword))
+                {
+                    yield return new(Warning, "protect.password_used_elsewhere",
+                        $"This prompt sends the generated PDF password ('{needle}') to the AI model. Remove '{resultName}' from the prompt.", NodeId: other.Id, Field: "prompt");
                     continue;
                 }
 
@@ -669,6 +682,51 @@ public static class GraphValidator
             : $"The Human review after this step must review the draft: set its 'Values to review' to '{resultName}'.";
     }
 
+    /// <summary>
+    /// Run AI prompt (ADR 0089): Verso can't tell whether an answer is true, so both outputs that carry one must lead straight to a Human review of it. Only an
+    /// answer made of fixed choices may go on without a person, and the author is told so.
+    /// </summary>
+    private static IEnumerable<WorkflowIssueDto> AiPromptRules(ParsedDefinition definition, WorkflowNode node, IReadOnlyList<LoopInfo> loops)
+    {
+        if (loops.Any(l => l.Body.Contains(node.Id)))
+        {
+            yield return new(Warning, "prompt.in_loop", "This step sends one request to the model for every item of the loop. A long list takes time and, with a cloud provider, costs money.", NodeId: node.Id);
+        }
+
+        if (Setting(node.Config, "review") == Executions.AiPromptStep.ReviewNotNeeded)
+        {
+            var (fields, problem) = Executions.AiPromptStep.ParseAnswer(Setting(node.Config, "answer"));
+            if (problem is not null)
+            {
+                yield break; // reported on the answer itself
+            }
+
+            yield return Executions.AiPromptStep.OnlyChoices(fields)
+                ? new(Warning, "prompt.not_reviewed", "Nobody checks this answer, and the model can be wrong. Don't let it decide about a customer on its own.", NodeId: node.Id, Field: "review")
+                : new(Error, "prompt.review_text", "Only an answer made of yes-no and choice fields can go on without a review. Choose 'A person always reviews it', or remove the other fields.", NodeId: node.Id, Field: "review");
+            yield break;
+        }
+
+        var resultName = Setting(node.Config, "resultName");
+        foreach (var (port, label) in new[] { (Executions.AiPromptStep.Answered, "Answered"), (Executions.AiPromptStep.NeedsReview, "Needs review") })
+        {
+            if (definition.Edges.FirstOrDefault(e => e.Source == node.Id && e.SourcePort == port) is not { } edge)
+            {
+                continue;
+            }
+
+            var target = definition.Nodes.FirstOrDefault(n => n.Id == edge.Target);
+            if (target?.Type != NodeCatalog.HumanReviewStep)
+            {
+                yield return new(Error, "prompt.review_required", $"A person must read the answer before it is used: connect '{label}' straight to a Human review step.", NodeId: node.Id, Port: port);
+            }
+            else if (Setting(target.Config, "field") != resultName)
+            {
+                yield return new(Error, "prompt.review_required", $"The Human review after '{label}' must review the answer: set its 'Values to review' to '{resultName}'.", NodeId: node.Id, Port: port);
+            }
+        }
+    }
+
     /// <summary>A real Wait for event (ADR 0036): a timeout or an unusable key ends the run as Rejected when its output is not connected.</summary>
     private static string UnconnectedRealWait(PortDto port) => port.Id == Executions.WaitEventStep.Failed
         ? "A missing key, a list or a group will end the run as Rejected."
@@ -689,6 +747,8 @@ public static class GraphValidator
         (NodeCatalog.ApprovalStep, "rejected") => "A declined approval will end the run as Rejected.",
         (NodeCatalog.HumanReviewStep, "rejected") => "A declined review will end the run as Rejected.",
         (NodeCatalog.AiDraft, "failed") => "Data that can't give a fact (a missing value, a list or a group) will end the run as Rejected.",
+        (NodeCatalog.AiPrompt, "needs-review") => "An incomplete or doubtful answer will end the run as Rejected. Connect it to a Human review so a person completes it.",
+        (NodeCatalog.AiPrompt, "failed") => "A value the data doesn't have, or a document that can't be used, will end the run as Rejected.",
         (NodeCatalog.ForEach, "empty") => "An empty list ends the run here: nothing is repeated.",
         (NodeCatalog.Deduplicate, "duplicate") => "Duplicate records end the run here.",
         (NodeCatalog.Deduplicate, "failed") => "A missing key, a list or a group will end the run as Rejected.",
@@ -997,6 +1057,36 @@ public static class GraphValidator
                 if (factsText.Trim().Length > 0 && Executions.DraftTextStep.ParseFacts(factsText).Problem is { } factsProblem)
                 {
                     yield return new(Error, "config.invalid", factsProblem, NodeId: node.Id, Field: "facts"); // blank: reported once, by the schema check
+                }
+
+                break;
+
+            case NodeCatalog.AiPrompt:
+                // Connection key, model, source and limits are checked by the schema; the trigger by ExtractSourceProblem; the review by AiPromptRules.
+                if (Setting(c, "resultName") == "iteration")
+                {
+                    yield return new(Error, "config.invalid", "'iteration' is reserved for For each loops; choose another result name.", NodeId: node.Id, Field: "resultName");
+                }
+
+                // Blank or too long: reported once, by the schema check.
+                if (Setting(c, "prompt") is var promptText && promptText.Trim().Length > 0 && promptText.Length <= Executions.AiPromptStep.MaxPromptLength)
+                {
+                    var (promptPaths, promptProblem) = Executions.AiPromptStep.ParsePrompt(promptText);
+                    if (promptProblem is null && promptPaths.Count == 0 && Setting(c, "source") is "" or Executions.AiPromptStep.SourceNone)
+                    {
+                        promptProblem = "The model gets no data from this prompt. Name a field, such as {{customer.name}}, or choose a document.";
+                    }
+
+                    if (promptProblem is not null)
+                    {
+                        yield return new(Error, "config.invalid", promptProblem, NodeId: node.Id, Field: "prompt");
+                    }
+                }
+
+                if (Setting(c, "answer") is var answerText && answerText.Trim().Length > 0 && answerText.Length <= Executions.ExtractFieldsStep.MaxFieldsText
+                    && Executions.AiPromptStep.ParseAnswer(answerText).Problem is { } answerProblem)
+                {
+                    yield return new(Error, "config.invalid", answerProblem, NodeId: node.Id, Field: "answer");
                 }
 
                 break;
@@ -1686,7 +1776,7 @@ public static class GraphValidator
 
         var paths = node.Type switch
         {
-            NodeCatalog.QueryDatabase or NodeCatalog.RunCommand or NodeCatalog.FetchApi or NodeCatalog.CallSoap or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiDraft => [Setting(c, "resultName")],
+            NodeCatalog.QueryDatabase or NodeCatalog.RunCommand or NodeCatalog.FetchApi or NodeCatalog.CallSoap or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiDraft or NodeCatalog.AiPrompt => [Setting(c, "resultName")],
             NodeCatalog.WaitEvent when Executions.WaitEventStep.Mode(c) == Executions.WaitEventStep.ModeReal =>
                 [Setting(c, "resultName") is { Length: > 0 } r ? r : Executions.WaitEventStep.DefaultResultName],
             NodeCatalog.LookupEnrich when Executions.LookupEnrichStep.Source(c) != Executions.LookupEnrichStep.SourceNone => [Setting(c, "destination")],

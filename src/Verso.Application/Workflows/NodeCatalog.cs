@@ -53,6 +53,7 @@ public static class NodeCatalog
     public const string AiClassify = "ai-classify";
     public const string HumanReviewStep = "human-review";
     public const string AiDraft = "ai-draft";
+    public const string AiPrompt = "ai-prompt";
     public const string LookupEnrich = "lookup-enrich";
     public const string Deduplicate = "deduplicate";
     public const string IfElse = "if-else";
@@ -1780,6 +1781,36 @@ public static class NodeCatalog
               "required": ["connection", "model", "instructions", "facts", "resultName"] }
             """,
             $$"""{ "connection": "", "model": "", "instructions": "A polite two-sentence note telling the customer their invoice is attached and when it is due.", "facts": "customer = customer.name\ninvoice = invoice.number\ndue = invoice.dueDate", "maxWords": {{Executions.DraftTextStep.DefaultWords}}, "resultName": "draft", "timeoutSeconds": 60 }"""),
+        Node(AiPrompt, "Run AI prompt", "ai",
+            "Asks an AI model your own question about the run's data or document and gets the answer in the fields you list. Verso checks the types and choices, not whether the answer is true, so a person reviews it first. Only yes-no and choice answers may go on without a review. To read values from a document, use Extract fields.",
+            [In],
+            [
+                new PortDto(Executions.AiPromptStep.Answered, "Answered", true), new PortDto(Executions.AiPromptStep.NeedsReview, "Needs review", false),
+                new PortDto(Executions.AiPromptStep.Failed, "Failed", false),
+            ],
+            $$"""
+            { "type": "object",
+              "properties": {
+                "connection": { "type": "string", "title": "AI connection", "minLength": 2, "maxLength": 64, "pattern": "{{Escape(Connections.DatabaseServers.KeyPattern)}}", "x-widget": "ai-connection", "x-for-prompts": true,
+                  "description": "The model server or AI provider, set up by an administrator in Configuration, Connections. A cloud provider receives the data outside the bank." },
+                "model": { "type": "string", "title": "Model", "minLength": 1, "maxLength": 100, "pattern": "{{Escape(Executions.ExtractFieldsStep.ModelPattern)}}", "x-widget": "ai-model",
+                  "description": "One of the connection's approved models." },
+                "prompt": { "type": "string", "title": "Prompt", "minLength": 1, "maxLength": {{Executions.AiPromptStep.MaxPromptLength}}, "x-widget": "multiline",
+                  "description": "What the model should do. Name the data it needs as {{"{{customer.name}}"}} or a whole list as {{"{{transactions}}"}} (up to {{Executions.AiPromptStep.MaxPieces}} fields). Only the fields you name are sent, as they are." },
+                "source": { "type": "string", "title": "Document", "enum": {{JsonSerializer.Serialize(Executions.AiPromptStep.Sources.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.AiPromptStep.Sources.Values)}},
+                  "description": "Also send the document's text. The uploaded file needs a File upload trigger; an email attachment needs an Email inbox trigger. A scanned document always goes to Needs review." },
+                "attachment": { "type": "integer", "title": "Which attachment", "minimum": 1, "maximum": {{Executions.ExtractFieldsStep.MaxAttachment}}, "x-showWhen": { "field": "source", "equals": "attachment" },
+                  "description": "1 is the email's first accepted attachment." },
+                "answer": { "type": "string", "title": "Answer fields (one per line)", "minLength": 1, "maxLength": {{Executions.ExtractFieldsStep.MaxFieldsText}}, "x-widget": "multiline",
+                  "description": "One line per field, as name: type, adding required when the run can't go on without it. Types: text, number, date, yes-no, choice(low, medium, high), list(name: text, amount: number). Up to {{Executions.ExtractFieldsStep.MaxFields}}." },
+                "review": { "type": "string", "title": "Review of the answer", "enum": {{JsonSerializer.Serialize(Executions.AiPromptStep.Reviews.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.AiPromptStep.Reviews.Values)}},
+                  "description": "With a review, connect Answered (and Needs review) straight to a Human review of the result name below." },
+                "resultName": { "type": "string", "title": "Result name", "minLength": 1, "maxLength": 30, "pattern": "{{Escape(Executions.DatabaseQueryStep.ResultNamePattern)}}", "x-widget": "mono",
+                  "description": "The field of the data the answer is stored in, such as answer." },
+                "timeoutSeconds": { "type": "integer", "title": "Time limit (seconds)", "minimum": {{Executions.ExtractFieldsStep.MinTimeoutSeconds}}, "maximum": {{Executions.ExtractFieldsStep.MaxTimeoutSeconds}} } },
+              "required": ["connection", "model", "prompt", "source", "answer", "review", "resultName"] }
+            """,
+            """{ "connection": "", "model": "", "prompt": "Summarise the message from {{customer.name}} in two sentences and say how urgent it is.\n\n{{message}}", "source": "none", "attachment": 1, "answer": "summary: text required\nurgency: choice(low, medium, high) required", "review": "always", "resultName": "answer", "timeoutSeconds": 60 }"""),
     ];
 
     public static NodeTypeDto? Find(string type) => All.FirstOrDefault(t => t.Type == type);

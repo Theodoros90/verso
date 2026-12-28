@@ -47,12 +47,14 @@ export function countSchemaProperties(fields: string): number {
  * not in the list stays selected and is marked. Says when text will leave the bank, and warns when the connection doesn't allow this use.
  * `workflowId`: the workflow that will run the step; `forMappings`: Suggest mappings asks, not a step.
  */
-export function AiConnectionSelect({ value, onChange, workflowId, forMappings = false, fields = '', model = '', ...rest }: Omit<ComponentProps<typeof Select>, 'value' | 'onChange'> & {
+export function AiConnectionSelect({ value, onChange, workflowId, forMappings = false, forPrompts = false, fields = '', model = '', ...rest }: Omit<ComponentProps<typeof Select>, 'value' | 'onChange'> & {
   value: string
   onChange: (v: string) => void
   workflowId?: string
   forMappings?: boolean
-  /** The field list of an Extract fields step, to warn about one the provider won't take. */
+  /** A Run AI prompt step: the connection must also allow prompts (ADR 0089). */
+  forPrompts?: boolean
+  /** The field list of an Extract fields or Run AI prompt step, to warn about one the provider won't take. */
   fields?: string
   /** The step's model, whose own limit counts. */
   model?: string
@@ -64,6 +66,7 @@ export function AiConnectionSelect({ value, onChange, workflowId, forMappings = 
   const known = selected !== undefined || older.some((o) => o.key === value)
   const cloud = selected !== undefined && isCloudProvider(selected.provider)
   const notAllowed = selected !== undefined && (forMappings ? !selected.allowsMappings : workflowId !== undefined && !selected.allWorkflows && !selected.workflowIds.includes(workflowId))
+  const promptsOff = forPrompts && selected !== undefined && !selected.allowsPrompts
   const limit = !selected ? null
     : selected.provider === 'azure-openai' ? MAX_CLOUD_PROPERTIES
     : limitsEmptyValues(selected.provider) && !selected.models.find((m) => m.name === model)?.largeForms ? MAX_EMPTY_VALUES
@@ -71,7 +74,7 @@ export function AiConnectionSelect({ value, onChange, workflowId, forMappings = 
   const tooMany = limit !== null && countSchemaProperties(fields) > limit
   return (
     <div className="flex flex-col gap-1">
-      <Select {...rest} aria-describedby={failed || cloud || notAllowed ? noteId : undefined} value={value} onChange={(e) => onChange(e.target.value)}>
+      <Select {...rest} aria-describedby={failed || cloud || notAllowed || promptsOff ? noteId : undefined} value={value} onChange={(e) => onChange(e.target.value)}>
         <option value="">{ai === null ? 'Loading…' : 'Choose a connection…'}</option>
         {value && !known && <option value={value}>{ai === null ? value : `Unknown connection (${value})`}</option>}
         {list.map((o) => (
@@ -95,6 +98,11 @@ export function AiConnectionSelect({ value, onChange, workflowId, forMappings = 
         {notAllowed && (
           <p role="alert" className="text-xs text-err">
             This connection does not allow {forMappings ? 'Suggest mappings' : 'this workflow'}. An administrator can allow it in Configuration, Connections; until then {forMappings ? 'requests fail' : 'runs fail at this step'}.
+          </p>
+        )}
+        {promptsOff && !notAllowed && (
+          <p role="alert" className="text-xs text-err">
+            This connection does not allow Run AI prompt. An administrator can allow it in Configuration, Connections; until then runs fail at this step.
           </p>
         )}
         {tooMany && (

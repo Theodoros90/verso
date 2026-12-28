@@ -449,7 +449,7 @@ The `write-metadata` step ([ADR 0046](adr/0046-write-metadata-file.md)) writes *
 An administrator adds one in **Configuration, Connections, New connection, authentication AI provider** ([ADR 0087](adr/0087-ai-provider-connections.md), [ADR 0088](adr/0088-more-cloud-ai-providers.md)). **Not tried with any real cloud provider; of model servers only Ollama was tried, with Test connection**: do item 6 before relying on it.
 
 1. **Before the upgrade:** look for workflows, and `Assistant:Connection`, that reach a model server with a **public** address. They stop with `ai.address_not_internal` until its network is listed (item 3).
-2. **Apply the migrations** `AiConnections` (adds `connections.AiConnections` and `connections.AiConnectionTests`) `MoreAiProviders` (widens two columns; no data changes) and `CustomRestAi` (adds two empty columns) and run `tools/db/least-privilege.sql` again **before** starting the new Worker.
+2. **Apply the migrations** `AiConnections` (adds `connections.AiConnections` and `connections.AiConnectionTests`) `MoreAiProviders` (widens two columns; no data changes) `CustomRestAi` (adds two empty columns) and `AiConnectionPrompts` (adds one column: off for cloud connections, on for the bank's own servers) and run `tools/db/least-privilege.sql` again **before** starting the new Worker.
 3. **Worker settings:**
 
    ```json
@@ -480,6 +480,7 @@ An administrator adds one in **Configuration, Connections, New connection, authe
 
    **Azure OpenAI:** use a Data Zone or Standard deployment: a Global one may process data in any region. The Worker needs outbound https to the resource and, for a Microsoft Entra application, to `login.microsoftonline.com`.
 5. **What may use it:** a cloud connection allows nothing until an administrator chooses workflows, Suggest mappings or the Assistant. Documents are **not** masked. Every request is in the audit twice: `AiCloudRequestSent` before it leaves, `AiCloudRequestAnswered` with the outcome.
+   **Run AI prompt** ([ADR 0089](adr/0089-run-ai-prompt-step.md)) needs a permission of its own, "Allow Run AI prompt in those workflows", also on connections that already allow the workflow: a prompt can send any field its author names. The publish audit lists each prompt and its fields under `aiPrompts`. Runs that end Rejected `data.prompt_invalid` or `data.prompt_needs_review` list the reasons in the step's issues.
    **Local and self-hosted AI** (Ollama, vLLM, a custom OpenAI-compatible API, a custom REST AI endpoint): the server needs https with a certificate Windows trusts on the Worker, and a private address or a network listed in item 3. Ollama has no https of its own, so put a reverse proxy in front of it. `localhost` is refused. For a custom REST endpoint, write the JSON it takes and where the answer is in the reply; the form starts with an example in the form of Ollama's own `/api/generate`. The reply must be JSON in one piece, so switch streaming off.
 6. **Test connection** sends one made-up invoice to the model you choose. Test every approved model, then run each workflow on synthetic documents. At Anthropic and AWS the first request of a step with a new field list can take about 90 seconds: give the step a time limit of 120 seconds.
 7. **When runs fail:**

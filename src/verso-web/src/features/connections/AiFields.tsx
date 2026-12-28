@@ -129,6 +129,8 @@ export interface AiForm {
   workflowIds: string[]
   allowMappings: boolean
   allowAssistant: boolean
+  /** The same workflows may also use Run AI prompt, which can send any field its author names (ADR 0089). */
+  allowPrompts: boolean
   /** A permission was changed in this dialog. Only then are they sent; otherwise the server keeps the saved ones (or the provider's defaults). */
   permissionsTouched: boolean
 }
@@ -147,7 +149,7 @@ export function outsideEu(form: Pick<AiForm, 'provider' | 'address' | 'models'>)
 /** What a new connection of a provider allows, as the server does it: the bank's own server everything, a cloud provider nothing. */
 const defaults = (provider: AiProvider) => {
   const local = !isCloudProvider(provider)
-  return { scope: local ? ('all' as const) : ('none' as const), workflowIds: [], allowMappings: local, allowAssistant: local, permissionsTouched: false }
+  return { scope: local ? ('all' as const) : ('none' as const), workflowIds: [], allowMappings: local, allowAssistant: local, allowPrompts: local, permissionsTouched: false }
 }
 
 export const blankAi: AiForm = {
@@ -171,6 +173,7 @@ export const toAiForm = (c: AiConnectionDto): AiForm => ({
   workflowIds: c.workflows.map((w) => w.id),
   allowMappings: c.allowMappings,
   allowAssistant: c.allowAssistant,
+  allowPrompts: c.allowPrompts,
   permissionsTouched: false,
 })
 
@@ -250,6 +253,7 @@ export function aiBody(form: AiForm, name: string) {
     workflowIds: !touched || form.scope === 'all' ? null : form.scope === 'chosen' ? form.workflowIds : [],
     allowMappings: touched ? form.allowMappings : null,
     allowAssistant: touched ? form.allowAssistant : null,
+    allowPrompts: touched ? form.allowPrompts : null,
   }
 }
 
@@ -482,6 +486,15 @@ export function AiFields({ form, errors, existing, onChange }: {
         {cloud ? (
           <>
             <ConfirmedSwitch
+              checked={form.allowPrompts}
+              label="Allow Run AI prompt in those workflows"
+              groupLabel="Confirm Run AI prompt"
+              question={`Authors of the workflows chosen above write their own prompts. A prompt can send any field of the run's data and the document's text to ${providerName}, outside the bank. Nothing is masked. Each request is recorded in the audit.`}
+              allow="Allow Run AI prompt"
+              keep="Keep it off"
+              onChange={(allowPrompts) => permit({ allowPrompts })}
+            />
+            <ConfirmedSwitch
               checked={form.allowMappings}
               label="Allow Suggest mappings"
               groupLabel="Confirm Suggest mappings"
@@ -502,6 +515,7 @@ export function AiFields({ form, errors, existing, onChange }: {
           </>
         ) : (
           <>
+            <Switch checked={form.allowPrompts} onCheckedChange={(allowPrompts) => permit({ allowPrompts })} label="Allow Run AI prompt in those workflows" />
             <Switch checked={form.allowMappings} onCheckedChange={(allowMappings) => permit({ allowMappings })} label="Allow Suggest mappings" />
             <Switch checked={form.allowAssistant} onCheckedChange={(allowAssistant) => permit({ allowAssistant })} label="Allow the Assistant" />
           </>

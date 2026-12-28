@@ -11,9 +11,9 @@ const models = [{ name: 'gpt-main', label: 'Main', kind: 'standard' }]
 describe('AiConnectionSelect and AiModelSelect', () => {
   beforeEach(() => {
     vi.spyOn(aiConnectionsApi, 'listOptions').mockResolvedValue([
-      { key: 'bank-llm', name: 'Bank LLM', provider: 'self-hosted', models: [{ name: 'qwen', label: '', kind: 'standard' }], allWorkflows: true, workflowIds: [], allowsMappings: true },
-      { key: 'azure-eu', name: 'Azure EU', provider: 'azure-openai', models, allWorkflows: false, workflowIds: ['w-1'], allowsMappings: false },
-      { key: 'claude', name: 'Claude', provider: 'anthropic', models: [{ name: 'small', label: '', kind: 'reasoning', largeForms: false }, { name: 'large', label: '', kind: 'reasoning', largeForms: true }], allWorkflows: false, workflowIds: ['w-1'], allowsMappings: false },
+      { key: 'bank-llm', name: 'Bank LLM', provider: 'self-hosted', models: [{ name: 'qwen', label: '', kind: 'standard' }], allWorkflows: true, workflowIds: [], allowsMappings: true, allowsPrompts: true },
+      { key: 'azure-eu', name: 'Azure EU', provider: 'azure-openai', models, allWorkflows: false, workflowIds: ['w-1'], allowsMappings: false, allowsPrompts: false },
+      { key: 'claude', name: 'Claude', provider: 'anthropic', models: [{ name: 'small', label: '', kind: 'reasoning', largeForms: false }, { name: 'large', label: '', kind: 'reasoning', largeForms: true }], allWorkflows: false, workflowIds: ['w-1'], allowsMappings: false, allowsPrompts: false },
     ])
     vi.spyOn(apiConnectionsApi, 'listOptions').mockResolvedValue([{ key: 'old', name: 'Old server', host: 'ai.bank.internal', allowsSending: false, allowsModifying: false }])
   })

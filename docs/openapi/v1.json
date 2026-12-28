@@ -9406,7 +9406,8 @@
           "updatedAt",
           "updatedBy",
           "requestTemplate",
-          "answerPath"
+          "answerPath",
+          "allowPrompts"
         ],
         "type": "object",
         "properties": {
@@ -9477,6 +9478,9 @@
           },
           "answerPath": {
             "type": "string"
+          },
+          "allowPrompts": {
+            "type": "boolean"
           }
         }
       },
@@ -9488,7 +9492,8 @@
           "models",
           "allWorkflows",
           "workflowIds",
-          "allowsMappings"
+          "allowsMappings",
+          "allowsPrompts"
         ],
         "type": "object",
         "properties": {
@@ -9518,6 +9523,9 @@
             }
           },
           "allowsMappings": {
+            "type": "boolean"
+          },
+          "allowsPrompts": {
             "type": "boolean"
           }
         }
@@ -14376,6 +14384,12 @@
             "type": [
               "null",
               "string"
+            ]
+          },
+          "allowPrompts": {
+            "type": [
+              "null",
+              "boolean"
             ]
           }
         }

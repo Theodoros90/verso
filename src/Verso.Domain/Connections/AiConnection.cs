@@ -9,8 +9,9 @@ namespace Verso.Domain.Connections;
 public sealed record AiConnectionContent(string Name, string Address, string AuthType, string TenantId, string ClientId, string Models, string ProcessingLocation,
     string RequestTemplate = "", string AnswerPath = "");
 
-/// <summary>What may be sent through an AI connection. <paramref name="WorkflowIds"/>: ids, sorted, separated by commas; used only when <paramref name="AllWorkflows"/> is false.</summary>
-public sealed record AiConnectionPermissions(bool AllWorkflows, string WorkflowIds, bool AllowMappings, bool AllowAssistant);
+/// <summary>What may be sent through an AI connection. <paramref name="WorkflowIds"/>: ids, sorted, separated by commas; used only when <paramref name="AllWorkflows"/> is false.
+/// <paramref name="AllowPrompts"/>: those workflows may also use Run AI prompt, which can send any field its author names (ADR 0089).</summary>
+public sealed record AiConnectionPermissions(bool AllWorkflows, string WorkflowIds, bool AllowMappings, bool AllowAssistant, bool AllowPrompts = false);
 
 /// <summary>
 /// A model server or cloud AI provider kept in Configuration, Connections (ADR 0087). The provider never changes and the key is never shared with an API
@@ -40,6 +41,7 @@ public sealed class AiConnection
     public string WorkflowIds { get; private set; } = "";
     public bool AllowMappings { get; private set; }
     public bool AllowAssistant { get; private set; }
+    public bool AllowPrompts { get; private set; }
     public bool IsActive { get; private set; }
     public DateTimeOffset CreatedAt { get; private set; }
     public string CreatedBy { get; private set; } = "";
@@ -48,7 +50,7 @@ public sealed class AiConnection
 
     public AiConnectionContent Content => new(Name, Address, AuthType, TenantId, ClientId, Models, ProcessingLocation, RequestTemplate, AnswerPath);
 
-    public AiConnectionPermissions Permissions => new(AllWorkflows, WorkflowIds, AllowMappings, AllowAssistant);
+    public AiConnectionPermissions Permissions => new(AllWorkflows, WorkflowIds, AllowMappings, AllowAssistant, AllowPrompts);
 
     public static AiConnection Create(string key, string provider, AiConnectionContent content, AiConnectionPermissions permissions, string actor, DateTimeOffset now)
     {
@@ -69,7 +71,8 @@ public sealed class AiConnection
     public void SetPermissions(AiConnectionPermissions permissions, string actor, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(permissions);
-        (AllWorkflows, WorkflowIds, AllowMappings, AllowAssistant) = (permissions.AllWorkflows, permissions.WorkflowIds, permissions.AllowMappings, permissions.AllowAssistant);
+        (AllWorkflows, WorkflowIds, AllowMappings, AllowAssistant, AllowPrompts) =
+            (permissions.AllWorkflows, permissions.WorkflowIds, permissions.AllowMappings, permissions.AllowAssistant, permissions.AllowPrompts);
         Touch(actor, now);
     }
 

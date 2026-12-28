@@ -10,7 +10,11 @@ namespace Verso.Application.Executions;
 /// One field the Extract fields step asks for (ADR 0027). A <c>list</c> field (ADR 0067) has <paramref name="Columns"/>: the cells of each row, each a text,
 /// number or date field whose <c>Required</c> means "filled in every row"; the list's own <c>Required</c> means "at least one row".
 /// </summary>
-public sealed record ExtractField(string Name, string Type, bool Required, IReadOnlyList<ExtractField>? Columns = null);
+public sealed record ExtractField(string Name, string Type, bool Required, IReadOnlyList<ExtractField>? Columns = null)
+{
+    /// <summary>The allowed answers of a <c>choice</c> field (Run AI prompt, ADR 0089).</summary>
+    public IReadOnlyList<string>? Choices { get; init; }
+}
 
 /// <summary>A value Verso did not accept: the field and a code; the message names the field, never a value.</summary>
 public sealed record ExtractIssue(string? Field, string Code, string Message);
@@ -56,6 +60,15 @@ public static partial class ExtractFieldsStep
 
     /// <summary>A list of rows (ADR 0067), written <c>name: list(column: type, ...)</c>; not in <see cref="Types"/>, which are the cell types.</summary>
     public const string List = "list";
+
+    /// <summary>Only for the answer of Run AI prompt (ADR 0089): <c>yes-no</c> (kept as the text yes or no) and <c>choice(a, b)</c>; never a list's column.</summary>
+    public const string YesNo = "yes-no";
+
+    public const string Choice = "choice";
+    public const int MinChoices = 2;
+    public const int MaxChoices = 12;
+    public const int MaxChoiceLength = 40;
+    private static readonly string[] YesAndNo = ["yes", "no"];
 
     /// <summary>Field types: stored keys and labels.</summary>
     public static readonly IReadOnlyDictionary<string, string> Types = new Dictionary<string, string>
@@ -129,6 +142,12 @@ public static partial class ExtractFieldsStep
     [GeneratedRegex(@"^\s*([^\s:]+)\s*:\s*list\s*\((.*)\)(?:\s+(required))?\s*$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex ListLine();
 
+    [GeneratedRegex(@"^\s*([^\s:]+)\s*:\s*(yes-no|choice\s*\((.*)\))(?:\s+(required))?\s*$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex ChoiceLine();
+
+    [GeneratedRegex(@"[\p{Cc}-[\n\t]]", RegexOptions.CultureInvariant)]
+    private static partial Regex ControlCharacters();
+
     [GeneratedRegex(NamePattern, RegexOptions.CultureInvariant)]
     private static partial Regex Name();
 
@@ -143,9 +162,10 @@ public static partial class ExtractFieldsStep
 
     /// <summary>
     /// The step's field list: one line per field, <c>name: type</c> with an optional <c> required</c>; blank lines ignored. Null problem when valid. The problem
-    /// names the line number and the rule, never more than the field name the author typed.
+    /// names the line number and the rule, never more than the field name the author typed. <paramref name="withChoices"/> also allows <see cref="YesNo"/> and
+    /// <see cref="Choice"/> (ADR 0089).
     /// </summary>
-    public static (List<ExtractField> Items, string? Problem) ParseFields(string? text)
+    public static (List<ExtractField> Items, string? Problem) ParseFields(string? text, bool withChoices = false)
     {
         var items = new List<ExtractField>();
         if (text is null || text.Trim().Length == 0)
@@ -168,7 +188,8 @@ public static partial class ExtractFieldsStep
             }
 
             var list = ListLine().Match(line);
-            var match = list.Success ? list : FieldLine().Match(line);
+            var choice = withChoices && !list.Success ? ChoiceLine().Match(line) : Match.Empty;
+            var match = list.Success ? list : choice.Success ? choice : FieldLine().Match(line);
             if (!match.Success)
             {
                 return (items, $"Line {i + 1}: write a field as name: type, such as total: number required.");
@@ -180,10 +201,12 @@ public static partial class ExtractFieldsStep
                 return (items, $"Line {i + 1}: a field name starts with a letter and has only letters, digits and _ (at most 40 characters).");
             }
 
-            var type = list.Success ? List : match.Groups[2].Value.ToLowerInvariant();
-            if (!list.Success && !Types.ContainsKey(type))
+            var type = list.Success ? List : choice.Success ? (choice.Groups[3].Success ? Choice : YesNo) : match.Groups[2].Value.ToLowerInvariant();
+            if (!list.Success && !choice.Success && !Types.ContainsKey(type))
             {
-                return (items, $"Line {i + 1}: the type of '{name}' must be text, number or date, or a list such as list(description: text, amount: number).");
+                return (items, withChoices
+                    ? $"Line {i + 1}: the type of '{name}' must be text, number, date, yes-no, a choice such as choice(low, high), or a list such as list(description: text, amount: number)."
+                    : $"Line {i + 1}: the type of '{name}' must be text, number or date, or a list such as list(description: text, amount: number).");
             }
 
             if (items.Any(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)))
@@ -212,7 +235,18 @@ public static partial class ExtractFieldsStep
                 }
             }
 
-            items.Add(new ExtractField(name, type, match.Groups[3].Success, columns));
+            string[]? choices = type == YesNo ? YesAndNo : null;
+            if (type == Choice)
+            {
+                choices = [.. choice.Groups[3].Value.Split(',').Select(c => c.Trim())];
+                if (choices.Length is < MinChoices or > MaxChoices || choices.Any(c => c.Length is 0 or > MaxChoiceLength || c.Any(char.IsControl))
+                    || choices.Distinct(StringComparer.OrdinalIgnoreCase).Count() != choices.Length)
+                {
+                    return (items, $"Line {i + 1}: '{name}' needs {MinChoices} to {MaxChoices} different choices of at most {MaxChoiceLength} characters, such as choice(low, medium, high).");
+                }
+            }
+
+            items.Add(new ExtractField(name, type, choice.Success ? choice.Groups[4].Success : match.Groups[3].Success, columns) { Choices = choices });
         }
 
         return items.Count == 0 ? (items, "List at least one field, one per line, such as invoiceNumber: text required.") : (items, null);
@@ -280,14 +314,19 @@ public static partial class ExtractFieldsStep
         prompt.AppendLine("Fields:");
         foreach (var field in fields)
         {
-            var type = field.Type == List
-                ? "list of rows, each with " + string.Join(", ", field.Columns!.Select(c => $"{c.Name} ({Types[c.Type].ToLowerInvariant()}{(c.Required ? ", required" : "")})"))
-                : Types[field.Type].ToLowerInvariant();
-            prompt.Append(CultureInfo.InvariantCulture, $"- {field.Name}: {type}{(field.Required ? " (required)" : "")}\n");
+            prompt.Append(CultureInfo.InvariantCulture, $"- {field.Name}: {Describe(field)}{(field.Required ? " (required)" : "")}\n");
         }
 
         return prompt.ToString();
     }
+
+    /// <summary>A field's type in words, for the model.</summary>
+    internal static string Describe(ExtractField field) => field.Type switch
+    {
+        List => "list of rows, each with " + string.Join(", ", field.Columns!.Select(c => $"{c.Name} ({Types[c.Type].ToLowerInvariant()}{(c.Required ? ", required" : "")})")),
+        YesNo or Choice => "one of: " + string.Join(", ", field.Choices!),
+        _ => Types[field.Type].ToLowerInvariant(),
+    };
 
     /// <summary>
     /// The JSON schema of the answer: exactly the declared fields, each a string or a number, or null; a list (ADR 0067) an array or null of objects with
@@ -301,6 +340,10 @@ public static partial class ExtractFieldsStep
             properties[field.Name] = field.Type == List
                 ? new JsonObject { ["type"] = new JsonArray("array", "null"), ["items"] = Schema(field.Columns!) }
                 : new JsonObject { ["type"] = new JsonArray(field.Type == Number ? "number" : "string", "null") };
+            if (field.Choices is { } choices)
+            {
+                properties[field.Name]!["enum"] = new JsonArray([.. choices.Select(c => (JsonNode?)c), null]); // null: the model can't tell
+            }
         }
 
         return new JsonObject
@@ -371,13 +414,15 @@ public static partial class ExtractFieldsStep
     /// <summary>
     /// Verso's check of the answer. Every declared field gets a value or null; a value that fails its check is null and has an issue. Text must occur in the
     /// document (ignoring case and runs of white space), numbers must be numbers, dates real dates written YYYY-MM-DD; a required field without a value is
-    /// <c>missing</c>. Undeclared fields in the answer are ignored.
+    /// <c>missing</c>. Undeclared fields in the answer are ignored. Without <paramref name="documentText"/> (the free answer of Run AI prompt, ADR 0089) text
+    /// can't be compared: control characters are removed and text over the limit is cut (<c>cut</c>).
     /// </summary>
-    public static (JsonObject Values, List<ExtractIssue> Issues) Check(IReadOnlyList<ExtractField> fields, JsonElement answer, string documentText)
+    public static (JsonObject Values, List<ExtractIssue> Issues) Check(IReadOnlyList<ExtractField> fields, JsonElement answer, string? documentText)
     {
         var values = new JsonObject();
         var issues = new List<ExtractIssue>();
-        var haystack = Normalise(documentText);
+        var haystack = documentText is null ? null : Normalise(documentText);
+        var missing = haystack is null ? "no_answer" : "missing";
         foreach (var field in fields)
         {
             var raw = answer.ValueKind == JsonValueKind.Object && answer.TryGetProperty(field.Name, out var v) ? v : default;
@@ -390,7 +435,7 @@ public static partial class ExtractFieldsStep
             var (value, code) = CheckCell(field, raw, haystack);
             if (value is null && code is null && field.Required)
             {
-                code = "missing";
+                code = missing;
             }
 
             values[field.Name] = value;
@@ -403,8 +448,9 @@ public static partial class ExtractFieldsStep
         return (values, issues);
     }
 
-    private static (JsonNode? Value, string? Code) CheckCell(ExtractField field, JsonElement raw, string haystack) => field.Type switch
+    private static (JsonNode? Value, string? Code) CheckCell(ExtractField field, JsonElement raw, string? haystack) => field.Type switch
     {
+        YesNo or Choice => CheckChoice(raw, field.Choices!),
         Number => CheckNumber(raw),
         Date => CheckDate(raw),
         _ => CheckText(raw, haystack),
@@ -416,15 +462,16 @@ public static partial class ExtractFieldsStep
     /// named <c>list[row].column</c>; a row that is not an object has every cell null (<c>not_a_row</c>). At most <see cref="MaxListIssues"/> issues per
     /// list, then one <c>more_issues</c> with the count. A required list with no rows is <c>missing</c>.
     /// </summary>
-    private static JsonArray? CheckList(ExtractField field, JsonElement raw, string haystack, List<ExtractIssue> issues)
+    private static JsonArray? CheckList(ExtractField field, JsonElement raw, string? haystack, List<ExtractIssue> issues)
     {
+        var missing = haystack is null ? "no_answer" : "missing";
         void Report(string name, string code, string message) => issues.Add(new ExtractIssue(name, code, message));
 
         if (raw.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
         {
             if (field.Required)
             {
-                Report(field.Name, "missing", MessageFor(field.Name, "missing"));
+                Report(field.Name, missing, MessageFor(field.Name, missing));
             }
 
             return null;
@@ -478,7 +525,7 @@ public static partial class ExtractFieldsStep
                     var (value, code) = CheckCell(column, cell, haystack);
                     if (value is null && code is null && column.Required)
                     {
-                        code = "missing";
+                        code = missing;
                     }
 
                     row[column.Name] = value;
@@ -500,7 +547,7 @@ public static partial class ExtractFieldsStep
 
         if (rows.Count == 0 && field.Required)
         {
-            Report(field.Name, "missing", MessageFor(field.Name, "missing"));
+            Report(field.Name, missing, MessageFor(field.Name, missing));
         }
 
         return rows;
@@ -511,6 +558,9 @@ public static partial class ExtractFieldsStep
         "not_a_list" => $"The value found for '{field}' is not a list of rows.",
         "too_many_rows" => $"'{field}' has more than {MaxListRows} rows; the list was not kept.",
         "missing" => $"'{field}' is required but was not found in the document.",
+        "no_answer" => $"'{field}' is required but the model gave no answer.",
+        "not_a_choice" => $"The answer for '{field}' is not one of its choices.",
+        "cut" => $"The answer for '{field}' was longer than {MaxTextValueLength} characters and was cut.",
         "not_in_document" => $"The value found for '{field}' does not appear in the document's text.",
         "not_a_number" => $"The value found for '{field}' is not a number.",
         "not_a_date" => $"The value found for '{field}' is not a date written YYYY-MM-DD.",
@@ -525,7 +575,27 @@ public static partial class ExtractFieldsStep
     /// <summary>Lower case, white space runs collapsed to one space, trimmed: the form both the document and a text value are compared in.</summary>
     internal static string Normalise(string text) => Spaces().Replace(text, " ").Trim().ToLowerInvariant();
 
-    private static (JsonNode? Value, string? Code) CheckText(JsonElement raw, string haystack)
+    /// <summary>One of the listed choices, ignoring case, written as the author wrote it. True and false count as yes and no.</summary>
+    private static (JsonNode? Value, string? Code) CheckChoice(JsonElement raw, IReadOnlyList<string> choices)
+    {
+        var text = raw.ValueKind switch
+        {
+            JsonValueKind.Undefined or JsonValueKind.Null => "",
+            JsonValueKind.String => raw.GetString()!.Trim(),
+            JsonValueKind.Number => raw.GetRawText(),
+            JsonValueKind.True => "yes",
+            JsonValueKind.False => "no",
+            _ => "\0",
+        };
+        if (text.Length == 0)
+        {
+            return (null, null);
+        }
+
+        return choices.FirstOrDefault(c => string.Equals(c, text, StringComparison.OrdinalIgnoreCase)) is { } chosen ? (JsonValue.Create(chosen), null) : (null, "not_a_choice");
+    }
+
+    private static (JsonNode? Value, string? Code) CheckText(JsonElement raw, string? haystack)
     {
         string? text = raw.ValueKind switch
         {
@@ -544,6 +614,18 @@ public static partial class ExtractFieldsStep
         if (string.IsNullOrEmpty(text))
         {
             return (null, null);
+        }
+
+        if (haystack is null)
+        {
+            text = ControlCharacters().Replace(text.Replace("\r\n", "\n", StringComparison.Ordinal), "").Trim();
+            if (text.Length <= MaxTextValueLength)
+            {
+                return (text.Length == 0 ? null : JsonValue.Create(text), null);
+            }
+
+            var end = char.IsHighSurrogate(text[MaxTextValueLength - 2]) ? MaxTextValueLength - 2 : MaxTextValueLength - 1;
+            return (JsonValue.Create(text[..end].TrimEnd() + "…"), "cut");
         }
 
         if (text.Length > MaxTextValueLength)

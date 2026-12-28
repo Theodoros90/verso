@@ -626,6 +626,20 @@ describe('Execution detail', () => {
     expect(box.tagName).toBe('TEXTAREA')
     expect(box).toHaveValue(draft)
   })
+  it('shows the answer of a Run AI prompt step', async () => {
+    stubApi(
+      execution('Succeeded', [
+        step('ask', 'ai-prompt', 'Succeeded', { title: 'Rate the message', outputPort: 'needs-review', result: { model: 'qwen2.5:3b', fields: { urgency: 'high', amount: null }, issues: [] } as never }),
+      ]),
+      [],
+    )
+    open()
+
+    const answer = await screen.findByLabelText('Answer')
+    expect(within(answer).getByText('high')).toBeInTheDocument()
+    expect(within(answer).getByText('no answer')).toBeInTheDocument()
+    expect(screen.getByText('Answered by qwen2.5:3b')).toBeInTheDocument()
+  })
   it('shows who decided a Human review and which values were corrected', async () => {
     stubApi(
       execution('Succeeded', [

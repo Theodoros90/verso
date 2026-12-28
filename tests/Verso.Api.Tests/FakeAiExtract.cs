@@ -135,6 +135,28 @@ internal sealed class FakeAiExtract : IAiExtract
         return Task.FromResult(DraftResult);
     }
 
+    /// <summary>Every Run AI prompt request, in order (ADR 0089).</summary>
+    public List<AiPromptRequest> PromptRequests { get; } = [];
+
+    /// <summary>The model's answer to every Run AI prompt call; failures use <see cref="Failure"/> / <see cref="FailTimes"/>.</summary>
+    public AiExtractResult PromptResult { get; set; } = Answer("""{ "urgency": "low" }""");
+
+    public Task<AiExtractResult> PromptAsync(AiPromptRequest request, CancellationToken ct)
+    {
+        lock (_requests)
+        {
+            PromptRequests.Add(request);
+        }
+
+        if (Failure is not null && _failed < FailTimes)
+        {
+            _failed++;
+            return Task.FromResult(Failure);
+        }
+
+        return Task.FromResult(PromptResult);
+    }
+
     public Task<AiExtractResult> RunAsync(AiExtractRequest request, CancellationToken ct)
     {
         lock (_requests)

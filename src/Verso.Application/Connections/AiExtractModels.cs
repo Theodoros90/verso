@@ -49,6 +49,22 @@ public sealed record AiDraftRequest(string ConnectionKey, string Model, string I
 }
 
 /// <summary>
+/// One model call of the Run AI prompt step (ADR 0089): the author's prompt, the declared answer fields, the values the prompt names and maybe the document's
+/// text. The values and the text are customer data: never printed.
+/// </summary>
+public sealed record AiPromptRequest(string ConnectionKey, string Model, string Prompt, IReadOnlyList<ExtractField> Fields, IReadOnlyList<PromptValue> Values, string? DocumentText, TimeSpan Timeout)
+{
+    /// <summary>The run and step that ask, for the connection's permissions and the audit (ADR 0087).</summary>
+    public AiUse? Use { get; init; }
+
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append(CultureInfo.InvariantCulture, $"ConnectionKey = {ConnectionKey}, Model = {Model}, Fields = {Fields?.Count ?? 0}, Values = [{Values?.Count ?? 0} redacted], DocumentText = [{DocumentText?.Length ?? 0} characters redacted], Timeout = {Timeout}");
+        return true;
+    }
+}
+
+/// <summary>
 /// The outcome of a model call. <see cref="Answer"/> is the model's JSON object (not yet checked by Verso): callers check it and never log it.
 /// <see cref="Message"/> is Verso's own wording for <see cref="Code"/>, never the server's text, the address or a secret.
 /// </summary>
@@ -122,6 +138,9 @@ public interface IAiExtract
 
     /// <summary>Asks the model for a draft; the result's answer is the model's JSON object (read with <see cref="DraftTextStep.Read"/>).</summary>
     Task<AiExtractResult> DraftAsync(AiDraftRequest request, CancellationToken ct);
+
+    /// <summary>Asks the model the author's prompt; the result's answer is the model's JSON object (check it with <see cref="AiPromptStep.Check"/>).</summary>
+    Task<AiExtractResult> PromptAsync(AiPromptRequest request, CancellationToken ct);
 }
 
 /// <summary>Posts one JSON body with <c>HttpClient</c> (Infrastructure, Worker only) through the guards of every API call: https only, no redirects, no blocked addresses.</summary>

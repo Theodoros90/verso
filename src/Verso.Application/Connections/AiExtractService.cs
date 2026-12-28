@@ -328,6 +328,19 @@ public sealed class AiExtractService(IVersoDbContext db, ISecretProtector secret
         return await AskAsync(request.ConnectionKey, request.Model, DraftTextStep.RequestBody(request.Model, request.Instructions, request.Facts, request.MaxWords), request.Use, timeout, ct);
     }
 
+    public async Task<AiExtractResult> PromptAsync(AiPromptRequest request, CancellationToken ct)
+    {
+        var timeout = TimeSpan.FromSeconds(Math.Clamp(request.Timeout.TotalSeconds, ExtractFieldsStep.MinTimeoutSeconds, ExtractFieldsStep.MaxTimeoutSeconds));
+        if (AiPromptStep.ParsePrompt(request.Prompt).Problem is not null || request.Fields.Count is 0 or > ExtractFieldsStep.MaxFields
+            || request.Values.Sum(v => v.Json.Length) > AiPromptStep.MaxValueChars || request.DocumentText?.Length > ExtractFieldsStep.MaxDocumentChars
+            || !System.Text.RegularExpressions.Regex.IsMatch(request.Model, ExtractFieldsStep.ModelPattern))
+        {
+            return AiExtractResult.Failure("api.bad_request", retryable: false);
+        }
+
+        return await AskAsync(request.ConnectionKey, request.Model, AiPromptStep.RequestBody(request.Model, request.Prompt, request.Fields, request.Values, request.DocumentText), request.Use, timeout, ct);
+    }
+
     private Task<AiExtractResult> AskAsync(string connectionKey, string model, string body, AiUse? use, TimeSpan timeout, CancellationToken ct) =>
         new AiModelClient(db, secrets, sender, options, ai ?? new AiConnectionOptions(), clock ?? TimeProvider.System, devModel)
             .AskAsync(connectionKey, model, body, use, ExtractFieldsStep.MaxResponseBytes, timeout, ct);

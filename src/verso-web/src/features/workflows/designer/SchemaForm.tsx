@@ -40,6 +40,8 @@ export interface FieldSchema {
   'x-requires-procedures'?: boolean
   /** On an SMS or API connection field: the step sends messages or posts (ADR 0041), so the connection must allow sending. */
   'x-requires-sending'?: boolean
+  /** The AI connection must allow Run AI prompt (ADR 0089). */
+  'x-for-prompts'?: boolean
   /** An SFTP connection the step reads files through (SFTP folder input, ADR 0044): its reading switch must be on. */
   'x-requires-reading'?: boolean
   /** An FTPS connection the step uploads through (Upload to FTPS, ADR 0080): its uploads switch must be on. Without it, the step reads. */
@@ -404,7 +406,7 @@ function StringInput({
   }
 
   if (field['x-widget'] === 'ai-connection') {
-    return <AiConnectionSelect {...common} workflowId={ctx.workflowId} fields={typeof parent.fields === 'string' ? parent.fields : ''} model={typeof parent.model === 'string' ? parent.model : ''} value={value} onChange={(v) => onChange(v, path)} />
+    return <AiConnectionSelect {...common} workflowId={ctx.workflowId} forPrompts={field['x-for-prompts'] === true} fields={typeof parent.fields === 'string' ? parent.fields : typeof parent.answer === 'string' ? parent.answer : ''} model={typeof parent.model === 'string' ? parent.model : ''} value={value} onChange={(v) => onChange(v, path)} />
   }
   if (field['x-widget'] === 'ai-model') {
     return <AiModelSelect {...common} connection={typeof parent.connection === 'string' ? parent.connection : ''} value={value} onChange={(v) => onChange(v, path)} />

@@ -54,10 +54,10 @@ public sealed class AiConnectionApiTests(MigratedDatabaseFixture fixture) : IDis
     public async Task A_self_hosted_connection_allows_everything_and_a_cloud_one_nothing_until_an_administrator_says_so()
     {
         var local = await CreateAsync(Body(UniqueKey()));
-        Assert.True(local.GetProperty("allWorkflows").GetBoolean() && local.GetProperty("allowMappings").GetBoolean() && local.GetProperty("allowAssistant").GetBoolean());
+        Assert.True(local.GetProperty("allWorkflows").GetBoolean() && local.GetProperty("allowMappings").GetBoolean() && local.GetProperty("allowAssistant").GetBoolean() && local.GetProperty("allowPrompts").GetBoolean());
 
         var cloud = await CreateAsync(Body(UniqueKey(), azure: true));
-        Assert.False(cloud.GetProperty("allWorkflows").GetBoolean() || cloud.GetProperty("allowMappings").GetBoolean() || cloud.GetProperty("allowAssistant").GetBoolean());
+        Assert.False(cloud.GetProperty("allowPrompts").GetBoolean() || cloud.GetProperty("allWorkflows").GetBoolean() || cloud.GetProperty("allowMappings").GetBoolean() || cloud.GetProperty("allowAssistant").GetBoolean());
         Assert.Empty(cloud.GetProperty("workflows").EnumerateArray());
         Assert.Equal("bank-ai.openai.azure.com", cloud.GetProperty("address").GetString());
         Assert.Equal("EU Data Zone", cloud.GetProperty("processingLocation").GetString());

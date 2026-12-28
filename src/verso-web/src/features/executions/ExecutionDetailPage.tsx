@@ -449,23 +449,23 @@ function EmailInboxResult({ result }: { result: unknown }) {
  * What an Extract fields step accepted (ADR 0027): each field and the value Verso kept after its own checks ("not found" when the model gave none or the value
  * failed a check; the issues list says why). A person reviewing the run at an Approval step reads the values here. The document's text is never in the result.
  */
-function ExtractFieldsResult({ result }: { result: unknown }) {
+function ExtractFieldsResult({ result, prompt = false }: { result: unknown; prompt?: boolean }) {
   const r = result as { fields?: Record<string, unknown>; model?: string; truncated?: boolean } | null
   const fields = r?.fields && typeof r.fields === 'object' ? Object.entries(r.fields) : null
   if (!fields) return null
   return (
     <div className="mt-1 text-xs text-ink-2">
-      <dl aria-label="Extracted values" className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5">
+      <dl aria-label={prompt ? 'Answer' : 'Extracted values'} className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5">
         {fields.map(([name, value]) => (
           <div key={name} className="contents">
             <dt className="font-mono text-ink-3">{name}</dt>
             <dd className={cn('m-0', value === null || value === undefined ? 'text-ink-3 italic' : 'font-medium text-ink')}>
-              {value === null || value === undefined ? 'not found' : Array.isArray(value) ? <ExtractedRows name={name} rows={value} /> : String(value)}
+              {value === null || value === undefined ? (prompt ? 'no answer' : 'not found') : Array.isArray(value) ? <ExtractedRows name={name} rows={value} /> : String(value)}
             </dd>
           </div>
         ))}
       </dl>
-      {r?.model && <p className="m-0 mt-0.5 text-ink-3">Read by {r.model}{r.truncated ? ' (only the start of a long document)' : ''}</p>}
+      {r?.model && <p className="m-0 mt-0.5 text-ink-3">{prompt ? 'Answered' : 'Read'} by {r.model}{r.truncated ? ' (only the start of a long document)' : ''}</p>}
       <OcrNote result={result} />
     </div>
   )
@@ -593,6 +593,7 @@ function Step({ step: s, executionId, onChanged }: { step: ExecutionStepDto; exe
         )}
         {s.type === 'email-inbox' && <EmailInboxResult result={s.result} />}
         {s.type === 'ai-extract' && <ExtractFieldsResult result={s.result} />}
+        {s.type === 'ai-prompt' && <ExtractFieldsResult result={s.result} prompt />}
         {s.type === 'ai-draft' && typeof (s.result as { text?: unknown } | null)?.text === 'string' && (
           <div className="mt-1 text-xs text-ink-2">
             <p className="m-0 text-ink-3">Draft{(s.result as { truncated?: boolean }).truncated ? ' (cut at the word limit)' : ''}, to be reviewed by a person:</p>

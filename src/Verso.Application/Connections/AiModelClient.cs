@@ -16,6 +16,7 @@ public sealed record AiUse(string Feature, string EntityType, string EntityId, G
     public const string ExtractFields = "extract-fields";
     public const string ClassifyDocument = "classify-document";
     public const string DraftText = "draft-text";
+    public const string RunPrompt = "run-prompt";
     public const string SuggestMappings = "suggest-mappings";
     public const string Assistant = "assistant";
     public const string TestConnection = "test-connection";
@@ -189,10 +190,13 @@ public sealed class AiModelClient(
     {
         AiUse.SuggestMappings => c.AllowMappings,
         AiUse.Assistant => c.AllowAssistant,
-        AiUse.ExtractFields or AiUse.ClassifyDocument or AiUse.DraftText =>
-            (c.AllWorkflows && !cloud) || (!c.AllWorkflows && use.WorkflowId is { } id && AiProviders.ReadWorkflowIds(c.WorkflowIds).Contains(id)),
+        AiUse.ExtractFields or AiUse.ClassifyDocument or AiUse.DraftText => AllowsWorkflow(c, use, cloud),
+        AiUse.RunPrompt => c.AllowPrompts && AllowsWorkflow(c, use, cloud), // a prompt can send any field, so the workflow alone is not enough (ADR 0089)
         _ => false,
     };
+
+    private static bool AllowsWorkflow(AiConnection c, AiUse use, bool cloud) =>
+        (c.AllWorkflows && !cloud) || (!c.AllWorkflows && use.WorkflowId is { } id && AiProviders.ReadWorkflowIds(c.WorkflowIds).Contains(id));
 
     private void Audit(string action, AiUse? use, object details) =>
         db.AuditEntries.Add(AuditEntry.Record(
