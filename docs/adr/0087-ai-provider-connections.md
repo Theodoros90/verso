@@ -5,7 +5,7 @@
 - Requested by the product owner on 2026-12-28, after asking whether the app supports cloud AI providers as well as local and self-hosted AI.
 - Changes ADR 0027, 0028, 0030, 0031 and 0045, which allow only a model on the bank's own server. Uses the address rules of ADR 0017.
 - Extended by [ADR 0088](0088-more-cloud-ai-providers.md): OpenAI, Anthropic, Google Gemini and AWS Bedrock, and a list of approved cloud providers (`AiConnections:CloudProviders`).
-- [Addendum 1](#addendum-1-ollama-vllm-and-custom-rest-endpoints-2026-12-28) (2026-12-28, implemented, **awaiting acceptance**): Ollama, vLLM and custom REST AI endpoints.
+- [Addendum 1](#addendum-1-ollama-vllm-and-custom-rest-endpoints-2026-12-28) (implemented 2026-12-28, **accepted by the owner 2026-12-28**): Ollama, vLLM and custom REST AI endpoints.
 - New package: none. Migration: one. New endpoints: yes, for AI connections.
 
 ## Context
@@ -219,7 +219,7 @@ Microsoft's pages didn't settle these points. They must be checked on a real Azu
 
 ## Addendum 1: Ollama, vLLM and custom REST endpoints (2026-12-28)
 
-Status: **implemented, awaiting acceptance**. The product owner asked for the provider list's group "In the bank" to be called "Local & Self-Hosted AI" and to offer Ollama, vLLM, a custom OpenAI-compatible API and a custom REST AI endpoint.
+Status: **accepted** (implemented 2026-12-28); **accepted by the owner 2026-12-28**. The product owner asked for the provider list's group "In the bank" to be called "Local & Self-Hosted AI" and to offer Ollama, vLLM, a custom OpenAI-compatible API and a custom REST AI endpoint.
 
 | `provider` | Shown as | Request |
 |---|---|---|

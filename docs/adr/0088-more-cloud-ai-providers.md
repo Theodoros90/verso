@@ -1,6 +1,6 @@
 # ADR 0088: More cloud AI providers: OpenAI, Anthropic Claude, Google Gemini and AWS Bedrock
 
-- Status: **implemented** (2026-12-28), awaiting acceptance. The owner answered "yes, build ADR 0088 with its defaults for all four" the same day, which approves question 1 for all four providers and the defaults of questions 2 to 4.
+- Status: **accepted** (implemented 2026-12-28); **accepted by the owner 2026-12-28**. The owner answered "yes, build ADR 0088 with its defaults for all four" the same day, which approves question 1 for all four providers and the defaults of questions 2 to 4.
 - **Never tried with a real provider.** All tests use scripted answers. See [Implementation notes](#implementation-notes) and [Not confirmed yet](#not-confirmed-yet).
 - Requested by the product owner on 2026-12-28: "for Cloud AI Providers need also OpenAI GPT, Anthropic Claude, Google AI Gemini, AWS Bedrock Multiple models".
 - Extends ADR 0087, which supports Azure OpenAI and model servers in the bank. All its rules stay as they are.
