@@ -4,6 +4,8 @@
 - **Not tried with a real Azure OpenAI resource or a real model server.** All tests use scripted answers. See [Implementation notes](#implementation-notes) and [Not confirmed yet](#not-confirmed-yet).
 - Requested by the product owner on 2026-12-28, after asking whether the app supports cloud AI providers as well as local and self-hosted AI.
 - Changes ADR 0027, 0028, 0030, 0031 and 0045, which allow only a model on the bank's own server. Uses the address rules of ADR 0017.
+- Extended by [ADR 0088](0088-more-cloud-ai-providers.md): OpenAI, Anthropic, Google Gemini and AWS Bedrock, and a list of approved cloud providers (`AiConnections:CloudProviders`).
+- [Addendum 1](#addendum-1-ollama-vllm-and-custom-rest-endpoints-2026-12-28) (2026-12-28, implemented, **awaiting acceptance**): Ollama, vLLM and custom REST AI endpoints.
 - New package: none. Migration: one. New endpoints: yes, for AI connections.
 
 ## Context
@@ -214,6 +216,38 @@ Microsoft's pages didn't settle these points. They must be checked on a real Azu
 2. **Should the private-address rule also apply to existing API connections?** Default: yes. Without it, a cloud service can still be reached through an ordinary API connection.
 3. **May the Assistant use the cloud at all?** Default: yes, as a separate permission that is off. It sends workspace details and, for Auditors and Administrators, masked run data.
 4. **Is there an Azure OpenAI resource to test with?** Default: build against a scripted server and list the real check as open.
+
+## Addendum 1: Ollama, vLLM and custom REST endpoints (2026-12-28)
+
+Status: **implemented, awaiting acceptance**. The product owner asked for the provider list's group "In the bank" to be called "Local & Self-Hosted AI" and to offer Ollama, vLLM, a custom OpenAI-compatible API and a custom REST AI endpoint.
+
+| `provider` | Shown as | Request |
+|---|---|---|
+| `ollama` | Ollama | Chat completions, as before |
+| `vllm` | vLLM | Chat completions, as before |
+| `self-hosted` | Custom OpenAI-compatible API | Chat completions, as before. Only the name on the screens changed; saved connections keep working |
+| `custom-rest` | Custom REST AI endpoint | The administrator's own JSON |
+
+**All four are the bank's own servers and follow section 3**: https only, a private address or a listed network, never a cloud provider's name, everything allowed on a new connection, and no cloud audit entries. Ollama and vLLM are separate choices so that the form can help and the step results name the server; Verso calls them the same way. A provider still can't be changed after saving.
+
+**A custom REST endpoint** has three more settings:
+
+- **`requestTemplate`**: one JSON object, at most 20,000 characters. Its text values may hold the pieces `{{model}}`, `{{system}}`, `{{prompt}}`, `{{messages}}`, `{{schema}}` and `{{maxTokens}}`. A value that is only a piece becomes that value (a list, an object or a number where it is one); a piece inside other text is written as text. `{{messages}}`, or both `{{system}}` and `{{prompt}}`, is required, so the model always gets Verso's instructions. Pieces are filled in once and written as JSON, so a document's text can't change the request or bring in another piece.
+- **`answerPath`**: where the answer is in the reply, such as `response` or `choices[0].message.content`. The answer there is the JSON object, or text that holds it. Anything else is `ai.bad_answer`.
+- **`clientId`**: with an API key, the name of the header that carries it.
+
+Verso posts to exactly the typed address. It still checks every value of the answer as before.
+
+Limits:
+
+- The reply must be one JSON document. Streamed replies don't work.
+- Verso can't tell why such an endpoint stopped early or refused, because each does it in its own way. An incomplete answer is `ai.bad_answer`, and token counts are not recorded.
+- Without `{{schema}}` the model gets only the written instructions, so wrong answers are more likely.
+- Ollama has no https of its own, and a `localhost` address is refused as for every connection. It needs a reverse proxy with a certificate.
+
+Migration `CustomRestAi` adds two columns with empty values. No package and no new endpoint.
+
+**Checked:** both request forms (chat completions, and the suggested template, which is the form of Ollama's own `/api/generate`) gave the right answer about a made-up invoice when sent straight to Ollama 0.40.25 on the development machine. That was not through Verso, whose tests use scripted answers. vLLM and other REST endpoints were not tried.
 
 ## Sources
 

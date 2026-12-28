@@ -241,7 +241,8 @@ public static class DependencyInjection
         var ai = configuration.GetSection(Application.Connections.AiConnectionOptions.Section);
         services.AddSingleton(Application.Connections.AiConnectionOptions.Create(
             ai[nameof(Application.Connections.AiConnectionOptions.CloudEnabled)],
-            ai.GetSection(nameof(Application.Connections.AiConnectionOptions.InternalNetworks)).GetChildren().Select(c => c.Value ?? "")));
+            ai.GetSection(nameof(Application.Connections.AiConnectionOptions.InternalNetworks)).GetChildren().Select(c => c.Value ?? ""),
+            ai.GetSection(nameof(Application.Connections.AiConnectionOptions.CloudProviders)).GetChildren().Select(c => c.Value ?? "")));
         var chat = new Connections.HttpAiChatSender();
         services.AddSingleton<Application.Connections.IGuardedAiChatSender>(chat);
         services.AddSingleton<Application.Connections.IAiChatSender>(chat);

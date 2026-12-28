@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
@@ -17,6 +18,7 @@ public sealed class AiConnectionService(IVersoDbContext db, ICurrentUser user, T
 {
     public const string EntityType = "AiConnection";
     private const int MaxSecretLength = 2000;
+    private const int MaxKeyFileLength = 10_000;
 
     public static class Actions
     {
@@ -54,7 +56,7 @@ public sealed class AiConnectionService(IVersoDbContext db, ICurrentUser user, T
         var local = !AiProviders.IsCloud(provider);
         var content = Content(request, provider, errors);
         var permissions = await PermissionsAsync(request, provider, new AiConnectionPermissions(local, "", local, local), errors, ct);
-        CheckSecret(request, content.AuthType, hasStored: false, errors);
+        (content, var secret) = Secret(request, content, stored: null, errors);
         if (errors.Count > 0)
         {
             return AppError.Validation(errors);
@@ -70,9 +72,9 @@ public sealed class AiConnectionService(IVersoDbContext db, ICurrentUser user, T
         db.AiConnections.Add(connection);
         Audit(Actions.Created, connection.Id, now, new { key, name = content.Name, provider, authType = content.AuthType, models = AiProviders.ReadModels(content.Models), processingLocation = content.ProcessingLocation });
         Audit(Actions.PermissionsChanged, connection.Id, now, Describe(key, permissions));
-        if (!string.IsNullOrEmpty(request.Secret))
+        if (secret is not null)
         {
-            connection.SetSecret(secrets.Protect(request.Secret, AiConnectionContexts.For(key)), user.Id, now);
+            connection.SetSecret(secrets.Protect(secret, AiConnectionContexts.For(key)), user.Id, now);
             Audit(Actions.SecretChanged, connection.Id, now, new { key, action = "set" });
         }
 
@@ -109,9 +111,10 @@ public sealed class AiConnectionService(IVersoDbContext db, ICurrentUser user, T
 
         var content = Content(request, connection.Provider, errors);
         var permissions = await PermissionsAsync(request, connection.Provider, connection.Permissions, errors, ct);
-        // The kind of secret differs per sign-in type, so a stored one doesn't carry over to another type.
-        var keepsSecret = connection.SecretProtected is not null && request.ClearSecret != true && content.AuthType == connection.AuthType;
-        CheckSecret(request, content.AuthType, keepsSecret, errors);
+        // The kind of secret differs per sign-in type, so a stored one doesn't carry over to another type; an AWS secret key belongs to its access key id.
+        var keepsSecret = connection.SecretProtected is not null && request.ClearSecret != true && content.AuthType == connection.AuthType
+            && (content.AuthType != AiProviders.AccessKey || content.ClientId == connection.ClientId);
+        (content, var secret) = Secret(request, content, keepsSecret ? connection : null, errors);
         if (errors.Count > 0)
         {
             return AppError.Validation(errors);
@@ -137,6 +140,8 @@ public sealed class AiConnectionService(IVersoDbContext db, ICurrentUser user, T
             Note("clientId", old.ClientId, content.ClientId);
             Note("models", old.Models, content.Models);
             Note("processingLocation", old.ProcessingLocation, content.ProcessingLocation);
+            Note("requestTemplate", old.RequestTemplate, content.RequestTemplate);
+            Note("answerPath", old.AnswerPath, content.AnswerPath);
             connection.Update(content, user.Id, now);
             Audit(Actions.Updated, id, now, new { key = connection.Key, changed, models = AiProviders.ReadModels(content.Models), processingLocation = content.ProcessingLocation });
         }
@@ -147,9 +152,9 @@ public sealed class AiConnectionService(IVersoDbContext db, ICurrentUser user, T
             Audit(Actions.PermissionsChanged, id, now, Describe(connection.Key, permissions));
         }
 
-        if (!string.IsNullOrEmpty(request.Secret))
+        if (secret is not null)
         {
-            connection.SetSecret(secrets.Protect(request.Secret, AiConnectionContexts.For(connection.Key)), user.Id, now);
+            connection.SetSecret(secrets.Protect(secret, AiConnectionContexts.For(connection.Key)), user.Id, now);
             Audit(Actions.SecretChanged, id, now, new { key = connection.Key, action = "set" });
         }
         else if (!keepsSecret && connection.SecretProtected is not null)
@@ -190,16 +195,21 @@ public sealed class AiConnectionService(IVersoDbContext db, ICurrentUser user, T
 
         var azure = provider == AiProviders.AzureOpenAi;
         var address = (r.Address ?? "").Trim();
-        if (azure)
+        if (AiProviders.IsCloud(provider))
         {
             address = address.ToLowerInvariant();
         }
 
         if (!AiProviders.IsValidAddress(provider, address))
         {
-            errors["address"] = [azure
-                ? "Enter the resource's host name, such as bank-ai.openai.azure.com or bank-ai.services.ai.azure.com."
-                : "Enter the server's OpenAI-compatible address starting with https:// (no login, no ? query), such as https://ai.bank.internal/v1. For Azure OpenAI choose that provider."];
+            errors["address"] = [provider switch
+            {
+                AiProviders.AzureOpenAi => "Enter the resource's host name, such as bank-ai.openai.azure.com or bank-ai.services.ai.azure.com.",
+                AiProviders.CustomRest => "Enter the endpoint's whole address starting with https:// (no login, no ? query), such as https://ai.bank.internal/api/generate. For a cloud provider choose that provider.",
+                _ when !AiProviders.IsCloud(provider) => "Enter the server's OpenAI-compatible address starting with https:// (no login, no ? query), such as https://ai.bank.internal/v1. For a cloud provider choose that provider.",
+                AiProviders.AwsBedrock => "Enter the AWS region, such as eu-central-1.",
+                _ => $"Choose where data is processed: {string.Join(", ", AiProviders.Locations(provider))}.",
+            }];
         }
 
         var allowed = AiProviders.AuthTypes(provider);
@@ -231,18 +241,74 @@ public sealed class AiConnectionService(IVersoDbContext db, ICurrentUser user, T
             }
         }
 
+        if (provider == AiProviders.GoogleGemini)
+        {
+            tenant = (r.TenantId ?? "").Trim();
+            if (!AiProviders.IsGoogleProject(tenant))
+            {
+                errors["tenantId"] = ["Enter the Google Cloud project id (not its name or number), such as bank-ai-prod."];
+            }
+        }
+
+        if (provider == AiProviders.AwsBedrock)
+        {
+            client = (r.ClientId ?? "").Trim();
+            if (!AiProviders.IsAwsAccessKeyId(client))
+            {
+                errors["clientId"] = ["Enter the access key id of an IAM user, which starts with AKIA. Temporary keys (ASIA) can't be used."];
+            }
+        }
+
+        string template = "", answerPath = "";
+        if (provider == AiProviders.CustomRest)
+        {
+            template = (r.RequestTemplate ?? "").Trim();
+            answerPath = (r.AnswerPath ?? "").Trim();
+            if (AiRestTemplate.Problem(template) is { } wrong)
+            {
+                errors["requestTemplate"] = [wrong];
+            }
+
+            if (!AiRestTemplate.IsValidPath(answerPath))
+            {
+                errors["answerPath"] = ["Enter where the model's answer is in the reply, such as response or choices[0].message.content."];
+            }
+
+            if (authType == AiProviders.ApiKey)
+            {
+                client = (r.ClientId ?? "").Trim();
+                if (!AiProviders.IsKeyHeader(client))
+                {
+                    errors["clientId"] = ["Enter the name of the header the endpoint takes its key in, such as X-API-Key."];
+                }
+            }
+        }
+
         var location = azure ? (r.ProcessingLocation ?? "").Trim() : "";
         if (azure && (location.Length is 0 or > 100 || location.Any(char.IsControl)))
         {
             errors["processingLocation"] = ["Write where the deployment processes data, such as EU Data Zone (1–100 characters)."];
         }
 
-        return new AiConnectionContent(name, address, authType, tenant, client, AiProviders.WriteModels(Models(r.Models, errors)), location);
+        var models = Models(r.Models, provider, errors);
+        if (!errors.ContainsKey("models") && !errors.ContainsKey("address"))
+        {
+            if (models.Select(m => AiProviders.ModelProblem(provider, address, m.Name)).FirstOrDefault(p => p is not null) is { } problem)
+            {
+                errors["models"] = [problem];
+            }
+            else
+            {
+                location = AiProviders.ProcessingLocations(provider, address, models, location);
+            }
+        }
+
+        return new AiConnectionContent(name, address, authType, tenant, client, AiProviders.WriteModels(models), location, template, answerPath);
     }
 
-    private static List<AiModelDto> Models(IReadOnlyList<AiModelDto>? models, Dictionary<string, string[]> errors)
+    private static List<AiModelDto> Models(IReadOnlyList<AiModelDto>? models, string provider, Dictionary<string, string[]> errors)
     {
-        var clean = (models ?? []).Where(m => m is not null).Select(m => new AiModelDto(m.Name?.Trim() ?? "", m.Label?.Trim() ?? "", m.Kind?.Trim() ?? "")).ToList();
+        var clean = (models ?? []).Where(m => m is not null).Select(m => new AiModelDto(m.Name?.Trim() ?? "", m.Label?.Trim() ?? "", m.Kind?.Trim() ?? "", m.LargeForms && AiProviders.LimitsEmptyValues(provider))).ToList();
         if (clean.Count is 0 or > AiProviders.MaxModels)
         {
             errors["models"] = [$"List 1 to {AiProviders.MaxModels} approved models."];
@@ -296,8 +362,58 @@ public sealed class AiConnectionService(IVersoDbContext db, ICurrentUser user, T
         return new AiConnectionPermissions(all, ids, r.AllowMappings ?? saved.AllowMappings, r.AllowAssistant ?? saved.AllowAssistant);
     }
 
+    /// <summary>
+    /// The secret to store (null: none typed), and the content with the part Verso reads from it: of a Google key file only the account's e-mail address and
+    /// the private key are kept. <paramref name="stored"/>: the connection whose stored secret stays in use when none is typed.
+    /// </summary>
+    private (AiConnectionContent Content, string? Secret) Secret(SaveAiConnectionRequest r, AiConnectionContent content, AiConnection? stored, Dictionary<string, string[]> errors)
+    {
+        var google = content.AuthType == AiProviders.ServiceAccount;
+        CheckSecret(r, content.AuthType, stored is not null, errors);
+        if (string.IsNullOrEmpty(r.Secret) || errors.ContainsKey("secret"))
+        {
+            return (google && stored is not null ? content with { ClientId = stored.ClientId } : content, null);
+        }
+
+        if (!google)
+        {
+            return (content, r.Secret);
+        }
+
+        if (ReadKeyFile(r.Secret) is not var (email, key))
+        {
+            errors["secret"] = ["Paste the whole JSON key file of a Google service account, as Google Cloud made it."];
+            return (content, null);
+        }
+
+        return (content with { ClientId = email }, key);
+    }
+
+    /// <summary>The account and private key of a Google key file; null when it isn't one or the key can't be used. Any other address in the file is ignored.</summary>
+    private static (string Email, string Key)? ReadKeyFile(string text)
+    {
+        try
+        {
+            using var file = JsonDocument.Parse(text);
+            string Value(string name) => file.RootElement.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
+            if (file.RootElement.ValueKind != JsonValueKind.Object || Value("type") != "service_account" || !AiProviders.IsGoogleEmail(Value("client_email")))
+            {
+                return null;
+            }
+
+            using var rsa = RSA.Create();
+            rsa.ImportFromPem(Value("private_key"));
+            return rsa.KeySize >= 2048 ? (Value("client_email"), rsa.ExportPkcs8PrivateKeyPem()) : null;
+        }
+        catch (Exception ex) when (ex is JsonException or ArgumentException or CryptographicException)
+        {
+            return null;
+        }
+    }
+
     private void CheckSecret(SaveAiConnectionRequest r, string authType, bool hasStored, Dictionary<string, string[]> errors)
     {
+        var file = authType == AiProviders.ServiceAccount;
         if (string.IsNullOrEmpty(r.Secret))
         {
             if (authType != AiProviders.None && !hasStored && !errors.ContainsKey("authType"))
@@ -309,9 +425,9 @@ public sealed class AiConnectionService(IVersoDbContext db, ICurrentUser user, T
         {
             errors["secret"] = ["No secret is needed without a sign-in."];
         }
-        else if (r.Secret.Length > MaxSecretLength || r.Secret.Any(char.IsControl))
+        else if (file ? r.Secret.Length > MaxKeyFileLength : r.Secret.Length > MaxSecretLength || r.Secret.Any(char.IsControl))
         {
-            errors["secret"] = [$"The secret can be at most {MaxSecretLength} characters and has no control characters."];
+            errors["secret"] = [file ? $"The key file can be at most {MaxKeyFileLength} characters." : $"The secret can be at most {MaxSecretLength} characters and has no control characters."];
         }
         else if (!secrets.IsConfigured)
         {
@@ -333,7 +449,7 @@ public sealed class AiConnectionService(IVersoDbContext db, ICurrentUser user, T
             return new AiConnectionDto(
                 c.Id, c.Key, c.Name, c.Provider, c.Address, c.AuthType, c.TenantId, c.ClientId, c.SecretProtected is not null, AiProviders.ReadModels(c.Models),
                 c.ProcessingLocation, c.AllWorkflows, [.. workflows.Where(w => mine.Contains(w.Id)).OrderBy(w => w.Name, StringComparer.OrdinalIgnoreCase)],
-                c.AllowMappings, c.AllowAssistant, c.IsActive, c.UpdatedAt, c.UpdatedBy);
+                c.AllowMappings, c.AllowAssistant, c.IsActive, c.UpdatedAt, c.UpdatedBy, c.RequestTemplate, c.AnswerPath);
         })];
     }
 
@@ -409,7 +525,7 @@ public sealed class AiConnectionTestRunner(IVersoDbContext db, AiModelClient cli
 {
     public const string SampleText = "TEST INVOICE. Invoice number: TEST-1001. Total: 12.50 EUR.";
     private static readonly IReadOnlyList<ExtractField> Fields = [new("invoiceNumber", ExtractFieldsStep.Text, true), new("total", ExtractFieldsStep.Number, true)];
-    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(90);
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(150); // the first request with a new form can take 90 seconds at Anthropic and AWS
 
     public async Task RunAsync(Guid testId, CancellationToken ct)
     {

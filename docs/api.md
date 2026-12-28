@@ -549,7 +549,7 @@ One `POST` with JSON `{ type, timestamp, data }`. `data`: `runId`, `workflow { k
 
 ## AI connections
 
-Model servers and cloud AI providers managed in Configuration, Connections (ADR [0087](adr/0087-ai-provider-connections.md)). **Administrators only** (the Admin role) for every endpoint below, including reading; the one exception is `ai-connection-options` (workflow authors and administrators). The API never calls a model; the Worker does.
+Model servers and cloud AI providers managed in Configuration, Connections (ADR [0087](adr/0087-ai-provider-connections.md), ADR [0088](adr/0088-more-cloud-ai-providers.md)). **Administrators only** (the Admin role) for every endpoint below, including reading; the one exception is `ai-connection-options` (workflow authors and administrators). The API never calls a model; the Worker does.
 
 | Method | Path | Answer | Notes |
 |---|---|---|---|
@@ -562,14 +562,22 @@ Model servers and cloud AI providers managed in Configuration, Connections (ADR 
 | POST | `/api/v1/ai-connections/{id}/tests` | 202 `AiConnectionTest`, `Location` | "Test connection", body `{ model }`, one of the approved models: the Worker sends one made-up invoice. 409 `ai_connection.inactive` while switched off |
 | GET | `/api/v1/ai-connections/tests/{testId}` | 200 `AiConnectionTest` | Poll the result. Tests are kept for 24 hours (404 afterwards) |
 
-- Body: `{ key, name, provider, address, authType, tenantId, clientId, secret, clearSecret, models, processingLocation, allWorkflows, workflowIds, allowMappings, allowAssistant }`.
-- `provider`: `self-hosted` (`address` is the https OpenAI-compatible root; `authType` `none`, `bearer` or `api-key`) or `azure-openai` (`address` is the resource's host name, ending `.openai.azure.com` or `.services.ai.azure.com`; `authType` `api-key` or `entra`, which needs `tenantId` and `clientId`; `processingLocation` required).
-- `models`: 1 to 20 of `{ name, label, kind }`, `kind` `standard` or `reasoning`. For Azure, `name` is the deployment name.
-- **Permissions left out** get the provider's default on create (`self-hosted`: everything, `azure-openai`: nothing) and keep the saved value on update. `workflowIds` holds at most 50. `allWorkflows: true` is refused for a cloud provider.
-- **The secret is write-only.** On update omitted or null keeps the stored one, a value replaces it and `clearSecret: true` removes it. Changing `authType` needs a new one. `AiConnection` has only `hasSecret`.
+- Body: `{ key, name, provider, address, authType, tenantId, clientId, secret, clearSecret, models, processingLocation, allWorkflows, workflowIds, allowMappings, allowAssistant, requestTemplate, answerPath }`.
+- `provider`: `ollama`, `vllm` or `self-hosted` (any other OpenAI-compatible server; for all three `address` is the https OpenAI-compatible root and `authType` `none`, `bearer` or `api-key`), `custom-rest` (see below), or `azure-openai` (`address` is the resource's host name, ending `.openai.azure.com` or `.services.ai.azure.com`; `authType` `api-key` or `entra`, which needs `tenantId` and `clientId`; `processingLocation` required), or one of the providers below, whose `address` is a location and not a host. For them `processingLocation` is set by the server and a typed value is ignored.
+
+  | `provider` | `address` | `authType` | Also |
+  |---|---|---|---|
+  | `openai` | `eu`, `us` or `global` | `api-key` | |
+  | `anthropic` | `us` or `global` | `api-key` | |
+  | `google-gemini` | `eu`, `us` or `global` | `service-account` | `tenantId`: the Google Cloud project id. `secret`: the whole JSON key file; only its account address (returned as `clientId`) and private key are kept |
+  | `aws-bedrock` | an AWS region, such as `eu-central-1` | `access-key` | `clientId`: the access key id (`AKIA…`). `secret`: the secret access key. With an `eu-` region, model ids of another area (such as `us.`) and ARNs are refused |
+- `custom-rest`: a self-hosted endpoint with its own JSON. `address` is the whole https address, `requestTemplate` the JSON object to send (at most 20,000 characters, with the pieces `{{model}}`, `{{system}}`, `{{prompt}}`, `{{messages}}`, `{{schema}}` and `{{maxTokens}}` in its text values) and `answerPath` where the answer is in the reply, such as `response` or `choices[0].message.content`. With `authType` `api-key`, `clientId` is the name of the key's header. The other providers ignore `requestTemplate` and `answerPath` ([ADR 0087, addendum 1](adr/0087-ai-provider-connections.md#addendum-1-ollama-vllm-and-custom-rest-endpoints-2026-12-28)).
+- `models`: 1 to 20 of `{ name, label, kind, largeForms }`, `kind` `standard` or `reasoning`. For Azure, `name` is the deployment name. `largeForms` (default `false`; `anthropic` and `aws-bedrock` only): the model takes more than 16 values that may be empty.
+- **Permissions left out** get the provider's default on create (`ollama`, `vllm`, `self-hosted`, `custom-rest`: everything, a cloud provider: nothing) and keep the saved value on update. `workflowIds` holds at most 50. `allWorkflows: true` is refused for a cloud provider.
+- **The secret is write-only.** On update omitted or null keeps the stored one, a value replaces it and `clearSecret: true` removes it. Changing `authType`, or the AWS access key id, needs a new one. `AiConnection` has only `hasSecret`.
 - `ai_connection.key_taken` (409): the key is used by another AI **or API** connection.
 - `AiConnectionTest`: `{ id, connectionKey, model, status, code, message, elapsedMs, requestedAt, completedAt }`; `status` is `Queued`, `Running`, `Succeeded` or `Failed`. The model's answer is never kept.
-- Codes in runs, suggestions, the Assistant and tests: `ai.cloud_disabled`, `ai.use_not_allowed`, `ai.model_not_allowed`, `ai.address_not_internal`, `ai.schema_too_large`, `ai.content_filtered`, `ai.refused`.
+- Codes in runs, suggestions, the Assistant and tests: `ai.cloud_disabled`, `ai.provider_not_enabled` (not in the Worker's `AiConnections:CloudProviders`), `ai.use_not_allowed`, `ai.model_not_allowed`, `ai.address_not_internal`, `ai.schema_too_large`, `ai.content_filtered`, `ai.refused`.
 - Audited (`entityType=AiConnection`): `AiConnectionCreated`, `AiConnectionUpdated` (changed field names, the approved models and the processing location), `AiConnectionPermissionsChanged` (the new permissions), `AiConnectionSecretChanged` (`set` or `cleared`), `AiConnectionDeactivated`, `AiConnectionActivated`; `AiConnectionTestRequested` (`entityType=AiConnectionTest`). Requests to a cloud provider: `AiCloudRequestSent` before and `AiCloudRequestAnswered` after, on the run, question, suggestion request or test they belong to. Never the address, the secret or any text.
 
 ## Mapping suggestions

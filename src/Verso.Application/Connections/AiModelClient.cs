@@ -34,9 +34,13 @@ public sealed class AiModelClient(
 {
     public const string SentAction = "AiCloudRequestSent";
     public const string AnsweredAction = "AiCloudRequestAnswered";
+    /// <summary>Azure OpenAI's limit on the properties of an answer schema.</summary>
     public const int MaxSchemaProperties = 100;
+    /// <summary>The values that may be empty most Claude and Bedrock models take in an answer schema (ADR 0088, section 5).</summary>
+    public const int MaxEmptyValues = 16;
 
-    private sealed record Target(ApiConnectionSettings Settings, string? Provider, string Kind, string Location);
+    /// <param name="Address">The location part of the request's path or body, and <paramref name="Project"/> Google's project; <paramref name="Template"/> and <paramref name="AnswerPath"/>: a custom REST endpoint's own form.</param>
+    private sealed record Target(ApiConnectionSettings Settings, string? Provider, string Kind, string Location, string Address = "", string Project = "", string Template = "", string AnswerPath = "");
 
     public async Task<AiExtractResult> AskAsync(string connectionKey, string model, string body, AiUse? use, int maxResponseBytes, TimeSpan timeout, CancellationToken ct)
     {
@@ -58,7 +62,8 @@ public sealed class AiModelClient(
             await db.SaveChangesAsync(ct);
         }
 
-        var result = await PostAsync(testing ? direct ?? sender : sender, target.Settings, request.ToJsonString(), maxResponseBytes, timeout, ct) with { Provider = target.Provider };
+        var (path, sent) = AiFormats.Request(target.Provider, target.Address, target.Project, model, request, target.Template);
+        var result = await PostAsync(testing ? direct ?? sender : sender, target, path, sent, maxResponseBytes, timeout, ct) with { Provider = target.Provider };
         if (cloud)
         {
             Audit(AnsweredAction, use, new { feature = use?.Feature, nodeId = use?.NodeId, iteration = use?.Iteration, connection = connectionKey, model, code = result.Code ?? "ok", durationMs = result.DurationMs, promptTokens = result.PromptTokens, answerTokens = result.AnswerTokens });
@@ -68,12 +73,12 @@ public sealed class AiModelClient(
         return result;
     }
 
-    private static async Task<AiExtractResult> PostAsync(IAiChatSender via, ApiConnectionSettings settings, string body, int maxResponseBytes, TimeSpan timeout, CancellationToken ct)
+    private static async Task<AiExtractResult> PostAsync(IAiChatSender via, Target target, string path, string body, int maxResponseBytes, TimeSpan timeout, CancellationToken ct)
     {
         ApiFetchResult answered;
         try
         {
-            answered = await via.PostAsync(settings, ExtractFieldsStep.ChatPath, body, maxResponseBytes, timeout, ct);
+            answered = await via.PostAsync(target.Settings, path, body, maxResponseBytes, timeout, ct);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -91,7 +96,7 @@ public sealed class AiModelClient(
 
         return answered.HttpStatus == 404
             ? AiExtractResult.Failure("ai.endpoint_not_found", retryable: false, answered.DurationMs)
-            : AiExtractService.Interpret(answered.Body, answered.DurationMs);
+            : AiFormats.Interpret(target.Provider, answered.Body, answered.DurationMs, target.AnswerPath);
     }
 
     private async Task<(Target? Target, string? Code)> FindAsync(string key, string model, JsonObject request, AiUse? use, bool testing, TimeSpan timeout, CancellationToken ct)
@@ -114,7 +119,7 @@ public sealed class AiModelClient(
             return (null, problem);
         }
 
-        if (AiProviders.IsAzureHost(ApiUrls.HostOf(api.BaseUrl)))
+        if (AiProviders.IsCloudHost(ApiUrls.HostOf(api.BaseUrl)))
         {
             return (null, "ai.address_not_internal");
         }
@@ -130,9 +135,11 @@ public sealed class AiModelClient(
             return (null, "api.connection_unavailable");
         }
 
-        if (!AiProviders.All.Contains(c.Provider) || !AiProviders.IsValidAddress(c.Provider, c.Address))
+        if (!AiProviders.All.Contains(c.Provider) || !AiProviders.IsValidAddress(c.Provider, c.Address)
+            || (c.Provider == AiProviders.GoogleGemini && !AiProviders.IsGoogleProject(c.TenantId))
+            || (c.Provider == AiProviders.CustomRest && (AiRestTemplate.Problem(c.RequestTemplate) is not null || !AiRestTemplate.IsValidPath(c.AnswerPath))))
         {
-            return (null, "api.bad_request"); // a stored address the save rules would refuse is never used
+            return (null, "api.bad_request"); // a stored address or request the save rules would refuse is never used
         }
 
         var cloud = AiProviders.IsCloud(c.Provider);
@@ -141,17 +148,23 @@ public sealed class AiModelClient(
             return (null, "ai.cloud_disabled");
         }
 
+        if (cloud && !options.CloudProviders.Contains(c.Provider))
+        {
+            return (null, "ai.provider_not_enabled");
+        }
+
         if (!testing && !Allows(c, use, cloud))
         {
             return (null, "ai.use_not_allowed");
         }
 
-        if (AiProviders.ReadModels(c.Models).FirstOrDefault(m => m.Name == model) is not { } approved)
+        if (AiProviders.ReadModels(c.Models).FirstOrDefault(m => m.Name == model) is not { } approved || AiProviders.ModelProblem(c.Provider, c.Address, model) is not null)
         {
             return (null, "ai.model_not_allowed");
         }
 
-        if (cloud && AiRequestForm.SchemaProperties(request) > MaxSchemaProperties)
+        if ((c.Provider == AiProviders.AzureOpenAi && AiRequestForm.SchemaProperties(request) > MaxSchemaProperties)
+            || (AiProviders.LimitsEmptyValues(c.Provider) && !approved.LargeForms && AiRequestForm.EmptyValues(request) > MaxEmptyValues))
         {
             return (null, "ai.schema_too_large");
         }
@@ -167,9 +180,9 @@ public sealed class AiModelClient(
             return (null, "api.secret_unreadable");
         }
 
-        var (type, name, tokenUrl, scope) = AiProviders.Auth(c.AuthType, c.TenantId, c.ClientId);
-        var settings = new ApiConnectionSettings(AiProviders.BaseUrl(c.Provider, c.Address), "", type, name, secret, tokenUrl, scope, timeout) { OnlyNetworks = cloud ? null : options.InternalNetworks };
-        return (new Target(settings, c.Provider, approved.Kind, c.ProcessingLocation), null);
+        var settings = AiProviders.Settings(c.Provider, c.Address, c.AuthType, c.TenantId, c.ClientId, secret, timeout) with { OnlyNetworks = cloud ? null : options.InternalNetworks };
+        var location = AiProviders.ProcessingLocation(c.Provider, c.Address, model, c.ProcessingLocation);
+        return (new Target(settings, c.Provider, approved.Kind, location, c.Address, c.TenantId, c.RequestTemplate, c.AnswerPath), null);
     }
 
     private static bool Allows(AiConnection c, AiUse? use, bool cloud) => use?.Feature switch
@@ -187,7 +200,7 @@ public sealed class AiModelClient(
             JsonSerializer.Serialize(details), Activity.Current?.TraceId.ToHexString()));
 }
 
-/// <summary>Gives a chat request the form a provider and kind of model need (ADR 0087, section 5). The prompts and the schema's fields never change.</summary>
+/// <summary>Gives a chat request what a provider and kind of model need (ADR 0087, section 5); <see cref="AiFormats"/> then translates it where needed. The prompts and the schema's fields never change.</summary>
 public static class AiRequestForm
 {
     /// <summary>Added to a reasoning model's answer limit, which also covers its hidden reasoning. A starting point, not yet checked against a real model.</summary>
@@ -214,7 +227,7 @@ public static class AiRequestForm
             request.Remove("temperature");
         }
 
-        if (cloud)
+        if (cloud && AiProviders.UsesChatForm(provider))
         {
             request["store"] = false;
         }
@@ -228,6 +241,9 @@ public static class AiRequestForm
     /// <summary>How many properties the answer's schema has, in all its objects together.</summary>
     public static int SchemaProperties(JsonObject request) => Schema(request) is { } schema ? Count(schema) : 0;
 
+    /// <summary>How many values of the answer's schema may be empty (a type and <c>null</c>), in all its objects together.</summary>
+    public static int EmptyValues(JsonObject request) => Schema(request) is { } schema ? CountEmpty(schema) : 0;
+
     /// <summary>The characters of all messages together.</summary>
     public static int Characters(JsonObject request) =>
         request?["messages"] is JsonArray messages ? messages.Sum(m => m?["content"] is JsonValue v && v.TryGetValue<string>(out var text) ? text.Length : 0) : 0;
@@ -235,6 +251,8 @@ public static class AiRequestForm
     private static JsonObject? Schema(JsonObject request) => request?["response_format"]?["json_schema"]?["schema"] as JsonObject;
 
     private static int Count(JsonObject schema) => ((schema["properties"] as JsonObject)?.Count ?? 0) + Children(schema).Sum(Count);
+
+    private static int CountEmpty(JsonObject schema) => (schema["type"] is JsonArray ? 1 : 0) + Children(schema).Sum(CountEmpty);
 
     private static void RemoveMaxItems(JsonObject schema)
     {

@@ -404,7 +404,7 @@ function StringInput({
   }
 
   if (field['x-widget'] === 'ai-connection') {
-    return <AiConnectionSelect {...common} workflowId={ctx.workflowId} fields={typeof parent.fields === 'string' ? parent.fields : ''} value={value} onChange={(v) => onChange(v, path)} />
+    return <AiConnectionSelect {...common} workflowId={ctx.workflowId} fields={typeof parent.fields === 'string' ? parent.fields : ''} model={typeof parent.model === 'string' ? parent.model : ''} value={value} onChange={(v) => onChange(v, path)} />
   }
   if (field['x-widget'] === 'ai-model') {
     return <AiModelSelect {...common} connection={typeof parent.connection === 'string' ? parent.connection : ''} value={value} onChange={(v) => onChange(v, path)} />

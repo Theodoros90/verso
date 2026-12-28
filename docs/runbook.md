@@ -444,28 +444,50 @@ The `write-metadata` step ([ADR 0046](adr/0046-write-metadata-file.md)) writes *
 - **A Worker that restarts while reading a scan:** OCR runs native code on files from outside. A malformed picture that crashes it stops the Worker process; the Windows service restarts it and the run is tried again, at most three times, then ends Failed. If that happens, keep the file and report it.
 - **Accuracy:** 300 DPI office scans read well; phone photos, low resolution, stamps over text and handwriting read poorly (handwriting is not supported). Leave Extract fields' "When the document was scanned" on **Always send it to review** unless tests on the bank's own documents show otherwise.
 
-### B8k2. AI connections (model servers in the bank and Azure OpenAI)
+### B8k2. AI connections (local and self-hosted AI, and cloud providers)
 
-An administrator adds one in **Configuration, Connections, New connection, authentication AI provider** ([ADR 0087](adr/0087-ai-provider-connections.md)). **Not tried with a real Azure OpenAI resource or a real model server**: do item 6 before relying on it.
+An administrator adds one in **Configuration, Connections, New connection, authentication AI provider** ([ADR 0087](adr/0087-ai-provider-connections.md), [ADR 0088](adr/0088-more-cloud-ai-providers.md)). **Not tried with any real cloud provider or a real model server**: do item 6 before relying on it.
 
 1. **Before the upgrade:** look for workflows, and `Assistant:Connection`, that reach a model server with a **public** address. They stop with `ai.address_not_internal` until its network is listed (item 3).
-2. **Apply the migration** `AiConnections` (adds `connections.AiConnections` and `connections.AiConnectionTests`) and run `tools/db/least-privilege.sql` again **before** starting the new Worker.
+2. **Apply the migrations** `AiConnections` (adds `connections.AiConnections` and `connections.AiConnectionTests`) `MoreAiProviders` (widens two columns; no data changes) and `CustomRestAi` (adds two empty columns) and run `tools/db/least-privilege.sql` again **before** starting the new Worker.
 3. **Worker settings:**
 
    ```json
    "AiConnections": {
      "CloudEnabled": false,
+     "CloudProviders": [ "azure-openai" ],
      "InternalNetworks": [ "203.0.113.0/24" ]
    }
    ```
 
-   `CloudEnabled` is the main switch for cloud providers and is off by default. `InternalNetworks` lists the bank's own networks that use public addresses; leave it empty otherwise. The Worker doesn't start with a value it can't read.
-4. **Azure OpenAI** needs the bank's own approval first (outsourcing, data protection). Use a Data Zone or Standard deployment: a Global one may process data in any region. The Worker needs outbound https to the resource and, for a Microsoft Entra application, to `login.microsoftonline.com`. Set a spending limit in Azure; Verso has none.
+   `CloudEnabled` is the main switch for cloud providers and is off by default. `CloudProviders` lists the ones the bank has approved: `azure-openai`, `openai`, `anthropic`, `google-gemini`, `aws-bedrock`. Without a list, or with an empty one, only Azure OpenAI is approved. `InternalNetworks` lists the bank's own networks that use public addresses; leave it empty otherwise. The Worker doesn't start with a value it can't read.
+4. **Every cloud provider** needs the bank's own approval first (outsourcing, data protection, how long the provider keeps data). The Worker needs outbound https to its host. Set a spending limit at the provider; Verso has none.
+
+   | Provider | Host | Before you create the connection |
+   |---|---|---|
+   | OpenAI | `eu.api.openai.com`, `us.api.openai.com` or `api.openai.com` | For Europe, OpenAI must approve the account, and the OpenAI project must be created for that region |
+   | Anthropic | `api.anthropic.com` | No processing in the EU. For Claude in the EU use AWS Bedrock |
+   | Google Gemini | `aiplatform.eu.rep.googleapis.com`, `aiplatform.us.rep.googleapis.com` or `aiplatform.googleapis.com`, and `oauth2.googleapis.com` | A project with Vertex AI switched on, and a service account that may only call models (role Vertex AI User), with a JSON key |
+   | AWS Bedrock | `bedrock-runtime.<region>.amazonaws.com` | An IAM user with only the policy below, and an access key |
+
+   For Bedrock, list only the approved models. An `eu.` id needs both its inference profile and the model in every region the profile uses:
+
+   ```json
+   { "Version": "2012-10-17", "Statement": [ { "Effect": "Allow", "Action": "bedrock:InvokeModel", "Resource": [
+     "arn:aws:bedrock:eu-central-1:<account id>:inference-profile/eu.<model id>",
+     "arn:aws:bedrock:eu-*::foundation-model/<model id>" ] } ] }
+   ```
+
+   **Azure OpenAI:** use a Data Zone or Standard deployment: a Global one may process data in any region. The Worker needs outbound https to the resource and, for a Microsoft Entra application, to `login.microsoftonline.com`.
 5. **What may use it:** a cloud connection allows nothing until an administrator chooses workflows, Suggest mappings or the Assistant. Documents are **not** masked. Every request is in the audit twice: `AiCloudRequestSent` before it leaves, `AiCloudRequestAnswered` with the outcome.
-6. **Test connection** sends one made-up invoice to the model you choose. Test every approved model, then run each workflow on synthetic documents.
+   **Local and self-hosted AI** (Ollama, vLLM, a custom OpenAI-compatible API, a custom REST AI endpoint): the server needs https with a certificate Windows trusts on the Worker, and a private address or a network listed in item 3. Ollama has no https of its own, so put a reverse proxy in front of it. `localhost` is refused. For a custom REST endpoint, write the JSON it takes and where the answer is in the reply; the form starts with an example in the form of Ollama's own `/api/generate`. The reply must be JSON in one piece, so switch streaming off.
+6. **Test connection** sends one made-up invoice to the model you choose. Test every approved model, then run each workflow on synthetic documents. At Anthropic and AWS the first request of a step with a new field list can take about 90 seconds: give the step a time limit of 120 seconds.
 7. **When runs fail:**
-   - `ai.cloud_disabled`, `ai.use_not_allowed`, `ai.model_not_allowed`: a setting above. Fix it, then retry the run.
-   - `ai.address_not_internal`: the server's address is outside the bank's networks (item 3), or an Azure address was used without an Azure connection.
+   - `ai.cloud_disabled`, `ai.provider_not_enabled`, `ai.use_not_allowed`, `ai.model_not_allowed`: a setting above. Fix it, then retry the run.
+   - `ai.address_not_internal`: the server's address is outside the bank's networks (item 3), or a cloud provider's address was used without a connection of that provider.
+   - `ai.bad_answer` on a custom REST endpoint: the answer path is wrong, or the answer was cut off or isn't the JSON object Verso asked for.
+   - `ai.schema_too_large`: the step asks for too many fields. Most Claude and Bedrock models take 16, counting each list and its columns. Ask for fewer, or tick "Accepts large forms" for a model whose documentation allows more.
+   - `api.token_failed` (Google): the service account or its key was disabled or deleted, or the server's clock is wrong. `api.unauthorized` (AWS): the access key, the policy, model access in that region, or the server's clock.
    - `ai.content_filtered`, `ai.refused`: the provider blocked the text or the model declined. The step takes `failed`; connect it to a person's review. Retrying normally gives the same answer.
    - `ai.answer_truncated` on a reasoning model: check that its kind is Reasoning.
 

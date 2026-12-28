@@ -99,7 +99,7 @@ public sealed class AiConnectionApiTests(MigratedDatabaseFixture fixture) : IDis
             return await ErrorsAsync(response);
         }
 
-        Assert.Equal(["provider"], await With(false, ("provider", "openai")));
+        Assert.Equal(["provider"], await With(false, ("provider", "mistral")));
         Assert.Equal(["address"], await With(false, ("address", "https://bank-ai.openai.azure.com/openai/v1")));
         Assert.Equal(["address"], await With(true, ("address", Address)));
         Assert.Equal(["processingLocation"], await With(true, ("processingLocation", " ")));
@@ -110,6 +110,137 @@ public sealed class AiConnectionApiTests(MigratedDatabaseFixture fixture) : IDis
         Assert.Equal(["models"], await With(false, ("models", Array.Empty<object>())));
         Assert.Equal(["models"], await With(false, ("models", new[] { Models[0], Models[0] })));
         Assert.Equal(["workflowIds"], await With(false, ("workflowIds", new[] { Guid.NewGuid() })));
+    }
+
+    [Fact]
+    public async Task A_custom_rest_endpoint_keeps_its_request_and_the_other_local_providers_ignore_one()
+    {
+        const string template = """{ "messages": "{{messages}}" }""";
+        Dictionary<string, object?> Rest(string provider = "custom-rest")
+        {
+            var body = Body(UniqueKey());
+            (body["provider"], body["address"], body["clientId"], body["requestTemplate"], body["answerPath"]) = (provider, "https://ai.private-office.example/ask", "X-Own-Key", template, "reply.text");
+            return body;
+        }
+
+        var rest = Rest();
+        var created = await CreateAsync(rest);
+        Assert.Equal((template, "reply.text", "X-Own-Key"), (created.GetProperty("requestTemplate").GetString(), created.GetProperty("answerPath").GetString(), created.GetProperty("clientId").GetString()));
+        Assert.True(created.GetProperty("allWorkflows").GetBoolean() && created.GetProperty("allowAssistant").GetBoolean());
+
+        (rest["requestTemplate"], rest["secret"]) = ("""{ "chat": "{{messages}}" }""", null);
+        var id = created.GetProperty("id").GetGuid();
+        using var saved = await _client.PutAsJsonAsync($"/api/v1/ai-connections/{id}", rest);
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        var updated = await Kit.WithDbAsync(db => db.AuditEntries.AsNoTracking().Where(a => a.Action == "AiConnectionUpdated" && a.EntityId == id.ToString()).SingleAsync());
+        Assert.Equal(["requestTemplate"], JsonDocument.Parse(updated.Details!).RootElement.GetProperty("changed").EnumerateArray().Select(c => c.GetString()));
+
+        foreach (var provider in new[] { "ollama", "vllm" })
+        {
+            var other = await CreateAsync(Rest(provider));
+            Assert.Equal((provider, "", "", ""), (other.GetProperty("provider").GetString(), other.GetProperty("requestTemplate").GetString(), other.GetProperty("answerPath").GetString(), other.GetProperty("clientId").GetString()));
+            Assert.True(other.GetProperty("allWorkflows").GetBoolean());
+        }
+
+        var bad = Rest();
+        (bad["requestTemplate"], bad["answerPath"], bad["clientId"]) = ("{}", "a b", "Host");
+        using var refused = await _client.PostAsJsonAsync("/api/v1/ai-connections", bad);
+        Assert.Equal(["answerPath", "clientId", "requestTemplate"], (await ErrorsAsync(refused)).Order());
+    }
+
+    private static Dictionary<string, object?> CloudBody(string provider, string address, string authType, string secret, string model, string? project = null, string? clientId = null) => new()
+    {
+        ["key"] = UniqueKey(), ["name"] = "Cloud " + provider, ["provider"] = provider, ["address"] = address, ["authType"] = authType, ["secret"] = secret,
+        ["tenantId"] = project, ["clientId"] = clientId, ["models"] = new[] { new { name = model, label = "", kind = "reasoning", largeForms = true } },
+    };
+
+    private static Dictionary<string, object?> Bedrock(string model = "eu.anthropic.claude-sonnet-5-6") => CloudBody("aws-bedrock", "eu-central-1", "access-key", Secret, model, clientId: "AKIAIOSFODNN7EXAMPLE");
+
+    private static (string File, string Pem) GoogleKey(int bits = 2048)
+    {
+        using var rsa = System.Security.Cryptography.RSA.Create(bits);
+        var pem = rsa.ExportPkcs8PrivateKeyPem();
+        return (JsonSerializer.Serialize(new { type = "service_account", project_id = "other", private_key = pem, client_email = "verso@bank-ai-prod.iam.gserviceaccount.com", token_uri = "https://evil.example/token" }), pem);
+    }
+
+    [Fact]
+    public async Task The_providers_of_adr_0088_allow_nothing_and_get_their_location_from_the_choices()
+    {
+        var google = CloudBody("google-gemini", "eu", "service-account", GoogleKey().File, "gemini-2.5-flash", project: "bank-ai-prod");
+        var mixed = Bedrock();
+        mixed["models"] = new[] { new { name = "eu.anthropic.claude-sonnet-5-6", label = "", kind = "reasoning", largeForms = true }, new { name = "global.amazon.nova-pro-v1:0", label = "", kind = "standard", largeForms = false } };
+        foreach (var (body, location, large) in new[]
+        {
+            (CloudBody("openai", "eu", "api-key", Secret, "gpt-5"), "Europe", false),
+            (CloudBody("anthropic", "global", "api-key", Secret, "claude-sonnet-5-6"), "Worldwide", true),
+            (google, "EU", false), (mixed, "EU, Worldwide", true),
+        })
+        {
+            body["processingLocation"] = "typed and ignored";
+            var dto = await CreateAsync(body);
+            Assert.Equal(location, dto.GetProperty("processingLocation").GetString());
+            Assert.False(dto.GetProperty("allWorkflows").GetBoolean() || dto.GetProperty("allowMappings").GetBoolean() || dto.GetProperty("allowAssistant").GetBoolean());
+            Assert.Equal(large, dto.GetProperty("models")[0].GetProperty("largeForms").GetBoolean()); // only where the limit exists
+        }
+    }
+
+    [Fact]
+    public async Task Of_a_google_key_file_only_the_account_and_the_key_are_kept()
+    {
+        var (file, pem) = GoogleKey(4096);
+        var body = CloudBody("google-gemini", "eu", "service-account", file, "gemini-2.5-flash", project: "bank-ai-prod");
+        var dto = await CreateAsync(body);
+
+        Assert.Equal("verso@bank-ai-prod.iam.gserviceaccount.com", dto.GetProperty("clientId").GetString());
+        Assert.DoesNotContain("PRIVATE KEY", dto.GetRawText(), StringComparison.Ordinal);
+        var key = (string)body["key"]!;
+        var stored = await Kit.WithDbAsync(db => db.AiConnections.AsNoTracking().SingleAsync(c => c.Key == key));
+        Assert.Equal(pem, fixture.Factory.Services.GetRequiredService<ISecretProtector>().Unprotect(stored.SecretProtected!, AiConnectionContexts.For(key)));
+
+        body["secret"] = null; // an ordinary save keeps the key and its account
+        body["name"] = "Renamed";
+        using var saved = await _client.PutAsJsonAsync($"/api/v1/ai-connections/{dto.GetProperty("id").GetGuid()}", body);
+        var again = await ExecutionTestKit.ReadAsync(saved);
+        Assert.Equal(("Renamed", "verso@bank-ai-prod.iam.gserviceaccount.com", true), (again.GetProperty("name").GetString(), again.GetProperty("clientId").GetString(), again.GetProperty("hasSecret").GetBoolean()));
+    }
+
+    [Fact]
+    public async Task Bad_choices_for_the_new_providers_are_named()
+    {
+        async Task<HashSet<string>> Post(Dictionary<string, object?> body)
+        {
+            using var response = await _client.PostAsJsonAsync("/api/v1/ai-connections", body);
+            return await ErrorsAsync(response);
+        }
+
+        Assert.Equal(["address"], await Post(CloudBody("anthropic", "eu", "api-key", Secret, "claude-sonnet-5-6")));
+        Assert.Equal(["authType"], await Post(CloudBody("openai", "eu", "bearer", Secret, "gpt-5")));
+        Assert.Equal(["tenantId"], await Post(CloudBody("google-gemini", "eu", "service-account", GoogleKey().File, "gemini-2.5-flash", project: "Bank AI")));
+        foreach (var file in new[] { Secret, "[]", "{}", GoogleKey(1024).File, GoogleKey().File.Replace("PRIVATE", "PUBLIC", StringComparison.Ordinal), GoogleKey().File.Replace("gserviceaccount.com", "evil.example", StringComparison.Ordinal) })
+        {
+            Assert.Equal(["secret"], await Post(CloudBody("google-gemini", "eu", "service-account", file, "gemini-2.5-flash", project: "bank-ai-prod")));
+        }
+
+        Assert.Equal(["models"], await Post(Bedrock("us.anthropic.claude-sonnet-5-6")));
+        var temporary = Bedrock();
+        temporary["clientId"] = "ASIAIOSFODNN7EXAMPLE";
+        Assert.Equal(["clientId"], await Post(temporary));
+    }
+
+    [Fact]
+    public async Task An_aws_secret_key_does_not_carry_over_to_another_access_key_id()
+    {
+        var body = Bedrock();
+        var url = $"/api/v1/ai-connections/{(await CreateAsync(body)).GetProperty("id").GetGuid()}";
+        body["secret"] = null;
+        using (var same = await _client.PutAsJsonAsync(url, body))
+        {
+            Assert.Equal(HttpStatusCode.OK, same.StatusCode);
+        }
+
+        body["clientId"] = "AKIAIOSFODNN7ANOTHER";
+        using var other = await _client.PutAsJsonAsync(url, body);
+        Assert.Equal(["secret"], await ErrorsAsync(other));
     }
 
     [Fact]

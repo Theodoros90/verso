@@ -33,6 +33,9 @@ public sealed record ApiConnectionSettings(
     /// </summary>
     public IReadOnlyList<System.Net.IPNetwork>? OnlyNetworks { get; init; }
 
+    /// <summary>Fixed headers a provider needs, such as its API version (ADR 0088). Never a secret.</summary>
+    public IReadOnlyList<KeyValuePair<string, string>> Headers { get; init; } = [];
+
     /// <summary>Holds the secret and the addresses: ToString shows only the authentication kind and the timeout.</summary>
     private bool PrintMembers(System.Text.StringBuilder builder)
     {
@@ -109,6 +112,12 @@ public static class ApiAuthTypes
     public const string Bearer = "Bearer";
     public const string Basic = "Basic";
     public const string OAuthClientCredentials = "OAuthClientCredentials";
+
+    /// <summary>AI connections only (ADR 0088), not a choice for API connections: Google's signed token request.</summary>
+    public const string GoogleServiceAccount = "GoogleServiceAccount";
+
+    /// <summary>AI connections only (ADR 0088): AWS Signature Version 4, the region in <c>Scope</c>.</summary>
+    public const string AwsSignature = "AwsSignature";
 
     public static readonly IReadOnlyList<string> All = [None, ApiKeyHeader, ApiKeyQuery, Bearer, Basic, OAuthClientCredentials];
 

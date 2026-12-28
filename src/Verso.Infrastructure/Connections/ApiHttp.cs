@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Verso.Application.Connections;
@@ -75,7 +76,7 @@ internal static class ApiHttp
             case ApiAuthTypes.Basic:
                 request.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{s.AuthName}:{s.Secret}")));
                 break;
-            case ApiAuthTypes.OAuthClientCredentials when oauthToken is not null:
+            case ApiAuthTypes.OAuthClientCredentials or ApiAuthTypes.GoogleServiceAccount when oauthToken is not null:
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", oauthToken);
                 break;
         }
@@ -92,6 +93,39 @@ internal static class ApiHttp
 
         using var request = new HttpRequestMessage(HttpMethod.Post, s.TokenUrl) { Content = new FormUrlEncodedContent(form) };
         request.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{Uri.EscapeDataString(s.AuthName)}:{Uri.EscapeDataString(s.Secret)}")));
+        return await SendTokenRequestAsync(http, request, ct);
+    }
+
+    /// <summary>
+    /// Google service account (ADR 0088): a short-lived statement signed with the account's private key (RS256) goes to Google's fixed token endpoint; the key
+    /// itself never leaves the Worker. Null when the key can't be used or Google refuses it.
+    /// </summary>
+    internal static async Task<string?> RequestGoogleTokenAsync(HttpClient http, ApiConnectionSettings s, DateTimeOffset now, CancellationToken ct)
+    {
+        static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        string assertion;
+        try
+        {
+            var claims = JsonSerializer.SerializeToUtf8Bytes(new { iss = s.AuthName, scope = s.Scope, aud = s.TokenUrl, iat = now.ToUnixTimeSeconds(), exp = now.AddMinutes(5).ToUnixTimeSeconds() });
+            var statement = Base64Url("""{"alg":"RS256","typ":"JWT"}"""u8.ToArray()) + "." + Base64Url(claims);
+            using var rsa = RSA.Create();
+            rsa.ImportFromPem(s.Secret);
+            assertion = statement + "." + Base64Url(rsa.SignData(Encoding.ASCII.GetBytes(statement), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
+        }
+        catch (Exception ex) when (ex is ArgumentException or CryptographicException)
+        {
+            return null;
+        }
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, s.TokenUrl)
+        {
+            Content = new FormUrlEncodedContent([new("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"), new("assertion", assertion)]),
+        };
+        return await SendTokenRequestAsync(http, request, ct);
+    }
+
+    private static async Task<string?> SendTokenRequestAsync(HttpClient http, HttpRequestMessage request, CancellationToken ct)
+    {
         request.Headers.Accept.ParseAdd("application/json");
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         if (!response.IsSuccessStatusCode)

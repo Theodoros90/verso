@@ -235,6 +235,7 @@ public sealed class QueryDatabaseWiringTests
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<Verso.Application.Printing.PrintJobPolling>());
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<Verso.Application.Connections.AiConnectionTestRunner>()); // AI connections (ADR 0087)
             Assert.False(scope.ServiceProvider.GetRequiredService<Verso.Application.Connections.AiConnectionOptions>().CloudEnabled); // off unless configured
+            Assert.Equal(["azure-openai"], scope.ServiceProvider.GetRequiredService<Verso.Application.Connections.AiConnectionOptions>().CloudProviders); // the others need approval (ADR 0088)
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<Verso.Application.Printing.PrinterConnectionTestRunner>());
         }
 

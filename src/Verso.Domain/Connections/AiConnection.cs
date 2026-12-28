@@ -1,9 +1,13 @@
 namespace Verso.Domain.Connections;
 
 /// <summary>What an administrator typed for an AI connection (everything but the key, the provider and the secret).</summary>
-/// <param name="Address">Self-hosted: the server's OpenAI-compatible root. Azure OpenAI: the resource's host name, such as <c>bank-ai.openai.azure.com</c>.</param>
-/// <param name="Models">The approved models as JSON: <c>[{ "name", "label", "kind" }]</c>.</param>
-public sealed record AiConnectionContent(string Name, string Address, string AuthType, string TenantId, string ClientId, string Models, string ProcessingLocation);
+/// <param name="Address">Self-hosted: the server's OpenAI-compatible root. Azure OpenAI: the resource's host name, such as <c>bank-ai.openai.azure.com</c>. The other cloud providers: the chosen location or AWS region (ADR 0088).</param>
+/// <param name="TenantId">Entra: the directory. Google: the Google Cloud project id.</param>
+/// <param name="ClientId">Entra: the application. Google: the service account's e-mail address. AWS: the access key id. Custom REST with an API key: the name of its header.</param>
+/// <param name="Models">The approved models as JSON: <c>[{ "name", "label", "kind", "largeForms" }]</c>.</param>
+/// <param name="RequestTemplate">Custom REST only: the JSON to send, with pieces such as <c>{{prompt}}</c>; <paramref name="AnswerPath"/>: where the answer is in the reply.</param>
+public sealed record AiConnectionContent(string Name, string Address, string AuthType, string TenantId, string ClientId, string Models, string ProcessingLocation,
+    string RequestTemplate = "", string AnswerPath = "");
 
 /// <summary>What may be sent through an AI connection. <paramref name="WorkflowIds"/>: ids, sorted, separated by commas; used only when <paramref name="AllWorkflows"/> is false.</summary>
 public sealed record AiConnectionPermissions(bool AllWorkflows, string WorkflowIds, bool AllowMappings, bool AllowAssistant);
@@ -19,17 +23,19 @@ public sealed class AiConnection
     public Guid Id { get; private set; }
     public string Key { get; private set; } = "";
     public string Name { get; private set; } = "";
-    /// <summary><c>self-hosted</c> or <c>azure-openai</c>.</summary>
+    /// <summary><c>self-hosted</c>, <c>ollama</c>, <c>vllm</c>, <c>custom-rest</c>, <c>azure-openai</c>, <c>openai</c>, <c>anthropic</c>, <c>google-gemini</c> or <c>aws-bedrock</c>.</summary>
     public string Provider { get; private set; } = "";
     public string Address { get; private set; } = "";
-    /// <summary><c>none</c>, <c>bearer</c>, <c>api-key</c> or <c>entra</c>.</summary>
+    /// <summary><c>none</c>, <c>bearer</c>, <c>api-key</c>, <c>entra</c>, <c>service-account</c> or <c>access-key</c>.</summary>
     public string AuthType { get; private set; } = "";
     public string TenantId { get; private set; } = "";
     public string ClientId { get; private set; } = "";
     public string? SecretProtected { get; private set; }
     public string Models { get; private set; } = "[]";
-    /// <summary>Where the bank's cloud deployment processes data: a note for people, not checked by Verso.</summary>
+    /// <summary>Where the cloud provider processes data. Azure OpenAI: a note for people, not checked by Verso. The others: from the chosen location and models.</summary>
     public string ProcessingLocation { get; private set; } = "";
+    public string RequestTemplate { get; private set; } = "";
+    public string AnswerPath { get; private set; } = "";
     public bool AllWorkflows { get; private set; }
     public string WorkflowIds { get; private set; } = "";
     public bool AllowMappings { get; private set; }
@@ -40,7 +46,7 @@ public sealed class AiConnection
     public DateTimeOffset UpdatedAt { get; private set; }
     public string UpdatedBy { get; private set; } = "";
 
-    public AiConnectionContent Content => new(Name, Address, AuthType, TenantId, ClientId, Models, ProcessingLocation);
+    public AiConnectionContent Content => new(Name, Address, AuthType, TenantId, ClientId, Models, ProcessingLocation, RequestTemplate, AnswerPath);
 
     public AiConnectionPermissions Permissions => new(AllWorkflows, WorkflowIds, AllowMappings, AllowAssistant);
 
@@ -55,8 +61,8 @@ public sealed class AiConnection
     public void Update(AiConnectionContent content, string actor, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(content);
-        (Name, Address, AuthType, TenantId, ClientId, Models, ProcessingLocation) =
-            (content.Name, content.Address, content.AuthType, content.TenantId, content.ClientId, content.Models, content.ProcessingLocation);
+        (Name, Address, AuthType, TenantId, ClientId, Models, ProcessingLocation, RequestTemplate, AnswerPath) =
+            (content.Name, content.Address, content.AuthType, content.TenantId, content.ClientId, content.Models, content.ProcessingLocation, content.RequestTemplate, content.AnswerPath);
         Touch(actor, now);
     }
 

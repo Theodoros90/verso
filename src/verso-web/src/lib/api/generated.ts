@@ -20,6 +20,8 @@ export interface AiConnectionDto {
   isActive: boolean
   updatedAt: string
   updatedBy: string
+  requestTemplate: string
+  answerPath: string
 }
 
 export interface AiConnectionOptionDto {
@@ -54,6 +56,7 @@ export interface AiModelDto {
   name: string
   label: string
   kind: string
+  largeForms?: boolean
 }
 
 export interface ApiConnectionDto {
@@ -1045,6 +1048,8 @@ export interface SaveAiConnectionRequest {
   workflowIds: string[] | null
   allowMappings: boolean | null
   allowAssistant: boolean | null
+  requestTemplate?: string | null
+  answerPath?: string | null
 }
 
 export interface SaveApiConnectionRequest {

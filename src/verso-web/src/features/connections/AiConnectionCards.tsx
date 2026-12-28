@@ -68,8 +68,12 @@ export function AiCard({ connection, onToggle, onConfigure }: { connection: AiCo
       </div>
       <p className="m-0 text-[13px] text-ink-2">Real: stored on the server. Used by {describeAiUse(connection)}.</p>
       <dl className="m-0 mt-auto grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-1 text-[12.5px]">
-        <dt className="text-ink-3">Address</dt>
-        <dd className="m-0 min-w-0 text-right font-mono text-[11.5px] break-words text-ink-2">{connection.address}</dd>
+        {(!cloud || connection.provider === 'azure-openai') && (
+          <>
+            <dt className="text-ink-3">Address</dt>
+            <dd className="m-0 min-w-0 text-right font-mono text-[11.5px] break-words text-ink-2">{connection.address}</dd>
+          </>
+        )}
         <dt className="text-ink-3">Models</dt>
         <dd className="m-0 min-w-0 text-right break-words text-ink-2">{connection.models.map((m) => m.label || m.name).join(', ')}</dd>
         {cloud && (
@@ -91,8 +95,8 @@ export function AiCard({ connection, onToggle, onConfigure }: { connection: AiCo
 }
 
 export const AI_TEST_POLL_MS = 1000
-/** The Worker gives the model 90 seconds; poll a little longer than that. */
-export const AI_TEST_POLL_LIMIT = 110
+/** The Worker gives the model 150 seconds; poll a little longer than that. */
+export const AI_TEST_POLL_LIMIT = 170
 
 type TestState = { kind: 'idle' } | { kind: 'running' } | { kind: 'done'; test: AiConnectionTestDto } | { kind: 'error'; message: string }
 
@@ -203,7 +207,7 @@ export function AiEditDialog({ connection, onClose, onSaved }: { connection: AiC
             )}
           </div>
           <p className="m-0 text-xs text-ink-3">
-            It sends one made-up invoice to the saved connection (save your changes first).{isCloudProvider(connection.provider) ? ' The provider may charge for it.' : ''}
+            It sends one made-up invoice to the saved connection (save your changes first).{isCloudProvider(connection.provider) ? ' The provider may charge for it, and the first request can take a minute or two.' : ''}
           </p>
         </section>
       </form>

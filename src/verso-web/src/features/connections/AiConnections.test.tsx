@@ -1,16 +1,16 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
 import type { AiConnectionDto } from '@/lib/api/generated'
 import { json, openConfiguration } from '@/test/configuration'
 
-import { aiBody, blankAi, toAiForm, validateAi } from './AiFields'
+import { aiBody, blankAi, outsideEu, toAiForm, validateAi } from './AiFields'
 
 const connection = (over: Partial<AiConnectionDto> = {}): AiConnectionDto => ({
   id: 'a-1', key: 'azure-eu', name: 'Azure EU', provider: 'azure-openai', address: 'bank-ai.openai.azure.com', authType: 'api-key', tenantId: '', clientId: '', hasSecret: true,
   models: [{ name: 'gpt-main', label: 'Main', kind: 'standard' }, { name: 'gpt-think', label: '', kind: 'reasoning' }], processingLocation: 'EU Data Zone', allWorkflows: false, workflows: [],
-  allowMappings: false, allowAssistant: false, isActive: true, updatedAt: '2026-12-28T10:00:00Z', updatedBy: 'dev.admin', ...over,
+  allowMappings: false, allowAssistant: false, isActive: true, updatedAt: '2026-12-28T10:00:00Z', updatedBy: 'dev.admin', requestTemplate: '', answerPath: '', ...over,
 })
 
 /** A tiny in-memory AI connections API that remembers what it was sent. */
@@ -44,6 +44,28 @@ describe('aiBody and validateAi', () => {
   it('never says all workflows for a scope that was switched off', () => {
     expect(aiBody({ ...blankAi, scope: 'none', permissionsTouched: true }, 'n')).toMatchObject({ allWorkflows: false, workflowIds: [] })
     expect(aiBody({ ...blankAi, scope: 'chosen', workflowIds: ['w-1'], permissionsTouched: true }, 'n')).toMatchObject({ allWorkflows: false, workflowIds: ['w-1'] })
+  })
+
+  it('asks to confirm processing outside the EU, and sends each provider only what it needs', () => {
+    const model = [{ name: 'm', label: '', kind: 'reasoning', largeForms: true }]
+    const claude = { ...blankAi, key: 'claude', provider: 'anthropic' as const, address: 'us', authType: 'api-key' as const, secret: 's', models: model, scope: 'none' as const }
+    expect(Object.keys(validateAi(claude, 'n', null))).toEqual(['outsideEu'])
+    expect(validateAi({ ...claude, outsideEuConfirmed: true }, 'n', null)).toEqual({})
+    expect(aiBody(claude, 'n')).toMatchObject({ provider: 'anthropic', address: 'us', tenantId: null, clientId: null, processingLocation: null, models: model })
+
+    const aws = { ...claude, provider: 'aws-bedrock' as const, address: 'eu-central-1', authType: 'access-key' as const, clientId: 'AKIAIOSFODNN7EXAMPLE' }
+    expect(validateAi(aws, 'n', null)).toEqual({})
+    expect(outsideEu({ ...aws, models: [{ ...model[0]!, name: 'global.x' }] })).toBe(true)
+    expect(outsideEu({ ...aws, address: 'eu-west-2' })).toBe(true) // London
+    // An AWS secret key belongs to its access key id.
+    const saved = connection({ provider: 'aws-bedrock', address: 'eu-central-1', authType: 'access-key', clientId: 'AKIAIOSFODNN7EXAMPLE' })
+    expect(validateAi(toAiForm(saved), 'n', saved)).toEqual({})
+    expect(Object.keys(validateAi({ ...toAiForm(saved), clientId: 'AKIAIOSFODNN7ANOTHER' }, 'n', saved))).toEqual(['secret'])
+
+    const google = { ...claude, provider: 'google-gemini' as const, address: 'eu', authType: 'service-account' as const, tenantId: 'bank-ai-prod' }
+    expect(validateAi(google, 'n', null)).toEqual({})
+    expect(aiBody(google, 'n')).toMatchObject({ tenantId: 'bank-ai-prod', clientId: null, models: [{ name: 'm', label: '', kind: 'reasoning' }] })
+    expect(aiBody(google, 'n').models[0]).not.toHaveProperty('largeForms')
   })
 
   it('names what is missing', () => {
@@ -92,6 +114,68 @@ describe('AI connections (Connections tab)', () => {
     })
     expect(document.body.textContent).not.toContain('key-not-real')
   }, 20000)
+
+  it('starts from the empty AI models group, lists the providers in two groups and names the chosen one', async () => {
+    const api = aiApi([])
+    const drawer = await openConfiguration('Connections', api.handler)
+    await userEvent.click(await within(within(drawer).getByRole('region', { name: 'AI models' })).findByRole('button', { name: 'Add AI provider' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'New connection' }))
+    expect(within(dialog.getByRole('group', { name: 'Cloud' })).getAllByRole('option').map((o) => o.textContent)).toEqual(
+      ['Azure OpenAI', 'OpenAI (GPT)', 'Anthropic (Claude)', 'Google Gemini', 'AWS Bedrock'],
+    )
+    expect(within(dialog.getByRole('group', { name: 'Local & Self-Hosted AI' })).getAllByRole('option').map((o) => o.textContent)).toEqual(
+      ['Ollama', 'vLLM', 'Custom OpenAI-compatible API', 'Custom REST AI endpoint'],
+    )
+    await userEvent.selectOptions(dialog.getByLabelText('Provider'), 'anthropic')
+    expect(dialog.getByText('AiConnections:CloudProviders')).toBeInTheDocument()
+    expect(dialog.getByLabelText('Model 1 kind')).toHaveValue('reasoning')
+    expect(dialog.getByLabelText('Model 1 accepts large forms')).not.toBeChecked()
+    await userEvent.click(dialog.getByRole('switch', { name: 'Allow Suggest mappings' }))
+    expect(dialog.getByText(/will go to Anthropic \(Claude\)/)).toBeInTheDocument()
+    await userEvent.type(dialog.getByLabelText('Name'), 'Claude')
+    await userEvent.type(dialog.getByLabelText('API key'), 'key-not-real')
+    await userEvent.type(dialog.getByLabelText('Connection key'), 'claude')
+    await userEvent.type(dialog.getByLabelText('Model 1 name'), 'claude-sonnet-5-6')
+    await userEvent.selectOptions(dialog.getByLabelText('Where data is processed'), 'us')
+    await userEvent.click(dialog.getByRole('button', { name: 'Create connection' }))
+    expect(dialog.getByText(/Confirm that the bank allows this/)).toBeInTheDocument()
+    expect(api.bodies).toHaveLength(0)
+    await userEvent.click(dialog.getByRole('checkbox', { name: /allows processing outside the EU/ }))
+    await userEvent.click(dialog.getByRole('button', { name: 'Create connection' }))
+    await waitFor(() => expect(api.bodies).toHaveLength(1))
+    expect(api.bodies[0]).toMatchObject({ provider: 'anthropic', address: 'us', models: [{ name: 'claude-sonnet-5-6', label: '', kind: 'reasoning', largeForms: false }] })
+  }, 20000)
+
+  it('creates a custom REST endpoint with its own request, answer path and key header, as a server of the bank', async () => {
+    const api = aiApi([])
+    const drawer = await openConfiguration('Connections', api.handler)
+    await userEvent.click(await within(drawer).findByRole('button', { name: 'Add AI provider' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'New connection' }))
+    expect(dialog.queryByLabelText('Request (JSON)')).not.toBeInTheDocument()
+    await userEvent.selectOptions(dialog.getByLabelText('Provider'), 'custom-rest')
+    expect(dialog.queryByText('AiConnections:CloudProviders')).not.toBeInTheDocument()
+    expect(dialog.getByRole('switch', { name: 'Allow the Assistant' })).toBeChecked()
+    await userEvent.type(dialog.getByLabelText('Name'), 'Own API')
+    await userEvent.type(dialog.getByLabelText('Endpoint address'), 'https://ai.bank.internal/ask')
+    await userEvent.selectOptions(dialog.getByLabelText('Sign-in'), 'api-key')
+    await userEvent.type(dialog.getByLabelText('API key'), 'key-not-real')
+    await userEvent.type(dialog.getByLabelText('Header name'), 'X-API-Key')
+    await userEvent.type(dialog.getByLabelText('Connection key'), 'own-api')
+    await userEvent.type(dialog.getByLabelText('Model 1 name'), 'm')
+    const example = (dialog.getByLabelText<HTMLTextAreaElement>('Request (JSON)')).value
+    fireEvent.change(dialog.getByLabelText('Request (JSON)'), { target: { value: '{ "q": {{prompt}} }' } })
+    await userEvent.click(dialog.getByRole('button', { name: 'Create connection' }))
+    expect(dialog.getByText(/Write one JSON object/)).toBeInTheDocument()
+    expect(api.bodies).toHaveLength(0)
+    fireEvent.change(dialog.getByLabelText('Request (JSON)'), { target: { value: example } })
+    await userEvent.click(dialog.getByRole('button', { name: 'Create connection' }))
+    await waitFor(() => expect(api.bodies).toHaveLength(1))
+    expect(api.bodies[0]).toMatchObject({ provider: 'custom-rest', address: 'https://ai.bank.internal/ask', clientId: 'X-API-Key', requestTemplate: example, answerPath: 'response', allWorkflows: null })
+  }, 20000)
+
+  it('sends the request and answer path only for a custom REST endpoint', () => {
+    expect(aiBody({ ...blankAi, provider: 'ollama' }, 'n')).toMatchObject({ provider: 'ollama', clientId: null, requestTemplate: null, answerPath: null })
+  })
 
   it('says what leaves the bank before a workflow is allowed, with the safe choice focused', async () => {
     const api = aiApi([connection()])

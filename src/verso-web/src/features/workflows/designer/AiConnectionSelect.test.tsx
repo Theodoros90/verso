@@ -13,6 +13,7 @@ describe('AiConnectionSelect and AiModelSelect', () => {
     vi.spyOn(aiConnectionsApi, 'listOptions').mockResolvedValue([
       { key: 'bank-llm', name: 'Bank LLM', provider: 'self-hosted', models: [{ name: 'qwen', label: '', kind: 'standard' }], allWorkflows: true, workflowIds: [], allowsMappings: true },
       { key: 'azure-eu', name: 'Azure EU', provider: 'azure-openai', models, allWorkflows: false, workflowIds: ['w-1'], allowsMappings: false },
+      { key: 'claude', name: 'Claude', provider: 'anthropic', models: [{ name: 'small', label: '', kind: 'reasoning', largeForms: false }, { name: 'large', label: '', kind: 'reasoning', largeForms: true }], allWorkflows: false, workflowIds: ['w-1'], allowsMappings: false },
     ])
     vi.spyOn(apiConnectionsApi, 'listOptions').mockResolvedValue([{ key: 'old', name: 'Old server', host: 'ai.bank.internal', allowsSending: false, allowsModifying: false }])
   })
@@ -22,7 +23,7 @@ describe('AiConnectionSelect and AiModelSelect', () => {
     render(<AiConnectionSelect aria-label="AI" value="bank-llm" onChange={vi.fn()} workflowId="w-1" />)
     await screen.findByRole('option', { name: 'Azure EU (Azure OpenAI, cloud)' })
     expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual([
-      'Choose a connection…', 'Bank LLM (Model server in the bank)', 'Azure EU (Azure OpenAI, cloud)', 'Old server (ai.bank.internal), older setup',
+      'Choose a connection…', 'Bank LLM (Custom OpenAI-compatible API)', 'Azure EU (Azure OpenAI, cloud)', 'Claude (Anthropic (Claude), cloud)', 'Old server (ai.bank.internal), older setup',
     ])
     expect(screen.queryByText(/outside the bank/)).not.toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
@@ -44,6 +45,14 @@ describe('AiConnectionSelect and AiModelSelect', () => {
     const fields = Array.from({ length: 5 }, () => list).join('\n')
     render(<AiConnectionSelect aria-label="AI" value="azure-eu" onChange={vi.fn()} workflowId="w-1" fields={fields} />)
     expect(await screen.findByRole('alert')).toHaveTextContent('more than 100 fields')
+  })
+
+  it('warns earlier for a Claude model that is not marked as accepting large forms', async () => {
+    const fields = Array.from({ length: 17 }, (_, i) => `f${i}: text`).join('\n')
+    const view = render(<AiConnectionSelect aria-label="AI" value="claude" onChange={vi.fn()} workflowId="w-1" fields={fields} model="small" />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('more than 16 fields')
+    view.rerender(<AiConnectionSelect aria-label="AI" value="claude" onChange={vi.fn()} workflowId="w-1" fields={fields} model="large" />)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('offers the approved models only, and typing for the older setup', async () => {

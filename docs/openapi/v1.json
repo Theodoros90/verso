@@ -9404,7 +9404,9 @@
           "allowAssistant",
           "isActive",
           "updatedAt",
-          "updatedBy"
+          "updatedBy",
+          "requestTemplate",
+          "answerPath"
         ],
         "type": "object",
         "properties": {
@@ -9468,6 +9470,12 @@
             "format": "date-time"
           },
           "updatedBy": {
+            "type": "string"
+          },
+          "requestTemplate": {
+            "type": "string"
+          },
+          "answerPath": {
             "type": "string"
           }
         }
@@ -9611,6 +9619,10 @@
           },
           "kind": {
             "type": "string"
+          },
+          "largeForms": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -14352,6 +14364,18 @@
             "type": [
               "null",
               "boolean"
+            ]
+          },
+          "requestTemplate": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "answerPath": {
+            "type": [
+              "null",
+              "string"
             ]
           }
         }

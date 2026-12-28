@@ -2,13 +2,15 @@ import type { ComponentProps } from 'react'
 import { useEffect, useId, useState } from 'react'
 
 import { Input, Select } from '@/components/ui/form'
-import { aiProviderName, isCloudProvider } from '@/features/connections/AiFields'
+import { aiProviderName, isCloudProvider, limitsEmptyValues } from '@/features/connections/AiFields'
 import { aiConnectionsApi } from '@/lib/api/aiConnections'
 import { apiConnectionsApi } from '@/lib/api/apiConnections'
 import type { AiConnectionOptionDto, ApiConnectionOptionDto } from '@/lib/api/generated'
 
-/** At most this many schema properties are taken by a cloud provider (AiModelClient.MaxSchemaProperties). */
+/** At most this many schema properties are taken by Azure OpenAI (AiModelClient.MaxSchemaProperties). */
 export const MAX_CLOUD_PROPERTIES = 100
+/** At most this many values by a Claude or Bedrock model that isn't marked as accepting large forms (AiModelClient.MaxEmptyValues). */
+export const MAX_EMPTY_VALUES = 16
 
 /** The active AI connections and the API connections of the older setup. `null` while loading. */
 function useAiOptions() {
@@ -45,13 +47,15 @@ export function countSchemaProperties(fields: string): number {
  * not in the list stays selected and is marked. Says when text will leave the bank, and warns when the connection doesn't allow this use.
  * `workflowId`: the workflow that will run the step; `forMappings`: Suggest mappings asks, not a step.
  */
-export function AiConnectionSelect({ value, onChange, workflowId, forMappings = false, fields = '', ...rest }: Omit<ComponentProps<typeof Select>, 'value' | 'onChange'> & {
+export function AiConnectionSelect({ value, onChange, workflowId, forMappings = false, fields = '', model = '', ...rest }: Omit<ComponentProps<typeof Select>, 'value' | 'onChange'> & {
   value: string
   onChange: (v: string) => void
   workflowId?: string
   forMappings?: boolean
-  /** The field list of an Extract fields step, to warn about one a cloud provider won't take. */
+  /** The field list of an Extract fields step, to warn about one the provider won't take. */
   fields?: string
+  /** The step's model, whose own limit counts. */
+  model?: string
 }) {
   const { ai, older, failed } = useAiOptions()
   const noteId = useId()
@@ -60,7 +64,11 @@ export function AiConnectionSelect({ value, onChange, workflowId, forMappings = 
   const known = selected !== undefined || older.some((o) => o.key === value)
   const cloud = selected !== undefined && isCloudProvider(selected.provider)
   const notAllowed = selected !== undefined && (forMappings ? !selected.allowsMappings : workflowId !== undefined && !selected.allWorkflows && !selected.workflowIds.includes(workflowId))
-  const tooMany = cloud && countSchemaProperties(fields) > MAX_CLOUD_PROPERTIES
+  const limit = !selected ? null
+    : selected.provider === 'azure-openai' ? MAX_CLOUD_PROPERTIES
+    : limitsEmptyValues(selected.provider) && !selected.models.find((m) => m.name === model)?.largeForms ? MAX_EMPTY_VALUES
+    : null
+  const tooMany = limit !== null && countSchemaProperties(fields) > limit
   return (
     <div className="flex flex-col gap-1">
       <Select {...rest} aria-describedby={failed || cloud || notAllowed ? noteId : undefined} value={value} onChange={(e) => onChange(e.target.value)}>
@@ -91,7 +99,7 @@ export function AiConnectionSelect({ value, onChange, workflowId, forMappings = 
         )}
         {tooMany && (
           <p role="alert" className="text-xs text-err">
-            This step asks for more than {MAX_CLOUD_PROPERTIES} fields and columns together, more than the provider takes. Ask for fewer.
+            This step asks for more than {limit} fields and columns together, more than {limit === MAX_EMPTY_VALUES ? 'this model' : 'the provider'} takes. Ask for fewer{limit === MAX_EMPTY_VALUES ? ', or choose a model that accepts large forms' : ''}.
           </p>
         )}
       </div>

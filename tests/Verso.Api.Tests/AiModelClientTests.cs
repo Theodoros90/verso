@@ -55,15 +55,15 @@ public sealed class AiModelClientTests(MigratedDatabaseFixture fixture)
 
     private async Task<string> ConnectionAsync(
         string provider = AiProviders.AzureOpenAi, string? address = null, string authType = AiProviders.ApiKey, string kind = AiProviders.Standard,
-        AiConnectionPermissions? permissions = null, bool active = true, string? stored = null)
+        AiConnectionPermissions? permissions = null, bool active = true, string? stored = null, (string Template, string Path, string Header)? rest = null)
     {
         var key = $"ai-{Guid.NewGuid():N}"[..20];
         var now = DateTimeOffset.UtcNow;
         var entra = authType == AiProviders.Entra;
         var content = new AiConnectionContent(
             "AI " + key, address ?? (provider == AiProviders.AzureOpenAi ? "bank-ai.openai.azure.com" : "https://ai.bank.example/v1"), authType,
-            entra ? "11111111-1111-1111-1111-111111111111" : "", entra ? "22222222-2222-2222-2222-222222222222" : "",
-            $$"""[{ "name": "m-1", "label": "Model", "kind": "{{kind}}" }]""", provider == AiProviders.AzureOpenAi ? "EU Data Zone" : "");
+            entra ? "11111111-1111-1111-1111-111111111111" : "", entra ? "22222222-2222-2222-2222-222222222222" : rest?.Header ?? "",
+            $$"""[{ "name": "m-1", "label": "Model", "kind": "{{kind}}" }]""", provider == AiProviders.AzureOpenAi ? "EU Data Zone" : "", rest?.Template ?? "", rest?.Path ?? "");
         var connection = AiConnection.Create(key, provider, content, permissions ?? new AiConnectionPermissions(false, Workflow.ToString("D"), true, true), "tests", now);
         if (authType != AiProviders.None)
         {
@@ -118,6 +118,67 @@ public sealed class AiModelClientTests(MigratedDatabaseFixture fixture)
         Assert.Equal(Secret, Assert.Single(handler.Requests).Headers.Authorization!.Parameter);
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse(Body(feature, "m-1")), JsonNode.Parse(Assert.Single(handler.Bodies))));
         Assert.Empty(await AuditAsync(use)); // nothing left the bank
+    }
+
+    [Theory]
+    [InlineData(AiProviders.Ollama)]
+    [InlineData(AiProviders.Vllm)]
+    public async Task Ollama_and_vllm_are_called_like_any_compatible_server(string provider)
+    {
+        var use = Use(AiUse.ExtractFields);
+        var (result, handler) = await AskAsync(await ConnectionAsync(provider, authType: AiProviders.Bearer), use, options: new AiConnectionOptions());
+
+        Assert.True(result.Ok, result.Code);
+        Assert.Equal(provider, result.Provider);
+        Assert.Equal("https://ai.bank.example/v1/chat/completions", Assert.Single(handler.Uris));
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(Body(AiUse.ExtractFields, "m-1")), JsonNode.Parse(Assert.Single(handler.Bodies))));
+        Assert.Empty(await AuditAsync(use));
+    }
+
+    private const string RestTemplate = """{ "model": "{{model}}", "system": "{{system}}", "prompt": "{{prompt}}", "format": "{{schema}}", "limit": "{{maxTokens}}", "stream": false }""";
+
+    [Theory]
+    [MemberData(nameof(Features))]
+    public async Task A_custom_rest_endpoint_gets_the_administrators_own_request(string feature)
+    {
+        var use = Use(feature);
+        var key = await ConnectionAsync(AiProviders.CustomRest, "https://ai.bank.example/api/generate", rest: (RestTemplate, "data[0].response", "X-Own-Key"));
+
+        var (result, handler) = await AskAsync(key, use, _ => Json("""{ "data": [ { "response": "{ \"invoiceNumber\": \"INV-1\" }" } ] }"""), new AiConnectionOptions());
+
+        Assert.True(result.Ok, result.Code);
+        Assert.Equal((AiProviders.CustomRest, "INV-1"), (result.Provider, result.Answer!.Value.GetProperty("invoiceNumber").GetString()));
+        Assert.Equal("https://ai.bank.example/api/generate", Assert.Single(handler.Uris));
+        Assert.Equal(Secret, Assert.Single(handler.Requests).Headers.GetValues("X-Own-Key").Single());
+        var chat = JsonNode.Parse(Body(feature, "m-1"))!;
+        Assert.True(JsonNode.DeepEquals(new JsonObject
+        {
+            ["model"] = "m-1", ["system"] = chat["messages"]![0]!["content"]!.DeepClone(), ["prompt"] = chat["messages"]![1]!["content"]!.DeepClone(),
+            ["format"] = chat["response_format"]!["json_schema"]!["schema"]!.DeepClone(), ["limit"] = chat["max_tokens"]!.DeepClone(), ["stream"] = false,
+        }, JsonNode.Parse(Assert.Single(handler.Bodies))));
+        Assert.Empty(await AuditAsync(use)); // nothing left the bank
+    }
+
+    [Theory]
+    [InlineData("""{ "response": { "invoiceNumber": "INV-1" } }""", null)] // the object itself
+    [InlineData("""{ "response": "Sorry, no." }""", "ai.bad_answer")]
+    [InlineData("""{ "other": "{}" }""", "ai.bad_answer")]
+    [InlineData("[]", "ai.bad_answer")]
+    public async Task A_custom_rest_answer_is_the_object_or_a_failure(string body, string? code)
+    {
+        var key = await ConnectionAsync(AiProviders.CustomRest, "https://ai.bank.example/api/generate", authType: AiProviders.None, rest: (RestTemplate, "response", ""));
+        Assert.Equal(code, (await AskAsync(key, Use(AiUse.ExtractFields), _ => Json(body))).Result.Code);
+    }
+
+    [Theory]
+    [InlineData("""{ "p": "{{prompt}}" }""", "response")]
+    [InlineData(RestTemplate, "")]
+    public async Task A_stored_request_the_save_rules_refuse_is_never_sent(string template, string path)
+    {
+        var key = await ConnectionAsync(AiProviders.CustomRest, "https://ai.bank.example/x", stored: "not-decryptable", rest: (template, path, "X-Own-Key"));
+        var (result, handler) = await AskAsync(key, Use(AiUse.ExtractFields));
+        Assert.Equal("api.bad_request", result.Code);
+        Assert.Empty(handler.Uris);
     }
 
     [Theory]
@@ -312,9 +373,12 @@ public sealed class AiModelClientTests(MigratedDatabaseFixture fixture)
         Assert.True(ok.Ok, ok.Code);
         Assert.Null(ok.Provider);
 
-        var (azure, handler) = await AskAsync(await Older("https://bank-ai.openai.azure.com/openai/v1"), Use(AiUse.ExtractFields));
-        Assert.Equal("ai.address_not_internal", azure.Code);
-        Assert.Empty(handler.Uris);
+        foreach (var cloud in new[] { "https://bank-ai.openai.azure.com/openai/v1", "https://eu.api.openai.com/v1", "https://api.anthropic.com/v1", "https://aiplatform.googleapis.com/v1", "https://bedrock-runtime.eu-central-1.amazonaws.com/v1" })
+        {
+            var (refused, handler) = await AskAsync(await Older(cloud), Use(AiUse.ExtractFields));
+            Assert.Equal("ai.address_not_internal", refused.Code);
+            Assert.Empty(handler.Uris);
+        }
     }
 
     /// <summary>The Assistant and Suggest mappings each ask with their own permission; one doesn't stand in for the other.</summary>
@@ -349,13 +413,16 @@ public sealed class AiModelClientTests(MigratedDatabaseFixture fixture)
     [InlineData("https://169.254.1.1/v1", "api.blocked_address")]
     public async Task The_real_sender_refuses_a_server_outside_the_bank(string address, string code)
     {
-        var key = await ConnectionAsync(AiProviders.SelfHosted, address);
-        using var scope = fixture.Factory.Services.CreateScope();
-        var client = new AiModelClient(scope.ServiceProvider.GetRequiredService<IVersoDbContext>(), Protector, new HttpAiChatSender(), new ApiConnectionOptions(), new AiConnectionOptions(), TimeProvider.System);
+        foreach (var provider in AiProviders.Local)
+        {
+            var key = await ConnectionAsync(provider, address, rest: (RestTemplate, "response", "X-Own-Key"));
+            using var scope = fixture.Factory.Services.CreateScope();
+            var client = new AiModelClient(scope.ServiceProvider.GetRequiredService<IVersoDbContext>(), Protector, new HttpAiChatSender(), new ApiConnectionOptions(), new AiConnectionOptions(), TimeProvider.System);
 
-        var result = await client.AskAsync(key, "m-1", Body(AiUse.ExtractFields, "m-1"), Use(AiUse.ExtractFields), 1024, TimeSpan.FromSeconds(5), CancellationToken.None);
+            var result = await client.AskAsync(key, "m-1", Body(AiUse.ExtractFields, "m-1"), Use(AiUse.ExtractFields), 1024, TimeSpan.FromSeconds(5), CancellationToken.None);
 
-        Assert.Equal(code, result.Code);
-        Assert.False(result.Retryable);
+            Assert.Equal(code, result.Code);
+            Assert.False(result.Retryable);
+        }
     }
 }

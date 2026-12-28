@@ -1,6 +1,7 @@
 import { Plus } from 'lucide-react'
 import { useState } from 'react'
 
+import { usePermissions } from '@/app/AuthGate'
 import { StatusPill } from '@/components/StatusPill'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/form'
@@ -24,6 +25,7 @@ import { RelayCard, RelayEditDialog, useEmailRelays } from './EmailRelayCards'
 import { FtpsCard, FtpsEditDialog, useFtpsConnections } from './FtpsConnectionCards'
 import { MailboxCard, MailboxEditDialog, useMailboxConnections } from './MailboxConnectionCards'
 import { AiCard, AiEditDialog, useAiConnections } from './AiConnectionCards'
+import { AI_AUTH, AI_GROUP } from './AiFields'
 import { PrinterCard, PrinterEditDialog, usePrinterConnections } from './PrinterConnectionCards'
 import { SftpCard, SftpEditDialog, useSftpConnections } from './SftpConnectionCards'
 import { SignatureCard, SignatureEditDialog, useSignatureConnections } from './SignatureConnectionCards'
@@ -40,7 +42,9 @@ const groupId = (name: string) => `grp-${name.toLowerCase().replace(/[^a-z0-9]+/
 /** Connections tab of the Configuration drawer (design reference): every external system in one place, grouped, with status and where it is used. Simulated and frontend-only. */
 export function ConnectionsPanel() {
   const [connections, setConnections] = useConnections()
-  const [editing, setEditing] = useState<Connection | 'new' | null>(null)
+  const [editing, setEditing] = useState<Connection | 'new' | 'new-ai' | null>(null)
+  const creating = editing === 'new' || editing === 'new-ai'
+  const administer = usePermissions().administer
   const [notice, setNotice] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null)
   const { relays, loadError, reload } = useEmailRelays()
   const [editingRelay, setEditingRelay] = useState<EmailRelayDto | null>(null)
@@ -70,7 +74,7 @@ export function ConnectionsPanel() {
   }
 
   const save = (draft: ConnectionDraft) => {
-    if (editing === 'new') {
+    if (editing === 'new' || editing === 'new-ai') {
       setConnections((list) => [
         ...list,
         { ...draft, id: newLocalId(), health: 'ok', last: 'Not tested yet', enabled: true, usedBySteps: 0, color: '#5B6773', abbr: abbreviate(draft.name) },
@@ -216,13 +220,23 @@ export function ConnectionsPanel() {
         const groupPrinters = group.name === 'Delivery channels' ? printers.connections : []
         const groupAis = group.name === 'AI models' ? ais.connections : []
         const groupSignatures = group.name === 'Delivery channels' ? signatures.connections : []
-        if (items.length === 0 && groupRelays.length === 0 && groupDbs.length === 0 && groupApis.length === 0 && groupSms.length === 0 && groupMailboxes.length === 0 && groupSftps.length === 0 && groupFtps.length === 0 && groupPrinters.length === 0 && groupAis.length === 0 && groupSignatures.length === 0) return null
+        // Always shown to administrators: otherwise nothing on this page says that AI providers can be added (ADR 0088).
+        const emptyAi = group.name === AI_GROUP && administer && !ais.loadError && items.length === 0 && groupAis.length === 0
+        if (!emptyAi && items.length === 0 && groupRelays.length === 0 && groupDbs.length === 0 && groupApis.length === 0 && groupSms.length === 0 && groupMailboxes.length === 0 && groupSftps.length === 0 && groupFtps.length === 0 && groupPrinters.length === 0 && groupAis.length === 0 && groupSignatures.length === 0) return null
         return (
           <section key={group.name} aria-labelledby={groupId(group.name)} className="mt-5 first-of-type:mt-0">
             <div className="mb-3 flex items-baseline gap-2.5">
               <h2 id={groupId(group.name)} className="m-0 text-[15.5px] font-semibold">{group.name}</h2>
               <p className="m-0 text-[13px] text-ink-3">{group.description}</p>
             </div>
+            {emptyAi && (
+              <div className="flex flex-wrap items-center gap-3 rounded-[10px] border border-dashed border-line p-4 text-[13px] text-ink-2">
+                <p className="m-0 min-w-64 flex-1">No AI provider yet. Add a local or self-hosted one, or a cloud provider the bank has approved.</p>
+                <Button type="button" size="sm" onClick={() => setEditing('new-ai')}>
+                  <Plus /> Add AI provider
+                </Button>
+              </div>
+            )}
             <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(270px,1fr))] gap-3.5 p-0">
               {groupSms.map((c) => (
                 <SmsCard key={c.id} connection={c} onToggle={(active) => void toggleSms(c, active)} onConfigure={() => setEditingSms(c)} />
@@ -301,9 +315,10 @@ export function ConnectionsPanel() {
 
       {editing && (
         <ConnectionDialog
-          key={editing === 'new' ? 'new' : editing.id}
-          connection={editing === 'new' ? null : editing}
-          existingNames={[...connections.filter((c) => editing === 'new' || c.id !== editing.id).map((c) => c.name), ...relayNames]}
+          key={creating ? editing : editing.id}
+          connection={creating ? null : editing}
+          startAuth={editing === 'new-ai' ? AI_AUTH : undefined}
+          existingNames={[...connections.filter((c) => creating || c.id !== editing.id).map((c) => c.name), ...relayNames]}
           onSave={save}
           onApiCreated={(name) => {
             setEditing(null)

@@ -1,28 +1,30 @@
 using System.Net;
-using System.Text.Json;
-using System.Text.RegularExpressions;
 
 namespace Verso.Application.Connections;
 
-/// <summary>One approved model. <paramref name="Name"/>: the name the server knows (Azure: the deployment name). <paramref name="Kind"/>: <c>standard</c> or <c>reasoning</c>.</summary>
-public sealed record AiModelDto(string Name, string Label, string Kind);
+/// <summary>One approved model. <paramref name="Name"/>: the name the server knows (Azure: the deployment name). <paramref name="Kind"/>: <c>standard</c> or <c>reasoning</c>.
+/// <paramref name="LargeForms"/>: Anthropic and Bedrock only, the model takes more than <see cref="AiModelClient.MaxEmptyValues"/> values that may be empty (ADR 0088).</summary>
+public sealed record AiModelDto(string Name, string Label, string Kind, bool LargeForms = false);
 
 public sealed record AiConnectionWorkflowDto(Guid Id, string Key, string Name);
 
 /// <summary>
-/// Creates or updates an AI connection (ADR 0087). <see cref="Key"/> and <see cref="Provider"/> are used on create only. <see cref="Secret"/>: null keeps the
-/// stored one, a value replaces it; <see cref="ClearSecret"/> removes it. Permissions left out get the provider's default on create (self-hosted: everything,
+/// Creates or updates an AI connection (ADR 0087). <see cref="Address"/>: the server's or resource's address, or for the providers of ADR 0088 the location
+/// (<c>eu</c>, <c>us</c>, <c>global</c>, or an AWS region). <see cref="TenantId"/> is Google's project id and <see cref="ClientId"/> the AWS access key id there. <see cref="Key"/> and <see cref="Provider"/> are used on create only. <see cref="Secret"/>: null keeps the
+/// stored one, a value replaces it; <see cref="ClearSecret"/> removes it. <see cref="RequestTemplate"/> and <see cref="AnswerPath"/>: custom REST endpoints only, whose
+/// <see cref="ClientId"/> is the name of the key's header (ADR 0087 addendum 1). Permissions left out get the provider's default on create (self-hosted: everything,
 /// cloud: nothing) and keep the saved value on update.
 /// </summary>
 public sealed record SaveAiConnectionRequest(
     string? Key, string? Name, string? Provider, string? Address, string? AuthType, string? TenantId, string? ClientId, string? Secret, bool? ClearSecret,
-    IReadOnlyList<AiModelDto>? Models, string? ProcessingLocation, bool? AllWorkflows, IReadOnlyList<Guid>? WorkflowIds, bool? AllowMappings, bool? AllowAssistant);
+    IReadOnlyList<AiModelDto>? Models, string? ProcessingLocation, bool? AllWorkflows, IReadOnlyList<Guid>? WorkflowIds, bool? AllowMappings, bool? AllowAssistant,
+    string? RequestTemplate = null, string? AnswerPath = null);
 
 /// <summary>An AI connection as the Configuration screen sees it. No secret: only whether one is stored.</summary>
 public sealed record AiConnectionDto(
     Guid Id, string Key, string Name, string Provider, string Address, string AuthType, string TenantId, string ClientId, bool HasSecret,
     IReadOnlyList<AiModelDto> Models, string ProcessingLocation, bool AllWorkflows, IReadOnlyList<AiConnectionWorkflowDto> Workflows, bool AllowMappings,
-    bool AllowAssistant, bool IsActive, DateTimeOffset UpdatedAt, string UpdatedBy);
+    bool AllowAssistant, bool IsActive, DateTimeOffset UpdatedAt, string UpdatedBy, string RequestTemplate, string AnswerPath);
 
 /// <summary>What the designer needs to pick a connection and a model, and to warn when a workflow may not use it. Never the address or the sign-in.</summary>
 public sealed record AiConnectionOptionDto(
@@ -44,15 +46,17 @@ public static class AiConnectionContexts
     public static string For(string key) => $"ai-connection:{key}";
 }
 
-/// <summary>Worker settings (ADR 0087): whether bank data may go to a cloud provider at all, and the bank's internal networks that use public addresses.</summary>
+/// <summary>Worker settings (ADR 0087): whether bank data may go to a cloud provider at all, which providers the bank approved (ADR 0088), and the bank's internal networks that use public addresses.</summary>
 public sealed class AiConnectionOptions
 {
     public const string Section = "AiConnections";
     public bool CloudEnabled { get; set; }
+    /// <summary>Only Azure OpenAI until an administrator lists others, so switching the cloud on doesn't open every provider.</summary>
+    public IReadOnlyList<string> CloudProviders { get; set; } = [AiProviders.AzureOpenAi];
     public IReadOnlyList<IPNetwork> InternalNetworks { get; set; } = [];
 
-    /// <summary>Reads the section. A network that can't be read is an error: ignoring it would silently change where data may go.</summary>
-    public static AiConnectionOptions Create(string? cloudEnabled, IEnumerable<string> networks)
+    /// <summary>Reads the section. A network or provider that can't be read is an error: ignoring it would silently change where data may go.</summary>
+    public static AiConnectionOptions Create(string? cloudEnabled, IEnumerable<string> networks, IEnumerable<string>? providers = null)
     {
         var cloud = false;
         if (!string.IsNullOrWhiteSpace(cloudEnabled) && !bool.TryParse(cloudEnabled, out cloud))
@@ -71,65 +75,20 @@ public sealed class AiConnectionOptions
             parsed.Add(network);
         }
 
-        return new AiConnectionOptions { CloudEnabled = cloud, InternalNetworks = parsed };
+        var approved = (providers ?? []).Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).Distinct(StringComparer.Ordinal).ToList();
+        if (approved.Find(p => !AiProviders.Cloud.Contains(p)) is { } unknown)
+        {
+            throw new InvalidOperationException($"{Section}:{nameof(CloudProviders)} has '{unknown}'. Use: {string.Join(", ", AiProviders.Cloud)}.");
+        }
+
+        var result = new AiConnectionOptions { CloudEnabled = cloud, InternalNetworks = parsed };
+        if (approved.Count > 0)
+        {
+            result.CloudProviders = approved;
+        }
+
+        return result;
     }
-}
-
-/// <summary>The providers, their sign-in types and addresses.</summary>
-public static partial class AiProviders
-{
-    public const string SelfHosted = "self-hosted";
-    public const string AzureOpenAi = "azure-openai";
-    public static readonly IReadOnlyList<string> All = [SelfHosted, AzureOpenAi];
-
-    public const string None = "none";
-    public const string Bearer = "bearer";
-    public const string ApiKey = "api-key";
-    public const string Entra = "entra";
-
-    public const string Standard = "standard";
-    public const string Reasoning = "reasoning";
-
-    public const int MaxModels = 20;
-    public const int MaxWorkflows = 50;
-
-    /// <summary>Azure's host endings. The third is another name of the same resources: a self-hosted connection may not name one, whatever address it has.</summary>
-    private static readonly string[] AzureHostEndings = [".openai.azure.com", ".services.ai.azure.com", ".cognitiveservices.azure.com"];
-
-    public static bool IsCloud(string provider) => provider != SelfHosted;
-
-    public static IReadOnlyList<string> AuthTypes(string provider) => provider == AzureOpenAi ? [ApiKey, Entra] : [None, Bearer, ApiKey];
-
-    public static bool IsAzureHost(string? host) => host is not null && AzureHostEndings.Any(e => host.TrimEnd('.').EndsWith(e, StringComparison.OrdinalIgnoreCase));
-
-    /// <summary>One resource name and one of the two endings Microsoft documents for the v1 API; nothing else, so the host can't be another service.</summary>
-    [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{0,62}\.(openai|services\.ai)\.azure\.com\z", RegexOptions.CultureInvariant)]
-    public static partial Regex AzureAddress();
-
-    /// <summary>The API root the chat path is added to.</summary>
-    public static string BaseUrl(string provider, string address) => provider == AzureOpenAi ? $"https://{address}/openai/v1" : address;
-
-    public static bool IsValidAddress(string provider, string address) => provider == AzureOpenAi
-        ? AzureAddress().IsMatch(address)
-        : ApiUrls.IsValidBaseUrl(address) && !IsAzureHost(ApiUrls.HostOf(address));
-
-    /// <summary>The sign-in in the terms the Worker's HTTP code uses.</summary>
-    public static (string Type, string Name, string TokenUrl, string Scope) Auth(string authType, string tenantId, string clientId) => authType switch
-    {
-        Bearer => (ApiAuthTypes.Bearer, "", "", ""),
-        ApiKey => (ApiAuthTypes.ApiKeyHeader, "api-key", "", ""),
-        Entra => (ApiAuthTypes.OAuthClientCredentials, clientId, $"https://login.microsoftonline.com/{tenantId}/oauth2/v2.0/token", EntraScope),
-        _ => (ApiAuthTypes.None, "", "", ""),
-    };
-
-    /// <summary>From Microsoft's v1 examples (ADR 0087, "Not confirmed yet": another page names cognitiveservices.azure.com).</summary>
-    public const string EntraScope = "https://ai.azure.com/.default";
-
-    internal static IReadOnlyList<AiModelDto> ReadModels(string json) => JsonSerializer.Deserialize<List<AiModelDto>>(json, JsonSerializerOptions.Web) ?? [];
-
-    internal static string WriteModels(IReadOnlyList<AiModelDto> models) => JsonSerializer.Serialize(models, JsonSerializerOptions.Web);
-
-    internal static IReadOnlyList<Guid> ReadWorkflowIds(string ids) => [.. ids.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(Guid.Parse)];
 }
 
 /// <summary>Which addresses count as inside the bank (ADR 0087): private ones, and the networks the administrator lists.</summary>

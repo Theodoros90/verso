@@ -363,10 +363,12 @@ internal sealed class AiConnectionConfiguration : IEntityTypeConfiguration<AiCon
         builder.Property(c => c.Address).HasMaxLength(500).IsRequired();
         builder.Property(c => c.AuthType).HasMaxLength(16).IsRequired();
         builder.Property(c => c.TenantId).HasMaxLength(36).IsRequired();
-        builder.Property(c => c.ClientId).HasMaxLength(36).IsRequired();
-        builder.Property(c => c.SecretProtected).HasMaxLength(4000);
+        builder.Property(c => c.ClientId).HasMaxLength(200).IsRequired();
+        builder.Property(c => c.SecretProtected); // nvarchar(max): a Google private key (ADR 0088)
         builder.Property(c => c.Models).IsRequired(); // nvarchar(max): up to 20 models as JSON
         builder.Property(c => c.ProcessingLocation).HasMaxLength(100).IsRequired();
+        builder.Property(c => c.RequestTemplate).IsRequired().HasDefaultValue(""); // nvarchar(max): at most AiRestTemplate.MaxLength characters
+        builder.Property(c => c.AnswerPath).HasMaxLength(200).IsRequired().HasDefaultValue("");
         builder.Property(c => c.WorkflowIds).HasMaxLength(2000).IsRequired(); // up to 50 ids
         builder.Property(c => c.CreatedBy).HasMaxLength(200).IsRequired();
         builder.Property(c => c.UpdatedBy).HasMaxLength(200).IsRequired();
