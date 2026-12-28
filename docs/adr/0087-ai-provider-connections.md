@@ -1,7 +1,7 @@
 # ADR 0087: AI provider connections: self-hosted models and Azure OpenAI
 
 - Status: **accepted** (implemented 2026-12-28); **accepted by the owner 2026-12-28**. The owner answered "build ADR 0087 with its defaults" the same day, which approves open question 1 (Azure OpenAI under the controls in section 2) and the defaults of questions 2 to 4.
-- **Not tried with a real Azure OpenAI resource or a real model server.** All tests use scripted answers. See [Implementation notes](#implementation-notes) and [Not confirmed yet](#not-confirmed-yet).
+- **Not tried with a real Azure OpenAI resource.** Of real model servers only Ollama was tried, with Test connection (see [addendum 1](#addendum-1-ollama-vllm-and-custom-rest-endpoints-2026-12-28)). All automated tests use scripted answers. See [Implementation notes](#implementation-notes) and [Not confirmed yet](#not-confirmed-yet).
 - Requested by the product owner on 2026-12-28, after asking whether the app supports cloud AI providers as well as local and self-hosted AI.
 - Changes ADR 0027, 0028, 0030, 0031 and 0045, which allow only a model on the bank's own server. Uses the address rules of ADR 0017.
 - Extended by [ADR 0088](0088-more-cloud-ai-providers.md): OpenAI, Anthropic, Google Gemini and AWS Bedrock, and a list of approved cloud providers (`AiConnections:CloudProviders`).
@@ -247,7 +247,7 @@ Limits:
 
 Migration `CustomRestAi` adds two columns with empty values. No package and no new endpoint.
 
-**Checked:** both request forms (chat completions, and the suggested template, which is the form of Ollama's own `/api/generate`) gave the right answer about a made-up invoice when sent straight to Ollama 0.40.25 on the development machine. That was not through Verso, whose tests use scripted answers. vLLM and other REST endpoints were not tried.
+**Checked:** both request forms (chat completions, and the suggested template, which is the form of Ollama's own `/api/generate`) gave the right answer about a made-up invoice when sent straight to Ollama 0.40.25 on the development machine. **Test connection through Verso** also succeeded the same day for an `ollama` connection with `qwen2.5:1.5b` (8.6 s) and `qwen2.5:3b` (18.6 s), over https through a local reverse proxy. It checks that the answer has the right fields, not their values. Not tried: a whole workflow through such a connection, a `custom-rest` connection through Verso, vLLM and other REST endpoints. The automated tests use scripted answers.
 
 ## Sources
 

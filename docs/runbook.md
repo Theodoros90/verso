@@ -446,7 +446,7 @@ The `write-metadata` step ([ADR 0046](adr/0046-write-metadata-file.md)) writes *
 
 ### B8k2. AI connections (local and self-hosted AI, and cloud providers)
 
-An administrator adds one in **Configuration, Connections, New connection, authentication AI provider** ([ADR 0087](adr/0087-ai-provider-connections.md), [ADR 0088](adr/0088-more-cloud-ai-providers.md)). **Not tried with any real cloud provider or a real model server**: do item 6 before relying on it.
+An administrator adds one in **Configuration, Connections, New connection, authentication AI provider** ([ADR 0087](adr/0087-ai-provider-connections.md), [ADR 0088](adr/0088-more-cloud-ai-providers.md)). **Not tried with any real cloud provider; of model servers only Ollama was tried, with Test connection**: do item 6 before relying on it.
 
 1. **Before the upgrade:** look for workflows, and `Assistant:Connection`, that reach a model server with a **public** address. They stop with `ai.address_not_internal` until its network is listed (item 3).
 2. **Apply the migrations** `AiConnections` (adds `connections.AiConnections` and `connections.AiConnectionTests`) `MoreAiProviders` (widens two columns; no data changes) and `CustomRestAi` (adds two empty columns) and run `tools/db/least-privilege.sql` again **before** starting the new Worker.
