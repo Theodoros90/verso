@@ -290,4 +290,69 @@ public sealed class HumanReviewExecutionTests(MigratedDatabaseFixture fixture) :
         Assert.Equal("Failed", done.GetProperty("status").GetString());
         Assert.Equal("review.not_reviewable", done.GetProperty("failureCode").GetString());
     }
+
+    /// <summary>Extract fields that also reads handwriting (ADR 0090): every value is fine, and still a person must look, told which values only the model read.</summary>
+    [Fact]
+    public async Task A_document_read_from_pictures_always_waits_for_a_person_with_the_picture_values_named()
+    {
+        byte[] picture = [9, 8, 7, 6, 5, 4, 3, 2, 1];
+        (_model.Pictures, _model.PicturesLeftOut, _model.OwnText) = ([picture, picture], 1, "Invoice number: INV-1001");
+        _model.Ocr = new Verso.Application.Connections.OcrSummary(2, [], 0, 0.95, 0.95, false, "eng", 10);
+        _model.Result = FakeAiExtract.Answer("""{ "invoiceNumber": "INV-1001", "total": 1300, "name": "By hand" }""");
+        var definition = Definition(fields: "invoiceNumber: text required\ntotal: number required\nname: text");
+        definition["nodes"]![1]!["config"]!["reading"] = "pictures";
+        var key = await Kit.PublishDefinitionAsync(definition);
+        var id = await UploadAsync(key, SyntheticPdf());
+
+        await RunEngineAsync(id);
+
+        Assert.Equal(2, Assert.Single(_model.Requests).Pictures.Count);
+        var waiting = await Kit.GetExecutionAsync(id);
+        Assert.Equal("AwaitingApproval", waiting.GetProperty("status").GetString());
+        var extract = Step(waiting, "extract");
+        Assert.Equal("needs-review", extract.GetProperty("outputPort").GetString());
+        var result = extract.GetProperty("result");
+        Assert.Equal(["pictures_left_out", "picture_used"], result.GetProperty("issues").EnumerateArray().Select(i => i.GetProperty("code").GetString()));
+        Assert.Equal((2, 1), (result.GetProperty("pictures").GetProperty("sent").GetInt32(), result.GetProperty("pictures").GetProperty("leftOut").GetInt32()));
+        var review = Step(waiting, "review").GetProperty("result");
+        Assert.Equal(["total", "name"], review.GetProperty("fromPicture").EnumerateArray().Select(n => n.GetString()));
+
+        using (var decided = await DecideAsync(id, new { decision = "approved", values = new { name = "Corrected" } }))
+        {
+            Assert.Equal(HttpStatusCode.Accepted, decided.StatusCode);
+        }
+
+        await RunEngineAsync(id);
+        var done = await Kit.GetExecutionAsync(id);
+        Assert.Equal("Succeeded", done.GetProperty("status").GetString());
+        Assert.Single(_model.Requests); // a resumed run doesn't send the pictures again
+
+        // No picture in history, events or audit; the publish audit says that pictures may be sent.
+        var encoded = Convert.ToBase64String(picture);
+        Assert.DoesNotContain(encoded, done.GetRawText(), StringComparison.Ordinal);
+        var kept = await Kit.WithDbAsync(async db => string.Concat(
+            string.Concat(await db.ExecutionEvents.Where(e => e.ExecutionId == id).Select(e => e.Data).ToListAsync()),
+            string.Concat(await db.AuditEntries.Where(a => a.EntityId == id.ToString()).Select(a => a.Details).ToListAsync())));
+        Assert.DoesNotContain(encoded, kept, StringComparison.Ordinal);
+        var workflow = await Kit.WithDbAsync(db => db.Workflows.Where(w => w.Key == key).Select(w => w.Id).SingleAsync());
+        var published = await Kit.WithDbAsync(db => db.AuditEntries.Where(a => a.EntityId == workflow.ToString() && a.Details!.Contains("aiExtractions")).Select(a => a.Details!).SingleAsync());
+        using var details = JsonDocument.Parse(published);
+        Assert.Equal("pictures", details.RootElement.GetProperty("aiExtractions")[0].GetProperty("reading").GetString());
+    }
+
+    [Fact]
+    public async Task A_digital_document_needs_no_review_even_when_the_step_reads_handwriting()
+    {
+        _model.Result = FakeAiExtract.Answer("""{ "invoiceNumber": "INV-1001", "total": 1300 }""");
+        var definition = Definition();
+        definition["nodes"]![1]!["config"]!["reading"] = "pictures";
+        var id = await UploadAsync(await Kit.PublishDefinitionAsync(definition), SyntheticPdf());
+
+        await RunEngineAsync(id);
+
+        var done = await Kit.GetExecutionAsync(id);
+        Assert.Equal("Succeeded", done.GetProperty("status").GetString());
+        Assert.Equal("extracted", Step(done, "extract").GetProperty("outputPort").GetString());
+        Assert.Empty(Assert.Single(_model.Requests).Pictures);
+    }
 }

@@ -35,7 +35,7 @@ public sealed class AiConnectionService(IVersoDbContext db, ICurrentUser user, T
 
     public async Task<IReadOnlyList<AiConnectionOptionDto>> ListOptionsAsync(CancellationToken ct) =>
         [.. (await db.AiConnections.AsNoTracking().Where(c => c.IsActive).OrderBy(c => c.Name).ToListAsync(ct)).Select(c => new AiConnectionOptionDto(
-            c.Key, c.Name, c.Provider, AiProviders.ReadModels(c.Models), c.AllWorkflows, AiProviders.ReadWorkflowIds(c.WorkflowIds), c.AllowMappings, c.AllowPrompts))];
+            c.Key, c.Name, c.Provider, AiProviders.ReadModels(c.Models), c.AllWorkflows, AiProviders.ReadWorkflowIds(c.WorkflowIds), c.AllowMappings, c.AllowPrompts, c.AllowPictures))];
 
     public async Task<Result<AiConnectionDto>> CreateAsync(SaveAiConnectionRequest request, CancellationToken ct)
     {
@@ -55,7 +55,7 @@ public sealed class AiConnectionService(IVersoDbContext db, ICurrentUser user, T
 
         var local = !AiProviders.IsCloud(provider);
         var content = Content(request, provider, errors);
-        var permissions = await PermissionsAsync(request, provider, new AiConnectionPermissions(local, "", local, local, local), errors, ct);
+        var permissions = await PermissionsAsync(request, provider, new AiConnectionPermissions(local, "", local, local, local, local), errors, ct);
         (content, var secret) = Secret(request, content, stored: null, errors);
         if (errors.Count > 0)
         {
@@ -308,7 +308,7 @@ public sealed class AiConnectionService(IVersoDbContext db, ICurrentUser user, T
 
     private static List<AiModelDto> Models(IReadOnlyList<AiModelDto>? models, string provider, Dictionary<string, string[]> errors)
     {
-        var clean = (models ?? []).Where(m => m is not null).Select(m => new AiModelDto(m.Name?.Trim() ?? "", m.Label?.Trim() ?? "", m.Kind?.Trim() ?? "", m.LargeForms && AiProviders.LimitsEmptyValues(provider))).ToList();
+        var clean = (models ?? []).Where(m => m is not null).Select(m => new AiModelDto(m.Name?.Trim() ?? "", m.Label?.Trim() ?? "", m.Kind?.Trim() ?? "", m.LargeForms && AiProviders.LimitsEmptyValues(provider), m.Pictures && provider != AiProviders.CustomRest)).ToList();
         if (clean.Count is 0 or > AiProviders.MaxModels)
         {
             errors["models"] = [$"List 1 to {AiProviders.MaxModels} approved models."];
@@ -359,7 +359,7 @@ public sealed class AiConnectionService(IVersoDbContext db, ICurrentUser user, T
             }
         }
 
-        return new AiConnectionPermissions(all, ids, r.AllowMappings ?? saved.AllowMappings, r.AllowAssistant ?? saved.AllowAssistant, r.AllowPrompts ?? saved.AllowPrompts);
+        return new AiConnectionPermissions(all, ids, r.AllowMappings ?? saved.AllowMappings, r.AllowAssistant ?? saved.AllowAssistant, r.AllowPrompts ?? saved.AllowPrompts, r.AllowPictures ?? saved.AllowPictures);
     }
 
     /// <summary>
@@ -449,12 +449,12 @@ public sealed class AiConnectionService(IVersoDbContext db, ICurrentUser user, T
             return new AiConnectionDto(
                 c.Id, c.Key, c.Name, c.Provider, c.Address, c.AuthType, c.TenantId, c.ClientId, c.SecretProtected is not null, AiProviders.ReadModels(c.Models),
                 c.ProcessingLocation, c.AllWorkflows, [.. workflows.Where(w => mine.Contains(w.Id)).OrderBy(w => w.Name, StringComparer.OrdinalIgnoreCase)],
-                c.AllowMappings, c.AllowAssistant, c.IsActive, c.UpdatedAt, c.UpdatedBy, c.RequestTemplate, c.AnswerPath, c.AllowPrompts);
+                c.AllowMappings, c.AllowAssistant, c.IsActive, c.UpdatedAt, c.UpdatedBy, c.RequestTemplate, c.AnswerPath, c.AllowPrompts, c.AllowPictures);
         })];
     }
 
     private static object Describe(string key, AiConnectionPermissions p) =>
-        new { key, allWorkflows = p.AllWorkflows, workflowIds = AiProviders.ReadWorkflowIds(p.WorkflowIds), allowMappings = p.AllowMappings, allowAssistant = p.AllowAssistant, allowPrompts = p.AllowPrompts };
+        new { key, allWorkflows = p.AllWorkflows, workflowIds = AiProviders.ReadWorkflowIds(p.WorkflowIds), allowMappings = p.AllowMappings, allowAssistant = p.AllowAssistant, allowPrompts = p.AllowPrompts, allowPictures = p.AllowPictures };
 
     private void Audit(string action, Guid id, DateTimeOffset now, object details) =>
         db.AuditEntries.Add(AuditEntry.Record(action, EntityType, id.ToString(), user.Id, user.Name, now, JsonSerializer.Serialize(details), Activity.Current?.TraceId.ToHexString()));
@@ -520,7 +520,7 @@ public sealed class AiConnectionTests(IVersoDbContext db, ICurrentUser user, Tim
         new(t.Id, t.ConnectionKey, t.Model, t.Status.ToString(), t.Code, t.Message, t.ElapsedMs, t.RequestedAt, t.CompletedAt);
 }
 
-/// <summary>Worker side of "Test connection": one Extract fields request about a made-up invoice, in the exact form the chosen model gets. Not retried.</summary>
+/// <summary>Worker side of "Test connection": one Extract fields request about a made-up invoice, in the exact form the chosen model gets, with a made-up picture for a model marked as reading pictures (ADR 0090). Not retried.</summary>
 public sealed class AiConnectionTestRunner(IVersoDbContext db, AiModelClient client, TimeProvider clock)
 {
     public const string SampleText = "TEST INVOICE. Invoice number: TEST-1001. Total: 12.50 EUR.";
@@ -539,8 +539,10 @@ public sealed class AiConnectionTestRunner(IVersoDbContext db, AiModelClient cli
 
         try
         {
+            var models = await db.AiConnections.AsNoTracking().Where(c => c.Key == test.ConnectionKey).Select(c => c.Models).SingleOrDefaultAsync(ct);
+            var pictures = models is not null && AiProviders.ReadModels(models).Any(m => m.Name == test.Model && m.Pictures);
             var result = await client.AskAsync(
-                test.ConnectionKey, test.Model, ExtractFieldsStep.RequestBody(test.Model, Fields, SampleText),
+                test.ConnectionKey, test.Model, ExtractFieldsStep.RequestBody(test.Model, Fields, SampleText, pictures ? [SamplePicture()] : null),
                 new AiUse(AiUse.TestConnection, AiConnectionTests.EntityType, test.Id.ToString()), ExtractFieldsStep.MaxResponseBytes, Timeout, ct);
             var elapsed = (int)Math.Min(int.MaxValue, result.DurationMs);
             var code = result.Code ?? (Fields.All(f => result.Answer!.Value.TryGetProperty(f.Name, out _)) ? null : "ai.bad_answer");
@@ -560,6 +562,10 @@ public sealed class AiConnectionTestRunner(IVersoDbContext db, AiModelClient cli
 
         await db.SaveChangesAsync(CancellationToken.None);
     }
+
+    /// <summary>A grey PNG of 256 x 256 pixels, white with a dark band: only shows whether the model takes a picture at all.</summary>
+    public static byte[] SamplePicture() => Convert.FromBase64String(
+        "iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAAAAAB5Gfe6AAABP0lEQVR42u3aQREAAAjDMOTg3yDY2N1SCXl3rrwBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAcYMsDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgA4AfwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABPTbi9tsZF543QAAAABJRU5ErkJggg==");
 
     /// <summary>Deletes tests older than 24 hours.</summary>
     public Task<int> CleanupAsync(CancellationToken ct)

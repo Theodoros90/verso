@@ -68,7 +68,7 @@ public sealed class AiCloudProviderTests(MigratedDatabaseFixture fixture)
             "AI " + key, address ?? provider switch { AiProviders.Anthropic => "us", AiProviders.AwsBedrock => "eu-central-1", _ => "eu" }, AiProviders.AuthTypes(provider)[0],
             provider == AiProviders.GoogleGemini ? "bank-ai-prod" : "",
             provider switch { AiProviders.GoogleGemini => "verso@bank-ai-prod.iam.gserviceaccount.com", AiProviders.AwsBedrock => "AKIAIOSFODNN7EXAMPLE", _ => "" },
-            JsonSerializer.Serialize(new[] { new { name = Model(provider), label = "", kind, largeForms } }), "saved location");
+            JsonSerializer.Serialize(new[] { new { name = Model(provider), label = "", kind, largeForms, pictures = true } }), "saved location");
         var connection = AiConnection.Create(key, provider, content, permissions ?? new AiConnectionPermissions(false, Workflow.ToString("D"), true, true), "tests", now);
         connection.SetSecret(stored ?? Protector.Protect(secret ?? (provider == AiProviders.GoogleGemini ? Pem.Value : Secret), AiConnectionContexts.For(key)), "tests", now);
         using var scope = fixture.Factory.Services.CreateScope();
@@ -99,6 +99,24 @@ public sealed class AiCloudProviderTests(MigratedDatabaseFixture fixture)
         var rows = await scope.ServiceProvider.GetRequiredService<IVersoDbContext>().AuditEntries.AsNoTracking()
             .Where(a => a.EntityId == use.EntityId).OrderBy(a => a.OccurredAt).Select(a => new { a.Action, a.Details }).ToListAsync();
         return [.. rows.Select(r => (r.Action, r.Details ?? ""))];
+    }
+
+    [Theory]
+    [InlineData(AiProviders.OpenAi, """[{ "type": "image_url", "image_url": { "url": "data:image/png;base64,+/v7" } }, { "type": "text", "text": "TEXT" }]""")]
+    [InlineData(AiProviders.Anthropic, """[{ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "+/v7" } }, { "type": "text", "text": "TEXT" }]""")]
+    [InlineData(AiProviders.GoogleGemini, """[{ "inlineData": { "mimeType": "image/png", "data": "+/v7" } }, { "text": "TEXT" }]""")]
+    [InlineData(AiProviders.AwsBedrock, """[{ "image": { "format": "png", "source": { "bytes": "+/v7" } } }, { "text": "TEXT" }]""")]
+    public async Task Each_provider_gets_a_picture_in_its_own_form_before_the_text(string provider, string expected)
+    {
+        var key = await ConnectionAsync(provider, permissions: new AiConnectionPermissions(false, Workflow.ToString("D"), false, false, false, true));
+
+        var (result, handler) = await AskAsync(provider, key, Use(), body: ExtractFieldsStep.RequestBody(Model(provider), Fields, "Page two", [[0xFB, 0xFB, 0xFB]]));
+
+        Assert.True(result.Ok, result.Code);
+        var gemini = provider == AiProviders.GoogleGemini;
+        var user = JsonNode.Parse(handler.Bodies[^1])![gemini ? "contents" : "messages"]!.AsArray().Single(m => m!["role"]!.GetValue<string>() == "user")!;
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(expected.Replace("TEXT", "<document>\\nPage two\\n</document>", StringComparison.Ordinal)), user[gemini ? "parts" : "content"]), user.ToJsonString());
+        Assert.Contains("\"+/v7\"", handler.Bodies[^1].Replace(AiRequestForm.PicturePrefix, "", StringComparison.Ordinal), StringComparison.Ordinal); // + written as it is, not as six characters
     }
 
     public static TheoryData<string, string> Every()

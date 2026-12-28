@@ -56,7 +56,7 @@ public sealed class AiModelClientTests(MigratedDatabaseFixture fixture)
 
     private async Task<string> ConnectionAsync(
         string provider = AiProviders.AzureOpenAi, string? address = null, string authType = AiProviders.ApiKey, string kind = AiProviders.Standard,
-        AiConnectionPermissions? permissions = null, bool active = true, string? stored = null, (string Template, string Path, string Header)? rest = null)
+        AiConnectionPermissions? permissions = null, bool active = true, string? stored = null, (string Template, string Path, string Header)? rest = null, bool pictures = false)
     {
         var key = $"ai-{Guid.NewGuid():N}"[..20];
         var now = DateTimeOffset.UtcNow;
@@ -64,7 +64,7 @@ public sealed class AiModelClientTests(MigratedDatabaseFixture fixture)
         var content = new AiConnectionContent(
             "AI " + key, address ?? (provider == AiProviders.AzureOpenAi ? "bank-ai.openai.azure.com" : "https://ai.bank.example/v1"), authType,
             entra ? "11111111-1111-1111-1111-111111111111" : "", entra ? "22222222-2222-2222-2222-222222222222" : rest?.Header ?? "",
-            $$"""[{ "name": "m-1", "label": "Model", "kind": "{{kind}}" }]""", provider == AiProviders.AzureOpenAi ? "EU Data Zone" : "", rest?.Template ?? "", rest?.Path ?? "");
+            $$"""[{ "name": "m-1", "label": "Model", "kind": "{{kind}}", "pictures": {{(pictures ? "true" : "false")}} }]""", provider == AiProviders.AzureOpenAi ? "EU Data Zone" : "", rest?.Template ?? "", rest?.Path ?? "");
         var connection = AiConnection.Create(key, provider, content, permissions ?? new AiConnectionPermissions(false, Workflow.ToString("D"), true, true, true), "tests", now);
         if (authType != AiProviders.None)
         {
@@ -303,6 +303,48 @@ public sealed class AiModelClientTests(MigratedDatabaseFixture fixture)
         {
             Assert.Empty(await AuditAsync(use)); // nothing was sent, so nothing says it was
         }
+    }
+
+    /// <summary>ADR 0090: the connection and the model must each allow pictures, on a cloud provider and in the bank. The stored secret is unreadable, as above.</summary>
+    [Theory]
+    [InlineData(AiProviders.AzureOpenAi, false, true, "ai.use_not_allowed")]
+    [InlineData(AiProviders.AzureOpenAi, true, false, "ai.pictures_not_supported")]
+    [InlineData(AiProviders.AzureOpenAi, true, true, "api.secret_unreadable")]
+    [InlineData(AiProviders.SelfHosted, false, true, "ai.use_not_allowed")]
+    [InlineData(AiProviders.SelfHosted, true, false, "ai.pictures_not_supported")]
+    [InlineData(AiProviders.SelfHosted, true, true, "api.secret_unreadable")]
+    [InlineData(AiProviders.CustomRest, true, true, "ai.pictures_not_supported")]
+    public async Task Pictures_need_the_connections_permission_and_a_model_that_reads_them(string provider, bool allowed, bool reads, string code)
+    {
+        var use = Use(AiUse.ExtractFields);
+        var key = await ConnectionAsync(provider, provider == AiProviders.CustomRest ? "https://ai.bank.example/x" : null, stored: "not-a-protected-value", pictures: reads,
+            permissions: new AiConnectionPermissions(false, Workflow.ToString("D"), true, true, true, allowed), rest: provider == AiProviders.CustomRest ? (RestTemplate, "response", "X-Own-Key") : null);
+
+        var (result, handler) = await AskAsync(key, use, body: ExtractFieldsStep.RequestBody("m-1", Fields, "", [[1, 2, 3, 4], [5, 6]]));
+
+        Assert.Equal(code, result.Code);
+        Assert.False(result.Retryable);
+        Assert.Empty(handler.Uris);
+        Assert.Empty(await AuditAsync(use));
+    }
+
+    [Fact]
+    public async Task Pictures_that_leave_the_bank_are_counted_in_the_audit_and_a_bank_server_gets_them_unchanged()
+    {
+        var allowed = new AiConnectionPermissions(false, Workflow.ToString("D"), false, false, false, true);
+        var use = Use(AiUse.ExtractFields);
+        var body = ExtractFieldsStep.RequestBody("m-1", Fields, "", [[1, 2, 3, 4], [5, 6]]);
+
+        var (azure, sent) = await AskAsync(await ConnectionAsync(pictures: true, permissions: allowed), use, body: body);
+        Assert.True(azure.Ok, azure.Code);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(body)!["messages"], JsonNode.Parse(Assert.Single(sent.Bodies))!["messages"]));
+        using var audit = JsonDocument.Parse((await AuditAsync(use))[0].Details);
+        Assert.Equal((2, 6), (audit.RootElement.GetProperty("pictures").GetInt32(), audit.RootElement.GetProperty("pictureBytes").GetInt32()));
+        Assert.DoesNotContain(Convert.ToBase64String([1, 2, 3, 4]), audit.RootElement.GetRawText(), StringComparison.Ordinal);
+
+        var (local, unchanged) = await AskAsync(await ConnectionAsync(AiProviders.SelfHosted, pictures: true, permissions: allowed), Use(AiUse.ExtractFields), body: body);
+        Assert.True(local.Ok, local.Code);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(body), JsonNode.Parse(Assert.Single(unchanged.Bodies))));
     }
 
     [Fact]

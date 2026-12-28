@@ -1,6 +1,6 @@
 # ADR 0090: Read handwriting: Extract fields can send page pictures to a vision model
 
-- Status: **proposed** (2026-12-28). Nothing is built. The [open questions](#open-questions-for-the-owner) need the owner's answer first.
+- Status: **accepted** (2026-12-28: the owner said "yes, build ADR 0090 with its defaults"); implemented the same day, awaiting acceptance. The [accuracy check](#tests) with handwritten forms has not been done. See [Implementation notes](#implementation-notes).
 - Requested by the product owner on 2026-12-28: "AI OCR: Recognize text, tables and handwritten content?", then "yes, write the ADR for reading handwriting".
 - Changes ADR 0027 and ADR 0068, where a model gets text only. Uses the AI connections of ADR 0087 and ADR 0088 and the Human review of ADR 0029.
 - New package: none. Migration: one column. New endpoints: none; the AI connection endpoints gain two fields.
@@ -97,7 +97,7 @@ A picture is sent only when all of these allow it:
 
 - **Step result:** adds the number of pictures sent and left out. The `ocr` counts stay.
 - **Audit:** `AiCloudRequestSent` adds the number of pictures and their total size. The publish audit `aiExtractions` adds `reading`.
-- **Never stored or logged:** the prepared pictures and the raw answer. Pictures are prepared in memory, never in a temporary file.
+- **Never stored or logged:** the prepared pictures and the raw answer. Pictures are prepared in memory. Exception: a JPEG is briefly in a temporary file while it is decoded (see [Implementation notes](#implementation-notes)).
 - **Retries, resume and test runs** work as today. A retry sends the pictures again. A resumed run doesn't ask again.
 - A page that can't be decoded is skipped and reported, as today.
 
@@ -146,6 +146,21 @@ File upload (scanned application form)
 
 Documents to update with the build: ADR 0027 and 0068 (a note pointing here), `docs/api.md`, `docs/runbook.md`, the OpenAPI snapshot and generated types, and `CLAUDE.md` (its AI rule and list of approved integrations).
 
+## Implementation notes
+
+Where the build differs from the text above, or fills a gap in it:
+
+- **Marks are a list of names, not an issue per value.** The step result has `fromPicture` with names such as `total` or `lines[0].amount`, and one issue, `picture_used`. The waiting Human review gets the same list. The mark reads "From picture: compare with the document".
+- **A PDF page with visible text over a full-page picture** is sent as both picture and text. Only a scanner's invisible text layer is left out of the request and used for the check alone.
+- **A scanned page past the fifth still sends its text layer**, if it has one.
+- **A page is turned only when OCR read some words on it.** Otherwise the turn would be a guess.
+- **A page that OCR could read but that can't be made into a picture** fails the run with `ocr.failed`, which an operator can retry. The file itself is not at fault.
+- **Requests with pictures write base64's `+` as it is.** The normal form takes six characters, and five large pictures would then pass 20 MB. Requests without pictures are unchanged.
+- **Test connection only shows that the model accepts a picture**, not that it reads one well.
+- **A JPEG touches the disk.** On Windows, Leptonica decodes a JPEG through a file in the temporary folder of the Worker's account (`lp.*.tmp`), which is removed when it is closed. ADR 0068's OCR already did this. PNG and TIFF stay in memory. Avoiding it needs another JPEG decoder, so a new package.
+
+**Not tried:** any real vision model, on a bank server or in the cloud, and real handwriting. The automated tests use scripted answers and synthetic printed pages.
+
 ## Not confirmed yet
 
 - Which vision model the bank can run, and how well it reads handwriting.
@@ -153,7 +168,7 @@ Documents to update with the build: ADR 0027 and 0068 (a note pointing here), `d
 - Google's size limit for the Vertex AI models the bank would use.
 - Speed and memory use when preparing large scans.
 
-## Open questions for the owner
+## Open questions for the owner (answered 2026-12-28: yes to 1, the defaults for 2 and 3)
 
 1. **May Extract fields send page pictures to a vision model on the bank's own server?** This is the approval the build needs, so there is no default.
 2. **May an administrator also allow it for a cloud provider?** Default: yes, as the separate permission in section 5, which is off. If not, cloud connections never get the setting.

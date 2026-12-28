@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Verso.Application.Connections;
 using Verso.Application.Executions;
 
 namespace Verso.UnitTests.Executions;
@@ -249,6 +250,59 @@ public sealed class ExtractFieldsStepTests
         Assert.Equal(ExtractFieldsStep.MaxListIssues + 1, issues.Count);
         Assert.Equal(("lines", "more_issues"), (issues[^1].Field, issues[^1].Code));
         Assert.Contains("5 more", issues[^1].Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void With_pictures_a_value_only_the_model_read_is_kept_and_named_and_everything_else_is_checked_as_usual()
+    {
+        var fields = ExtractFieldsStep.ParseFields("number: text\nname: text required\ntotal: number\ndue: date\nother: number\nlines: list(what: text, amount: number)").Items;
+        var answer = Answer("""{ "number": "INV-1001", "name": "Handwritten Name", "total": 12.5, "due": "soon", "other": null, "lines": [{ "what": "Kestrel Logistics Ltd", "amount": 1 }, { "what": "By hand", "amount": "x" }] }""");
+
+        var (values, issues, fromPicture) = ExtractFieldsStep.CheckPictures(fields, answer, Document);
+
+        Assert.Equal("Handwritten Name", values["name"]!.GetValue<string>());
+        Assert.Equal("By hand", values["lines"]![1]!["what"]!.GetValue<string>());
+        Assert.Null(values["due"]);
+        Assert.Equal(["name", "total", "lines[0].amount", "lines[1].what"], fromPicture); // "number" is in Verso's own text; a value that failed is no value
+        Assert.Equal(["due", "lines[1].amount"], issues.Select(i => i.Field));
+
+        // Without pictures the same text is still refused.
+        Assert.Contains(ExtractFieldsStep.Check(fields, answer, Document).Issues, i => i is { Field: "name", Code: "not_in_document" });
+    }
+
+    [Fact]
+    public void A_picture_always_gives_an_issue_and_a_digital_document_none()
+    {
+        Assert.Empty(ExtractFieldsStep.PictureIssues(null, 0, 0));
+        Assert.Equal(["picture_used"], ExtractFieldsStep.PictureIssues(new OcrSummary(1, [], 0, 0.99, 0.99, false, "eng", 5), 1, 0).Select(i => i.Code));
+        Assert.Equal(["ocr_page_unsupported", "pictures_left_out", "picture_used"],
+            ExtractFieldsStep.PictureIssues(new OcrSummary(5, [new OcrSkippedPage(2, Verso.Rendering.PdfPageImage.Unsupported)], 0, 0.2, 0.2, true, "eng", 5), 5, 3).Select(i => i.Code));
+    }
+
+    [Fact]
+    public void Pictures_come_before_the_text_and_five_of_the_largest_stay_under_20_mb()
+    {
+        var fields = ExtractFieldsStep.ParseFields("total: number").Items;
+        var picture = new byte[Verso.Rendering.PagePicture.MaxBytes];
+        Array.Fill(picture, (byte)0xFB); // base64 full of + and /, which the default JSON writer would make six times as long
+
+        var body = ExtractFieldsStep.RequestBody("m1", fields, "Page two", [.. Enumerable.Repeat(picture, ExtractFieldsStep.MaxPictures)]);
+
+        Assert.InRange(body.Length, 18_000_000, 20_000_000);
+        using var parsed = JsonDocument.Parse(body);
+        var messages = parsed.RootElement.GetProperty("messages");
+        Assert.Equal(["image_url", "image_url", "image_url", "image_url", "image_url", "text"], messages[1].GetProperty("content").EnumerateArray().Select(p => p.GetProperty("type").GetString()));
+        Assert.Equal(AiRequestForm.PicturePrefix + Convert.ToBase64String(picture), messages[1].GetProperty("content")[0].GetProperty("image_url").GetProperty("url").GetString());
+        Assert.Equal("<document>\nPage two\n</document>", messages[1].GetProperty("content")[5].GetProperty("text").GetString());
+        var system = messages[0].GetProperty("content").GetString()!;
+        Assert.Contains("Copy handwriting exactly", system, StringComparison.Ordinal);
+        Assert.Contains("Never say whose signature", system, StringComparison.Ordinal);
+
+        // A step that reads printed text only sends the same request as before.
+        var plain = ExtractFieldsStep.RequestBody("m1", fields, "Page two");
+        Assert.Equal(plain, ExtractFieldsStep.RequestBody("m1", fields, "Page two", []));
+        Assert.DoesNotContain("handwriting", plain, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("picture", plain, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

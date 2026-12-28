@@ -566,6 +566,8 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 source = n.Config.TryGetProperty("source", out var source) && source.ValueKind == JsonValueKind.String ? source.GetString() : null,
                 fields = Executions.ExtractFieldsStep.ParseFields(n.Config.TryGetProperty("fields", out var fields) && fields.ValueKind == JsonValueKind.String ? fields.GetString() : null)
                     .Items.Select(f => f.Name).ToList(),
+                // ADR 0090: whether pictures of scanned pages go to the model too (a step without the setting: text only).
+                reading = n.Config.TryGetProperty("reading", out var reading) && reading.ValueKind == JsonValueKind.String ? reading.GetString() : Executions.ExtractFieldsStep.ReadingText,
                 // ADR 0068: when a scanned document goes to review (a step without the setting: always).
                 ocrReview = n.Config.TryGetProperty("ocrReview", out var ocrReview) && ocrReview.ValueKind == JsonValueKind.String ? ocrReview.GetString() : Executions.ExtractFieldsStep.OcrReviewAlways,
             })

@@ -11,13 +11,16 @@ namespace Verso.Application.Connections;
 /// </summary>
 public sealed record AiExtractRequest(string ConnectionKey, string Model, IReadOnlyList<ExtractField> Fields, string DocumentText, TimeSpan Timeout)
 {
+    /// <summary>The scanned pages as PNG pictures, for a step that also reads handwriting (ADR 0090); empty otherwise. Customer data like the text.</summary>
+    public IReadOnlyList<byte[]> Pictures { get; init; } = [];
+
     /// <summary>The run and step that ask, for the connection's permissions and the audit (ADR 0087).</summary>
     public AiUse? Use { get; init; }
 
     /// <summary>The document text is customer data: never printed.</summary>
     private bool PrintMembers(StringBuilder builder)
     {
-        builder.Append(CultureInfo.InvariantCulture, $"ConnectionKey = {ConnectionKey}, Model = {Model}, Fields = {Fields?.Count ?? 0}, DocumentText = [{DocumentText?.Length ?? 0} characters redacted], Timeout = {Timeout}");
+        builder.Append(CultureInfo.InvariantCulture, $"ConnectionKey = {ConnectionKey}, Model = {Model}, Fields = {Fields?.Count ?? 0}, DocumentText = [{DocumentText?.Length ?? 0} characters redacted], Pictures = [{Pictures?.Count ?? 0} redacted], Timeout = {Timeout}");
         return true;
     }
 }
@@ -104,9 +107,18 @@ public sealed record DocumentText(string? Text, int Pages, int Characters, bool 
     /// <summary>What OCR did, when the text (or part of it) comes from OCR (ADR 0068); null for a digital document.</summary>
     public OcrSummary? Ocr { get; init; }
 
+    /// <summary>The scanned pages as PNG pictures, in page order (ADR 0090); only from <see cref="IAiExtract.ReadWithPicturesAsync"/>.</summary>
+    public IReadOnlyList<byte[]> Pictures { get; init; } = [];
+
+    /// <summary>Scanned pages beyond <see cref="ExtractFieldsStep.MaxPictures"/>, which were not sent as pictures.</summary>
+    public int PicturesLeftOut { get; init; }
+
+    /// <summary>With pictures: all text Verso read itself (the PDF's own text and OCR), to tell which values only the model read. Never sent.</summary>
+    public string? OwnText { get; init; }
+
     private bool PrintMembers(StringBuilder builder)
     {
-        builder.Append(CultureInfo.InvariantCulture, $"Text = [{Text?.Length ?? 0} characters redacted], Pages = {Pages}, Characters = {Characters}, Truncated = {Truncated}, Problem = {Problem}, Ocr = {Ocr}");
+        builder.Append(CultureInfo.InvariantCulture, $"Text = [{Text?.Length ?? 0} characters redacted], Pages = {Pages}, Characters = {Characters}, Truncated = {Truncated}, Problem = {Problem}, Ocr = {Ocr}, Pictures = [{Pictures?.Count ?? 0} redacted], PicturesLeftOut = {PicturesLeftOut}");
         return true;
     }
 }
@@ -130,6 +142,12 @@ public interface IAiExtract
     /// when the Worker has it (ADR 0068); anything else is unsupported.
     /// </summary>
     Task<DocumentText> ReadTextAsync(byte[] content, string extension, CancellationToken ct);
+
+    /// <summary>
+    /// As <see cref="ReadTextAsync"/>, but scanned pages (at most <see cref="ExtractFieldsStep.MaxPictures"/>) also come back as pictures for a vision model,
+    /// and <see cref="DocumentText.Text"/> then holds only the text of the other pages, maybe none (ADR 0090). Without scanned pages the result is the same.
+    /// </summary>
+    Task<DocumentText> ReadWithPicturesAsync(byte[] content, string extension, CancellationToken ct);
 
     Task<AiExtractResult> RunAsync(AiExtractRequest request, CancellationToken ct);
 
@@ -164,6 +182,7 @@ public static class AiExtractMessages
         "ai.provider_not_enabled" => "This cloud AI provider is not on the Worker's list of approved providers (AiConnections:CloudProviders).",
         "ai.use_not_allowed" => "This AI connection doesn't allow this use. An administrator chooses the workflows and features that may use it in Configuration, Connections.",
         "ai.model_not_allowed" => "This model is not on the AI connection's list of approved models.",
+        "ai.pictures_not_supported" => "This model can't be sent pictures. An administrator marks the models that read pictures on the AI connection; a custom REST endpoint and an API connection of the older setup can't send them.",
         "ai.address_not_internal" => "The model server's address is not inside the bank. A self-hosted server needs a private address, or its network in AiConnections:InternalNetworks; a cloud provider needs an AI connection of that provider.",
         "ai.schema_too_large" => $"The step asks for more fields than the model takes, counting each list and its columns (Azure OpenAI: {AiModelClient.MaxSchemaProperties}; Claude and Bedrock models: {AiModelClient.MaxEmptyValues}, unless the connection marks the model as accepting large forms). Ask for fewer.",
         "ai.content_filtered" => "The AI provider's content filter blocked the text or the answer.",

@@ -3,8 +3,9 @@ using System.Net;
 namespace Verso.Application.Connections;
 
 /// <summary>One approved model. <paramref name="Name"/>: the name the server knows (Azure: the deployment name). <paramref name="Kind"/>: <c>standard</c> or <c>reasoning</c>.
-/// <paramref name="LargeForms"/>: Anthropic and Bedrock only, the model takes more than <see cref="AiModelClient.MaxEmptyValues"/> values that may be empty (ADR 0088).</summary>
-public sealed record AiModelDto(string Name, string Label, string Kind, bool LargeForms = false);
+/// <paramref name="LargeForms"/>: Anthropic and Bedrock only, the model takes more than <see cref="AiModelClient.MaxEmptyValues"/> values that may be empty (ADR 0088).
+/// <paramref name="Pictures"/>: the model can read pictures (ADR 0090); never for a custom REST endpoint, whose request holds text only.</summary>
+public sealed record AiModelDto(string Name, string Label, string Kind, bool LargeForms = false, bool Pictures = false);
 
 public sealed record AiConnectionWorkflowDto(Guid Id, string Key, string Name);
 
@@ -18,17 +19,17 @@ public sealed record AiConnectionWorkflowDto(Guid Id, string Key, string Name);
 public sealed record SaveAiConnectionRequest(
     string? Key, string? Name, string? Provider, string? Address, string? AuthType, string? TenantId, string? ClientId, string? Secret, bool? ClearSecret,
     IReadOnlyList<AiModelDto>? Models, string? ProcessingLocation, bool? AllWorkflows, IReadOnlyList<Guid>? WorkflowIds, bool? AllowMappings, bool? AllowAssistant,
-    string? RequestTemplate = null, string? AnswerPath = null, bool? AllowPrompts = null);
+    string? RequestTemplate = null, string? AnswerPath = null, bool? AllowPrompts = null, bool? AllowPictures = null);
 
 /// <summary>An AI connection as the Configuration screen sees it. No secret: only whether one is stored.</summary>
 public sealed record AiConnectionDto(
     Guid Id, string Key, string Name, string Provider, string Address, string AuthType, string TenantId, string ClientId, bool HasSecret,
     IReadOnlyList<AiModelDto> Models, string ProcessingLocation, bool AllWorkflows, IReadOnlyList<AiConnectionWorkflowDto> Workflows, bool AllowMappings,
-    bool AllowAssistant, bool IsActive, DateTimeOffset UpdatedAt, string UpdatedBy, string RequestTemplate, string AnswerPath, bool AllowPrompts);
+    bool AllowAssistant, bool IsActive, DateTimeOffset UpdatedAt, string UpdatedBy, string RequestTemplate, string AnswerPath, bool AllowPrompts, bool AllowPictures);
 
 /// <summary>What the designer needs to pick a connection and a model, and to warn when a workflow may not use it. Never the address or the sign-in.</summary>
 public sealed record AiConnectionOptionDto(
-    string Key, string Name, string Provider, IReadOnlyList<AiModelDto> Models, bool AllWorkflows, IReadOnlyList<Guid> WorkflowIds, bool AllowsMappings, bool AllowsPrompts);
+    string Key, string Name, string Provider, IReadOnlyList<AiModelDto> Models, bool AllWorkflows, IReadOnlyList<Guid> WorkflowIds, bool AllowsMappings, bool AllowsPrompts, bool AllowsPictures);
 
 public sealed record RequestAiConnectionTestRequest(string? Model);
 

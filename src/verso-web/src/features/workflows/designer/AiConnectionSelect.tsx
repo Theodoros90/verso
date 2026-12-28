@@ -47,13 +47,15 @@ export function countSchemaProperties(fields: string): number {
  * not in the list stays selected and is marked. Says when text will leave the bank, and warns when the connection doesn't allow this use.
  * `workflowId`: the workflow that will run the step; `forMappings`: Suggest mappings asks, not a step.
  */
-export function AiConnectionSelect({ value, onChange, workflowId, forMappings = false, forPrompts = false, fields = '', model = '', ...rest }: Omit<ComponentProps<typeof Select>, 'value' | 'onChange'> & {
+export function AiConnectionSelect({ value, onChange, workflowId, forMappings = false, forPrompts = false, withPictures = false, fields = '', model = '', ...rest }: Omit<ComponentProps<typeof Select>, 'value' | 'onChange'> & {
   value: string
   onChange: (v: string) => void
   workflowId?: string
   forMappings?: boolean
   /** A Run AI prompt step: the connection must also allow prompts (ADR 0089). */
   forPrompts?: boolean
+  /** An Extract fields step that also reads handwriting: the connection must allow pictures and the model must read them (ADR 0090). */
+  withPictures?: boolean
   /** The field list of an Extract fields or Run AI prompt step, to warn about one the provider won't take. */
   fields?: string
   /** The step's model, whose own limit counts. */
@@ -67,14 +69,20 @@ export function AiConnectionSelect({ value, onChange, workflowId, forMappings = 
   const cloud = selected !== undefined && isCloudProvider(selected.provider)
   const notAllowed = selected !== undefined && (forMappings ? !selected.allowsMappings : workflowId !== undefined && !selected.allWorkflows && !selected.workflowIds.includes(workflowId))
   const promptsOff = forPrompts && selected !== undefined && !selected.allowsPrompts
+  const chosen = selected?.models.find((m) => m.name === model)
+  const pictures = !withPictures || !known ? null
+    : !selected ? 'An API connection of the older setup can’t send pictures. Choose an AI connection'
+    : !selected.allowsPictures ? 'This connection does not allow page pictures. An administrator can allow them in Configuration, Connections'
+    : chosen && !chosen.pictures ? 'This model is not marked as reading pictures. Choose another one, or ask an administrator'
+    : null
   const limit = !selected ? null
     : selected.provider === 'azure-openai' ? MAX_CLOUD_PROPERTIES
-    : limitsEmptyValues(selected.provider) && !selected.models.find((m) => m.name === model)?.largeForms ? MAX_EMPTY_VALUES
+    : limitsEmptyValues(selected.provider) && !chosen?.largeForms ? MAX_EMPTY_VALUES
     : null
   const tooMany = limit !== null && countSchemaProperties(fields) > limit
   return (
     <div className="flex flex-col gap-1">
-      <Select {...rest} aria-describedby={failed || cloud || notAllowed || promptsOff ? noteId : undefined} value={value} onChange={(e) => onChange(e.target.value)}>
+      <Select {...rest} aria-describedby={failed || cloud || notAllowed || promptsOff || pictures ? noteId : undefined} value={value} onChange={(e) => onChange(e.target.value)}>
         <option value="">{ai === null ? 'Loading…' : 'Choose a connection…'}</option>
         {value && !known && <option value={value}>{ai === null ? value : `Unknown connection (${value})`}</option>}
         {list.map((o) => (
@@ -92,7 +100,7 @@ export function AiConnectionSelect({ value, onChange, workflowId, forMappings = 
         {failed && <p role="alert" className="text-xs text-err">The connections could not be loaded.</p>}
         {cloud && (
           <p className="text-xs text-warn">
-            {forMappings ? 'The field names go' : 'The text this step reads goes'} to {aiProviderName(selected.provider)}, outside the bank{forMappings ? '' : ', without masking'}.
+            {forMappings ? 'The field names go' : withPictures ? 'The text this step reads and pictures of scanned pages go' : 'The text this step reads goes'} to {aiProviderName(selected.provider)}, outside the bank{forMappings ? '' : ', without masking'}.
           </p>
         )}
         {notAllowed && (
@@ -105,6 +113,7 @@ export function AiConnectionSelect({ value, onChange, workflowId, forMappings = 
             This connection does not allow Run AI prompt. An administrator can allow it in Configuration, Connections; until then runs fail at this step.
           </p>
         )}
+        {pictures && !notAllowed && <p role="alert" className="text-xs text-err">{pictures}; until then runs fail at this step.</p>}
         {tooMany && (
           <p role="alert" className="text-xs text-err">
             This step asks for more than {limit} fields and columns together, more than {limit === MAX_EMPTY_VALUES ? 'this model' : 'the provider'} takes. Ask for fewer{limit === MAX_EMPTY_VALUES ? ', or choose a model that accepts large forms' : ''}.

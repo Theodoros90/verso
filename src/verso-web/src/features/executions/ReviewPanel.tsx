@@ -22,6 +22,8 @@ interface ReviewResult {
   instructions?: string
   document?: boolean
   values?: Record<string, Shown>
+  /** Values only the model read, from a picture of the page (ADR 0090): field names, and list cells as cellKey names them. */
+  fromPicture?: string[]
   original?: Record<string, Shown>
   changed?: string[]
   decision?: string
@@ -119,6 +121,7 @@ export function ReviewPanel({ step: s, executionId, onChanged }: { step: Executi
     )
   }
 
+  const fromPicture = new Set(result.fromPicture ?? [])
   const errors: Record<string, string> = {}
   const values: Record<string, Value | Row[]> = {}
   // One box's value: a check box keeps yes / no; a text box is parsed as the type of `sample` (the value shown, or for an empty list cell its column's).
@@ -170,6 +173,11 @@ export function ReviewPanel({ step: s, executionId, onChanged }: { step: Executi
           <FileText /> Open the document
         </Button>
       )}
+      {fromPicture.size > 0 && (
+        <p className="m-0 mt-2 font-medium text-warn">
+          The model read the values marked “from picture” from the page itself, such as handwriting. It can be wrong in a way that looks right: compare each one with the document.
+        </p>
+      )}
       <div className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5">
         {Object.entries(shown).map(([key, original]) =>
           Array.isArray(original) ? (
@@ -183,6 +191,7 @@ export function ReviewPanel({ step: s, executionId, onChanged }: { step: Executi
                 texts={texts}
                 flags={flags}
                 errors={errors}
+                fromPicture={fromPicture}
                 onText={(k, v) => setTexts((t) => ({ ...t, [k]: v }))}
                 onFlag={(k, v) => setFlags((f) => ({ ...f, [k]: v }))}
               />
@@ -200,6 +209,7 @@ export function ReviewPanel({ step: s, executionId, onChanged }: { step: Executi
                   // A long text (such as a Draft text step's draft, ADR 0030) gets a box tall enough to read and edit it.
                   <textarea
                     aria-label={key}
+                    aria-describedby={fromPicture.has(key) ? `review-picture-${key}` : undefined}
                     value={texts[key] ?? ''}
                     rows={Math.min(12, Math.max(3, Math.ceil(original.length / 70) + original.split('\n').length))}
                     onChange={(ev) => setTexts((t) => ({ ...t, [key]: ev.target.value }))}
@@ -208,7 +218,7 @@ export function ReviewPanel({ step: s, executionId, onChanged }: { step: Executi
                 ) : (
                 <input
                   aria-label={key}
-                  aria-describedby={errors[key] ? `review-error-${key}` : undefined}
+                  aria-describedby={[errors[key] && `review-error-${key}`, fromPicture.has(key) && `review-picture-${key}`].filter(Boolean).join(' ') || undefined}
                   value={texts[key] ?? ''}
                   inputMode={typeof original === 'number' ? 'decimal' : undefined}
                   placeholder={original === null ? 'not found: type it, or leave empty' : undefined}
@@ -218,6 +228,7 @@ export function ReviewPanel({ step: s, executionId, onChanged }: { step: Executi
                 />
                 )}
 
+                {fromPicture.has(key) && <PictureMark id={`review-picture-${key}`} />}
                 {errors[key] && (
                   <span id={`review-error-${key}`} className="text-err">
                     {errors[key]}
@@ -251,16 +262,26 @@ export function ReviewPanel({ step: s, executionId, onChanged }: { step: Executi
   )
 }
 
+/** Marks a value only the model read (ADR 0090). */
+function PictureMark({ id }: { id: string }) {
+  return (
+    <span id={id} className="text-warn">
+      From picture: compare with the document
+    </span>
+  )
+}
+
 /**
  * A list of rows under review (ADR 0067): a table with a box per cell, labelled "<list> row <n> <column>". Rows can't be added or removed; a cell a row
  * doesn't have is left blank and not editable.
  */
-function ReviewRows({ list, rows, texts, flags, errors, onText, onFlag }: {
+function ReviewRows({ list, rows, texts, flags, errors, fromPicture, onText, onFlag }: {
   list: string
   rows: Row[]
   texts: Record<string, string>
   flags: Record<string, boolean>
   errors: Record<string, string>
+  fromPicture: ReadonlySet<string>
   onText: (key: string, value: string) => void
   onFlag: (key: string, value: boolean) => void
 }) {
@@ -299,9 +320,11 @@ function ReviewRows({ list, rows, texts, flags, errors, onText, onFlag }: {
                           value={texts[k] ?? ''}
                           inputMode={typeof (cell ?? columnSample(rows, c)) === 'number' ? 'decimal' : undefined}
                           aria-invalid={errors[k] ? true : undefined}
+                          aria-describedby={fromPicture.has(k) ? `review-picture-${k}` : undefined}
                           onChange={(ev) => onText(k, ev.target.value)}
                           className={cn('block w-full min-w-20 rounded border bg-surface px-1.5 py-0.5', errors[k] ? 'border-err' : 'border-line')}
                         />
+                        {fromPicture.has(k) && <span id={`review-picture-${k}`} className="text-warn">From picture</span>}
                         {errors[k] && <span className="text-err">{errors[k]}</span>}
                       </>
                     )}

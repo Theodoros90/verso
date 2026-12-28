@@ -15,6 +15,12 @@ public interface IPdfTextReader
     /// can't take pictures out of a PDF returns no image pages.
     /// </summary>
     PdfText Read(byte[] pdf, int maxPages, int maxImagePages) => Read(pdf, maxPages);
+
+    /// <summary>
+    /// As <see cref="Read(byte[], int, int)"/>, but also gives the picture of a page that has text (ADR 0090): many scanners add a text layer, which usually
+    /// misses the handwriting. <see cref="PdfPageImage.HasVisibleText"/> tells such a scan from a digital page with a background picture.
+    /// </summary>
+    PdfText ReadWithPictures(byte[] pdf, int maxPages, int maxImagePages) => Read(pdf, maxPages, maxImagePages);
 }
 
 /// <summary>
@@ -26,6 +32,9 @@ public sealed record PdfPageImage(int Page, byte[]? Image, string? Problem)
 {
     public const string Unsupported = "ocr_page_unsupported";
     public const string TooLarge = "ocr_image_too_large";
+
+    /// <summary>The page also shows text of its own, which is not part of the picture (ADR 0090). A scanner's text layer is invisible and doesn't count.</summary>
+    public bool HasVisibleText { get; init; }
 
     /// <summary>The picture is document content: ToString shows only its size.</summary>
     private bool PrintMembers(System.Text.StringBuilder builder)

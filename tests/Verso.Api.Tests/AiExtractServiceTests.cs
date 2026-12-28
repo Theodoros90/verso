@@ -66,6 +66,18 @@ public sealed class AiExtractServiceTests(MigratedDatabaseFixture fixture)
 
             return PerPage?.Invoke(pageNumber) ?? page;
         }
+
+        /// <summary>The turn asked for with each picture (ADR 0090).</summary>
+        public List<int> Rotations { get; } = [];
+
+        /// <summary>Why no picture can be made, though the page was read.</summary>
+        public string? PictureProblem { get; init; }
+
+        public Task<PagePicture> PictureAsync(byte[] image, int pageNumber, int rotation, CancellationToken ct)
+        {
+            Rotations.Add(rotation);
+            return Task.FromResult(PictureProblem is null ? new PagePicture([(byte)(100 + pageNumber), (byte)Rotations.Count], null) : new PagePicture(null, PictureProblem));
+        }
     }
 
     private static OcrPage Words(double confidence, params string[] lines) =>
@@ -382,6 +394,86 @@ public sealed class AiExtractServiceTests(MigratedDatabaseFixture fixture)
         Assert.Equal("extract.image_too_large", (await Service(scope, handler, ocr: new FakeOcr(OcrPage.Unread(OcrPage.TooLarge))).ReadTextAsync(Png, ".jpg", CancellationToken.None)).Problem);
         Assert.Equal("extract.image_unreadable", (await Service(scope, handler, ocr: new FakeOcr(OcrPage.Unread(OcrPage.Unsupported))).ReadTextAsync(Png, ".png", CancellationToken.None)).Problem);
         Assert.Equal("extract.no_text", (await Service(scope, handler, ocr: new FakeOcr(new OcrPage([], 0, 0, null))).ReadTextAsync(Png, ".png", CancellationToken.None)).Problem);
+    }
+
+    [Fact]
+    public async Task With_pictures_scanned_pages_come_back_as_pictures_and_only_other_text_is_sent()
+    {
+        using var scope = fixture.Factory.Services.CreateScope();
+        var handler = new ApiFetchTests.FakeHandler((_, _) => throw new InvalidOperationException("never called"));
+        var read = new PdfText("x", 5, null)
+        {
+            PageTexts = ["Cover letter", "Scanner layer", "Printed over a background", "", ""],
+            ImagePages = [new PdfPageImage(2, Png, null), new PdfPageImage(3, Png, null) { HasVisibleText = true }, new PdfPageImage(4, null, PdfPageImage.Unsupported)],
+            ImagePagesLeftOut = 1,
+            FormFields = [new PdfFormField("branch", "Nicosia")],
+        };
+        var pdf = new StubPdf(read);
+        var ocr = new FakeOcr(Words(0.9, "Total 12.50") with { Rotation = 90 });
+
+        var document = await Service(scope, handler, pdf: pdf, ocr: ocr).ReadWithPicturesAsync([1], ".pdf", CancellationToken.None);
+
+        Assert.Null(document.Problem);
+        Assert.Equal(ExtractFieldsStep.MaxPictures, pdf.MaxImagePages);
+        Assert.Equal((2, 1), (document.Pictures.Count, document.PicturesLeftOut));
+        Assert.Equal([90, 90], ocr.Rotations); // turned as OCR found it
+        Assert.Contains("branch: Nicosia", document.Text, StringComparison.Ordinal);
+        Assert.Contains("Cover letter", document.Text, StringComparison.Ordinal);
+        Assert.Contains("Printed over a background", document.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Scanner layer", document.Text, StringComparison.Ordinal); // a misread layer could mislead the model
+        Assert.DoesNotContain("12.50", document.Text, StringComparison.Ordinal);
+        Assert.Contains("Scanner layer", document.OwnText, StringComparison.Ordinal);
+        Assert.Contains("12.50", document.OwnText, StringComparison.Ordinal);
+        Assert.Equal([new OcrSkippedPage(4, PdfPageImage.Unsupported)], document.Ocr!.Skipped);
+        Assert.DoesNotContain("12.50", document.ToString(), StringComparison.Ordinal);
+
+        // A picture OCR read nothing on is still sent, as it is: its turn is only a guess.
+        var blank = new FakeOcr(new OcrPage([], 0, 180, null));
+        var handwritten = await Service(scope, handler, ocr: blank).ReadWithPicturesAsync(Png, ".jpg", CancellationToken.None);
+        Assert.Null(handwritten.Problem);
+        Assert.Equal((1, "", 0), (handwritten.Pictures.Count, handwritten.Text, blank.Rotations.Single()));
+
+        // A TIFF: the first five of seven pages.
+        var tiffOcr = new FakeOcr(Words(0.9, "Page"));
+        var tiff = await Service(scope, handler, ocr: tiffOcr).ReadWithPicturesAsync(Tiff(7), ".tif", CancellationToken.None);
+        Assert.Equal((5, 2, 7), (tiff.Pictures.Count, tiff.PicturesLeftOut, tiff.Pages));
+        Assert.Equal([0, 1, 2, 3, 4], tiffOcr.PageNumbers);
+    }
+
+    [Fact]
+    public async Task With_pictures_a_digital_document_reads_as_before_and_failures_have_the_same_codes()
+    {
+        using var scope = fixture.Factory.Services.CreateScope();
+        var handler = new ApiFetchTests.FakeHandler((_, _) => throw new InvalidOperationException("never called"));
+        var digital = await Service(scope, handler, pdf: new StubPdf(new PdfText("Page one", 1, null)), ocr: new FakeOcr(Words(0.9, "x"))).ReadWithPicturesAsync([1], ".pdf", CancellationToken.None);
+        Assert.Equal(("Page one", 0, null, null), (digital.Text, digital.Pictures.Count, digital.OwnText, digital.Ocr));
+        Assert.Equal("Total 1", (await Service(scope, handler).ReadWithPicturesAsync("Total 1"u8.ToArray(), ".txt", CancellationToken.None)).Text);
+
+        async Task<string?> Problem(byte[] content, string extension, FakeOcr? ocr) =>
+            (await Service(scope, handler, ocr: ocr).ReadWithPicturesAsync(content, extension, CancellationToken.None)).Problem;
+        Assert.Equal("ocr.not_configured", await Problem(Png, ".png", null));
+        Assert.Equal("ocr.not_configured", await Problem(Png, ".png", new FakeOcr(OcrPage.Unread(OcrPage.NotConfigured))));
+        Assert.Equal("ocr.failed", await Problem(Png, ".png", new FakeOcr(OcrPage.Unread(OcrPage.Failed))));
+        Assert.Equal("ocr.failed", await Problem(Png, ".png", new FakeOcr(Words(0.9, "x")) { PictureProblem = OcrPage.Unsupported })); // the page was read, so the file is fine
+        Assert.Equal("extract.image_too_large", await Problem(Png, ".png", new FakeOcr(OcrPage.Unread(OcrPage.TooLarge))));
+        Assert.Equal("extract.image_unreadable", await Problem(Png, ".tif", new FakeOcr(Words(0.9, "x"))));
+        var slow = new FakeOcr(Words(0.9, "slow"), new OcrOptions { TessdataPath = "x", TimeoutSeconds = 1 }) { Delay = TimeSpan.FromMilliseconds(1100) };
+        Assert.Equal("ocr.timeout", await Problem(Tiff(3), ".tif", slow));
+        Assert.Single(slow.Images);
+    }
+
+    [Fact]
+    public async Task An_api_connection_of_the_older_setup_is_never_sent_a_picture()
+    {
+        var key = await CreateConnectionAsync();
+        var handler = new ApiFetchTests.FakeHandler((_, _) => Task.FromResult(Json(Completion("{}"))));
+        using var scope = fixture.Factory.Services.CreateScope();
+        var request = new AiExtractRequest(key, "m", Fields, "", TimeSpan.FromSeconds(5)) { Pictures = [[1, 2, 3]] };
+
+        Assert.Equal("ai.pictures_not_supported", (await Service(scope, handler).RunAsync(request, CancellationToken.None)).Code);
+        Assert.Equal("api.bad_request", (await Service(scope, handler).RunAsync(request with { Pictures = [.. Enumerable.Repeat(new byte[] { 1 }, 6)] }, CancellationToken.None)).Code);
+        Assert.Equal("api.bad_request", (await Service(scope, handler).RunAsync(request with { Pictures = [new byte[PagePicture.MaxBytes + 1]] }, CancellationToken.None)).Code);
+        Assert.Empty(handler.Requests);
     }
 
     /// <summary>A little-endian TIFF of <paramref name="pages"/> page directories (100 x 100 each, no picture data): enough for the service to count pages.</summary>

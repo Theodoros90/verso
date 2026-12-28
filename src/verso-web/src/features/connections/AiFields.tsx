@@ -107,6 +107,8 @@ export interface AiModelRow {
   label: string
   kind: string
   largeForms?: boolean
+  /** The model reads pictures (ADR 0090). */
+  pictures?: boolean
 }
 
 export interface AiForm {
@@ -131,6 +133,8 @@ export interface AiForm {
   allowAssistant: boolean
   /** The same workflows may also use Run AI prompt, which can send any field its author names (ADR 0089). */
   allowPrompts: boolean
+  /** Their Extract fields steps may also send pictures of scanned pages (ADR 0090). */
+  allowPictures: boolean
   /** A permission was changed in this dialog. Only then are they sent; otherwise the server keeps the saved ones (or the provider's defaults). */
   permissionsTouched: boolean
 }
@@ -149,7 +153,7 @@ export function outsideEu(form: Pick<AiForm, 'provider' | 'address' | 'models'>)
 /** What a new connection of a provider allows, as the server does it: the bank's own server everything, a cloud provider nothing. */
 const defaults = (provider: AiProvider) => {
   const local = !isCloudProvider(provider)
-  return { scope: local ? ('all' as const) : ('none' as const), workflowIds: [], allowMappings: local, allowAssistant: local, allowPrompts: local, permissionsTouched: false }
+  return { scope: local ? ('all' as const) : ('none' as const), workflowIds: [], allowMappings: local, allowAssistant: local, allowPrompts: local, allowPictures: local, permissionsTouched: false }
 }
 
 export const blankAi: AiForm = {
@@ -174,6 +178,7 @@ export const toAiForm = (c: AiConnectionDto): AiForm => ({
   allowMappings: c.allowMappings,
   allowAssistant: c.allowAssistant,
   allowPrompts: c.allowPrompts,
+  allowPictures: c.allowPictures,
   permissionsTouched: false,
 })
 
@@ -245,7 +250,7 @@ export function aiBody(form: AiForm, name: string) {
     clientId: entra || form.provider === 'aws-bedrock' || (rest && form.authType === 'api-key') ? form.clientId.trim() : null, // Google's comes from the key file
     secret: form.authType === 'none' || form.secret === '' ? null : form.secret,
     clearSecret: null,
-    models: form.models.map((m) => ({ name: m.name.trim(), label: m.label.trim(), kind: m.kind, ...(limitsEmptyValues(form.provider) ? { largeForms: m.largeForms === true } : {}) })),
+    models: form.models.map((m) => ({ name: m.name.trim(), label: m.label.trim(), kind: m.kind, ...(limitsEmptyValues(form.provider) ? { largeForms: m.largeForms === true } : {}), ...(rest ? {} : { pictures: m.pictures === true }) })),
     processingLocation: azure ? form.processingLocation.trim() : null,
     requestTemplate: rest ? form.requestTemplate.trim() : null,
     answerPath: rest ? form.answerPath.trim() : null,
@@ -254,6 +259,7 @@ export function aiBody(form: AiForm, name: string) {
     allowMappings: touched ? form.allowMappings : null,
     allowAssistant: touched ? form.allowAssistant : null,
     allowPrompts: touched ? form.allowPrompts : null,
+    allowPictures: touched ? form.allowPictures : null,
   }
 }
 
@@ -426,22 +432,30 @@ export function AiFields({ form, errors, existing, onChange }: {
       <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
         <legend className="mb-1 p-0 text-[12.5px] font-medium text-ink-2">Approved models</legend>
         {form.models.map((m, i) => (
-          <div key={i} className={largeForms ? 'grid grid-cols-[1fr_1fr_7.5rem_auto_auto] items-center gap-2' : 'grid grid-cols-[1fr_1fr_7.5rem_auto] items-center gap-2'}>
+          <div key={i} className="grid grid-cols-[1fr_1fr_7.5rem_auto] items-center gap-2">
             <Input aria-label={`Model ${i + 1} name`} className="font-mono" value={m.name} maxLength={100} onChange={(e) => setModel(i, { name: e.target.value })} placeholder={info.model} spellCheck={false} />
             <Input aria-label={`Model ${i + 1} label`} value={m.label} maxLength={100} onChange={(e) => setModel(i, { label: e.target.value })} placeholder="Label (optional)" />
             <Select aria-label={`Model ${i + 1} kind`} value={m.kind} onChange={(e) => setModel(i, { kind: e.target.value })}>
               <option value="standard">Standard</option>
               <option value="reasoning">Reasoning</option>
             </Select>
-            {largeForms && (
-              <label className="flex items-center gap-1.5 text-xs text-ink-2">
-                <input type="checkbox" aria-label={`Model ${i + 1} accepts large forms`} checked={m.largeForms === true} onChange={(e) => setModel(i, { largeForms: e.target.checked })} />
-                Accepts large forms
-              </label>
-            )}
             <Button type="button" size="sm" variant="ghost" aria-label={`Remove model ${i + 1}`} disabled={form.models.length === 1} onClick={() => onChange({ models: form.models.filter((_, j) => j !== i) })}>
               <X />
             </Button>
+            {form.provider !== 'custom-rest' && (
+              <div className="col-span-4 flex flex-wrap gap-x-4 gap-y-1">
+                <label className="flex items-center gap-1.5 text-xs text-ink-2">
+                  <input type="checkbox" aria-label={`Model ${i + 1} reads pictures`} checked={m.pictures === true} onChange={(e) => setModel(i, { pictures: e.target.checked })} />
+                  Reads pictures
+                </label>
+                {largeForms && (
+                  <label className="flex items-center gap-1.5 text-xs text-ink-2">
+                    <input type="checkbox" aria-label={`Model ${i + 1} accepts large forms`} checked={m.largeForms === true} onChange={(e) => setModel(i, { largeForms: e.target.checked })} />
+                    Accepts large forms
+                  </label>
+                )}
+              </div>
+            )}
           </div>
         ))}
         <div>
@@ -450,6 +464,7 @@ export function AiFields({ form, errors, existing, onChange }: {
           </Button>
         </div>
         <p className="m-0 text-xs text-ink-3">Steps can use only these.{azure ? ' The name is the deployment name.' : ''} Choose Reasoning for models that think before they answer, such as the o-series, GPT-5 and current Claude models.</p>
+        {form.provider !== 'custom-rest' && <p className="m-0 text-xs text-ink-3">Tick “Reads pictures” only for a vision model. Extract fields needs one to read handwriting. Test connection then also sends a made-up picture.</p>}
         {largeForms && <p className="m-0 text-xs text-ink-3">Tick “Accepts large forms” only for a model whose documentation allows more than 16 values that may be empty. Without it, a step that asks for more is refused before anything is sent.</p>}
         {errors.models && <p role="alert" className="m-0 text-xs text-err">{errors.models}</p>}
       </fieldset>
@@ -495,6 +510,15 @@ export function AiFields({ form, errors, existing, onChange }: {
               onChange={(allowPrompts) => permit({ allowPrompts })}
             />
             <ConfirmedSwitch
+              checked={form.allowPictures}
+              label="Allow page pictures in those workflows"
+              groupLabel="Confirm page pictures"
+              question={`Extract fields steps that read handwriting will send pictures of whole scanned pages to ${providerName}, outside the bank, with every signature, photo and note on them. Nothing is masked. Each request is recorded in the audit.`}
+              allow="Allow page pictures"
+              keep="Keep it off"
+              onChange={(allowPictures) => permit({ allowPictures })}
+            />
+            <ConfirmedSwitch
               checked={form.allowMappings}
               label="Allow Suggest mappings"
               groupLabel="Confirm Suggest mappings"
@@ -516,6 +540,7 @@ export function AiFields({ form, errors, existing, onChange }: {
         ) : (
           <>
             <Switch checked={form.allowPrompts} onCheckedChange={(allowPrompts) => permit({ allowPrompts })} label="Allow Run AI prompt in those workflows" />
+            {form.provider !== 'custom-rest' && <Switch checked={form.allowPictures} onCheckedChange={(allowPictures) => permit({ allowPictures })} label="Allow page pictures in those workflows" />}
             <Switch checked={form.allowMappings} onCheckedChange={(allowMappings) => permit({ allowMappings })} label="Allow Suggest mappings" />
             <Switch checked={form.allowAssistant} onCheckedChange={(allowAssistant) => permit({ allowAssistant })} label="Allow the Assistant" />
           </>

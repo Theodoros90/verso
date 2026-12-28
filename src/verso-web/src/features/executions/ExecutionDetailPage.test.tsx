@@ -571,6 +571,29 @@ describe('Execution detail', () => {
     expect(within(table).getAllByRole('row').map((r) => r.textContent)).toEqual(['descriptionamount', 'Account fee12.5', 'Wire transfer—'])
   })
 
+  it('marks the values only the model read, from a picture of the page (ADR 0090)', async () => {
+    const values = { iban: 'CY17', total: 1300, lines: [{ what: 'Fee', amount: 12.5 }] }
+    stubApi(
+      execution('AwaitingApproval', [
+        step('extract', 'ai-extract', 'Succeeded', {
+          title: 'Extract fields',
+          outputPort: 'needs-review',
+          result: { model: 'm1', fields: values, issues: [], ocr: { pages: 2, skipped: 0, leftOut: 0, meanConfidence: 0.9, lowestConfidence: 0.9 }, pictures: { sent: 2, leftOut: 1 } } as never,
+        }),
+        step('review', 'human-review', 'Waiting', { title: 'Check', result: { reviewer: 'operator', field: 'extracted', document: true, values, fromPicture: ['total', 'lines[0].amount'] } as never }),
+      ]),
+      [],
+    )
+    open()
+
+    const panel = within(await screen.findByTestId('review-panel'))
+    expect(panel.getByText(/It can be wrong in a way that looks right/)).toBeInTheDocument()
+    expect(panel.getByLabelText('total')).toHaveAccessibleDescription('From picture: compare with the document')
+    expect(panel.getByLabelText('iban')).not.toHaveAccessibleDescription()
+    expect(panel.getAllByText('From picture')).toHaveLength(1)
+    expect(screen.getByText('The model also got pictures of 2 pages; 1 more left out')).toBeInTheDocument()
+  })
+
   it('says when an AI step read a scanned document through OCR, and how sure OCR was (ADR 0068)', async () => {
     stubApi(
       execution('Rejected', [

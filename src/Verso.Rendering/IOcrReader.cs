@@ -18,6 +18,29 @@ public interface IOcrReader
     /// <see cref="OcrPage.Unsupported"/>. Never throws for a bad image or a missing set-up.
     /// </summary>
     Task<OcrPage> ReadAsync(byte[] image, int page, CancellationToken ct);
+
+    /// <summary>
+    /// The same page as a new picture for a vision model (ADR 0090): turned upright by <paramref name="rotation"/> (the turn <see cref="ReadAsync(byte[], int, CancellationToken)"/>
+    /// found), grey, at most <see cref="PagePicture.MaxSide"/> pixels a side and <see cref="PagePicture.MaxBytes"/>. Never throws for a bad image. A reader that can't make one says it is unsupported.
+    /// </summary>
+    Task<PagePicture> PictureAsync(byte[] image, int page, int rotation, CancellationToken ct) => Task.FromResult(new PagePicture(null, OcrPage.Unsupported));
+}
+
+/// <summary>A page prepared for a vision model (ADR 0090): a PNG that holds only pixels, or why there is none (a problem of <see cref="OcrPage"/>).</summary>
+public sealed record PagePicture(byte[]? Png, string? Problem)
+{
+    /// <summary>The long side in pixels, about 200 DPI for an A4 page.</summary>
+    public const int MaxSide = 2400;
+
+    /// <summary>Five of these fit in a 20 MB request once written as base64.</summary>
+    public const int MaxBytes = 2_800_000;
+
+    /// <summary>The picture is document content: ToString shows only its size.</summary>
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append(System.Globalization.CultureInfo.InvariantCulture, $"Png = [{Png?.Length ?? 0} bytes redacted], Problem = {Problem}");
+        return true;
+    }
 }
 
 /// <summary>

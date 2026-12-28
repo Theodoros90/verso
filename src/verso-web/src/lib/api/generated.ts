@@ -23,6 +23,7 @@ export interface AiConnectionDto {
   requestTemplate: string
   answerPath: string
   allowPrompts: boolean
+  allowPictures: boolean
 }
 
 export interface AiConnectionOptionDto {
@@ -34,6 +35,7 @@ export interface AiConnectionOptionDto {
   workflowIds: string[]
   allowsMappings: boolean
   allowsPrompts: boolean
+  allowsPictures: boolean
 }
 
 export interface AiConnectionTestDto {
@@ -59,6 +61,7 @@ export interface AiModelDto {
   label: string
   kind: string
   largeForms?: boolean
+  pictures?: boolean
 }
 
 export interface ApiConnectionDto {
@@ -1053,6 +1056,7 @@ export interface SaveAiConnectionRequest {
   requestTemplate?: string | null
   answerPath?: string | null
   allowPrompts?: boolean | null
+  allowPictures?: boolean | null
 }
 
 export interface SaveApiConnectionRequest {

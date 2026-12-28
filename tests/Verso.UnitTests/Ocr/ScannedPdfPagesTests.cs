@@ -54,4 +54,27 @@ public sealed class ScannedPdfPagesTests
         Assert.Empty(plain.ImagePages);
         Assert.Empty(plain.PageTexts);
     }
+
+    [Fact]
+    public void With_pictures_a_page_that_has_text_gives_its_picture_too_and_tells_a_scanners_layer_from_visible_text()
+    {
+        var pdf = OcrFiles.PicturePdf(
+            OcrFiles.TextPage("Cover letter"),
+            OcrFiles.FlateGrey(50, 50) with { Text = "Scanner layer", InvisibleText = true },
+            OcrFiles.FlateGrey(50, 50) with { Text = "Printed over a background" },
+            OcrFiles.FlateGrey(50, 50),
+            OcrFiles.FlateGrey(50, 50) with { Coverage = 0.1, Text = "A logo" });
+
+        var read = _reader.ReadWithPictures(pdf, 50, 5);
+        Assert.Equal([(2, false), (3, true), (4, false)], read.ImagePages.Select(p => (p.Page, p.HasVisibleText)));
+        Assert.All(read.ImagePages, p => Assert.NotNull(p.Image));
+        Assert.Contains("Scanner layer", read.PageTexts[1], StringComparison.Ordinal);
+
+        var limited = _reader.ReadWithPictures(pdf, 50, 2);
+        Assert.Equal([2, 3], limited.ImagePages.Select(p => p.Page));
+        Assert.Equal(1, limited.ImagePagesLeftOut);
+
+        // The ordinary reading is as before ADR 0090: a page with text is a digital page.
+        Assert.Equal([4], _reader.Read(pdf, 50, 5).ImagePages.Select(p => p.Page));
+    }
 }

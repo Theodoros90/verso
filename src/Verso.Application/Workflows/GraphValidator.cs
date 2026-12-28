@@ -354,6 +354,11 @@ public static class GraphValidator
                 issues.Add(new(Error, "config.invalid", sourceProblem, NodeId: node.Id, Field: "source"));
             }
 
+            if (type.Type == NodeCatalog.AiExtract && PictureReviewProblem(definition, node) is { } pictureProblem)
+            {
+                issues.Add(new(Error, "extract.review_required", pictureProblem, NodeId: node.Id, Port: "needs-review"));
+            }
+
             if (type.Type == NodeCatalog.AiPrompt)
             {
                 issues.AddRange(AiPromptRules(definition, node, loops));
@@ -680,6 +685,30 @@ public static class GraphValidator
         return Setting(target.Config, "field") == resultName
             ? null
             : $"The Human review after this step must review the draft: set its 'Values to review' to '{resultName}'.";
+    }
+
+    /// <summary>
+    /// Extract fields that also reads handwriting (ADR 0090): Verso can't check what a model read from a picture, so 'Needs review', where every such document
+    /// goes, must lead straight to a Human review of the values. Null when it does or when the step reads printed text only.
+    /// </summary>
+    private static string? PictureReviewProblem(ParsedDefinition definition, WorkflowNode node)
+    {
+        if (Setting(node.Config, "reading") != Executions.ExtractFieldsStep.ReadingPictures)
+        {
+            return null;
+        }
+
+        var edge = definition.Edges.FirstOrDefault(e => e.Source == node.Id && e.SourcePort == "needs-review");
+        var target = edge is null ? null : definition.Nodes.FirstOrDefault(n => n.Id == edge.Target);
+        var resultName = Setting(node.Config, "resultName");
+        if (target?.Type != NodeCatalog.HumanReviewStep)
+        {
+            return "A person must check what was read from handwriting: connect 'Needs review' straight to a Human review step.";
+        }
+
+        return Setting(target.Config, "field") == resultName
+            ? null
+            : $"The Human review after 'Needs review' must review these values: set its 'Values to review' to '{resultName}'.";
     }
 
     /// <summary>

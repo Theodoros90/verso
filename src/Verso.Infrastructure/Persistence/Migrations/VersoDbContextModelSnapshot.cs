@@ -176,6 +176,9 @@ namespace Verso.Infrastructure.Persistence.Migrations
                     b.Property<bool>("AllowMappings")
                         .HasColumnType("bit");
 
+                    b.Property<bool>("AllowPictures")
+                        .HasColumnType("bit");
+
                     b.Property<bool>("AllowPrompts")
                         .HasColumnType("bit");
 

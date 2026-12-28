@@ -81,6 +81,19 @@ internal sealed class FakeAiExtract : IAiExtract
         }
     }
 
+    /// <summary>The pictures <see cref="ReadWithPicturesAsync"/> gives (ADR 0090); empty: a document without scanned pages, read as text.</summary>
+    public IReadOnlyList<byte[]> Pictures { get; set; } = [];
+
+    /// <summary>Scanned pages past the picture limit.</summary>
+    public int PicturesLeftOut { get; set; }
+
+    /// <summary>What Verso read from the pictures itself, for the check only.</summary>
+    public string OwnText { get; set; } = "";
+
+    public async Task<DocumentText> ReadWithPicturesAsync(byte[] content, string extension, CancellationToken ct) => Pictures.Count == 0
+        ? await ReadTextAsync(content, extension, ct)
+        : new DocumentText("", 1, 0, false, null) { Ocr = Ocr, Pictures = Pictures, PicturesLeftOut = PicturesLeftOut, OwnText = OwnText };
+
     /// <summary>Every Classify document request, in order (ADR 0028).</summary>
     public List<AiClassifyRequest> ClassifyRequests { get; } = [];
 

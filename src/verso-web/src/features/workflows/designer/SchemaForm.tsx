@@ -406,7 +406,7 @@ function StringInput({
   }
 
   if (field['x-widget'] === 'ai-connection') {
-    return <AiConnectionSelect {...common} workflowId={ctx.workflowId} forPrompts={field['x-for-prompts'] === true} fields={typeof parent.fields === 'string' ? parent.fields : typeof parent.answer === 'string' ? parent.answer : ''} model={typeof parent.model === 'string' ? parent.model : ''} value={value} onChange={(v) => onChange(v, path)} />
+    return <AiConnectionSelect {...common} workflowId={ctx.workflowId} forPrompts={field['x-for-prompts'] === true} withPictures={parent.reading === 'pictures'} fields={typeof parent.fields === 'string' ? parent.fields : typeof parent.answer === 'string' ? parent.answer : ''} model={typeof parent.model === 'string' ? parent.model : ''} value={value} onChange={(v) => onChange(v, path)} />
   }
   if (field['x-widget'] === 'ai-model') {
     return <AiModelSelect {...common} connection={typeof parent.connection === 'string' ? parent.connection : ''} value={value} onChange={(v) => onChange(v, path)} />

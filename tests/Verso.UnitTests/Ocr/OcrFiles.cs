@@ -30,8 +30,8 @@ internal static class OcrFiles
         return path;
     }
 
-    /// <summary>One page of a picture PDF: an image XObject with its filter, declared size and stored bytes, drawn over <paramref name="Coverage"/> of the page; or text.</summary>
-    public sealed record PicturePage(string? Filter, int Width, int Height, byte[] Bytes, string ColorSpace = "/DeviceRGB", double Coverage = 1, string? Text = null);
+    /// <summary>One page of a picture PDF, maybe with text over the picture: an image XObject with its filter, declared size and stored bytes, drawn over <paramref name="Coverage"/> of the page; or text.</summary>
+    public sealed record PicturePage(string? Filter, int Width, int Height, byte[] Bytes, string ColorSpace = "/DeviceRGB", double Coverage = 1, string? Text = null, bool InvisibleText = false);
 
     public static PicturePage Jpeg(byte[] jpeg, double coverage = 1)
     {
@@ -76,7 +76,7 @@ internal static class OcrFiles
         {
             string content;
             var resources = "/Font << /F1 3 0 R >>";
-            if (page.Text is not null)
+            if (page.Text is not null && page.Bytes.Length == 0)
             {
                 content = $"BT /F1 12 Tf 72 720 Td ({page.Text}) Tj ET";
             }
@@ -86,6 +86,10 @@ internal static class OcrFiles
                 resources += $" /XObject << /Im1 {objects.Count} 0 R >>";
                 var side = Math.Sqrt(page.Coverage);
                 content = string.Create(CultureInfo.InvariantCulture, $"q {612 * side:0.##} 0 0 {792 * side:0.##} 0 0 cm /Im1 Do Q");
+                if (page.Text is not null)
+                {
+                    content += $" BT {(page.InvisibleText ? 3 : 0)} Tr /F1 12 Tf 72 720 Td ({page.Text}) Tj ET"; // 3: neither filled nor drawn, as scanners write their text layer
+                }
             }
 
             objects.Add(Ascii($"<< /Length {content.Length} >>\nstream\n{content}\nendstream"));

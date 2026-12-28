@@ -15,13 +15,14 @@ public static class AiFormats
     public static (string Path, string Body) Request(string? provider, string address, string project, string model, JsonObject chat, string template = "")
     {
         ArgumentNullException.ThrowIfNull(chat);
+        var json = AiRequestForm.Pictures(chat).Count > 0 ? AiRequestForm.PictureJson : null; // without pictures the body stays exactly as before
         return provider switch
         {
-            AiProviders.Anthropic => ("/messages", Anthropic(chat, address).ToJsonString()),
-            AiProviders.GoogleGemini => ($"/projects/{project}/locations/{address}/publishers/google/models/{model}:generateContent", Gemini(chat).ToJsonString()),
-            AiProviders.AwsBedrock => ($"/model/{Uri.EscapeDataString(model)}/converse", Converse(chat).ToJsonString()),
+            AiProviders.Anthropic => ("/messages", Anthropic(chat, address).ToJsonString(json)),
+            AiProviders.GoogleGemini => ($"/projects/{project}/locations/{address}/publishers/google/models/{model}:generateContent", Gemini(chat).ToJsonString(json)),
+            AiProviders.AwsBedrock => ($"/model/{Uri.EscapeDataString(model)}/converse", Converse(chat).ToJsonString(json)),
             AiProviders.CustomRest => (new Uri(address).AbsolutePath, Custom(chat, model, template).ToJsonString()),
-            _ => (ExtractFieldsStep.ChatPath, chat.ToJsonString()),
+            _ => (ExtractFieldsStep.ChatPath, chat.ToJsonString(json)),
         };
     }
 
@@ -43,11 +44,15 @@ public static class AiFormats
             ["model"] = chat["model"]!.DeepClone(),
             ["max_tokens"] = Limit(chat),
             ["system"] = system,
-            ["messages"] = new JsonArray([.. turns.Select(t => (JsonNode)new JsonObject { ["role"] = t.Assistant ? "assistant" : "user", ["content"] = t.Text })]),
+            ["messages"] = new JsonArray([.. turns.Select(t => (JsonNode)new JsonObject { ["role"] = t.Assistant ? "assistant" : "user", ["content"] = AnthropicContent(t) })]),
             ["output_config"] = new JsonObject { ["format"] = new JsonObject { ["type"] = "json_schema", ["schema"] = Schema(chat).DeepClone() } },
             ["inference_geo"] = address,
         };
     }
+
+    private static JsonNode AnthropicContent(Turn turn) => turn.Pictures.Count == 0 ? JsonValue.Create(turn.Text) : new JsonArray(
+        [.. turn.Pictures.Select(p => (JsonNode)new JsonObject { ["type"] = "image", ["source"] = new JsonObject { ["type"] = "base64", ["media_type"] = "image/png", ["data"] = p } }),
+        new JsonObject { ["type"] = "text", ["text"] = turn.Text }]);
 
     private static JsonObject Gemini(JsonObject chat)
     {
@@ -61,7 +66,7 @@ public static class AiFormats
         return new JsonObject
         {
             ["systemInstruction"] = new JsonObject { ["parts"] = Text(system) },
-            ["contents"] = new JsonArray([.. turns.Select(t => (JsonNode)new JsonObject { ["role"] = t.Assistant ? "model" : "user", ["parts"] = Text(t.Text) })]),
+            ["contents"] = new JsonArray([.. turns.Select(t => (JsonNode)new JsonObject { ["role"] = t.Assistant ? "model" : "user", ["parts"] = Parts(t, p => new JsonObject { ["inlineData"] = new JsonObject { ["mimeType"] = "image/png", ["data"] = p } }) })]),
             ["generationConfig"] = config,
         };
     }
@@ -78,7 +83,7 @@ public static class AiFormats
         return new JsonObject
         {
             ["system"] = Text(system),
-            ["messages"] = new JsonArray([.. turns.Select(t => (JsonNode)new JsonObject { ["role"] = t.Assistant ? "assistant" : "user", ["content"] = Text(t.Text) })]),
+            ["messages"] = new JsonArray([.. turns.Select(t => (JsonNode)new JsonObject { ["role"] = t.Assistant ? "assistant" : "user", ["content"] = Parts(t, p => new JsonObject { ["image"] = new JsonObject { ["format"] = "png", ["source"] = new JsonObject { ["bytes"] = p } } }) })]),
             ["inferenceConfig"] = inference,
             ["outputConfig"] = new JsonObject
             {
@@ -97,7 +102,7 @@ public static class AiFormats
     private static JsonObject Custom(JsonObject chat, string model, string template)
     {
         var (system, turns) = Split(chat);
-        return AiRestTemplate.Fill(template, model, system, turns, chat["messages"]!.AsArray(), Schema(chat), Limit(chat));
+        return AiRestTemplate.Fill(template, model, system, [.. turns.Select(t => (t.Assistant, t.Text))], chat["messages"]!.AsArray(), Schema(chat), Limit(chat));
     }
 
     /// <summary>The answer is the JSON object itself, or a string that holds it. Such an endpoint has no known way to say that it refused or stopped early.</summary>
@@ -111,25 +116,30 @@ public static class AiFormats
 
     private static JsonArray Text(string text) => new(new JsonObject { ["text"] = text });
 
+    private static JsonArray Parts(Turn turn, Func<string, JsonNode> picture) => new([.. turn.Pictures.Select(picture), new JsonObject { ["text"] = turn.Text }]);
+
+    /// <param name="Pictures">PNG pictures as base64 (ADR 0090), sent before the text.</param>
+    private sealed record Turn(bool Assistant, string Text, IReadOnlyList<string> Pictures);
+
     private static int Limit(JsonObject chat) => (chat["max_completion_tokens"] ?? chat["max_tokens"])!.GetValue<int>();
 
     private static JsonObject Schema(JsonObject chat) => chat["response_format"]!["json_schema"]!["schema"]!.AsObject();
 
-    private static (string System, List<(bool Assistant, string Text)> Turns) Split(JsonObject chat)
+    private static (string System, List<Turn> Turns) Split(JsonObject chat)
     {
         var system = new List<string>();
-        var turns = new List<(bool, string)>();
+        var turns = new List<Turn>();
         foreach (var message in chat["messages"]!.AsArray())
         {
-            var text = message!["content"]!.GetValue<string>();
-            var role = message["role"]!.GetValue<string>();
+            var (text, pictures) = AiRequestForm.Read(message);
+            var role = message!["role"]!.GetValue<string>();
             if (role == "system")
             {
                 system.Add(text);
             }
             else
             {
-                turns.Add((role == "assistant", text));
+                turns.Add(new Turn(role == "assistant", text, pictures));
             }
         }
 

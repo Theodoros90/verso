@@ -109,6 +109,112 @@ public sealed class AiExtractService(IVersoDbContext db, ISecretProtector secret
         return new DocumentText(limited, pages, text.Length, truncated, null) { Ocr = summary };
     }
 
+    public async Task<DocumentText> ReadWithPicturesAsync(byte[] content, string extension, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        var read = new PdfText(null, 1, null);
+        List<PdfPageImage> scans;
+        var tiff = false;
+        switch (extension.ToLowerInvariant())
+        {
+            case ".pdf":
+                read = pdf.ReadWithPictures(content, ExtractFieldsStep.MaxPdfPages, ocr is null ? 0 : ExtractFieldsStep.MaxPictures);
+                scans = [.. read.ImagePages];
+                break;
+            case ".png" or ".jpg":
+                scans = [new PdfPageImage(1, content, null)];
+                break;
+            case ".tif":
+                tiff = true;
+                var pages = ImageHeader.TiffPages(content)?.Count ?? 0;
+                scans = [.. Enumerable.Range(1, Math.Min(pages, ExtractFieldsStep.MaxPictures)).Select(p => new PdfPageImage(p, content, null))];
+                read = read with { Pages = pages, ImagePagesLeftOut = pages - scans.Count };
+                break;
+            default:
+                scans = [];
+                break;
+        }
+
+        if (read.Problem is not null || scans.Count == 0)
+        {
+            return await ReadTextAsync(content, extension, ct); // a digital document, or one that can't be read: nothing changes
+        }
+
+        if (ocr is null)
+        {
+            return new DocumentText(null, read.Pages, 0, false, "ocr.not_configured");
+        }
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var deadline = TimeSpan.FromSeconds(Math.Max(1, ocr.Options.TimeoutSeconds));
+        var sent = read.PageTexts.ToArray();
+        var recognised = new List<string>();
+        var pictures = new List<byte[]>();
+        var confidences = new List<double>();
+        var skipped = new List<OcrSkippedPage>();
+        foreach (var scan in scans)
+        {
+            if (scan.Image is null)
+            {
+                skipped.Add(new OcrSkippedPage(scan.Page, scan.Problem ?? PdfPageImage.Unsupported));
+                continue;
+            }
+
+            if (watch.Elapsed > deadline)
+            {
+                return new DocumentText(null, read.Pages, 0, false, "ocr.timeout");
+            }
+
+            // OCR says which way up the page is, and its text later tells which values only the model read. The model doesn't get that text: a misread could mislead it.
+            var index = tiff ? scan.Page - 1 : 0;
+            var page = await ocr.ReadAsync(scan.Image, index, ct);
+            var picture = page.Problem is null ? await ocr.PictureAsync(scan.Image, index, page.MeanConfidence > 0 ? page.Rotation : 0, ct) : new PagePicture(null, page.Problem);
+            if (page.Problem is null && picture.Problem is not null)
+            {
+                return new DocumentText(null, read.Pages, 0, false, "ocr.failed"); // OCR could decode this page, so the file is fine: a technical failure an operator can retry
+            }
+
+            switch (picture.Problem)
+            {
+                case null:
+                    pictures.Add(picture.Png!);
+                    confidences.Add(page.MeanConfidence);
+                    recognised.Add(LayoutText.Write(page.Words));
+                    if (scan.Page <= sent.Length && !scan.HasVisibleText)
+                    {
+                        recognised.Add(sent[scan.Page - 1]);
+                        sent[scan.Page - 1] = "";
+                    }
+
+                    break;
+                case OcrPage.TooLarge or OcrPage.Unsupported:
+                    skipped.Add(new OcrSkippedPage(scan.Page, picture.Problem == OcrPage.TooLarge ? PdfPageImage.TooLarge : PdfPageImage.Unsupported));
+                    break;
+                default:
+                    return new DocumentText(null, read.Pages, 0, false, picture.Problem == OcrPage.NotConfigured ? "ocr.not_configured" : "ocr.failed");
+            }
+        }
+
+        if (watch.Elapsed > deadline)
+        {
+            return new DocumentText(null, read.Pages, 0, false, "ocr.timeout");
+        }
+
+        var summary = Summary(confidences, skipped, 0, watch.ElapsedMilliseconds);
+        var text = WithFormFields(read with { Text = string.Join("\n\n", sent.Where(t => t.Length > 0)) });
+        if (pictures.Count == 0 && text.Trim().Length == 0)
+        {
+            var problem = read.PageTexts.Count > 0 ? "extract.no_text" : skipped[0].Code == PdfPageImage.TooLarge ? "extract.image_too_large" : "extract.image_unreadable";
+            return new DocumentText(null, read.Pages, 0, false, problem) { Ocr = summary };
+        }
+
+        var (limited, truncated) = ExtractFieldsStep.Limit(text);
+        return new DocumentText(limited, read.Pages, text.Length, truncated, null)
+        {
+            Ocr = summary, Pictures = pictures, PicturesLeftOut = read.ImagePagesLeftOut, OwnText = pictures.Count == 0 ? null : text + "\n" + string.Join('\n', recognised),
+        };
+    }
+
     private sealed record OcrText(string? Text, OcrSummary? Summary, string? Problem);
 
     /// <summary>
@@ -294,12 +400,13 @@ public sealed class AiExtractService(IVersoDbContext db, ISecretProtector secret
     {
         var timeout = TimeSpan.FromSeconds(Math.Clamp(request.Timeout.TotalSeconds, ExtractFieldsStep.MinTimeoutSeconds, ExtractFieldsStep.MaxTimeoutSeconds));
         if (request.Fields.Count is 0 or > ExtractFieldsStep.MaxFields || request.DocumentText.Length > ExtractFieldsStep.MaxDocumentChars
+            || request.Pictures.Count > ExtractFieldsStep.MaxPictures || request.Pictures.Any(p => p.Length > PagePicture.MaxBytes)
             || !System.Text.RegularExpressions.Regex.IsMatch(request.Model, ExtractFieldsStep.ModelPattern))
         {
             return AiExtractResult.Failure("api.bad_request", retryable: false);
         }
 
-        return await AskAsync(request.ConnectionKey, request.Model, ExtractFieldsStep.RequestBody(request.Model, request.Fields, request.DocumentText), request.Use, timeout, ct);
+        return await AskAsync(request.ConnectionKey, request.Model, ExtractFieldsStep.RequestBody(request.Model, request.Fields, request.DocumentText, request.Pictures), request.Use, timeout, ct);
     }
 
     public async Task<AiExtractResult> ClassifyAsync(AiClassifyRequest request, CancellationToken ct)

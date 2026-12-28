@@ -495,6 +495,30 @@ public sealed partial class ExecutionEngine(
     }
 
     /// <summary>
+    /// The values under <paramref name="field"/> that only the model read, from a picture (ADR 0090): as named by the Extract fields step that leads straight to
+    /// this review. Null when no such step ran for this item.
+    /// </summary>
+    private static JsonArray? FromPicture(Run run, Workflows.WorkflowNode review, string field)
+    {
+        var sources = run.Plan.Definition.Edges.Where(e => e.Target == review.Id).Select(e => run.Plan.Node(e.Source))
+            .Where(n => n.Type == NodeCatalog.AiExtract && QuerySetting(n, "resultName") == field).Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
+        var step = run.Execution.Steps.FirstOrDefault(s => sources.Contains(s.NodeId) && s.Status == StepStatus.Succeeded && (s.Iteration == run.Iteration || s.Iteration == 0));
+        if (step?.Result is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return (JsonNode.Parse(step.Result) as JsonObject)?["fromPicture"]?.DeepClone() as JsonArray;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Parks the run at a Human review (ADR 0029), as an Approval does, with the values to review in the waiting request: the values under the step's field
     /// (plain values only), the reviewer role, the due time, the instructions, and whether the run has a document to show (a File upload or Email inbox
     /// trigger). Nothing to review is a <see cref="StepException"/> (<c>review.not_reviewable</c>). The audit records the field, never a value.
@@ -530,6 +554,10 @@ public sealed partial class ExecutionEngine(
             ["instructions"] = instructions.Length > HumanReview.MaxInstructionsLength ? instructions[..HumanReview.MaxInstructionsLength] : instructions,
             ["attachment"] = Math.Clamp(QueryNumber(node, "attachment", 1), 1, ExtractFieldsStep.MaxAttachment), ["document"] = document, ["values"] = values,
         };
+        if (FromPicture(run, node, field) is { Count: > 0 } fromPicture)
+        {
+            request["fromPicture"] = fromPicture; // names only, so the review can mark them (ADR 0090)
+        }
 
         step.Start(now);
         step.Wait(request.ToJsonString());
@@ -2459,7 +2487,8 @@ public sealed partial class ExecutionEngine(
             return new Outcome("failed", new { issues = new[] { missing } });
         }
 
-        var document = await ReadDocumentAsync(source, ct);
+        var withPictures = QuerySetting(node, "reading") == ExtractFieldsStep.ReadingPictures; // ADR 0090
+        var document = await ReadDocumentAsync(source, ct, withPictures);
         if (document.Problem is { } unreadable)
         {
             return new Outcome("failed", new { issues = new[] { new ExtractIssue(null, unreadable, ExtractTextMessage(unreadable)) } });
@@ -2471,7 +2500,7 @@ public sealed partial class ExecutionEngine(
         AiExtractResult answered;
         try
         {
-            answered = await aiExtract.RunAsync(new AiExtractRequest(connection, model, fields, document.Text!, timeout) { Use = Use(AiUse.ExtractFields, run, node) }, ct);
+            answered = await aiExtract.RunAsync(new AiExtractRequest(connection, model, fields, document.Text!, timeout) { Pictures = document.Pictures, Use = Use(AiUse.ExtractFields, run, node) }, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -2488,19 +2517,32 @@ public sealed partial class ExecutionEngine(
             throw new StepException(answered.Code!, answered.Message ?? AiExtractMessages.For(answered.Code!), answered.Retryable);
         }
 
-        var (values, issues) = ExtractFieldsStep.Check(fields, answered.Answer!.Value, document.Text!);
+        JsonObject values;
+        List<ExtractIssue> issues;
+        List<string>? fromPicture = null;
+        if (document.Pictures.Count > 0)
+        {
+            (values, issues, fromPicture) = ExtractFieldsStep.CheckPictures(fields, answered.Answer!.Value, document.OwnText ?? "");
+        }
+        else
+        {
+            (values, issues) = ExtractFieldsStep.Check(fields, answered.Answer!.Value, document.Text!);
+        }
+
         if (document.Truncated)
         {
             issues.Add(new ExtractIssue(null, "truncated", ExtractFieldsStep.MessageFor(null, "truncated")));
         }
 
-        issues.AddRange(ExtractFieldsStep.OcrIssues(document.Ocr, QuerySetting(node, "ocrReview")));
+        issues.AddRange(withPictures
+            ? ExtractFieldsStep.PictureIssues(document.Ocr, document.Pictures.Count, document.PicturesLeftOut)
+            : ExtractFieldsStep.OcrIssues(document.Ocr, QuerySetting(node, "ocrReview")));
 
         run.Data = WithResult(run.Data, QuerySetting(node, "resultName"), values.DeepClone(), "extract.data_not_object");
         return new Outcome(issues.Count == 0 ? "extracted" : "needs-review", new
         {
             connection, provider = answered.Provider, model, durationMs = answered.DurationMs, tokens = TokensOf(answered), characters = document.Characters, pages = document.Pages, truncated = document.Truncated,
-            ocr = OcrResult(document.Ocr), fields = values, issues,
+            ocr = OcrResult(document.Ocr), pictures = withPictures ? new { sent = document.Pictures.Count, leftOut = document.PicturesLeftOut } : null, fromPicture, fields = values, issues,
         });
     }
 
@@ -2724,12 +2766,14 @@ public sealed partial class ExecutionEngine(
     /// The document's text (ADR 0027), its scanned pages and images read through OCR (ADR 0068). An <c>ocr.*</c> problem is technical (OCR not set up, out
     /// of time, failing): the run fails, not retried (the same document takes the same work). Any other problem is returned for the step's 'failed' port.
     /// </summary>
-    private async Task<DocumentText> ReadDocumentAsync(ExtractSource source, CancellationToken ct)
+    private async Task<DocumentText> ReadDocumentAsync(ExtractSource source, CancellationToken ct, bool withPictures = false)
     {
         DocumentText document;
         try
         {
-            document = await aiExtract.ReadTextAsync(source.Content!, source.Extension!, ct);
+            document = withPictures
+                ? await aiExtract.ReadWithPicturesAsync(source.Content!, source.Extension!, ct)
+                : await aiExtract.ReadTextAsync(source.Content!, source.Extension!, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

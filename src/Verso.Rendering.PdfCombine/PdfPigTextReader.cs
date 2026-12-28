@@ -18,7 +18,11 @@ public sealed class PdfPigTextReader : IPdfTextReader
 
     public PdfText Read(byte[] pdf, int maxPages) => Read(pdf, maxPages, 0);
 
-    public PdfText Read(byte[] pdf, int maxPages, int maxImagePages)
+    public PdfText Read(byte[] pdf, int maxPages, int maxImagePages) => Read(pdf, maxPages, maxImagePages, textPagesToo: false);
+
+    public PdfText ReadWithPictures(byte[] pdf, int maxPages, int maxImagePages) => Read(pdf, maxPages, maxImagePages, textPagesToo: true);
+
+    private static PdfText Read(byte[] pdf, int maxPages, int maxImagePages, bool textPagesToo)
     {
         ArgumentNullException.ThrowIfNull(pdf);
         try
@@ -34,20 +38,20 @@ public sealed class PdfPigTextReader : IPdfTextReader
                 var pdfPage = document.GetPage(number);
                 var page = PdfLayoutText.Page(pdfPage).Trim('\n'); // columns kept lined up (ADR 0067)
                 pageTexts.Add(page);
+                if (maxImagePages > 0 && (page.Length == 0 || textPagesToo) && LargestImage(pdfPage) is { } picture)
+                {
+                    if (images.Count < maxImagePages)
+                    {
+                        images.Add(ScannedImage(picture, number) with { HasVisibleText = page.Length > 0 && HasVisibleText(pdfPage) });
+                    }
+                    else
+                    {
+                        leftOut++;
+                    }
+                }
+
                 if (page.Length == 0)
                 {
-                    if (maxImagePages > 0 && LargestImage(pdfPage) is { } picture)
-                    {
-                        if (images.Count < maxImagePages)
-                        {
-                            images.Add(ScannedImage(picture, number));
-                        }
-                        else
-                        {
-                            leftOut++;
-                        }
-                    }
-
                     continue;
                 }
 
@@ -91,6 +95,10 @@ public sealed class PdfPigTextReader : IPdfTextReader
         var image = page.GetImages().OrderByDescending(i => Math.Abs(i.BoundingBox.Width * i.BoundingBox.Height)).FirstOrDefault();
         return image is null || pageArea <= 0 || Math.Abs(image.BoundingBox.Width * image.BoundingBox.Height) < MinImageCoverage * pageArea ? null : image;
     }
+
+    /// <summary>Scanners write their text layer with rendering mode 3 ("neither fill nor stroke"), so it can be searched but not seen.</summary>
+    private static bool HasVisibleText(UglyToad.PdfPig.Content.Page page) =>
+        page.Letters.Any(l => !string.IsNullOrWhiteSpace(l.Value) && l.RenderingMode is not (UglyToad.PdfPig.Core.TextRenderingMode.Neither or UglyToad.PdfPig.Core.TextRenderingMode.NeitherClip));
 
     private static PdfPageImage ScannedImage(UglyToad.PdfPig.Content.IPdfImage image, int number)
     {

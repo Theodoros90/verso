@@ -47,6 +47,7 @@ export function describeAiUse(c: AiConnectionDto): string {
   const uses = [
     c.allWorkflows ? 'all workflows' : c.workflows.length > 0 ? `${c.workflows.length} ${c.workflows.length === 1 ? 'workflow' : 'workflows'}` : '',
     c.allowPrompts && (c.allWorkflows || c.workflows.length > 0) ? 'Run AI prompt' : '',
+    c.allowPictures && c.models.some((m) => m.pictures) && (c.allWorkflows || c.workflows.length > 0) ? 'page pictures' : '',
     c.allowMappings ? 'Suggest mappings' : '',
     c.allowAssistant ? 'the Assistant' : '',
   ].filter(Boolean)

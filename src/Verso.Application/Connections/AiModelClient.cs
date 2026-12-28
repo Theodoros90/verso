@@ -54,12 +54,13 @@ public sealed class AiModelClient(
         }
 
         var characters = AiRequestForm.Characters(request);
+        var (pictures, pictureBytes) = AiRequestForm.Pictures(request);
         AiRequestForm.Apply(request, target.Provider, target.Kind);
         var cloud = target.Provider is not null && AiProviders.IsCloud(target.Provider);
         if (cloud)
         {
             // Before the request: data must not leave the bank without a record of it.
-            Audit(SentAction, use, new { feature = use?.Feature, nodeId = use?.NodeId, iteration = use?.Iteration, connection = connectionKey, provider = target.Provider, model, processingLocation = target.Location, characters });
+            Audit(SentAction, use, new { feature = use?.Feature, nodeId = use?.NodeId, iteration = use?.Iteration, connection = connectionKey, provider = target.Provider, model, processingLocation = target.Location, characters, pictures, pictureBytes });
             await db.SaveChangesAsync(ct);
         }
 
@@ -125,6 +126,11 @@ public sealed class AiModelClient(
             return (null, "ai.address_not_internal");
         }
 
+        if (AiRequestForm.Pictures(request).Count > 0)
+        {
+            return (null, "ai.pictures_not_supported"); // no list of models, so nobody approved one for pictures
+        }
+
         var (settings, secretProblem) = ApiConnectionResolver.Settings(api, secrets, timeout);
         return settings is null ? (null, secretProblem) : (new Target(settings with { OnlyNetworks = options.InternalNetworks }, null, AiProviders.Standard, ""), null);
     }
@@ -154,7 +160,8 @@ public sealed class AiModelClient(
             return (null, "ai.provider_not_enabled");
         }
 
-        if (!testing && !Allows(c, use, cloud))
+        var pictures = AiRequestForm.Pictures(request).Count > 0;
+        if (!testing && (!Allows(c, use, cloud) || (pictures && !c.AllowPictures)))
         {
             return (null, "ai.use_not_allowed");
         }
@@ -162,6 +169,11 @@ public sealed class AiModelClient(
         if (AiProviders.ReadModels(c.Models).FirstOrDefault(m => m.Name == model) is not { } approved || AiProviders.ModelProblem(c.Provider, c.Address, model) is not null)
         {
             return (null, "ai.model_not_allowed");
+        }
+
+        if (pictures && (!approved.Pictures || c.Provider == AiProviders.CustomRest))
+        {
+            return (null, "ai.pictures_not_supported");
         }
 
         if ((c.Provider == AiProviders.AzureOpenAi && AiRequestForm.SchemaProperties(request) > MaxSchemaProperties)
@@ -248,9 +260,36 @@ public static class AiRequestForm
     /// <summary>How many values of the answer's schema may be empty (a type and <c>null</c>), in all its objects together.</summary>
     public static int EmptyValues(JsonObject request) => Schema(request) is { } schema ? CountEmpty(schema) : 0;
 
-    /// <summary>The characters of all messages together.</summary>
-    public static int Characters(JsonObject request) =>
-        request?["messages"] is JsonArray messages ? messages.Sum(m => m?["content"] is JsonValue v && v.TryGetValue<string>(out var text) ? text.Length : 0) : 0;
+    /// <summary>The characters of all messages together, pictures not counted.</summary>
+    public static int Characters(JsonObject request) => request?["messages"] is JsonArray messages ? messages.Sum(m => Read(m).Text.Length) : 0;
+
+    /// <summary>How many pictures the messages hold, and their size (ADR 0090).</summary>
+    public static (int Count, long Bytes) Pictures(JsonObject request)
+    {
+        var all = request?["messages"] is JsonArray messages ? messages.SelectMany(m => Read(m).Pictures).ToList() : [];
+        return (all.Count, all.Sum(p => (p.Length / 4 * 3L) - (p.EndsWith("==", StringComparison.Ordinal) ? 2 : p.EndsWith('=') ? 1 : 0)));
+    }
+
+    /// <summary>What a data address of a picture starts with; Verso only sends PNG.</summary>
+    public const string PicturePrefix = "data:image/png;base64,";
+
+    /// <summary>For a body with pictures: base64's + is written as it is. The default writes six characters for it, which would push five pictures past 20 MB.</summary>
+    public static readonly JsonSerializerOptions PictureJson = new(JsonSerializerOptions.Default) { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    /// <summary>The content of a user message: the pictures first, then the text. Without pictures the text alone, as before ADR 0090.</summary>
+    public static JsonNode Content(string text, IReadOnlyList<byte[]>? pictures) => pictures is null or [] ? JsonValue.Create(text) : new JsonArray(
+        [.. pictures.Select(p => (JsonNode)new JsonObject { ["type"] = "image_url", ["image_url"] = new JsonObject { ["url"] = PicturePrefix + Convert.ToBase64String(p) } }),
+        new JsonObject { ["type"] = "text", ["text"] = text }]);
+
+    /// <summary>The text of a message and its pictures as base64; the reverse of <see cref="Content"/>.</summary>
+    internal static (string Text, IReadOnlyList<string> Pictures) Read(JsonNode? message) => message?["content"] switch
+    {
+        JsonArray parts => (
+            string.Concat(parts.Where(p => p?["text"] is not null).Select(p => p!["text"]!.GetValue<string>())),
+            [.. parts.Where(p => p?["image_url"] is not null).Select(p => p!["image_url"]!["url"]!.GetValue<string>()[PicturePrefix.Length..])]),
+        JsonValue value when value.TryGetValue<string>(out var text) => (text, []),
+        _ => ("", []),
+    };
 
     private static JsonObject? Schema(JsonObject request) => request?["response_format"]?["json_schema"]?["schema"] as JsonObject;
 

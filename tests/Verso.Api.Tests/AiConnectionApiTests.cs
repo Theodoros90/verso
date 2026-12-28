@@ -54,10 +54,10 @@ public sealed class AiConnectionApiTests(MigratedDatabaseFixture fixture) : IDis
     public async Task A_self_hosted_connection_allows_everything_and_a_cloud_one_nothing_until_an_administrator_says_so()
     {
         var local = await CreateAsync(Body(UniqueKey()));
-        Assert.True(local.GetProperty("allWorkflows").GetBoolean() && local.GetProperty("allowMappings").GetBoolean() && local.GetProperty("allowAssistant").GetBoolean() && local.GetProperty("allowPrompts").GetBoolean());
+        Assert.True(local.GetProperty("allWorkflows").GetBoolean() && local.GetProperty("allowMappings").GetBoolean() && local.GetProperty("allowAssistant").GetBoolean() && local.GetProperty("allowPrompts").GetBoolean() && local.GetProperty("allowPictures").GetBoolean());
 
         var cloud = await CreateAsync(Body(UniqueKey(), azure: true));
-        Assert.False(cloud.GetProperty("allowPrompts").GetBoolean() || cloud.GetProperty("allWorkflows").GetBoolean() || cloud.GetProperty("allowMappings").GetBoolean() || cloud.GetProperty("allowAssistant").GetBoolean());
+        Assert.False(cloud.GetProperty("allowPictures").GetBoolean() || cloud.GetProperty("allowPrompts").GetBoolean() || cloud.GetProperty("allWorkflows").GetBoolean() || cloud.GetProperty("allowMappings").GetBoolean() || cloud.GetProperty("allowAssistant").GetBoolean());
         Assert.Empty(cloud.GetProperty("workflows").EnumerateArray());
         Assert.Equal("bank-ai.openai.azure.com", cloud.GetProperty("address").GetString());
         Assert.Equal("EU Data Zone", cloud.GetProperty("processingLocation").GetString());
@@ -291,11 +291,14 @@ public sealed class AiConnectionApiTests(MigratedDatabaseFixture fixture) : IDis
     }
 
     [Theory]
-    [InlineData(true, "Succeeded", null)]
-    [InlineData(false, "Failed", "ai.cloud_disabled")]
-    public async Task Test_connection_sends_a_made_up_invoice_and_keeps_only_the_outcome(bool cloudEnabled, string status, string? code)
+    [InlineData(true, false, "Succeeded", null)]
+    [InlineData(true, true, "Succeeded", null)]
+    [InlineData(false, true, "Failed", "ai.cloud_disabled")]
+    public async Task Test_connection_sends_a_made_up_invoice_and_keeps_only_the_outcome(bool cloudEnabled, bool pictures, string status, string? code)
     {
-        var created = await CreateAsync(Body(UniqueKey(), azure: true)); // no permission is on: a test needs none
+        var body = Body(UniqueKey(), azure: true);
+        body["models"] = new object[] { new { name = "m-1", label = "", kind = "standard", pictures = !pictures }, new { name = "m-2", label = "", kind = "reasoning", pictures } };
+        var created = await CreateAsync(body); // no permission is on: a test needs none
         var id = created.GetProperty("id").GetGuid();
         using (var unknown = await _client.PostAsJsonAsync($"/api/v1/ai-connections/{id}/tests", new { model = "m-9" }))
         {
@@ -321,6 +324,31 @@ public sealed class AiConnectionApiTests(MigratedDatabaseFixture fixture) : IDis
         Assert.DoesNotContain("TEST-1001", test.GetRawText(), StringComparison.Ordinal);
         Assert.Equal(cloudEnabled ? 1 : 0, handler.Bodies.Count);
         Assert.All(handler.Bodies, b => Assert.Contains("TEST INVOICE", b, StringComparison.Ordinal));
+        Assert.All(handler.Bodies, b => Assert.Equal(pictures, b.Contains("data:image/png;base64,", StringComparison.Ordinal))); // only for a model that reads pictures (ADR 0090)
+    }
+
+    [Fact]
+    public async Task Page_pictures_are_a_permission_of_their_own_which_is_audited_and_a_custom_rest_model_never_reads_them()
+    {
+        var key = UniqueKey();
+        var body = Body(key, azure: true);
+        body["models"] = new object[] { new { name = "m-1", label = "", kind = "standard", pictures = true } };
+        (body["allWorkflows"], body["workflowIds"], body["allowPictures"]) = (false, new[] { await WorkflowIdAsync() }, true);
+        var created = await CreateAsync(body);
+        Assert.True(created.GetProperty("allowPictures").GetBoolean() && created.GetProperty("models")[0].GetProperty("pictures").GetBoolean());
+        Assert.False(created.GetProperty("allowPrompts").GetBoolean());
+
+        var option = (await _client.GetFromJsonAsync<JsonElement>("/api/v1/ai-connection-options")).EnumerateArray().Single(o => o.GetProperty("key").GetString() == key);
+        Assert.True(option.GetProperty("allowsPictures").GetBoolean() && option.GetProperty("models")[0].GetProperty("pictures").GetBoolean());
+
+        var audit = await Kit.WithDbAsync(db => db.AuditEntries.AsNoTracking().Where(a => a.Action == "AiConnectionPermissionsChanged" && a.Details!.Contains(key)).Select(a => a.Details!).SingleAsync());
+        using var details = JsonDocument.Parse(audit);
+        Assert.True(details.RootElement.GetProperty("allowPictures").GetBoolean());
+
+        var rest = Body(UniqueKey());
+        (rest["provider"], rest["clientId"], rest["requestTemplate"], rest["answerPath"], rest["models"]) =
+            ("custom-rest", "X-Own-Key", """{ "model": "{{model}}", "system": "{{system}}", "prompt": "{{prompt}}", "format": "{{schema}}" }""", "response", body["models"]);
+        Assert.False((await CreateAsync(rest)).GetProperty("models")[0].GetProperty("pictures").GetBoolean());
     }
 
     [Fact]
