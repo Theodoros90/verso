@@ -80,7 +80,7 @@ internal sealed class ScriptedFtpsServer : IAsyncDisposable
                 }
             }
         }
-        catch (Exception ex) when (ex is OperationCanceledException or SocketException or ObjectDisposedException)
+        catch (Exception ex) when (ex is OperationCanceledException or SocketException or InvalidOperationException) // the last: the listener was stopped between two accepts
         {
             // stopped
         }
