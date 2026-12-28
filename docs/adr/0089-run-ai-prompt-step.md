@@ -1,6 +1,6 @@
 # ADR 0089: Run AI prompt step: the author's own prompt, with an answer Verso can check
 
-- Status: **accepted** (2026-12-28: the owner said "yes" to sending the data an author names and to building it with the defaults of questions 2 and 3); implemented the same day, awaiting acceptance of the build. See [Implementation notes](#implementation-notes).
+- Status: **accepted** (2026-12-28: the owner said "yes" to sending the data an author names and to building it with the defaults of questions 2 and 3); implemented the same day; **accepted by the owner 2026-12-28**. See [Implementation notes](#implementation-notes).
 - Requested by the product owner on 2026-12-28: "is the app support AI Assistant: Execute configurable prompts using AI models?", then "yes" to writing this ADR.
 - Uses the AI connections of ADR 0087 and ADR 0088, the document reading of ADR 0027, 0066, 0067 and 0068, and the Human review of ADR 0029.
 - New package: none. Migration: one column. New endpoints: none; the AI connection endpoints gain one field.
