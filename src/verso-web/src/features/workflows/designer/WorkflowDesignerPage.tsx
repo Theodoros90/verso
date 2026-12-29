@@ -33,7 +33,8 @@ import { addNode, asDefinition, connect, duplicateNode, moveNode, nextPosition, 
 import { edgeRunStates, runStates, TestRunPanel, type PanelTab } from './TestRunPanel'
 import { useTestReplay } from './useTestReplay'
 import { backEdges, canConnect } from '../model/loops'
-import { sampleLists, sampleValue, sourceFields } from '../model/sourceFields'
+import { suggestTargetOf } from '../model/mappingTargets'
+import { listItemFields, sampleLists, sampleValue, sourceFields } from '../model/sourceFields'
 import { AI_PREVIEW_CATEGORY, AI_PREVIEW_STEPS } from './aiPreviewSteps'
 
 /** Steps the palette shows but cannot add: placeholders until an ADR approves a real integration (ERP connector). */
@@ -47,6 +48,7 @@ import { SwitchSettings } from './SwitchSettings'
 import { ForEachSettings } from './ForEachSettings'
 import { DeactivateWorkflowDialog } from '../DeactivateWorkflowDialog'
 import { MapFieldsSettings } from './MapFieldsSettings'
+import { SuggestForSetting } from './SuggestForSetting'
 import { SchemaForm, type FieldSchema, type TemplateOption } from './SchemaForm'
 import { useWorkflowState } from './workflowState'
 
@@ -256,6 +258,10 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
   }, [templatePaths, triggerSample])
   // If / else and Switch suggest only what the data really holds on arrival at the step (not the template's whole data model).
   const sourcePaths = useMemo(() => (state.selection ? sourceFields(def, state.selection) : []), [def, state.selection])
+  const itemPaths = useMemo(() => {
+    const list = def.nodes.find((n) => n.id === state.selection)?.config.list
+    return state.selection && typeof list === 'string' && list.trim() ? listItemFields(def, state.selection, list) : []
+  }, [def, state.selection])
 
   // For each goes through a list of the trigger's sample payload; with no sample it offers what the step can see.
   const selectedNode = def.nodes.find((n) => n.id === state.selection)
@@ -946,6 +952,7 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
             templateFields={templateFields}
             templateName={templateName}
             sourcePaths={sourcePaths}
+            itemPaths={itemPaths}
             workflowId={workflow.id}
             published={workflow.latestPublishedVersion != null}
             canTest={canEdit}
@@ -989,6 +996,7 @@ function NodeSettings({
   templateFields,
   templateName,
   sourcePaths,
+  itemPaths,
   workflowId,
   published,
   canTest,
@@ -1011,6 +1019,8 @@ function NodeSettings({
   templateName?: string
   /** What the data holds on arrival at the selected step (Map fields offers it to Suggest mappings). */
   sourcePaths: string[]
+  /** The fields of the items of the list the selected step reads (its `list` setting), for Suggest mappings. */
+  itemPaths: string[]
   workflowId: string
   published: boolean
   canTest: boolean
@@ -1023,6 +1033,18 @@ function NodeSettings({
   const Icon = NODE_ICONS[node.type] ?? CircleAlert
   const fieldErrors = (field: string) => issues.filter((i) => i.field === field).map((i) => i.message)
   const general = issues.filter((i) => !i.field)
+  const target = readOnly ? undefined : suggestTargetOf(node.type, node.config)
+  const suggest = target && {
+    [target.setting]: (
+      <SuggestForSetting
+        key={node.id}
+        target={target}
+        config={node.config}
+        sourceFields={target.kind === 'columns' ? itemPaths : sourcePaths}
+        onChange={(text) => onChange({ config: { ...node.config, [target.setting]: text } }, target.setting)}
+      />
+    ),
+  }
 
   return (
     <div>
@@ -1106,7 +1128,7 @@ function NodeSettings({
             schema={nodeType.configSchema as FieldSchema}
             value={node.config}
             onChange={(config, key) => onChange({ config }, key)}
-            ctx={{ templates, dataPaths, errorsFor: fieldErrors, readOnly, workflowId }}
+            ctx={{ templates, dataPaths, errorsFor: fieldErrors, readOnly, workflowId, below: suggest }}
           />
         ) : (
           <p className="text-[12.5px] text-err">Unknown step type '{node.type}'. Delete it or replace it with a supported step.</p>

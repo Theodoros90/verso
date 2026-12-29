@@ -535,7 +535,7 @@ export function AiFields({ form, errors, existing, onChange }: {
               checked={form.allowMappings}
               label="Allow Suggest mappings"
               groupLabel="Confirm Suggest mappings"
-              question={`When a workflow author asks for suggestions, the names of the source and template fields will go to ${providerName}. Values are never sent.`}
+              question={`When a workflow author asks for suggestions, field names will go to ${providerName}: source and template fields, database parameters, column headers and partner form fields. Values are never sent.`}
               allow="Allow Suggest mappings"
               keep="Keep it off"
               onChange={(allowMappings) => permit({ allowMappings })}

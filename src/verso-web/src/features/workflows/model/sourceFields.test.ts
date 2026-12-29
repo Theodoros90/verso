@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { DefNode, WorkflowDefinition } from './definition'
-import { sourceFields } from './sourceFields'
+import { listItemFields, sourceFields } from './sourceFields'
 
 const node = (id: string, type: string, config: Record<string, unknown> = {}): DefNode => ({ id, type, title: id, position: { x: 0, y: 0 }, config })
 
@@ -71,6 +71,28 @@ describe('sourceFields', () => {
       ],
     }
     expect(sourceFields(meet, 'j')).toEqual(['invoice.number', 'left', 'right', 'totals.gross'])
+  })
+})
+
+describe('fields of AI results and of list items (ADR 0092)', () => {
+  const extract = node('x', 'ai-extract', {
+    resultName: 'extracted',
+    fields: 'invoiceNumber: text required\nlines: list(description: text required, amount: number) required\nnot a line',
+  })
+  const prompt = node('p', 'ai-prompt', { resultName: 'answer', answer: 'summary: text required\nurgency: choice(low, medium, high)' })
+  const end = node('end', 'generate-csv')
+
+  it('adds the fields named in Extract fields and Run AI prompt', () => {
+    expect(sourceFields(line(node('t', 'file-upload'), extract, prompt, end), 'end')).toEqual(['answer.summary', 'answer.urgency', 'extracted.invoiceNumber'])
+    expect(listItemFields(line(node('t', 'file-upload'), extract, end), 'end', 'extracted.lines')).toEqual(['amount', 'description'])
+  })
+
+  it('knows the item fields of a list in the sample, until something removes or replaces it', () => {
+    expect(listItemFields(line(trigger, end), 'end', 'lines')).toEqual(['qty'])
+    expect(listItemFields(line(trigger, node('p', 'parse'), end), 'end', 'lines')).toEqual([])
+    expect(listItemFields(line(trigger, node('r', 'transform', { rules: [{ target: 'lines', operation: 'remove' }] }), end), 'end', 'lines')).toEqual([])
+    expect(listItemFields(line(trigger, node('m', 'map-fields', { rows: [{ from: 'lines', to: 'doc.rows', transform: 'as-is' }] }), end), 'end', 'doc.rows')).toEqual(['qty'])
+    expect(listItemFields(line(trigger, end), 'end', 'invoice')).toEqual([])
   })
 })
 

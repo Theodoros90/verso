@@ -7,14 +7,18 @@
  *  - Parse: the data is replaced by the parsed content, which is unknown here, so everything known so far is dropped.
  *  - Map fields: adds each row's destination.
  *  - Transform: adds each rule's target; Remove deletes it (and what is under it).
+ *  - Extract fields and Run AI prompt: add the fields named in their settings, under the result name (ADR 0092).
  *  - Merge data: adds the fields of the lookup table's records (under "Write matches into" when set), unless it enriches a list.
  *  - For each: steps inside its loop also have the current item. Mode "each": the item's fields as <item name>.<field> (the item
  *    itself when it is a plain value). Mode "split": the item becomes the record, so its fields replace everything else.
  *    Only known when the list is in the trigger's sample payload. The loop-back connection is ignored here.
  *  - Other steps pass the data on unchanged.
  * Where paths from several steps meet, the union is offered.
+ *
+ * Inside this file a field of a list's items is written `lines[].amount`. `sourceFields` leaves those out (they aren't data paths); `listItemFields`
+ * gives them for one list.
  */
-import { arrayPaths, inferSchema, scalarPaths, schemaFields } from '@/features/templates/model/schema'
+import { arrayPaths, inferSchema, rowFields, scalarPaths, schemaFields } from '@/features/templates/model/schema'
 
 import type { DefNode, WorkflowDefinition } from './definition'
 import { backEdges, FOR_EACH } from './loops'
@@ -23,7 +27,29 @@ import { parseJsonObject } from './payloadSchema'
 const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
 const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null) : [])
 const pathsOf = (value: unknown) => scalarPaths(schemaFields(inferSchema(value))).map((f) => f.path)
-const under = (prefix: string, path: string) => path === prefix || path.startsWith(`${prefix}.`)
+const under = (prefix: string, path: string) => path === prefix || path.startsWith(`${prefix}.`) || path.startsWith(`${prefix}[].`)
+/** The fields of each list's items, as `lines[].amount`. */
+const itemPathsOf = (value: unknown) => {
+  const fields = schemaFields(inferSchema(value))
+  return arrayPaths(fields).flatMap((l) => rowFields(fields, l.path).map((f) => `${l.path}[].${f.path}`))
+}
+/** One line of an Extract fields or Run AI prompt field list; a list's columns are inside its brackets (mirrors ExtractFieldsStep on the server). */
+const FIELD_LINE = /^\s*([A-Za-z][A-Za-z0-9_]{0,39})\s*:\s*(?:list\s*\((.*)\)(?:\s+required)?\s*|\S.*)$/i
+
+function declaredPaths(lines: string, resultName: string): string[] {
+  if (!resultName) return []
+  return lines.split('\n').flatMap((line) => {
+    const match = FIELD_LINE.exec(line)
+    if (!match) return []
+    const path = `${resultName}.${match[1]}`
+    if (match[2] === undefined) return [path]
+    return match[2]
+      .split(',')
+      .map((c) => c.split(':')[0]!.trim())
+      .filter(Boolean)
+      .map((c) => `${path}[].${c}`)
+  })
+}
 
 function lookupPaths(config: Record<string, unknown>): string[] {
   if (text(config.source)) return [] // each entry of a list is enriched: those paths aren't addressable
@@ -45,14 +71,26 @@ function apply(node: DefNode, incoming: Set<string>): Set<string> {
   switch (node.type) {
     case 'api-trigger': {
       const sample = parseJsonObject(text(c.samplePayload))
-      if (sample) for (const p of pathsOf(sample)) out.add(p)
+      if (sample) for (const p of [...pathsOf(sample), ...itemPathsOf(sample)]) out.add(p)
       break
     }
+    case 'ai-extract':
+      for (const p of declaredPaths(text(c.fields), text(c.resultName))) out.add(p)
+      break
+    case 'ai-prompt':
+      for (const p of declaredPaths(text(c.answer), text(c.resultName))) out.add(p)
+      break
     case 'parse':
       out.clear()
       break
     case 'map-fields':
-      for (const row of list(c.rows)) if (text(row.to)) out.add(text(row.to))
+      for (const row of list(c.rows)) {
+        const from = text(row.from)
+        const to = text(row.to)
+        if (!to) continue
+        out.add(to)
+        if (from) for (const p of incoming) if (p.startsWith(`${from}[].`)) out.add(to + p.slice(from.length)) // a copied list keeps its items
+      }
       break
     case 'transform':
       for (const rule of list(c.rules)) {
@@ -117,6 +155,18 @@ function loopArrival(def: WorkflowDefinition, loop: DefNode, record: Set<string>
 
 /** The fields the data has on arrival at <paramref name="nodeId"/>, sorted. Empty when nothing is known. */
 export function sourceFields(def: WorkflowDefinition, nodeId: string): string[] {
+  return allFields(def, nodeId).filter((p) => !p.includes('[]'))
+}
+
+/** The fields each item of the list at <paramref name="list"/> has on arrival at a step, relative to the item. Empty when they aren't known. */
+export function listItemFields(def: WorkflowDefinition, nodeId: string, list: string): string[] {
+  const prefix = `${list.trim()}[].`
+  return allFields(def, nodeId)
+    .filter((p) => p.startsWith(prefix))
+    .map((p) => p.slice(prefix.length))
+}
+
+function allFields(def: WorkflowDefinition, nodeId: string): string[] {
   const nodes = new Map(def.nodes.map((n) => [n.id, n]))
   const memo = new Map<string, Set<string>>()
   const visiting = new Set<string>() // a draft may hold a loop it isn't allowed to; it is reported when validated

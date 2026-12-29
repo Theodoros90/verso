@@ -1,5 +1,5 @@
 import { Plus, Trash2 } from 'lucide-react'
-import { useEffect, useId, useState } from 'react'
+import { Fragment, useEffect, useId, useState, type ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Field, Input, Select, Switch, Textarea } from '@/components/ui/form'
@@ -80,6 +80,8 @@ export interface FormContext {
   /** Server issues for a settings path, e.g. `fileName` or `metadata[0].key`. */
   errorsFor: (field: string) => string[]
   readOnly: boolean
+  /** Something shown right under a setting, by its name, while the setting itself is shown (such as Suggest mappings, ADR 0092). */
+  below?: Record<string, ReactNode>
   /** The workflow being edited, to warn when an AI connection doesn't allow it (ADR 0087). */
   workflowId?: string
 }
@@ -118,20 +120,22 @@ export function SchemaForm({
         ))}
       </datalist>
       {props.map(([name, field]) => (
-        <PropertyField
-          key={name}
-          name={name}
-          path={name}
-          field={field}
-          value={value[name]}
-          parent={value}
-          required={schema.required?.includes(name) ?? false}
-          writes={props.some(([, f]) => f['x-requires-writes'] === true)}
-          sends={props.some(([, f]) => f['x-widget'] === 'sms-connection' && f['x-requires-sending'] === true)}
-          onChange={(v, key) => set(name, v, key)}
-          ctx={ctx}
-          listId={listId}
-        />
+        <Fragment key={name}>
+          <PropertyField
+            name={name}
+            path={name}
+            field={field}
+            value={value[name]}
+            parent={value}
+            required={schema.required?.includes(name) ?? false}
+            writes={props.some(([, f]) => f['x-requires-writes'] === true)}
+            sends={props.some(([, f]) => f['x-widget'] === 'sms-connection' && f['x-requires-sending'] === true)}
+            onChange={(v, key) => set(name, v, key)}
+            ctx={ctx}
+            listId={listId}
+          />
+          {ctx.below?.[name]}
+        </Fragment>
       ))}
     </div>
   )

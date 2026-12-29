@@ -410,6 +410,46 @@
         }
       }
     },
+    "/api/v1/mapping-targets/sql": {
+      "post": {
+        "tags": [
+          "Workflows"
+        ],
+        "operationId": "GetSqlMappingTargets",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SqlMappingTargetsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MappingTargetNamesDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/workflows/{key}/executions": {
       "post": {
         "tags": [
@@ -13059,6 +13099,20 @@
           }
         }
       },
+      "MappingTargetNamesDto": {
+        "required": [
+          "names"
+        ],
+        "type": "object",
+        "properties": {
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "MarginsDto": {
         "required": [
           "top",
@@ -14260,6 +14314,12 @@
             "items": {
               "type": "string"
             }
+          },
+          "target": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -16421,6 +16481,24 @@
               "string"
             ],
             "format": "date-time"
+          }
+        }
+      },
+      "SqlMappingTargetsRequest": {
+        "required": [
+          "sql"
+        ],
+        "type": "object",
+        "properties": {
+          "sql": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "writes": {
+            "type": "boolean",
+            "default": false
           }
         }
       },

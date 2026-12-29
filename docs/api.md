@@ -582,17 +582,19 @@ Model servers and cloud AI providers managed in Configuration, Connections (ADR 
 
 ## Mapping suggestions
 
-Suggest mappings in the Map fields step's settings ([ADR 0031](adr/0031-suggest-mappings.md)). **Workflow authors and administrators.** The API records the request and queues the Worker, which sends one chat-completions POST to the model server's API connection (or, in Development only, to `AiExtract:DevModelUrl`). Only field **names** are stored and sent, never values. Nothing is applied: the author ticks suggestions in the dialog, they are added as rows, and saving the workflow is still the author's. The connection is an AI connection that allows Suggest mappings, or an API connection to a server inside the bank (ADR 0087).
+Suggest mappings in the Map fields step's settings ([ADR 0031](adr/0031-suggest-mappings.md)) and under the parameters, columns and form fields of other steps ([ADR 0092](adr/0092-suggest-mappings-for-other-steps.md)). **Workflow authors and administrators.** The API records the request and queues the Worker, which sends one chat-completions POST to the model server's API connection (or, in Development only, to `AiExtract:DevModelUrl`). Only field **names** are stored and sent, never values. Nothing is applied: the author ticks suggestions in the dialog, they are added as rows, and saving the workflow is still the author's. The connection is an AI connection that allows Suggest mappings, or an API connection to a server inside the bank (ADR 0087).
 
 | Method | Path | Success | Purpose |
 |---|---|---|---|
-| POST | `/api/v1/mapping-suggestions` | 202 `MappingSuggestion`, `Location` | Ask. Body `{ connection, model, sourceFields, targetFields }` |
+| POST | `/api/v1/mapping-suggestions` | 202 `MappingSuggestion`, `Location` | Ask. Body `{ connection, model, sourceFields, targetFields, target? }` |
 | GET | `/api/v1/mapping-suggestions/{id}` | 200 `MappingSuggestion` | Poll. Only the person who asked sees a request; kept 24 hours (404 afterwards) |
+| POST | `/api/v1/mapping-targets/sql` | 200 `{ names }` | The `@names` of a statement, in the order they are first used. Body `{ sql, writes }`; `writes` true for an INSERT, UPDATE or DELETE. 400 `validation` (`sql`) when the check used at publish refuses it. The SQL isn't stored, logged or sent to a model |
 
+- `target`: what the target names are. `map-fields` (default): template field paths, at most 100. `parameters`: at most 20 names of letters, digits and `_`. `columns`: at most 50 headers of any letters, without `=` or line breaks. `form-fields`: at most 30 names of letters, digits and `_ . - [ ]`. For all but `map-fields`, the model gets no transforms and `transform` is always `as-is`.
 - `connection`: an API connection key; `model`: the name the server knows (letters, digits and `. _ : / -`, at most 100). `sourceFields` (1 to 300) and `targetFields` (1 to 100): field paths (`customer.name`), trimmed, repeats dropped, at most 200 characters each.
 - `MappingSuggestion`: `{ id, connection, model, status, code, message, suggestions: [ { from, to, transform } ], dropped, durationMs, requestedAt, completedAt }`; `status` is `Queued`, `Running`, `Succeeded` (suggestions maybe empty) or `Failed` (`code` and `message` are Verso's own, the `api.*` / `ai.*` codes of the Extract fields step, plus `ai.suggest_failed`). The model's answer is forced to a JSON schema whose values are enums of the sent names and the Map fields transforms; Verso checks it again and drops (and counts in `dropped`) any row with an unknown field or transform, or a template field already used. Never retried.
-- Errors: 400 `validation` (`connection`, `model`, `sourceFields`, `targetFields`), 403 for other roles, 404 `mapping_suggestion.not_found`, 409 `mapping_suggestion.busy` (one request at a time per person; a request older than 5 minutes no longer blocks).
-- Audited `MappingSuggestionRequested` (`entityType=MappingSuggestion`): connection, model and the two field counts, never the names.
+- Errors: 400 `validation` (`connection`, `model`, `sourceFields`, `targetFields`, `target`), 403 for other roles, 404 `mapping_suggestion.not_found`, 409 `mapping_suggestion.busy` (one request at a time per person; a request older than 5 minutes no longer blocks).
+- Audited `MappingSuggestionRequested` (`entityType=MappingSuggestion`): connection, model, `target` and the two field counts, never the names.
 
 ## Assistant
 

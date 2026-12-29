@@ -32,6 +32,12 @@ describe('parseSourceFields', () => {
     expect(fields).toEqual(['inv_no', 'cust.nm', 'amt'])
     expect(JSON.stringify(fields)).not.toContain('Georgiou') // values never leave the browser
   })
+
+  it('reads the item fields of a list from the record, the list itself or one item', () => {
+    for (const sample of ['{ "id": 1, "rows": [ { "nm": "A", "amt": 1 } ] }', '[ { "nm": "A", "amt": 1 } ]', '{ "nm": "A", "amt": 1 }']) {
+      expect(parseSourceFields(sample, 'rows')).toEqual({ fields: ['nm', 'amt'], invalid: [] })
+    }
+  })
 })
 
 describe('applySuggestions', () => {
@@ -106,6 +112,7 @@ describe('SuggestMappingsDialog', () => {
       model: 'qwen2.5:7b-instruct',
       sourceFields: ['inv_no', 'cust.nm'],
       targetFields: ['invoice.number', 'customer.name'],
+      target: 'map-fields',
     })
     const list = await screen.findByRole('list', { name: 'Suggested mappings' })
     expect(list).toHaveTextContent('inv_no')
@@ -114,7 +121,7 @@ describe('SuggestMappingsDialog', () => {
 
     await user.click(screen.getAllByRole('checkbox')[1]!)
     await user.click(screen.getByRole('button', { name: 'Add 1 mapping' }))
-    expect(onAccept).toHaveBeenCalledWith([{ from: 'inv_no', to: 'invoice.number', transform: 'trim' }])
+    expect(onAccept).toHaveBeenCalledWith([{ from: 'inv_no', to: 'invoice.number', transform: 'trim' }], ['invoice.number', 'customer.name'])
     expect(JSON.parse(localStorage.getItem('verso.suggestMappings') ?? '{}')).toEqual({ connection: 'model-server', model: 'qwen2.5:7b-instruct' })
   })
 

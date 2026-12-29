@@ -1,6 +1,7 @@
 # ADR 0031: Suggest mappings (a local AI model proposes Map fields rows from field names)
 
 - Status: accepted (implemented 2026-12-03, awaiting acceptance).
+- **Extended by [ADR 0092](0092-suggest-mappings-for-other-steps.md) (2026-12-29):** the same button for database parameters, columns and form fields; JSON and XML are planned. The request of Map fields is unchanged.
 - **Changed by [ADR 0087](0087-ai-provider-connections.md) (2026-12-28):** the model is reached through an AI connection: a server inside the bank or, when an administrator allows it, Azure OpenAI. An API connection still works, only for a server with a private or listed address.
 - Requested by the product owner on 2026-12-03 ("make the Suggest mappings to work"): the last of the AI assistance previews. It reuses ADR 0027's setup (the bank's model server through an API connection, or the Development local model of addendum 1). Migration `MappingSuggestions`, two new endpoints, no package.
 

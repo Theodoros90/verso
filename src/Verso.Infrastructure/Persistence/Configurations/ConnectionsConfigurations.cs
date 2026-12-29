@@ -257,6 +257,7 @@ internal sealed class MappingSuggestionConfiguration : IEntityTypeConfiguration<
         builder.Property(s => s.Model).HasMaxLength(100).IsRequired();
         builder.Property(s => s.SourceFields).IsRequired();
         builder.Property(s => s.TargetFields).IsRequired();
+        builder.Property(s => s.Target).HasMaxLength(20).IsRequired();
         builder.Property(s => s.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
         builder.Property(s => s.Code).HasMaxLength(64);
         builder.Property(s => s.Message).HasMaxLength(MappingSuggestion.MaxMessageLength);

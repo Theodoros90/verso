@@ -9,13 +9,14 @@ public enum MappingSuggestionStatus
 }
 
 /// <summary>
-/// A request by a workflow author for mapping suggestions in the Map fields step (ADR 0031). The Worker asks the model on the bank's own server which source
+/// A request by a workflow author for mapping suggestions in the Map fields step (ADR 0031) or another step's setting (ADR 0092). The Worker asks the model on the bank's own server which source
 /// field fills which template field. Only field NAMES are stored and sent, never values. The author accepts or rejects each suggestion in the designer:
 /// nothing is applied here. Rows are deleted after 24 hours.
 /// </summary>
 public sealed class MappingSuggestion
 {
     public const int MaxMessageLength = 500;
+    public const string MapFields = "map-fields";
 
     private MappingSuggestion() { } // EF Core
 
@@ -24,7 +25,9 @@ public sealed class MappingSuggestion
     public string Model { get; private set; } = "";
     /// <summary>JSON array of the source field paths (names only).</summary>
     public string SourceFields { get; private set; } = "[]";
-    /// <summary>JSON array of the template field paths still to fill (names only).</summary>
+    /// <summary>What the target names are: <c>map-fields</c> (template fields), <c>parameters</c>, <c>columns</c> or <c>form-fields</c> (ADR 0092).</summary>
+    public string Target { get; private set; } = MapFields;
+    /// <summary>JSON array of the target names still to fill (names only).</summary>
     public string TargetFields { get; private set; } = "[]";
     public MappingSuggestionStatus Status { get; private set; }
     public string? Code { get; private set; }
@@ -40,13 +43,14 @@ public sealed class MappingSuggestion
 
     public bool IsFinished => Status is MappingSuggestionStatus.Succeeded or MappingSuggestionStatus.Failed;
 
-    public static MappingSuggestion Create(string connectionKey, string model, string sourceFields, string targetFields, string actor, DateTimeOffset now) => new()
+    public static MappingSuggestion Create(string connectionKey, string model, string sourceFields, string targetFields, string actor, DateTimeOffset now, string target = MapFields) => new()
     {
         Id = Guid.CreateVersion7(now),
         ConnectionKey = connectionKey,
         Model = model,
         SourceFields = sourceFields,
         TargetFields = targetFields,
+        Target = target,
         Status = MappingSuggestionStatus.Queued,
         RequestedBy = actor,
         RequestedAt = now,

@@ -952,6 +952,11 @@ namespace Verso.Infrastructure.Persistence.Migrations
                     b.Property<string>("Suggestions")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("Target")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
                     b.Property<string>("TargetFields")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");

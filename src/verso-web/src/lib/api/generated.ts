@@ -792,6 +792,10 @@ export interface MappingSuggestionRowDto {
   transform: string
 }
 
+export interface MappingTargetNamesDto {
+  names: string[]
+}
+
 export interface MarginsDto {
   top: number
   right: number
@@ -1033,6 +1037,7 @@ export interface RequestMappingSuggestionsRequest {
   model: string | null
   sourceFields: string[] | null
   targetFields: string[] | null
+  target?: string | null
 }
 
 export interface RequestSmsConnectionTest {
@@ -1424,6 +1429,11 @@ export interface SmsConnectionTestDto {
   remainingCredits: number | null
   requestedAt: string
   completedAt: string | null
+}
+
+export interface SqlMappingTargetsRequest {
+  sql: string | null
+  writes?: boolean
 }
 
 export interface StartTestRunRequest {
