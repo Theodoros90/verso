@@ -1,6 +1,6 @@
 # ADR 0067: Tables in documents: layout-preserving PDF text, and list fields in Extract fields
 
-- Status: accepted (implemented 2026-12-23, awaiting acceptance).
+- Status: accepted (implemented 2026-12-23); **accepted by the owner 2026-12-29**.
 - Requested by the product owner on 2026-12-23: after [ADR 0066](0066-pdf-form-fields.md) (form fields), "what is best approach?" for tables; recommended (1) keep the page's column layout in the text the model reads and (2) a `list` field type in Extract fields, instead of a table detector; the owner answered "proceed". Plan: [docs/superpowers/plans/2026-12-23-pdf-tables-and-form-fields.md](../superpowers/plans/2026-12-23-pdf-tables-and-form-fields.md) (part B, revised).
 - Builds on [ADR 0027](0027-extract-fields-step.md) (Extract fields), [ADR 0028](0028-classify-document-step.md) (Classify document, same reader) and [ADR 0029](0029-human-review-step.md) (Human review).
 

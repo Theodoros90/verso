@@ -1,6 +1,6 @@
 # ADR 0027: Extract fields step (a local AI model reads values from the run's document)
 
-- Status: accepted (implemented 2026-12-01, awaiting acceptance).
+- Status: accepted (implemented 2026-12-01); **accepted by the owner 2026-12-29**.
 - **Changed by [ADR 0087](0087-ai-provider-connections.md) (2026-12-28):** the model is reached through an AI connection: a server inside the bank or, when an administrator allows it, Azure OpenAI. An API connection still works, only for a server with a private or listed address.
 - **Changed by [ADR 0090](0090-read-handwriting-with-a-vision-model.md) (2026-12-28):** a step set to "Printed and handwritten" also sends pictures of scanned pages, and a person always reviews the result.
 - Requested by the product owner on 2026-12-01 ("start make it real the extract fields", then "just dive in"). Decisions of the owner the same day: the model runs **on a bank server without internet access** (an open-weight model behind an OpenAI-compatible server such as vLLM, Ollama or llama.cpp); the Worker reaches it through an **existing API connection** of [ADR 0017](0017-api-connections.md) (https, internal host allowed), not a new connection type; **PdfPig 0.1.16** (Apache-2.0, already approved for tests since M5) may now be used **by the Worker** to read the text of PDFs. Scanned images (no text layer) are out of scope: no OCR in this version.

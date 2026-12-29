@@ -1,6 +1,6 @@
 # ADR 0066: Extract fields and Classify document read a fillable PDF's form fields
 
-- Status: accepted (implemented 2026-12-23, awaiting acceptance).
+- Status: accepted (implemented 2026-12-23); **accepted by the owner 2026-12-29**.
 - Requested by the product owner on 2026-12-23 ("the app can PDF extract text, tables and form fields?", then "yes" to a plan and "a first": form fields before tables). Plan: [docs/superpowers/plans/2026-12-23-pdf-tables-and-form-fields.md](../superpowers/plans/2026-12-23-pdf-tables-and-form-fields.md). Tables (part B of that plan) are not part of this ADR.
 - Builds on [ADR 0027](0027-extract-fields-step.md) (Extract fields) and [ADR 0028](0028-classify-document-step.md) (Classify document), which share the PDF reader.
 
