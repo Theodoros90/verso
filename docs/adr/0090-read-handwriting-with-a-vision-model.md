@@ -1,6 +1,6 @@
 # ADR 0090: Read handwriting: Extract fields can send page pictures to a vision model
 
-- Status: **accepted** (2026-12-28: the owner said "yes, build ADR 0090 with its defaults"); implemented the same day, awaiting acceptance. The [accuracy check](#tests) with handwritten forms has not been done. See [Implementation notes](#implementation-notes).
+- Status: **accepted** (2026-12-28: the owner said "yes, build ADR 0090 with its defaults"); implemented the same day, awaiting acceptance. Tried once with a small local model on made-up forms; the [accuracy check](#tests) with real handwriting has not been done. See [Implementation notes](#implementation-notes).
 - Requested by the product owner on 2026-12-28: "AI OCR: Recognize text, tables and handwritten content?", then "yes, write the ADR for reading handwriting".
 - Changes ADR 0027 and ADR 0068, where a model gets text only. Uses the AI connections of ADR 0087 and ADR 0088 and the Human review of ADR 0029.
 - New package: none. Migration: one column. New endpoints: none; the AI connection endpoints gain two fields.
@@ -159,7 +159,12 @@ Where the build differs from the text above, or fills a gap in it:
 - **Test connection only shows that the model accepts a picture**, not that it reads one well.
 - **A JPEG touches the disk.** On Windows, Leptonica decodes a JPEG through a file in the temporary folder of the Worker's account (`lp.*.tmp`), which is removed when it is closed. ADR 0068's OCR already did this. PNG and TIFF stay in memory. Avoiding it needs another JPEG decoder, so a new package.
 
-**Not tried:** any real vision model, on a bank server or in the cloud, and real handwriting. The automated tests use scripted answers and synthetic printed pages.
+**Checked:** on 2026-12-29 a whole workflow (File upload, Extract fields, Human review) ran with Ollama's `qwen3-vl:2b-instruct` on a development laptop without a usable GPU, through `AiExtract:DevModelUrl`. Three made-up English forms of 1,000 × 620 pixels, written in handwriting-style fonts, gave 15 of 15 correct values. All three went to Human review with the values only the model read marked. This shows that the parts work together, **not how well handwriting is read**: fonts are far more regular than people's writing.
+
+- **Speed:** about 100 seconds a form, close to the step's limit of 120. A full A4 scan or several pages would probably time out there.
+- **Load:** the model used the whole processor, and the database on the same machine stopped answering in time. The API returned some errors, and one run lost its connection while saving; Verso restarted it about 6 minutes later and it finished. Keep the model on a server of its own.
+
+**Not tried:** real handwriting, Greek, full-page scans, the step through an AI connection and its picture permissions with a real server, and any cloud provider. The automated tests use scripted answers and synthetic printed pages.
 
 ## Not confirmed yet
 
