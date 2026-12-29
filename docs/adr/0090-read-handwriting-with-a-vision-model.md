@@ -1,6 +1,6 @@
 # ADR 0090: Read handwriting: Extract fields can send page pictures to a vision model
 
-- Status: **accepted** (2026-12-28: the owner said "yes, build ADR 0090 with its defaults"); implemented the same day, awaiting acceptance. Tried once with a small local model on made-up forms; the [accuracy check](#tests) with real handwriting has not been done. See [Implementation notes](#implementation-notes).
+- Status: **accepted** (2026-12-28: the owner said "yes, build ADR 0090 with its defaults"); implemented the same day; **accepted by the owner 2026-12-29**. Tried once with a small local model on made-up forms. The [accuracy check](#tests) with real handwriting was not done before acceptance and is still open: do it before real use. See [Implementation notes](#implementation-notes).
 - Requested by the product owner on 2026-12-28: "AI OCR: Recognize text, tables and handwritten content?", then "yes, write the ADR for reading handwriting".
 - Changes ADR 0027 and ADR 0068, where a model gets text only. Uses the AI connections of ADR 0087 and ADR 0088 and the Human review of ADR 0029.
 - New package: none. Migration: one column. New endpoints: none; the AI connection endpoints gain two fields.
@@ -142,7 +142,7 @@ File upload (scanned application form)
 - **Permissions:** each control refused on its own with nothing sent. Existing cloud connections are off after the migration.
 - **Privacy:** no picture in results, events, logs or audit.
 
-**Accuracy check before acceptance:** at least 30 made-up forms, handwritten by several people in each language the bank needs, read by the model the bank plans to use. Report correct, empty and **wrong but plausible** values separately for names, amounts, dates and account numbers. Automated tests with scripted answers can't show this.
+**Accuracy check** (planned before acceptance; still open, to do before real use): at least 30 made-up forms, handwritten by several people in each language the bank needs, read by the model the bank plans to use. Report correct, empty and **wrong but plausible** values separately for names, amounts, dates and account numbers. Automated tests with scripted answers can't show this.
 
 Documents to update with the build: ADR 0027 and 0068 (a note pointing here), `docs/api.md`, `docs/runbook.md`, the OpenAPI snapshot and generated types, and `CLAUDE.md` (its AI rule and list of approved integrations).
 
