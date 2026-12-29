@@ -8,6 +8,7 @@ import { executionsApi } from '@/lib/api/executions'
 import type { ExecutionStepDto } from '@/lib/api/generated'
 import { cn } from '@/lib/utils'
 
+import { FindingList, findingsByField, type DataFinding } from './findings'
 import { formatDateTime } from './format'
 
 type Value = string | number | boolean | null
@@ -24,6 +25,8 @@ interface ReviewResult {
   values?: Record<string, Shown>
   /** Values only the model read, from a picture of the page (ADR 0090): field names, and list cells as cellKey names them. */
   fromPicture?: string[]
+  /** What Check data with AI found before this review (ADR 0091). */
+  findings?: DataFinding[]
   original?: Record<string, Shown>
   changed?: string[]
   decision?: string
@@ -122,6 +125,7 @@ export function ReviewPanel({ step: s, executionId, onChanged }: { step: Executi
   }
 
   const fromPicture = new Set(result.fromPicture ?? [])
+  const marks = findingsByField(result.findings ?? [], result.field ?? '')
   const errors: Record<string, string> = {}
   const values: Record<string, Value | Row[]> = {}
   // One box's value: a check box keeps yes / no; a text box is parsed as the type of `sample` (the value shown, or for an empty list cell its column's).
@@ -173,6 +177,13 @@ export function ReviewPanel({ step: s, executionId, onChanged }: { step: Executi
           <FileText /> Open the document
         </Button>
       )}
+      {(result.findings?.length ?? 0) > 0 && (
+        <div className="mt-2">
+          <p className="m-0 font-medium">Problems found in the data:</p>
+          <FindingList label="Problems found in the data" findings={result.findings!} />
+          <p className="m-0 mt-1 text-ink-2">Only the values of <span className="font-mono">{result.field}</span> can be corrected here. Decline if the record can&rsquo;t go on.</p>
+        </div>
+      )}
       {fromPicture.size > 0 && (
         <p className="m-0 mt-2 font-medium text-warn">
           The model read the values marked “from picture” from the page itself, such as handwriting. It can be wrong in a way that looks right: compare each one with the document.
@@ -185,7 +196,9 @@ export function ReviewPanel({ step: s, executionId, onChanged }: { step: Executi
               <span className="font-mono text-ink-2" aria-hidden="true">
                 {key}
               </span>
+              {marks.has(key) && <FindingMark id={`review-finding-${key}`} text={marks.get(key)!} />}
               <ReviewRows
+                marks={marks}
                 list={key}
                 rows={original}
                 texts={texts}
@@ -202,14 +215,17 @@ export function ReviewPanel({ step: s, executionId, onChanged }: { step: Executi
               {key}
             </span>
             {typeof original === 'boolean' ? (
-              <input type="checkbox" aria-label={key} checked={flags[key] ?? original} onChange={(ev) => setFlags((f) => ({ ...f, [key]: ev.target.checked }))} className="size-4 justify-self-start" />
+              <span>
+                <input type="checkbox" aria-describedby={marks.has(key) ? `review-finding-${key}` : undefined} aria-label={key} checked={flags[key] ?? original} onChange={(ev) => setFlags((f) => ({ ...f, [key]: ev.target.checked }))} className="size-4 justify-self-start" />
+                {marks.has(key) && <FindingMark id={`review-finding-${key}`} text={marks.get(key)!} />}
+              </span>
             ) : (
               <span>
                 {typeof original === 'string' && (original.length > 60 || original.includes('\n')) ? (
                   // A long text (such as a Draft text step's draft, ADR 0030) gets a box tall enough to read and edit it.
                   <textarea
                     aria-label={key}
-                    aria-describedby={fromPicture.has(key) ? `review-picture-${key}` : undefined}
+                    aria-describedby={[fromPicture.has(key) && `review-picture-${key}`, marks.has(key) && `review-finding-${key}`].filter(Boolean).join(' ') || undefined}
                     value={texts[key] ?? ''}
                     rows={Math.min(12, Math.max(3, Math.ceil(original.length / 70) + original.split('\n').length))}
                     onChange={(ev) => setTexts((t) => ({ ...t, [key]: ev.target.value }))}
@@ -218,7 +234,7 @@ export function ReviewPanel({ step: s, executionId, onChanged }: { step: Executi
                 ) : (
                 <input
                   aria-label={key}
-                  aria-describedby={[errors[key] && `review-error-${key}`, fromPicture.has(key) && `review-picture-${key}`].filter(Boolean).join(' ') || undefined}
+                  aria-describedby={[errors[key] && `review-error-${key}`, fromPicture.has(key) && `review-picture-${key}`, marks.has(key) && `review-finding-${key}`].filter(Boolean).join(' ') || undefined}
                   value={texts[key] ?? ''}
                   inputMode={typeof original === 'number' ? 'decimal' : undefined}
                   placeholder={original === null ? 'not found: type it, or leave empty' : undefined}
@@ -229,6 +245,7 @@ export function ReviewPanel({ step: s, executionId, onChanged }: { step: Executi
                 )}
 
                 {fromPicture.has(key) && <PictureMark id={`review-picture-${key}`} />}
+                {marks.has(key) && <FindingMark id={`review-finding-${key}`} text={marks.get(key)!} />}
                 {errors[key] && (
                   <span id={`review-error-${key}`} className="text-err">
                     {errors[key]}
@@ -271,11 +288,21 @@ function PictureMark({ id }: { id: string }) {
   )
 }
 
+/** What was found at one value (ADR 0091), next to it. */
+function FindingMark({ id, text }: { id: string; text: string }) {
+  return (
+    <span id={id} className="block text-warn">
+      {text}
+    </span>
+  )
+}
+
 /**
  * A list of rows under review (ADR 0067): a table with a box per cell, labelled "<list> row <n> <column>". Rows can't be added or removed; a cell a row
  * doesn't have is left blank and not editable.
  */
-function ReviewRows({ list, rows, texts, flags, errors, fromPicture, onText, onFlag }: {
+function ReviewRows({ marks, list, rows, texts, flags, errors, fromPicture, onText, onFlag }: {
+  marks: ReadonlyMap<string, string>
   list: string
   rows: Row[]
   texts: Record<string, string>
@@ -303,7 +330,10 @@ function ReviewRows({ list, rows, texts, flags, errors, fromPicture, onText, onF
         <tbody>
           {rows.map((row, i) => (
             <tr key={i} className="border-t border-line">
-              <td className="px-1.5 py-1 text-ink-3">{i + 1}</td>
+              <td className="px-1.5 py-1 text-ink-3">
+                {i + 1}
+                {marks.has(`${list}[${i}]`) && <FindingMark id={`review-finding-${list}[${i}]`} text={marks.get(`${list}[${i}]`)!} />}
+              </td>
               {columns.map((c) => {
                 const k = cellKey(list, i, c)
                 const label = `${list} row ${i + 1} ${c}`
@@ -320,11 +350,12 @@ function ReviewRows({ list, rows, texts, flags, errors, fromPicture, onText, onF
                           value={texts[k] ?? ''}
                           inputMode={typeof (cell ?? columnSample(rows, c)) === 'number' ? 'decimal' : undefined}
                           aria-invalid={errors[k] ? true : undefined}
-                          aria-describedby={fromPicture.has(k) ? `review-picture-${k}` : undefined}
+                          aria-describedby={[fromPicture.has(k) && `review-picture-${k}`, marks.has(k) && `review-finding-${k}`].filter(Boolean).join(' ') || undefined}
                           onChange={(ev) => onText(k, ev.target.value)}
                           className={cn('block w-full min-w-20 rounded border bg-surface px-1.5 py-0.5', errors[k] ? 'border-err' : 'border-line')}
                         />
                         {fromPicture.has(k) && <span id={`review-picture-${k}`} className="text-warn">From picture</span>}
+                        {marks.has(k) && <FindingMark id={`review-finding-${k}`} text={marks.get(k)!} />}
                         {errors[k] && <span className="text-err">{errors[k]}</span>}
                       </>
                     )}

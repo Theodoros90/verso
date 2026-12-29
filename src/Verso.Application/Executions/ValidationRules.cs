@@ -20,7 +20,7 @@ public static partial class ValidationRules
         var issues = new List<ValidationIssue>();
         foreach (var path in Strings(config, "required"))
         {
-            if (!DataPath.TryResolve(data, path, out var value) || IsEmpty(value))
+            if (IsMissing(data, path))
             {
                 issues.Add(new(path, "required", "missing or empty"));
             }
@@ -48,6 +48,12 @@ public static partial class ValidationRules
 
         return issues;
     }
+
+    /// <summary>No value, null, blank text or an empty list.</summary>
+    public static bool IsMissing(JsonElement data, string path) => !DataPath.TryResolve(data, path, out var value) || IsEmpty(value);
+
+    /// <summary>Whether <see cref="CheckType"/> knows the type.</summary>
+    public static bool HasType(string type) => type is "text" or "number" or "date" or "email" or "eu-vat" or "iban";
 
     /// <summary>Null when <paramref name="value"/> has the type, otherwise what was expected.</summary>
     public static string? CheckType(string type, JsonElement value)

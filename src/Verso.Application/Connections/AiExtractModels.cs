@@ -68,6 +68,22 @@ public sealed record AiPromptRequest(string ConnectionKey, string Model, string 
 }
 
 /// <summary>
+/// One model call of Check data with AI (ADR 0091): the author's notes, the kinds of problem to look for, the data at the chosen paths and what Verso's own
+/// rules already found. The data is customer data: never printed.
+/// </summary>
+public sealed record AiCheckRequest(string ConnectionKey, string Model, string Instructions, IReadOnlyList<string> Kinds, IReadOnlyList<PromptValue> Values, IReadOnlyList<DataFinding> Found, TimeSpan Timeout)
+{
+    /// <summary>The run and step that ask, for the connection's permissions and the audit (ADR 0087).</summary>
+    public AiUse? Use { get; init; }
+
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append(CultureInfo.InvariantCulture, $"ConnectionKey = {ConnectionKey}, Model = {Model}, Kinds = {Kinds?.Count ?? 0}, Values = [{Values?.Count ?? 0} redacted], Found = {Found?.Count ?? 0}, Timeout = {Timeout}");
+        return true;
+    }
+}
+
+/// <summary>
 /// The outcome of a model call. <see cref="Answer"/> is the model's JSON object (not yet checked by Verso): callers check it and never log it.
 /// <see cref="Message"/> is Verso's own wording for <see cref="Code"/>, never the server's text, the address or a secret.
 /// </summary>
@@ -159,6 +175,9 @@ public interface IAiExtract
 
     /// <summary>Asks the model the author's prompt; the result's answer is the model's JSON object (check it with <see cref="AiPromptStep.Check"/>).</summary>
     Task<AiExtractResult> PromptAsync(AiPromptRequest request, CancellationToken ct);
+
+    /// <summary>Asks the model what looks wrong in the data; the result's answer is the model's JSON object (read with <see cref="AiCheckStep.Read"/>).</summary>
+    Task<AiExtractResult> CheckAsync(AiCheckRequest request, CancellationToken ct);
 }
 
 /// <summary>Posts one JSON body with <c>HttpClient</c> (Infrastructure, Worker only) through the guards of every API call: https only, no redirects, no blocked addresses.</summary>

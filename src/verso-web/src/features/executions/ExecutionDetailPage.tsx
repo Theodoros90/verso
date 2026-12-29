@@ -11,6 +11,7 @@ import type { ExecutionDocumentDto, ExecutionDto, ExecutionEventDto, ExecutionIn
 import { formatRetention } from '@/lib/retention'
 import { cn } from '@/lib/utils'
 
+import { FindingList, type DataFinding } from './findings'
 import { ReviewPanel } from './ReviewPanel'
 import { DownloadButton } from './DownloadButton'
 import { formatBytes, formatDate, formatDateTime, formatDuration, runDuration, shortId, statusLabel, statusTone } from './format'
@@ -471,6 +472,19 @@ function ExtractFieldsResult({ result, prompt = false }: { result: unknown; prom
   )
 }
 
+/** What a Check data with AI step found (ADR 0091). "No problems found" is never shown as valid or approved: the model can miss some. */
+function CheckResult({ step: s }: { step: ExecutionStepDto }) {
+  const r = s.result as { findings?: DataFinding[]; model?: string } | null
+  const findings = r?.findings ?? []
+  return (
+    <div className="mt-1 text-xs text-ink-2">
+      {s.outputPort === 'clean' && <p className="m-0">No problems found. This doesn&rsquo;t prove that the data is right.</p>}
+      {findings.length > 0 && <FindingList label={`Problems found by ${s.title}`} findings={findings} />}
+      {r?.model && <p className="m-0 mt-0.5 text-ink-3">Checked by Verso&rsquo;s rules and {r.model}</p>}
+    </div>
+  )
+}
+
 /** What OCR did for a scanned document (ADR 0068): pages read, confidence, pages skipped or left out. Nothing for a digital document. */
 function OcrNote({ result }: { result: unknown }) {
   const pictures = (result as { pictures?: { sent?: number; leftOut?: number } | null } | null)?.pictures
@@ -605,6 +619,7 @@ function Step({ step: s, executionId, onChanged }: { step: ExecutionStepDto; exe
         {s.type === 'email-inbox' && <EmailInboxResult result={s.result} />}
         {s.type === 'ai-extract' && <ExtractFieldsResult result={s.result} />}
         {s.type === 'ai-prompt' && <ExtractFieldsResult result={s.result} prompt />}
+        {s.type === 'ai-check' && <CheckResult step={s} />}
         {s.type === 'ai-draft' && typeof (s.result as { text?: unknown } | null)?.text === 'string' && (
           <div className="mt-1 text-xs text-ink-2">
             <p className="m-0 text-ink-3">Draft{(s.result as { truncated?: boolean }).truncated ? ' (cut at the word limit)' : ''}, to be reviewed by a person:</p>

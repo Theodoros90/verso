@@ -54,6 +54,7 @@ public static class NodeCatalog
     public const string HumanReviewStep = "human-review";
     public const string AiDraft = "ai-draft";
     public const string AiPrompt = "ai-prompt";
+    public const string AiCheck = "ai-check";
     public const string LookupEnrich = "lookup-enrich";
     public const string Deduplicate = "deduplicate";
     public const string IfElse = "if-else";
@@ -1813,6 +1814,35 @@ public static class NodeCatalog
               "required": ["connection", "model", "prompt", "source", "answer", "review", "resultName"] }
             """,
             """{ "connection": "", "model": "", "prompt": "Summarise the message from {{customer.name}} in two sentences and say how urgent it is.\n\n{{message}}", "source": "none", "attachment": 1, "answer": "summary: text required\nurgency: choice(low, medium, high) required", "review": "always", "resultName": "answer", "timeoutSeconds": 60 }"""),
+        Node(AiCheck, "Check data with AI", "ai",
+            "Looks for missing, inconsistent or incorrect data. Verso checks your exact rules first, then an AI model points out what else looks wrong. It only reports: it never changes the data, and a person decides about every problem. 'No problems found' doesn't prove that the data is right.",
+            [In],
+            [
+                new PortDto(Executions.AiCheckStep.Clean, "No problems found", true), new PortDto(Executions.AiCheckStep.Issues, "Problems found", true),
+                new PortDto(Executions.AiCheckStep.Failed, "Failed", false),
+            ],
+            $$"""
+            { "type": "object",
+              "properties": {
+                "connection": { "type": "string", "title": "AI connection", "minLength": 2, "maxLength": 64, "pattern": "{{Escape(Connections.DatabaseServers.KeyPattern)}}", "x-widget": "ai-connection", "x-for-checks": true,
+                  "description": "The model server or AI provider, set up by an administrator in Configuration, Connections. A cloud provider receives the data outside the bank." },
+                "model": { "type": "string", "title": "Model", "minLength": 1, "maxLength": 100, "pattern": "{{Escape(Executions.ExtractFieldsStep.ModelPattern)}}", "x-widget": "ai-model",
+                  "description": "One of the connection's approved models." },
+                "data": { "type": "array", "title": "Data to check", "minItems": 1, "maxItems": {{Executions.AiCheckStep.MaxPaths}}, "description": "Fields, or whole groups and lists such as invoice or lines. Only these are sent, as they are.",
+                  "items": { "type": "string", "title": "Field or group", "pattern": "{{Escape(DataPathPattern)}}", "maxLength": 200, "x-widget": "data-path" } },
+                "rules": { "type": "string", "title": "Exact rules (one per line, optional)", "maxLength": {{Executions.DataRules.MaxLength}}, "x-widget": "multiline",
+                  "description": "Verso checks these itself, so use them for sums, dates and account numbers. Such as: required invoice.number / iban payment.iban / invoice.dueDate >= invoice.date / totals.gross = totals.net + totals.vat / totals.net = sum lines.amount within 0.01. Types: text, number, date, email, eu-vat, iban. Up to {{Executions.DataRules.MaxRules}}." },
+                "lookMissing": { "type": "boolean", "title": "AI looks for missing values" },
+                "lookInconsistent": { "type": "boolean", "title": "AI looks for values that contradict each other" },
+                "lookImplausible": { "type": "boolean", "title": "AI looks for values that don't make sense" },
+                "instructions": { "type": "string", "title": "Notes for the model (optional)", "maxLength": {{Executions.AiCheckStep.MaxInstructionsLength}}, "x-widget": "multiline",
+                  "description": "What is normal for this data, and what not to report. This helps against false alarms." },
+                "resultName": { "type": "string", "title": "Result name", "minLength": 1, "maxLength": 30, "pattern": "{{Escape(Executions.DatabaseQueryStep.ResultNamePattern)}}", "x-widget": "mono",
+                  "description": "The field of the data that gets the outcome and the number of problems, such as check. The model's wording stays in the step's result." },
+                "timeoutSeconds": { "type": "integer", "title": "Time limit (seconds)", "minimum": {{Executions.ExtractFieldsStep.MinTimeoutSeconds}}, "maximum": {{Executions.ExtractFieldsStep.MaxTimeoutSeconds}} } },
+              "required": ["connection", "model", "data", "resultName"] }
+            """,
+            """{ "connection": "", "model": "", "data": ["invoice", "customer", "lines", "totals"], "rules": "required invoice.number\ninvoice.dueDate >= invoice.date\ntotals.net = sum lines.amount within 0.01", "lookMissing": true, "lookInconsistent": true, "lookImplausible": true, "instructions": "", "resultName": "check", "timeoutSeconds": 60 }"""),
     ];
 
     public static NodeTypeDto? Find(string type) => All.FirstOrDefault(t => t.Type == type);

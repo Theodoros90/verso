@@ -364,6 +364,11 @@ public static class GraphValidator
                 issues.AddRange(AiPromptRules(definition, node, loops));
             }
 
+            if (type.Type == NodeCatalog.AiCheck)
+            {
+                issues.AddRange(AiCheckRules(definition, node, loops));
+            }
+
             if (type.Type == NodeCatalog.AiDraft && DraftReviewProblem(definition, node) is { } reviewProblem)
             {
                 issues.Add(new(Error, "draft.review_required", reviewProblem, NodeId: node.Id, Port: Executions.DraftTextStep.Drafted));
@@ -468,6 +473,13 @@ public static class GraphValidator
                 {
                     yield return new(Warning, "protect.password_used_elsewhere",
                         $"This prompt sends the generated PDF password ('{needle}') to the AI model. Remove '{resultName}' from the prompt.", NodeId: other.Id, Field: "prompt");
+                    continue;
+                }
+
+                if (other.Type == NodeCatalog.AiCheck && Executions.AiCheckStep.Paths(other.Config).Any(HoldsPassword))
+                {
+                    yield return new(Warning, "protect.password_used_elsewhere",
+                        $"This check sends the generated PDF password ('{needle}') to the AI model. Remove '{resultName}' from the data to check.", NodeId: other.Id, Field: "data");
                     continue;
                 }
 
@@ -756,6 +768,42 @@ public static class GraphValidator
         }
     }
 
+    /// <summary>
+    /// Check data with AI (ADR 0091): the model may be wrong, so 'issues' must lead straight to a Human review, of a group the step checked (to correct it) or
+    /// of the step's own outcome (to decide only).
+    /// </summary>
+    private static IEnumerable<WorkflowIssueDto> AiCheckRules(ParsedDefinition definition, WorkflowNode node, IReadOnlyList<LoopInfo> loops)
+    {
+        if (loops.Any(l => l.Body.Contains(node.Id)))
+        {
+            yield return new(Warning, "check.in_loop", "This step sends one request to the model for every item of the loop. A long list takes time and, with a cloud provider, costs money.", NodeId: node.Id);
+        }
+
+        if (string.IsNullOrWhiteSpace(Setting(node.Config, "rules")))
+        {
+            yield return new(Warning, "check.no_rules", "Only the AI model checks this data, and it can miss problems. Add exact rules for what must always be true.", NodeId: node.Id, Field: "rules");
+        }
+
+        if (definition.Edges.FirstOrDefault(e => e.Source == node.Id && e.SourcePort == Executions.AiCheckStep.Issues) is not { } edge)
+        {
+            yield break; // reported as an output that must be connected
+        }
+
+        var target = definition.Nodes.FirstOrDefault(n => n.Id == edge.Target);
+        var resultName = Setting(node.Config, "resultName");
+        var groups = Executions.AiCheckStep.Paths(node.Config).Select(p => p.Split('.')[0]).Distinct(StringComparer.Ordinal).ToList();
+        if (target?.Type != NodeCatalog.HumanReviewStep)
+        {
+            yield return new(Error, "check.review_required", "A person must decide about the problems: connect 'Problems found' straight to a Human review step.", NodeId: node.Id, Port: Executions.AiCheckStep.Issues);
+        }
+        else if (Setting(target.Config, "field") is var field && field != resultName && !groups.Contains(field))
+        {
+            yield return new(Error, "check.review_required",
+                $"The Human review after 'Problems found' must show data this step checked: set its 'Values to review' to {string.Join(", ", groups.Select(g => $"'{g}'"))}, or to '{resultName}' to decide without correcting.",
+                NodeId: node.Id, Port: Executions.AiCheckStep.Issues);
+        }
+    }
+
     /// <summary>A real Wait for event (ADR 0036): a timeout or an unusable key ends the run as Rejected when its output is not connected.</summary>
     private static string UnconnectedRealWait(PortDto port) => port.Id == Executions.WaitEventStep.Failed
         ? "A missing key, a list or a group will end the run as Rejected."
@@ -778,6 +826,7 @@ public static class GraphValidator
         (NodeCatalog.AiDraft, "failed") => "Data that can't give a fact (a missing value, a list or a group) will end the run as Rejected.",
         (NodeCatalog.AiPrompt, "needs-review") => "An incomplete or doubtful answer will end the run as Rejected. Connect it to a Human review so a person completes it.",
         (NodeCatalog.AiPrompt, "failed") => "A value the data doesn't have, or a document that can't be used, will end the run as Rejected.",
+        (NodeCatalog.AiCheck, "failed") => "Data that can't be checked (no value at all, or too long) will end the run as Rejected.",
         (NodeCatalog.ForEach, "empty") => "An empty list ends the run here: nothing is repeated.",
         (NodeCatalog.Deduplicate, "duplicate") => "Duplicate records end the run here.",
         (NodeCatalog.Deduplicate, "failed") => "A missing key, a list or a group will end the run as Rejected.",
@@ -1086,6 +1135,28 @@ public static class GraphValidator
                 if (factsText.Trim().Length > 0 && Executions.DraftTextStep.ParseFacts(factsText).Problem is { } factsProblem)
                 {
                     yield return new(Error, "config.invalid", factsProblem, NodeId: node.Id, Field: "facts"); // blank: reported once, by the schema check
+                }
+
+                break;
+
+            case NodeCatalog.AiCheck:
+                // Connection key, model, the paths' form and limits are checked by the schema; the review by AiCheckRules.
+                var checkedPaths = Executions.AiCheckStep.Paths(c);
+                if (Setting(c, "resultName") is var checkName && (checkName == "iteration" || checkedPaths.Any(p => p.Split('.')[0] == checkName)))
+                {
+                    yield return new(Error, "config.invalid", checkName == "iteration"
+                        ? "'iteration' is reserved for For each loops; choose another result name."
+                        : $"'{checkName}' is part of the data to check, which the outcome would replace. Choose another result name.", NodeId: node.Id, Field: "resultName");
+                }
+
+                if (Setting(c, "rules") is { Length: <= Executions.DataRules.MaxLength } rulesText && Executions.DataRules.Parse(rulesText).Problem is { } rulesProblem)
+                {
+                    yield return new(Error, "config.invalid", rulesProblem, NodeId: node.Id, Field: "rules");
+                }
+
+                if (Executions.AiCheckStep.Kinds(c).Count == 0)
+                {
+                    yield return new(Error, "config.invalid", "Choose at least one thing the AI looks for. For exact rules alone, use Validate data.", NodeId: node.Id, Field: "lookMissing");
                 }
 
                 break;
@@ -1805,7 +1876,7 @@ public static class GraphValidator
 
         var paths = node.Type switch
         {
-            NodeCatalog.QueryDatabase or NodeCatalog.RunCommand or NodeCatalog.FetchApi or NodeCatalog.CallSoap or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiDraft or NodeCatalog.AiPrompt => [Setting(c, "resultName")],
+            NodeCatalog.QueryDatabase or NodeCatalog.RunCommand or NodeCatalog.FetchApi or NodeCatalog.CallSoap or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiDraft or NodeCatalog.AiPrompt or NodeCatalog.AiCheck => [Setting(c, "resultName")],
             NodeCatalog.WaitEvent when Executions.WaitEventStep.Mode(c) == Executions.WaitEventStep.ModeReal =>
                 [Setting(c, "resultName") is { Length: > 0 } r ? r : Executions.WaitEventStep.DefaultResultName],
             NodeCatalog.LookupEnrich when Executions.LookupEnrichStep.Source(c) != Executions.LookupEnrichStep.SourceNone => [Setting(c, "destination")],

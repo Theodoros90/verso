@@ -24,6 +24,7 @@ export interface AiConnectionDto {
   answerPath: string
   allowPrompts: boolean
   allowPictures: boolean
+  allowChecks: boolean
 }
 
 export interface AiConnectionOptionDto {
@@ -36,6 +37,7 @@ export interface AiConnectionOptionDto {
   allowsMappings: boolean
   allowsPrompts: boolean
   allowsPictures: boolean
+  allowsChecks: boolean
 }
 
 export interface AiConnectionTestDto {
@@ -1057,6 +1059,7 @@ export interface SaveAiConnectionRequest {
   answerPath?: string | null
   allowPrompts?: boolean | null
   allowPictures?: boolean | null
+  allowChecks?: boolean | null
 }
 
 export interface SaveApiConnectionRequest {

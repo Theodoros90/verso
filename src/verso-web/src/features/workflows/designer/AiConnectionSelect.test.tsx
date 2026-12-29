@@ -11,9 +11,9 @@ const models = [{ name: 'gpt-main', label: 'Main', kind: 'standard' }]
 describe('AiConnectionSelect and AiModelSelect', () => {
   beforeEach(() => {
     vi.spyOn(aiConnectionsApi, 'listOptions').mockResolvedValue([
-      { key: 'bank-llm', name: 'Bank LLM', provider: 'self-hosted', models: [{ name: 'qwen', label: '', kind: 'standard' }], allWorkflows: true, workflowIds: [], allowsMappings: true, allowsPrompts: true, allowsPictures: true },
-      { key: 'azure-eu', name: 'Azure EU', provider: 'azure-openai', models, allWorkflows: false, workflowIds: ['w-1'], allowsMappings: false, allowsPrompts: false, allowsPictures: false },
-      { key: 'claude', name: 'Claude', provider: 'anthropic', models: [{ name: 'small', label: '', kind: 'reasoning', largeForms: false }, { name: 'large', label: '', kind: 'reasoning', largeForms: true, pictures: true }], allWorkflows: false, workflowIds: ['w-1'], allowsMappings: false, allowsPrompts: false, allowsPictures: true },
+      { key: 'bank-llm', name: 'Bank LLM', provider: 'self-hosted', models: [{ name: 'qwen', label: '', kind: 'standard' }], allWorkflows: true, workflowIds: [], allowsMappings: true, allowsPrompts: true, allowsPictures: true, allowsChecks: true },
+      { key: 'azure-eu', name: 'Azure EU', provider: 'azure-openai', models, allWorkflows: false, workflowIds: ['w-1'], allowsMappings: false, allowsPrompts: false, allowsPictures: false, allowsChecks: false },
+      { key: 'claude', name: 'Claude', provider: 'anthropic', models: [{ name: 'small', label: '', kind: 'reasoning', largeForms: false }, { name: 'large', label: '', kind: 'reasoning', largeForms: true, pictures: true }], allWorkflows: false, workflowIds: ['w-1'], allowsMappings: false, allowsPrompts: false, allowsPictures: true, allowsChecks: true },
     ])
     vi.spyOn(apiConnectionsApi, 'listOptions').mockResolvedValue([{ key: 'old', name: 'Old server', host: 'ai.bank.internal', allowsSending: false, allowsModifying: false }])
   })
@@ -53,6 +53,12 @@ describe('AiConnectionSelect and AiModelSelect', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('more than 16 fields')
     view.rerender(<AiConnectionSelect aria-label="AI" value="claude" onChange={vi.fn()} workflowId="w-1" fields={fields} model="large" />)
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('warns when the connection does not allow Check data with AI (ADR 0091)', async () => {
+    render(<AiConnectionSelect aria-label="AI" value="azure-eu" onChange={vi.fn()} workflowId="w-1" forChecks />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('does not allow Check data with AI')
+    expect(screen.getByText(/The data this step checks goes to Azure OpenAI/)).toBeInTheDocument()
   })
 
   it('warns when the connection or the model can not be sent page pictures (ADR 0090)', async () => {

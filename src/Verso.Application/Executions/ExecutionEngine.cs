@@ -397,7 +397,7 @@ public sealed partial class ExecutionEngine(
             {
                 await RestoreAsync(run, node, step, shutdown);
             }
-            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.RunCommand or NodeCatalog.CallProcedure or NodeCatalog.FetchApi or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiPrompt or NodeCatalog.WaitBranches or NodeCatalog.DeliverApi or NodeCatalog.CallSoap or NodeCatalog.RequestSignature or NodeCatalog.ProtectPdf)
+            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.RunCommand or NodeCatalog.CallProcedure or NodeCatalog.FetchApi or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiPrompt or NodeCatalog.AiCheck or NodeCatalog.WaitBranches or NodeCatalog.DeliverApi or NodeCatalog.CallSoap or NodeCatalog.RequestSignature or NodeCatalog.ProtectPdf)
             {
                 // A query read again (or an API fetched again) on resume can fail for reasons outside the run (the database is down, the row is gone). The step stays Succeeded
                 // (it did succeed); the run fails technically, so an operator retry resumes here and reads again.
@@ -500,8 +500,14 @@ public sealed partial class ExecutionEngine(
     /// </summary>
     private static JsonArray? FromPicture(Run run, Workflows.WorkflowNode review, string field)
     {
+        return FromStepBefore(run, review, n => n.Type == NodeCatalog.AiExtract && QuerySetting(n, "resultName") == field, "fromPicture");
+    }
+
+    /// <summary>A list from the result of the step that leads straight to a review, for this item. Null when no such step ran.</summary>
+    private static JsonArray? FromStepBefore(Run run, Workflows.WorkflowNode review, Func<Workflows.WorkflowNode, bool> isSource, string property)
+    {
         var sources = run.Plan.Definition.Edges.Where(e => e.Target == review.Id).Select(e => run.Plan.Node(e.Source))
-            .Where(n => n.Type == NodeCatalog.AiExtract && QuerySetting(n, "resultName") == field).Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
+            .Where(isSource).Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
         var step = run.Execution.Steps.FirstOrDefault(s => sources.Contains(s.NodeId) && s.Status == StepStatus.Succeeded && (s.Iteration == run.Iteration || s.Iteration == 0));
         if (step?.Result is null)
         {
@@ -510,7 +516,7 @@ public sealed partial class ExecutionEngine(
 
         try
         {
-            return (JsonNode.Parse(step.Result) as JsonObject)?["fromPicture"]?.DeepClone() as JsonArray;
+            return (JsonNode.Parse(step.Result) as JsonObject)?[property]?.DeepClone() as JsonArray;
         }
         catch (JsonException)
         {
@@ -557,6 +563,11 @@ public sealed partial class ExecutionEngine(
         if (FromPicture(run, node, field) is { Count: > 0 } fromPicture)
         {
             request["fromPicture"] = fromPicture; // names only, so the review can mark them (ADR 0090)
+        }
+
+        if (FromStepBefore(run, node, n => n.Type == NodeCatalog.AiCheck, "findings") is { Count: > 0 } findings)
+        {
+            request["findings"] = findings; // shown above the values, and marked at their fields (ADR 0091)
         }
 
         step.Start(now);
@@ -843,6 +854,7 @@ public sealed partial class ExecutionEngine(
         or (NodeCatalog.AiClassify, ClassifyDocumentStep.Failed or ClassifyDocumentStep.Unsure)
         or (NodeCatalog.AiDraft, DraftTextStep.Failed)
         or (NodeCatalog.AiPrompt, AiPromptStep.Failed or AiPromptStep.NeedsReview)
+        or (NodeCatalog.AiCheck, AiCheckStep.Failed)
         or (NodeCatalog.LookupEnrich, "failed" or "missing")
         or (NodeCatalog.Deduplicate, "failed")
         or (NodeCatalog.AssemblePack, "failed")
@@ -1109,6 +1121,7 @@ public sealed partial class ExecutionEngine(
         NodeCatalog.AiClassify => ClassifyDocumentAsync(run, node, ct),
         NodeCatalog.AiDraft => DraftTextAsync(run, node, ct),
         NodeCatalog.AiPrompt => RunPromptAsync(run, node, ct),
+        NodeCatalog.AiCheck => CheckDataAsync(run, node, ct),
         NodeCatalog.PrintQueue => PrintQueueAsync(run, node, ct),
         NodeCatalog.UploadSftp => UploadSftpStep.IsReal(node.Config) ? UploadSftpAsync(run, node, ct) : Task.FromResult(UploadSftp(node)),
         NodeCatalog.WriteMetadata => WriteMetadataAsync(run, node, ct),
@@ -2747,6 +2760,73 @@ public sealed partial class ExecutionEngine(
             characters = document?.Characters, pages = document?.Pages, truncated = document?.Truncated ?? false, ocr = OcrResult(document?.Ocr), fields = answer, issues,
         });
     }
+
+    /// <summary>
+    /// Check data with AI (ADR 0091): Verso checks the author's exact rules, then the model looks at the data at the chosen paths. Any finding: 'issues', which
+    /// leads to a Human review; none, from a complete answer: 'clean'. No data, too much data or a refusal: 'failed'. The data is never changed; only
+    /// { outcome, count } is merged under the result name, so no later step can use the model's wording. The findings are kept in the step result.
+    /// </summary>
+    private async Task<Outcome> CheckDataAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        var paths = AiCheckStep.Paths(node.Config);
+        var kinds = AiCheckStep.Kinds(node.Config);
+        var (rules, rulesProblem) = DataRules.Parse(QuerySetting(node, "rules"));
+        if ((AiCheckStep.PathsProblem(paths) ?? rulesProblem ?? (kinds.Count == 0 ? "The model has nothing to look for." : null)) is { } problem)
+        {
+            throw new StepException("check.bad_settings", problem, retryable: false); // checked at publish: only a definition changed outside Verso gets here
+        }
+
+        EnsureRecord(run.Data, "check.data_not_object");
+        var findings = DataRules.Check(rules, run.Data);
+        var (values, unusable) = AiCheckStep.Resolve(paths, run.Data);
+        if (unusable.Count > 0)
+        {
+            return new Outcome(AiCheckStep.Failed, new { rules = rules.Count, findings, issues = unusable });
+        }
+
+        var connection = QuerySetting(node, "connection");
+        var model = QuerySetting(node, "model");
+        var timeout = TimeSpan.FromSeconds(Math.Clamp(QueryNumber(node, "timeoutSeconds", ExtractFieldsStep.DefaultTimeoutSeconds), ExtractFieldsStep.MinTimeoutSeconds, ExtractFieldsStep.MaxTimeoutSeconds));
+        AiExtractResult answered;
+        try
+        {
+            answered = await aiExtract.CheckAsync(new AiCheckRequest(connection, model, QuerySetting(node, "instructions"), kinds, values, findings, timeout) { Use = Use(AiUse.CheckData, run, node) }, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new StepException("api.unreachable", AiExtractMessages.For("api.unreachable"), retryable: false); // unexpected; its text is not kept
+        }
+
+        if (answered.Declined)
+        {
+            return new Outcome(AiCheckStep.Failed, DeclinedResult(connection, model, answered));
+        }
+
+        if (!answered.Ok)
+        {
+            throw new StepException(answered.Code!, answered.Message ?? AiExtractMessages.For(answered.Code!), answered.Retryable);
+        }
+
+        var (suggested, total) = AiCheckStep.Read(answered.Answer!.Value, paths, run.Data);
+        if (suggested is null)
+        {
+            throw new StepException("ai.bad_answer", AiExtractMessages.For("ai.bad_answer"), retryable: false); // never taken as "nothing found"
+        }
+
+        var count = findings.Count + total;
+        findings = [.. findings, .. suggested]; // a new list: the request keeps the one it was given
+        var outcome = count == 0 ? AiCheckStep.Clean : AiCheckStep.Issues;
+        run.Data = WithResult(run.Data, QuerySetting(node, "resultName"), CheckSummary(outcome, count), "check.data_not_object");
+        var issues = total > suggested.Count
+            ? new[] { new ExtractIssue(null, "check.more_findings", $"The model gave {total} findings; the first {suggested.Count} are kept.") }
+            : [];
+        return new Outcome(outcome, new
+        {
+            connection, provider = answered.Provider, model, durationMs = answered.DurationMs, tokens = TokensOf(answered), paths, rules = rules.Count, count, findings, issues,
+        });
+    }
+
+    private static JsonObject CheckSummary(string outcome, int count) => new() { ["outcome"] = outcome, ["count"] = count };
 
     /// <summary>Who asks the model, for the AI connection's permissions and the audit of requests that leave the bank (ADR 0087).</summary>
     private static AiUse Use(string feature, Run run, Workflows.WorkflowNode node) =>
@@ -5139,6 +5219,14 @@ public sealed partial class ExecutionEngine(
                 ?? throw new StepException("prompt.restore", $"Step '{node.Title}' got an answer before, but it can't be found in its result.", retryable: false),
                 "prompt.data_not_object");
         }
+        else if (node.Type == NodeCatalog.AiCheck && step.OutputPort is AiCheckStep.Clean or AiCheckStep.Issues)
+        {
+            // The model is never asked twice (ADR 0091): the outcome and the number of findings are in the step's result.
+            var count = step.Result is null ? null : JsonNode.Parse(step.Result)?["count"]?.GetValue<int>();
+            run.Data = WithResult(run.Data, QuerySetting(node, "resultName"), CheckSummary(step.OutputPort, count
+                ?? throw new StepException("check.restore", $"Step '{node.Title}' checked the data before, but its result can't be found.", retryable: false)),
+                "check.data_not_object");
+        }
 
     }
 
@@ -5325,6 +5413,10 @@ public sealed partial class ExecutionEngine(
                 break;
             case (NodeCatalog.AiPrompt, AiPromptStep.Failed):
                 execution.Reject("data.prompt_invalid", $"The data or the document can't be used in step '{last.Title}' (see its issues).", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
+            case (NodeCatalog.AiCheck, AiCheckStep.Failed):
+                execution.Reject("data.check_invalid", $"The data can't be checked in step '{last.Title}' (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
             case (NodeCatalog.AiPrompt, AiPromptStep.NeedsReview):

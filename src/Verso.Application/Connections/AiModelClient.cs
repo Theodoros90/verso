@@ -17,6 +17,7 @@ public sealed record AiUse(string Feature, string EntityType, string EntityId, G
     public const string ClassifyDocument = "classify-document";
     public const string DraftText = "draft-text";
     public const string RunPrompt = "run-prompt";
+    public const string CheckData = "check-data";
     public const string SuggestMappings = "suggest-mappings";
     public const string Assistant = "assistant";
     public const string TestConnection = "test-connection";
@@ -204,6 +205,7 @@ public sealed class AiModelClient(
         AiUse.Assistant => c.AllowAssistant,
         AiUse.ExtractFields or AiUse.ClassifyDocument or AiUse.DraftText => AllowsWorkflow(c, use, cloud),
         AiUse.RunPrompt => c.AllowPrompts && AllowsWorkflow(c, use, cloud), // a prompt can send any field, so the workflow alone is not enough (ADR 0089)
+        AiUse.CheckData => c.AllowChecks && AllowsWorkflow(c, use, cloud), // a check usually sends whole records (ADR 0091)
         _ => false,
     };
 

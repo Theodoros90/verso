@@ -173,6 +173,9 @@ namespace Verso.Infrastructure.Persistence.Migrations
                     b.Property<bool>("AllowAssistant")
                         .HasColumnType("bit");
 
+                    b.Property<bool>("AllowChecks")
+                        .HasColumnType("bit");
+
                     b.Property<bool>("AllowMappings")
                         .HasColumnType("bit");
 

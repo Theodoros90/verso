@@ -54,10 +54,10 @@ public sealed class AiConnectionApiTests(MigratedDatabaseFixture fixture) : IDis
     public async Task A_self_hosted_connection_allows_everything_and_a_cloud_one_nothing_until_an_administrator_says_so()
     {
         var local = await CreateAsync(Body(UniqueKey()));
-        Assert.True(local.GetProperty("allWorkflows").GetBoolean() && local.GetProperty("allowMappings").GetBoolean() && local.GetProperty("allowAssistant").GetBoolean() && local.GetProperty("allowPrompts").GetBoolean() && local.GetProperty("allowPictures").GetBoolean());
+        Assert.True(local.GetProperty("allWorkflows").GetBoolean() && local.GetProperty("allowMappings").GetBoolean() && local.GetProperty("allowAssistant").GetBoolean() && local.GetProperty("allowPrompts").GetBoolean() && local.GetProperty("allowPictures").GetBoolean() && local.GetProperty("allowChecks").GetBoolean());
 
         var cloud = await CreateAsync(Body(UniqueKey(), azure: true));
-        Assert.False(cloud.GetProperty("allowPictures").GetBoolean() || cloud.GetProperty("allowPrompts").GetBoolean() || cloud.GetProperty("allWorkflows").GetBoolean() || cloud.GetProperty("allowMappings").GetBoolean() || cloud.GetProperty("allowAssistant").GetBoolean());
+        Assert.False(cloud.GetProperty("allowChecks").GetBoolean() || cloud.GetProperty("allowPictures").GetBoolean() || cloud.GetProperty("allowPrompts").GetBoolean() || cloud.GetProperty("allWorkflows").GetBoolean() || cloud.GetProperty("allowMappings").GetBoolean() || cloud.GetProperty("allowAssistant").GetBoolean());
         Assert.Empty(cloud.GetProperty("workflows").EnumerateArray());
         Assert.Equal("bank-ai.openai.azure.com", cloud.GetProperty("address").GetString());
         Assert.Equal("EU Data Zone", cloud.GetProperty("processingLocation").GetString());
@@ -336,7 +336,7 @@ public sealed class AiConnectionApiTests(MigratedDatabaseFixture fixture) : IDis
         (body["allWorkflows"], body["workflowIds"], body["allowPictures"]) = (false, new[] { await WorkflowIdAsync() }, true);
         var created = await CreateAsync(body);
         Assert.True(created.GetProperty("allowPictures").GetBoolean() && created.GetProperty("models")[0].GetProperty("pictures").GetBoolean());
-        Assert.False(created.GetProperty("allowPrompts").GetBoolean());
+        Assert.False(created.GetProperty("allowPrompts").GetBoolean() || created.GetProperty("allowChecks").GetBoolean());
 
         var option = (await _client.GetFromJsonAsync<JsonElement>("/api/v1/ai-connection-options")).EnumerateArray().Single(o => o.GetProperty("key").GetString() == key);
         Assert.True(option.GetProperty("allowsPictures").GetBoolean() && option.GetProperty("models")[0].GetProperty("pictures").GetBoolean());

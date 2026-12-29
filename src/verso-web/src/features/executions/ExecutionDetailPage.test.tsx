@@ -649,6 +649,37 @@ describe('Execution detail', () => {
     expect(box.tagName).toBe('TEXTAREA')
     expect(box).toHaveValue(draft)
   })
+  it('shows what Check data with AI found, above the review and at its values (ADR 0091)', async () => {
+    const findings = [
+      { field: 'invoice.dueDate', otherField: 'invoice.date', kind: 'inconsistent', source: 'rule', explanation: 'Does not hold: invoice.dueDate >= invoice.date (rule line 2)', fieldKnown: true },
+      { field: 'invoice.lines[0].unit', otherField: null, kind: 'implausible', source: 'model', explanation: 'Electricity is not sold by the month.', fieldKnown: true },
+      { field: 'payer', otherField: null, kind: 'missing', source: 'model', explanation: 'No payer.', fieldKnown: false },
+    ]
+    stubApi(
+      execution('AwaitingApproval', [
+        step('first', 'ai-check', 'Succeeded', { title: 'First check', outputPort: 'clean', result: { model: 'm1', count: 0, findings: [], issues: [] } as never }),
+        step('check', 'ai-check', 'Succeeded', { title: 'Check data', outputPort: 'issues', result: { model: 'm1', count: 3, findings, issues: [] } as never }),
+        step('review', 'human-review', 'Waiting', {
+          title: 'Decide',
+          result: { reviewer: 'operator', field: 'invoice', values: { date: '2026-11-02', dueDate: '2026-10-02', number: 'INV-1', lines: [{ unit: 'month' }] }, findings } as never,
+        }),
+      ]),
+      [],
+    )
+    open()
+
+    expect(await screen.findByText(/No problems found\. This doesn.t prove/)).toBeInTheDocument()
+    expect(within(screen.getByRole('list', { name: 'Problems found by Check data' })).getAllByRole('listitem')).toHaveLength(3)
+    const panel = within(screen.getByTestId('review-panel'))
+    const items = within(panel.getByRole('list', { name: 'Problems found in the data' })).getAllByRole('listitem').map((i) => i.textContent)
+    expect(items[0]).toContain('Exact rule')
+    expect(items[1]).toMatch(/lines row 1 unit.*Suggested by AI: may be wrong/)
+    expect(items[2]).toContain('(not a field of the data)')
+    expect(panel.getByLabelText('dueDate')).toHaveAccessibleDescription('Inconsistent')
+    expect(panel.getByLabelText('date')).toHaveAccessibleDescription('Inconsistent')
+    expect(panel.getByLabelText('lines row 1 unit')).toHaveAccessibleDescription('Looks wrong (AI, may be wrong)')
+    expect(panel.getByLabelText('number')).not.toHaveAccessibleDescription()
+  })
   it('shows the answer of a Run AI prompt step', async () => {
     stubApi(
       execution('Succeeded', [

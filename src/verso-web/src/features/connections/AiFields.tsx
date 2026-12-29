@@ -135,6 +135,8 @@ export interface AiForm {
   allowPrompts: boolean
   /** Their Extract fields steps may also send pictures of scanned pages (ADR 0090). */
   allowPictures: boolean
+  /** The same workflows may also use Check data with AI, which usually sends whole records (ADR 0091). */
+  allowChecks: boolean
   /** A permission was changed in this dialog. Only then are they sent; otherwise the server keeps the saved ones (or the provider's defaults). */
   permissionsTouched: boolean
 }
@@ -153,7 +155,7 @@ export function outsideEu(form: Pick<AiForm, 'provider' | 'address' | 'models'>)
 /** What a new connection of a provider allows, as the server does it: the bank's own server everything, a cloud provider nothing. */
 const defaults = (provider: AiProvider) => {
   const local = !isCloudProvider(provider)
-  return { scope: local ? ('all' as const) : ('none' as const), workflowIds: [], allowMappings: local, allowAssistant: local, allowPrompts: local, allowPictures: local, permissionsTouched: false }
+  return { scope: local ? ('all' as const) : ('none' as const), workflowIds: [], allowMappings: local, allowAssistant: local, allowPrompts: local, allowPictures: local, allowChecks: local, permissionsTouched: false }
 }
 
 export const blankAi: AiForm = {
@@ -179,6 +181,7 @@ export const toAiForm = (c: AiConnectionDto): AiForm => ({
   allowAssistant: c.allowAssistant,
   allowPrompts: c.allowPrompts,
   allowPictures: c.allowPictures,
+  allowChecks: c.allowChecks,
   permissionsTouched: false,
 })
 
@@ -260,6 +263,7 @@ export function aiBody(form: AiForm, name: string) {
     allowAssistant: touched ? form.allowAssistant : null,
     allowPrompts: touched ? form.allowPrompts : null,
     allowPictures: touched ? form.allowPictures : null,
+    allowChecks: touched ? form.allowChecks : null,
   }
 }
 
@@ -510,6 +514,15 @@ export function AiFields({ form, errors, existing, onChange }: {
               onChange={(allowPrompts) => permit({ allowPrompts })}
             />
             <ConfirmedSwitch
+              checked={form.allowChecks}
+              label="Allow Check data with AI in those workflows"
+              groupLabel="Confirm Check data with AI"
+              question={`Authors of the workflows chosen above choose the data to check, which is often the whole record with names, addresses and account numbers. It goes to ${providerName}, outside the bank. Nothing is masked. Each request is recorded in the audit.`}
+              allow="Allow Check data with AI"
+              keep="Keep it off"
+              onChange={(allowChecks) => permit({ allowChecks })}
+            />
+            <ConfirmedSwitch
               checked={form.allowPictures}
               label="Allow page pictures in those workflows"
               groupLabel="Confirm page pictures"
@@ -540,6 +553,7 @@ export function AiFields({ form, errors, existing, onChange }: {
         ) : (
           <>
             <Switch checked={form.allowPrompts} onCheckedChange={(allowPrompts) => permit({ allowPrompts })} label="Allow Run AI prompt in those workflows" />
+            <Switch checked={form.allowChecks} onCheckedChange={(allowChecks) => permit({ allowChecks })} label="Allow Check data with AI in those workflows" />
             {form.provider !== 'custom-rest' && <Switch checked={form.allowPictures} onCheckedChange={(allowPictures) => permit({ allowPictures })} label="Allow page pictures in those workflows" />}
             <Switch checked={form.allowMappings} onCheckedChange={(allowMappings) => permit({ allowMappings })} label="Allow Suggest mappings" />
             <Switch checked={form.allowAssistant} onCheckedChange={(allowAssistant) => permit({ allowAssistant })} label="Allow the Assistant" />

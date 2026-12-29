@@ -47,13 +47,15 @@ export function countSchemaProperties(fields: string): number {
  * not in the list stays selected and is marked. Says when text will leave the bank, and warns when the connection doesn't allow this use.
  * `workflowId`: the workflow that will run the step; `forMappings`: Suggest mappings asks, not a step.
  */
-export function AiConnectionSelect({ value, onChange, workflowId, forMappings = false, forPrompts = false, withPictures = false, fields = '', model = '', ...rest }: Omit<ComponentProps<typeof Select>, 'value' | 'onChange'> & {
+export function AiConnectionSelect({ value, onChange, workflowId, forMappings = false, forPrompts = false, forChecks = false, withPictures = false, fields = '', model = '', ...rest }: Omit<ComponentProps<typeof Select>, 'value' | 'onChange'> & {
   value: string
   onChange: (v: string) => void
   workflowId?: string
   forMappings?: boolean
   /** A Run AI prompt step: the connection must also allow prompts (ADR 0089). */
   forPrompts?: boolean
+  /** A Check data with AI step: the connection must also allow data checks (ADR 0091). */
+  forChecks?: boolean
   /** An Extract fields step that also reads handwriting: the connection must allow pictures and the model must read them (ADR 0090). */
   withPictures?: boolean
   /** The field list of an Extract fields or Run AI prompt step, to warn about one the provider won't take. */
@@ -68,7 +70,7 @@ export function AiConnectionSelect({ value, onChange, workflowId, forMappings = 
   const known = selected !== undefined || older.some((o) => o.key === value)
   const cloud = selected !== undefined && isCloudProvider(selected.provider)
   const notAllowed = selected !== undefined && (forMappings ? !selected.allowsMappings : workflowId !== undefined && !selected.allWorkflows && !selected.workflowIds.includes(workflowId))
-  const promptsOff = forPrompts && selected !== undefined && !selected.allowsPrompts
+  const stepOff = selected === undefined ? null : forPrompts && !selected.allowsPrompts ? 'Run AI prompt' : forChecks && !selected.allowsChecks ? 'Check data with AI' : null
   const chosen = selected?.models.find((m) => m.name === model)
   const pictures = !withPictures || !known ? null
     : !selected ? 'An API connection of the older setup can’t send pictures. Choose an AI connection'
@@ -82,7 +84,7 @@ export function AiConnectionSelect({ value, onChange, workflowId, forMappings = 
   const tooMany = limit !== null && countSchemaProperties(fields) > limit
   return (
     <div className="flex flex-col gap-1">
-      <Select {...rest} aria-describedby={failed || cloud || notAllowed || promptsOff || pictures ? noteId : undefined} value={value} onChange={(e) => onChange(e.target.value)}>
+      <Select {...rest} aria-describedby={failed || cloud || notAllowed || stepOff || pictures ? noteId : undefined} value={value} onChange={(e) => onChange(e.target.value)}>
         <option value="">{ai === null ? 'Loading…' : 'Choose a connection…'}</option>
         {value && !known && <option value={value}>{ai === null ? value : `Unknown connection (${value})`}</option>}
         {list.map((o) => (
@@ -100,7 +102,7 @@ export function AiConnectionSelect({ value, onChange, workflowId, forMappings = 
         {failed && <p role="alert" className="text-xs text-err">The connections could not be loaded.</p>}
         {cloud && (
           <p className="text-xs text-warn">
-            {forMappings ? 'The field names go' : withPictures ? 'The text this step reads and pictures of scanned pages go' : 'The text this step reads goes'} to {aiProviderName(selected.provider)}, outside the bank{forMappings ? '' : ', without masking'}.
+            {forMappings ? 'The field names go' : withPictures ? 'The text this step reads and pictures of scanned pages go' : forChecks ? 'The data this step checks goes' : 'The text this step reads goes'} to {aiProviderName(selected.provider)}, outside the bank{forMappings ? '' : ', without masking'}.
           </p>
         )}
         {notAllowed && (
@@ -108,9 +110,9 @@ export function AiConnectionSelect({ value, onChange, workflowId, forMappings = 
             This connection does not allow {forMappings ? 'Suggest mappings' : 'this workflow'}. An administrator can allow it in Configuration, Connections; until then {forMappings ? 'requests fail' : 'runs fail at this step'}.
           </p>
         )}
-        {promptsOff && !notAllowed && (
+        {stepOff && !notAllowed && (
           <p role="alert" className="text-xs text-err">
-            This connection does not allow Run AI prompt. An administrator can allow it in Configuration, Connections; until then runs fail at this step.
+            This connection does not allow {stepOff}. An administrator can allow it in Configuration, Connections; until then runs fail at this step.
           </p>
         )}
         {pictures && !notAllowed && <p role="alert" className="text-xs text-err">{pictures}; until then runs fail at this step.</p>}

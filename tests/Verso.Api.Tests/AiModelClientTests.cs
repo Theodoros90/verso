@@ -48,6 +48,7 @@ public sealed class AiModelClientTests(MigratedDatabaseFixture fixture)
         AiUse.ClassifyDocument => ClassifyDocumentStep.RequestBody(model, [new("invoice", "An invoice"), new("letter", "")], Marker),
         AiUse.DraftText => DraftTextStep.RequestBody(model, "Write a note.", [new("total", Marker)], 50),
         AiUse.RunPrompt => AiPromptStep.RequestBody(model, "Rate {{note}}.", AiPromptStep.ParseAnswer("urgency: choice(low, high) required").Items, [new("note", "\"" + Marker + "\"")], Marker),
+        AiUse.CheckData => AiCheckStep.RequestBody(model, "", ["missing"], [new("note", "\"" + Marker + "\"")], []),
         AiUse.SuggestMappings => MappingSuggest.RequestBody(model, ["inv_no"], ["invoice.number"]),
         _ => AssistantPrompt.RequestBody(model, "{}", [], Marker),
     };
@@ -65,7 +66,7 @@ public sealed class AiModelClientTests(MigratedDatabaseFixture fixture)
             "AI " + key, address ?? (provider == AiProviders.AzureOpenAi ? "bank-ai.openai.azure.com" : "https://ai.bank.example/v1"), authType,
             entra ? "11111111-1111-1111-1111-111111111111" : "", entra ? "22222222-2222-2222-2222-222222222222" : rest?.Header ?? "",
             $$"""[{ "name": "m-1", "label": "Model", "kind": "{{kind}}", "pictures": {{(pictures ? "true" : "false")}} }]""", provider == AiProviders.AzureOpenAi ? "EU Data Zone" : "", rest?.Template ?? "", rest?.Path ?? "");
-        var connection = AiConnection.Create(key, provider, content, permissions ?? new AiConnectionPermissions(false, Workflow.ToString("D"), true, true, true), "tests", now);
+        var connection = AiConnection.Create(key, provider, content, permissions ?? new AiConnectionPermissions(false, Workflow.ToString("D"), true, true, true, AllowChecks: true), "tests", now);
         if (authType != AiProviders.None)
         {
             connection.SetSecret(stored ?? Protector.Protect(Secret, AiConnectionContexts.For(key)), "tests", now);
@@ -101,7 +102,7 @@ public sealed class AiModelClientTests(MigratedDatabaseFixture fixture)
         return [.. rows.Select(r => (r.Action, r.Details ?? ""))];
     }
 
-    public static TheoryData<string> Features => [AiUse.ExtractFields, AiUse.ClassifyDocument, AiUse.DraftText, AiUse.RunPrompt, AiUse.SuggestMappings, AiUse.Assistant];
+    public static TheoryData<string> Features => [AiUse.ExtractFields, AiUse.ClassifyDocument, AiUse.DraftText, AiUse.RunPrompt, AiUse.CheckData, AiUse.SuggestMappings, AiUse.Assistant];
 
     [Theory]
     [MemberData(nameof(Features))]
@@ -259,6 +260,8 @@ public sealed class AiModelClientTests(MigratedDatabaseFixture fixture)
     [InlineData("assistant", "ai.use_not_allowed")]
     [InlineData("prompts", "ai.use_not_allowed")]
     [InlineData("prompts-other-workflow", "ai.use_not_allowed")]
+    [InlineData("checks", "ai.use_not_allowed")]
+    [InlineData("checks-other-workflow", "ai.use_not_allowed")]
     [InlineData("model", "ai.model_not_allowed")]
     [InlineData("schema", "ai.schema_too_large")]
     [InlineData("inactive", "api.connection_unavailable")]
@@ -267,7 +270,7 @@ public sealed class AiModelClientTests(MigratedDatabaseFixture fixture)
     [InlineData("nothing-wrong", "api.secret_unreadable")]
     public async Task Each_control_refuses_on_its_own_before_the_secret_and_sends_nothing(string control, string code)
     {
-        var mine = new AiConnectionPermissions(false, Workflow.ToString("D"), true, true, true);
+        var mine = new AiConnectionPermissions(false, Workflow.ToString("D"), true, true, true, AllowChecks: true);
         var key = await ConnectionAsync(
             provider: control == "self-hosted-azure" ? AiProviders.SelfHosted : AiProviders.AzureOpenAi,
             address: control switch { "address" => "evil.example", "self-hosted-azure" => "https://bank-ai.cognitiveservices.azure.com/openai/v1", _ => null },
@@ -277,6 +280,7 @@ public sealed class AiModelClientTests(MigratedDatabaseFixture fixture)
                 "mappings" => mine with { AllowMappings = false },
                 "assistant" => mine with { AllowAssistant = false },
                 "prompts" => mine with { AllowPrompts = false }, // the workflow is on the list, which is not enough (ADR 0089)
+                "checks" => mine with { AllowChecks = false }, // nor is Run AI prompt's permission (ADR 0091)
                 _ => mine,
             },
             active: control != "inactive", stored: "not-a-protected-value");
@@ -288,6 +292,8 @@ public sealed class AiModelClientTests(MigratedDatabaseFixture fixture)
             "mappings" => Use(AiUse.SuggestMappings),
             "assistant" => Use(AiUse.Assistant),
             "prompts" => Use(AiUse.RunPrompt),
+            "checks" => Use(AiUse.CheckData),
+            "checks-other-workflow" => Use(AiUse.CheckData, Guid.NewGuid()),
             "prompts-other-workflow" => Use(AiUse.RunPrompt, Guid.NewGuid()),
             _ => Use(AiUse.ExtractFields),
         };

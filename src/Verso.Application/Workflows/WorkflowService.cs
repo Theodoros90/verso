@@ -551,7 +551,7 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
             })
             .ToList();
         // The provider of each AI connection the AI steps name (ADR 0087); none for an API connection of the older setup.
-        var aiKeys = parsed.Nodes.Where(n => n.Type is NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiDraft or NodeCatalog.AiPrompt)
+        var aiKeys = parsed.Nodes.Where(n => n.Type is NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiDraft or NodeCatalog.AiPrompt or NodeCatalog.AiCheck)
             .Select(n => n.Config.TryGetProperty("connection", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null).Where(k => k is not null).Distinct().ToList();
         var aiProviders = aiKeys.Count == 0 ? [] : await db.AiConnections.AsNoTracking().Where(c => aiKeys.Contains(c.Key)).ToDictionaryAsync(c => c.Key, c => c.Provider, StringComparer.OrdinalIgnoreCase, ct);
         string? ProviderOf(WorkflowNode n) => n.Config.TryGetProperty("connection", out var c) && c.ValueKind == JsonValueKind.String ? aiProviders.GetValueOrDefault(c.GetString()!) : null;
@@ -608,6 +608,18 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                     nodeId = n.Id, connection = Text("connection"), provider = ProviderOf(n), model = Text("model"), prompt = Text("prompt"),
                     paths = Executions.AiPromptStep.ParsePrompt(Text("prompt")).Paths, source = Text("source"),
                     answer = Executions.AiPromptStep.ParseAnswer(Text("answer")).Items.Select(f => new { name = f.Name, type = f.Type }).ToList(), review = Text("review"),
+                };
+            })
+            .ToList();
+        // Check data with AI steps (ADR 0091): which data paths the model may see, what it looks for, the exact rules and the author's notes.
+        var aiChecks = parsed.Nodes.Where(n => n.Type == NodeCatalog.AiCheck)
+            .Select(n =>
+            {
+                string Text(string name) => n.Config.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
+                return new
+                {
+                    nodeId = n.Id, connection = Text("connection"), provider = ProviderOf(n), model = Text("model"), paths = Executions.AiCheckStep.Paths(n.Config),
+                    rules = Executions.DataRules.Parse(Text("rules")).Rules.Select(r => r.Text).ToList(), looksFor = Executions.AiCheckStep.Kinds(n.Config), instructions = Text("instructions"),
                 };
             })
             .ToList();
@@ -963,6 +975,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (aiPrompts.Count > 0)
         {
             details["aiPrompts"] = aiPrompts;
+        }
+
+        if (aiChecks.Count > 0)
+        {
+            details["aiChecks"] = aiChecks;
         }
 
         if (aiDrafts.Count > 0)

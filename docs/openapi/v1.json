@@ -9408,7 +9408,8 @@
           "requestTemplate",
           "answerPath",
           "allowPrompts",
-          "allowPictures"
+          "allowPictures",
+          "allowChecks"
         ],
         "type": "object",
         "properties": {
@@ -9485,6 +9486,9 @@
           },
           "allowPictures": {
             "type": "boolean"
+          },
+          "allowChecks": {
+            "type": "boolean"
           }
         }
       },
@@ -9498,7 +9502,8 @@
           "workflowIds",
           "allowsMappings",
           "allowsPrompts",
-          "allowsPictures"
+          "allowsPictures",
+          "allowsChecks"
         ],
         "type": "object",
         "properties": {
@@ -9534,6 +9539,9 @@
             "type": "boolean"
           },
           "allowsPictures": {
+            "type": "boolean"
+          },
+          "allowsChecks": {
             "type": "boolean"
           }
         }
@@ -14405,6 +14413,12 @@
             ]
           },
           "allowPictures": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "allowChecks": {
             "type": [
               "null",
               "boolean"

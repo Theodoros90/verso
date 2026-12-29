@@ -121,11 +121,11 @@ public static partial class AiPromptStep
                 continue;
             }
 
-            try
+            if (Encode(value) is { } json)
             {
-                values.Add(new PromptValue(path, JsonSerializer.Serialize(value, Plain).Replace("<", "\\u003c", StringComparison.Ordinal)));
+                values.Add(new PromptValue(path, json));
             }
-            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or JsonException)
+            else
             {
                 issues.Add(new ExtractIssue(path, "prompt.value_invalid", $"The value at '{path}' holds text that can't be sent (an incomplete Unicode character)."));
             }
@@ -137,6 +137,19 @@ public static partial class AiPromptStep
         }
 
         return (values, issues);
+    }
+
+    /// <summary>A value as JSON for the user message, with '&lt;' escaped so it can't close its marker. Null when .NET can't read its text.</summary>
+    internal static string? Encode(JsonElement value)
+    {
+        try
+        {
+            return JsonSerializer.Serialize(value, Plain).Replace("<", "\\u003c", StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>The system message: Verso's rules, the answer's fields, then the author's prompt with each piece as a name in brackets. Run data never goes here.</summary>
