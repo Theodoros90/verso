@@ -1,6 +1,6 @@
 # ADR 0092: Suggest mappings for other steps: database parameters, columns, form fields, JSON and XML
 
-- Status: **accepted** (2026-12-29: the owner said "yes proceed" to the three defaults and to building stage 1). **Stage 1 is implemented** the same day and awaits acceptance; stages 2 and 3 (JSON and XML) are not built. See [Implementation notes](#implementation-notes).
+- Status: **accepted** (2026-12-29: the owner said "yes proceed" to the three defaults and to building stage 1). **Stage 1 is implemented** and was accepted by the owner the same day. The [quality check](#tests) is still open: do it before real use; stages 2 and 3 (JSON and XML) are not built. See [Implementation notes](#implementation-notes).
 - Requested by the product owner on 2026-12-29: "does the app support AI Data Mapping: Automatically suggest mappings between data structures?", then "yes, write the ADR for mapping suggestions to other targets".
 - Extends ADR 0031 (Suggest mappings). Uses the AI connections of ADR 0087 and ADR 0088.
 - New package: none. Migration: one column. New endpoints: one; the mapping suggestion endpoint gains one field.
