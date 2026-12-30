@@ -145,3 +145,28 @@ internal sealed class DocumentCategoryConfiguration : IEntityTypeConfiguration<D
         builder.Property(c => c.CreatedBy).HasMaxLength(200).IsRequired();
     }
 }
+
+/// <summary>Write with AI requests (ADR 0093); the Worker deletes them after 24 hours. No foreign key, so one never blocks deleting an unused template.</summary>
+internal sealed class TemplateTextRequestConfiguration : IEntityTypeConfiguration<TemplateTextRequest>
+{
+    public void Configure(EntityTypeBuilder<TemplateTextRequest> builder)
+    {
+        builder.ToTable("TextRequests", Schemas.Templates);
+        builder.HasKey(r => r.Id);
+        builder.Property(r => r.Id).ValueGeneratedNever();
+        builder.Property(r => r.ConnectionKey).HasMaxLength(64).IsRequired();
+        builder.Property(r => r.Model).HasMaxLength(100).IsRequired();
+        builder.Property(r => r.Language).HasMaxLength(8).IsRequired();
+        builder.Property(r => r.Tone).HasMaxLength(16).IsRequired();
+        builder.Property(r => r.Length).HasMaxLength(16).IsRequired();
+        builder.Property(r => r.Description).HasMaxLength(TemplateTextRequest.MaxDescriptionLength).IsRequired();
+        builder.Property(r => r.Fields).IsRequired();
+        builder.Property(r => r.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(r => r.Code).HasMaxLength(64);
+        builder.Property(r => r.Message).HasMaxLength(TemplateTextRequest.MaxMessageLength);
+        builder.Property(r => r.RequestedBy).HasMaxLength(200).IsRequired();
+        builder.Ignore(r => r.Order);
+        builder.HasIndex(r => r.RequestedAt).HasDatabaseName("IX_TextRequests_RequestedAt"); // cleanup
+        builder.HasIndex(r => new { r.RequestedBy, r.Status }).HasDatabaseName("IX_TextRequests_RequestedBy_Status"); // one request at a time per person
+    }
+}

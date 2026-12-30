@@ -43,6 +43,7 @@ public static class HangfireJobs
         services.AddScoped<Verso.Application.Mailboxes.IMailboxConnectionTestJobs, HangfireMailboxConnectionTestJobs>();
         services.AddScoped<Verso.Application.Connections.IAiConnectionTestJobs, HangfireAiConnectionTestJobs>();
         services.AddScoped<Verso.Application.Connections.IMappingSuggestionJobs, HangfireMappingSuggestionJobs>();
+        services.AddScoped<Verso.Application.Templates.ITemplateTextJobs, HangfireTemplateTextJobs>();
         services.AddScoped<Verso.Application.Assistant.IAssistantJobs, HangfireAssistantJobs>();
         services.AddScoped<Verso.Application.Sftp.ISftpConnectionTestJobs, HangfireSftpConnectionTestJobs>();
         services.AddScoped<Verso.Application.Ftps.IFtpsConnectionTestJobs, HangfireFtpsConnectionTestJobs>();
@@ -79,6 +80,8 @@ public static class HangfireJobs
         services.AddScoped<AiConnectionTestCleanupJob>();
         services.AddScoped<MappingSuggestionJob>();
         services.AddScoped<MappingSuggestionCleanupJob>();
+        services.AddScoped<TemplateTextJob>();
+        services.AddScoped<TemplateTextCleanupJob>();
         services.AddScoped<AssistantJob>();
         services.AddScoped<AssistantCleanupJob>();
         services.AddScoped<SftpConnectionTestJob>();
@@ -104,6 +107,7 @@ public static class HangfireJobs
         recurring.AddOrUpdate<MailboxConnectionTestCleanupJob>(MailboxConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<AiConnectionTestCleanupJob>(AiConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<MappingSuggestionCleanupJob>(MappingSuggestionCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
+        recurring.AddOrUpdate<TemplateTextCleanupJob>(TemplateTextCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<AssistantCleanupJob>(AssistantCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<SftpConnectionTestCleanupJob>(SftpConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<FtpsConnectionTestCleanupJob>(FtpsConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
@@ -120,6 +124,7 @@ public static class HangfireJobs
     public const string MailboxConnectionTestCleanupJobId = "mailbox-connection-test-cleanup";
     public const string AiConnectionTestCleanupJobId = "ai-connection-test-cleanup";
     public const string MappingSuggestionCleanupJobId = "mapping-suggestion-cleanup";
+    public const string TemplateTextCleanupJobId = "template-text-cleanup";
     public const string AssistantCleanupJobId = "assistant-cleanup";
     public const string SftpConnectionTestCleanupJobId = "sftp-connection-test-cleanup";
     public const string FtpsConnectionTestCleanupJobId = "ftps-connection-test-cleanup";
@@ -352,6 +357,25 @@ public sealed class MappingSuggestionJob(Verso.Application.Connections.MappingSu
 
 /// <summary>Hourly: deletes mapping suggestion requests older than 24 hours.</summary>
 public sealed class MappingSuggestionCleanupJob(Verso.Application.Connections.MappingSuggestionRunner runner)
+{
+    [AutomaticRetry(Attempts = 0)]
+    public Task RunAsync(CancellationToken cancellationToken) => runner.CleanupAsync(cancellationToken);
+}
+
+internal sealed class HangfireTemplateTextJobs(IBackgroundJobClient client) : Verso.Application.Templates.ITemplateTextJobs
+{
+    public void Enqueue(Guid requestId) => client.Enqueue<TemplateTextJob>(j => j.RunAsync(requestId, CancellationToken.None));
+}
+
+/// <summary>Hangfire entry point for Write with AI (ADR 0093): one model call as the Worker. Not retried (the author can ask again).</summary>
+public sealed class TemplateTextJob(Verso.Application.Templates.TemplateTextRunner runner)
+{
+    [AutomaticRetry(Attempts = 0)]
+    public Task RunAsync(Guid requestId, CancellationToken cancellationToken) => runner.RunAsync(requestId, cancellationToken);
+}
+
+/// <summary>Hourly: deletes Write with AI requests older than 24 hours.</summary>
+public sealed class TemplateTextCleanupJob(Verso.Application.Templates.TemplateTextRunner runner)
 {
     [AutomaticRetry(Attempts = 0)]
     public Task RunAsync(CancellationToken cancellationToken) => runner.CleanupAsync(cancellationToken);

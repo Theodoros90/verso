@@ -194,6 +194,7 @@ app.MapSignatureConnectionEndpoints();
 app.MapApiConnectionEndpoints();
 app.MapSmsConnectionEndpoints();
 app.MapPdfPreviewEndpoints();
+app.MapTemplateTextEndpoints();
 app.MapWorkflowEndpoints();
 app.MapAiConnectionEndpoints();
 app.MapMappingSuggestionEndpoints();

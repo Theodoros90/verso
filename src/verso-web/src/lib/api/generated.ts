@@ -25,6 +25,7 @@ export interface AiConnectionDto {
   allowPrompts: boolean
   allowPictures: boolean
   allowChecks: boolean
+  allowTemplateText: boolean
 }
 
 export interface AiConnectionOptionDto {
@@ -1044,6 +1045,17 @@ export interface RequestSmsConnectionTest {
   recipient: string | null
 }
 
+export interface RequestTemplateTextRequest {
+  templateId: string
+  connection: string | null
+  model: string | null
+  language: string | null
+  tone: string | null
+  length: string | null
+  description: string | null
+  fields: TemplateTextFieldDto[] | null
+}
+
 export interface SaveAiConnectionRequest {
   key: string | null
   name: string | null
@@ -1065,6 +1077,7 @@ export interface SaveAiConnectionRequest {
   allowPrompts?: boolean | null
   allowPictures?: boolean | null
   allowChecks?: boolean | null
+  allowTemplateText?: boolean | null
 }
 
 export interface SaveApiConnectionRequest {
@@ -1482,6 +1495,39 @@ export interface TemplateSummaryDto {
   categoryId: string | null
   categoryName: string | null
   kind?: string
+}
+
+export interface TemplateTextDto {
+  id: string
+  templateId: string
+  connection: string
+  model: string
+  status: string
+  code: string | null
+  message: string | null
+  subject: string | null
+  previewText: string | null
+  parts: TemplateTextPartDto[]
+  durationMs: number | null
+  requestedAt: string
+  completedAt: string | null
+}
+
+export interface TemplateTextFieldDto {
+  path: string
+  type: string
+}
+
+export interface TemplateTextOptionDto {
+  key: string
+  name: string
+  provider: string
+  models: AiModelDto[]
+}
+
+export interface TemplateTextPartDto {
+  kind: string
+  text: string
 }
 
 export interface TemplateVersionDto {

@@ -8,6 +8,7 @@ import {
   Redo2,
   Ruler,
   Save,
+  Sparkles,
   Undo2,
   UploadCloud,
   ZoomIn,
@@ -24,10 +25,12 @@ import { Select, Switch } from '@/components/ui/form'
 import { cn } from '@/lib/utils'
 import { ApiError } from '@/lib/api/client'
 import { documentCategoriesApi } from '@/lib/api/documentCategories'
-import type { DocumentCategoryDto, TemplateDto, TemplateVersionDto } from '@/lib/api/generated'
+import type { DocumentCategoryDto, TemplateDto, TemplateTextOptionDto, TemplateVersionDto } from '@/lib/api/generated'
 import { templatesApi } from '@/lib/api/templates'
+import { templateTextsApi } from '@/lib/api/templateTexts'
 
 import type { ImportedDesign } from '../import'
+import { insertText } from '../model/aiText'
 import { usedPaths } from '../model/bindings'
 import { emailBindings, fromEmailLayout, isEmailLayout, toApiLayout } from '../model/email'
 import { asLayout, asPageSettings, TYPE_LABELS, type ElementType, type Layout, type PageSettings, type Region } from '../model/layout'
@@ -56,6 +59,7 @@ import { humanize, type DragPayload } from './dnd'
 import { PreviewPane } from './PreviewPane'
 import { PropertiesPanel } from './PropertiesPanel'
 import { DataModel, ElementTree, Palette } from './SidePanel'
+import { WriteWithAiDialog, type AcceptedText } from './WriteWithAiDialog'
 
 interface Loaded {
   template: TemplateDto
@@ -158,6 +162,8 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
   const [serverIssues, setServerIssues] = useState<DesignIssue[]>([])
   const [jsonOpen, setJsonOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
+  const [writeOpen, setWriteOpen] = useState(false)
+  const [writeOptions, setWriteOptions] = useState<TemplateTextOptionDto[]>([])
   const [issuesOpen, setIssuesOpen] = useState(false)
   const [savedAt, setSavedAt] = useState<Date | null>(null)
   const [announcement, setAnnouncement] = useState('')
@@ -183,6 +189,17 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
   // A published version shows the shared images frozen on it (ADR 0050); a draft the current pictures.
   const images = version.status === 'Draft' ? null : version.images
   const ctx = useMemo(() => ({ fields, sampleData: draft.sampleData, showSample, images, email: email && (email.theme ?? {}) }), [fields, draft.sampleData, showSample, images, email])
+
+  // Write with AI is offered only when an administrator allowed it on a connection (ADR 0093).
+  useEffect(() => {
+    if (readOnly) return
+    const controller = new AbortController()
+    templateTextsApi
+      .options(controller.signal)
+      .then((list) => setWriteOptions(Array.isArray(list) ? list : []))
+      .catch(() => undefined) // without the list there is no button; everything else works
+    return () => controller.abort()
+  }, [readOnly])
 
   // ---------- adding elements ----------
 
@@ -262,6 +279,16 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
     setImportOpen(false)
     setBanner({ tone: 'ok', message: `Imported ${fileName}. Review it, map the data fields, then save the draft.` })
     setAnnouncement(`${fileName} imported.`)
+  }
+
+  /** Adds the wording the author accepted after the selected body element, or at the end: one undo step, nothing saved until Save draft. */
+  const insertWritten = (text: AcceptedText) => {
+    const found = state.selection?.kind === 'element' ? findElement(draft.layout, state.selection.id) : undefined
+    const index = found?.region === 'body' ? found.index + 1 : undefined
+    const result = insertText(draft.layout, draft.pageSettings, text.pieces, { index, subject: text.subject, previewText: text.previewText })
+    actions.edit((d) => ({ ...d, layout: result.layout }), result.id ? { select: { kind: 'element', id: result.id } } : {})
+    setBanner({ tone: 'ok', message: 'Text inserted. Read it once more in place, then save the draft.' })
+    setAnnouncement('Text inserted.')
   }
 
   const onAddField = (field: SchemaField) => {
@@ -515,6 +542,11 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
               <FileUp /> Import document
             </Button>
           )}
+          {!readOnly && writeOptions.length > 0 && (
+            <Button size="sm" onClick={() => setWriteOpen(true)} title="Describe a text and correct what an AI model writes">
+              <Sparkles /> Write with AI
+            </Button>
+          )}
           <Switch label="Sample data" checked={showSample} onCheckedChange={setShowSample} />
           {!email && <Switch label="Grid" checked={showGrid} onCheckedChange={setShowGrid} />}
           <div className="flex-1" />
@@ -677,6 +709,10 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
       </aside>
 
       <ImportDocumentDialog open={importOpen} onOpenChange={setImportOpen} hasContent={allElements(draft.layout).length > 0} onApply={applyImport} />
+
+      {writeOptions.length > 0 && (
+        <WriteWithAiDialog open={writeOpen} onOpenChange={setWriteOpen} templateId={template.id} layout={draft.layout} fields={fields} options={writeOptions} onInsert={insertWritten} />
+      )}
 
       <DataJsonDialog
         open={jsonOpen}

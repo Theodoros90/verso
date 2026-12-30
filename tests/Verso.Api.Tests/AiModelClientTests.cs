@@ -67,7 +67,7 @@ public sealed class AiModelClientTests(MigratedDatabaseFixture fixture)
             "AI " + key, address ?? (provider == AiProviders.AzureOpenAi ? "bank-ai.openai.azure.com" : "https://ai.bank.example/v1"), authType,
             entra ? "11111111-1111-1111-1111-111111111111" : "", entra ? "22222222-2222-2222-2222-222222222222" : rest?.Header ?? "",
             $$"""[{ "name": "m-1", "label": "Model", "kind": "{{kind}}", "pictures": {{(pictures ? "true" : "false")}} }]""", provider == AiProviders.AzureOpenAi ? "EU Data Zone" : "", rest?.Template ?? "", rest?.Path ?? "");
-        var connection = AiConnection.Create(key, provider, content, permissions ?? new AiConnectionPermissions(false, Workflow.ToString("D"), true, true, true, AllowChecks: true), "tests", now);
+        var connection = AiConnection.Create(key, provider, content, permissions ?? new AiConnectionPermissions(false, Workflow.ToString("D"), true, true, true, AllowChecks: true, AllowTemplateText: true), "tests", now);
         if (authType != AiProviders.None)
         {
             connection.SetSecret(stored ?? Protector.Protect(Secret, AiConnectionContexts.For(key)), "tests", now);
@@ -263,6 +263,7 @@ public sealed class AiModelClientTests(MigratedDatabaseFixture fixture)
     [InlineData("prompts", "ai.use_not_allowed")]
     [InlineData("prompts-other-workflow", "ai.use_not_allowed")]
     [InlineData("checks", "ai.use_not_allowed")]
+    [InlineData("template-text", "ai.use_not_allowed")]
     [InlineData("checks-other-workflow", "ai.use_not_allowed")]
     [InlineData("model", "ai.model_not_allowed")]
     [InlineData("schema", "ai.schema_too_large")]
@@ -272,7 +273,7 @@ public sealed class AiModelClientTests(MigratedDatabaseFixture fixture)
     [InlineData("nothing-wrong", "api.secret_unreadable")]
     public async Task Each_control_refuses_on_its_own_before_the_secret_and_sends_nothing(string control, string code)
     {
-        var mine = new AiConnectionPermissions(false, Workflow.ToString("D"), true, true, true, AllowChecks: true);
+        var mine = new AiConnectionPermissions(false, Workflow.ToString("D"), true, true, true, AllowChecks: true, AllowTemplateText: true);
         var key = await ConnectionAsync(
             provider: control == "self-hosted-azure" ? AiProviders.SelfHosted : AiProviders.AzureOpenAi,
             address: control switch { "address" => "evil.example", "self-hosted-azure" => "https://bank-ai.cognitiveservices.azure.com/openai/v1", _ => null },
@@ -282,6 +283,7 @@ public sealed class AiModelClientTests(MigratedDatabaseFixture fixture)
                 "mappings" => mine with { AllowMappings = false },
                 "assistant" => mine with { AllowAssistant = false },
                 "prompts" => mine with { AllowPrompts = false }, // the workflow is on the list, which is not enough (ADR 0089)
+                "template-text" => mine with { AllowTemplateText = false }, // ADR 0093
                 "checks" => mine with { AllowChecks = false }, // nor is Run AI prompt's permission (ADR 0091)
                 _ => mine,
             },
@@ -295,6 +297,7 @@ public sealed class AiModelClientTests(MigratedDatabaseFixture fixture)
             "assistant" => Use(AiUse.Assistant),
             "prompts" => Use(AiUse.RunPrompt),
             "checks" => Use(AiUse.CheckData),
+            "template-text" => Use(AiUse.WriteTemplateText),
             "checks-other-workflow" => Use(AiUse.CheckData, Guid.NewGuid()),
             "prompts-other-workflow" => Use(AiUse.RunPrompt, Guid.NewGuid()),
             _ => Use(AiUse.ExtractFields),

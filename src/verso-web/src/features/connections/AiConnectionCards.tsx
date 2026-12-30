@@ -50,6 +50,7 @@ export function describeAiUse(c: AiConnectionDto): string {
     c.allowChecks && (c.allWorkflows || c.workflows.length > 0) ? 'Check data with AI' : '',
     c.allowPictures && c.models.some((m) => m.pictures) && (c.allWorkflows || c.workflows.length > 0) ? 'page pictures' : '',
     c.allowMappings ? 'Suggest mappings' : '',
+    c.allowTemplateText ? 'Write with AI' : '',
     c.allowAssistant ? 'the Assistant' : '',
   ].filter(Boolean)
   return uses.length > 0 ? uses.join(', ') : 'nothing yet'

@@ -10,7 +10,7 @@ import { aiBody, blankAi, outsideEu, toAiForm, validateAi } from './AiFields'
 const connection = (over: Partial<AiConnectionDto> = {}): AiConnectionDto => ({
   id: 'a-1', key: 'azure-eu', name: 'Azure EU', provider: 'azure-openai', address: 'bank-ai.openai.azure.com', authType: 'api-key', tenantId: '', clientId: '', hasSecret: true,
   models: [{ name: 'gpt-main', label: 'Main', kind: 'standard' }, { name: 'gpt-think', label: '', kind: 'reasoning' }], processingLocation: 'EU Data Zone', allWorkflows: false, workflows: [],
-  allowMappings: false, allowAssistant: false, isActive: true, updatedAt: '2026-12-28T10:00:00Z', updatedBy: 'dev.admin', requestTemplate: '', answerPath: '', allowPrompts: false, allowPictures: false, allowChecks: false, ...over,
+  allowMappings: false, allowAssistant: false, isActive: true, updatedAt: '2026-12-28T10:00:00Z', updatedBy: 'dev.admin', requestTemplate: '', answerPath: '', allowPrompts: false, allowPictures: false, allowChecks: false, allowTemplateText: false, ...over,
 })
 
 /** A tiny in-memory AI connections API that remembers what it was sent. */
@@ -38,7 +38,7 @@ function aiApi(initial: AiConnectionDto[], outcome: Record<string, unknown> = { 
 describe('aiBody and validateAi', () => {
   it('leaves untouched permissions and an empty secret to the server', () => {
     const body = aiBody(toAiForm(connection({ workflows: [{ id: 'w-1', key: 'k', name: 'Invoices' }] })), ' Azure ')
-    expect(body).toMatchObject({ name: 'Azure', secret: null, allWorkflows: null, workflowIds: null, allowMappings: null, allowAssistant: null, allowPrompts: null, allowPictures: null, allowChecks: null, tenantId: null })
+    expect(body).toMatchObject({ name: 'Azure', secret: null, allWorkflows: null, workflowIds: null, allowMappings: null, allowAssistant: null, allowPrompts: null, allowPictures: null, allowChecks: null, allowTemplateText: null, tenantId: null })
   })
 
   it('never says all workflows for a scope that was switched off', () => {

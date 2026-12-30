@@ -51,6 +51,7 @@ GRANT EXECUTE                ON OBJECT::templates.DeleteUnusedTemplate   TO vers
 -- ----- Worker: runs executions and previews; never authors templates or workflows -----
 GRANT SELECT                 ON SCHEMA::templates  TO verso_worker;
 GRANT UPDATE, DELETE         ON OBJECT::templates.PdfPreviews TO verso_worker;  -- render result; 24 h cleanup
+GRANT UPDATE, DELETE         ON OBJECT::templates.TextRequests TO verso_worker;  -- Write with AI: runs the model call and records the text; 24 h cleanup (ADR 0093)
 GRANT SELECT                 ON SCHEMA::workflows  TO verso_worker;
 GRANT SELECT                 ON SCHEMA::mail       TO verso_worker;  -- reads relays and their encrypted passwords; never changes them
 GRANT SELECT                 ON SCHEMA::connections TO verso_worker;  -- reads connections and their encrypted passwords; never changes them
@@ -94,6 +95,8 @@ DENY DELETE         ON OBJECT::templates.Templates       TO verso_api, verso_wor
 DENY DELETE         ON OBJECT::templates.TemplateVersions TO verso_api, verso_worker;
 DENY DELETE         ON OBJECT::templates.DocumentCategories TO verso_api, verso_worker;  -- categories are deactivated, never deleted
 DENY DELETE         ON OBJECT::templates.FormatSettings  TO verso_api, verso_worker;  -- sets are deactivated, never deleted: published versions copied them (ADR 0049, 0053)
+DENY DELETE         ON OBJECT::templates.TextRequests    TO verso_api;                  -- only the Worker cleans up Write with AI requests (ADR 0093)
+DENY INSERT         ON OBJECT::templates.TextRequests    TO verso_worker;               -- only the API records a request
 DENY DELETE         ON OBJECT::templates.SharedImages    TO verso_api, verso_worker;  -- never deleted: published versions point at them (ADR 0050)
 DENY UPDATE, DELETE ON OBJECT::templates.SharedImageRevisions TO verso_api, verso_worker;  -- a picture once uploaded never changes (ADR 0050)
 DENY DELETE         ON OBJECT::mail.EmailRelays          TO verso_api, verso_worker;  -- relays are deactivated, never deleted

@@ -137,6 +137,8 @@ export interface AiForm {
   allowPictures: boolean
   /** The same workflows may also use Check data with AI, which usually sends whole records (ADR 0091). */
   allowChecks: boolean
+  /** Template authors may ask it for wording: field names and their own description (ADR 0093). */
+  allowTemplateText: boolean
   /** A permission was changed in this dialog. Only then are they sent; otherwise the server keeps the saved ones (or the provider's defaults). */
   permissionsTouched: boolean
 }
@@ -155,7 +157,7 @@ export function outsideEu(form: Pick<AiForm, 'provider' | 'address' | 'models'>)
 /** What a new connection of a provider allows, as the server does it: the bank's own server everything, a cloud provider nothing. */
 const defaults = (provider: AiProvider) => {
   const local = !isCloudProvider(provider)
-  return { scope: local ? ('all' as const) : ('none' as const), workflowIds: [], allowMappings: local, allowAssistant: local, allowPrompts: local, allowPictures: local, allowChecks: local, permissionsTouched: false }
+  return { scope: local ? ('all' as const) : ('none' as const), workflowIds: [], allowMappings: local, allowAssistant: local, allowPrompts: local, allowPictures: local, allowChecks: local, allowTemplateText: local, permissionsTouched: false }
 }
 
 export const blankAi: AiForm = {
@@ -182,6 +184,7 @@ export const toAiForm = (c: AiConnectionDto): AiForm => ({
   allowPrompts: c.allowPrompts,
   allowPictures: c.allowPictures,
   allowChecks: c.allowChecks,
+  allowTemplateText: c.allowTemplateText,
   permissionsTouched: false,
 })
 
@@ -264,6 +267,7 @@ export function aiBody(form: AiForm, name: string) {
     allowPrompts: touched ? form.allowPrompts : null,
     allowPictures: touched ? form.allowPictures : null,
     allowChecks: touched ? form.allowChecks : null,
+    allowTemplateText: touched ? form.allowTemplateText : null,
   }
 }
 
@@ -541,6 +545,15 @@ export function AiFields({ form, errors, existing, onChange }: {
               onChange={(allowMappings) => permit({ allowMappings })}
             />
             <ConfirmedSwitch
+              checked={form.allowTemplateText}
+              label="Allow Write with AI"
+              groupLabel="Confirm Write with AI"
+              question={`When a template author asks for a text, their description and the names of the fields they tick will go to ${providerName}. Sample data is never sent, but Verso can't tell whether an author types customer details into the description.`}
+              allow="Allow Write with AI"
+              keep="Keep it off"
+              onChange={(allowTemplateText) => permit({ allowTemplateText })}
+            />
+            <ConfirmedSwitch
               checked={form.allowAssistant}
               label="Allow the Assistant"
               groupLabel="Confirm the Assistant"
@@ -556,6 +569,7 @@ export function AiFields({ form, errors, existing, onChange }: {
             <Switch checked={form.allowChecks} onCheckedChange={(allowChecks) => permit({ allowChecks })} label="Allow Check data with AI in those workflows" />
             {form.provider !== 'custom-rest' && <Switch checked={form.allowPictures} onCheckedChange={(allowPictures) => permit({ allowPictures })} label="Allow page pictures in those workflows" />}
             <Switch checked={form.allowMappings} onCheckedChange={(allowMappings) => permit({ allowMappings })} label="Allow Suggest mappings" />
+            <Switch checked={form.allowTemplateText} onCheckedChange={(allowTemplateText) => permit({ allowTemplateText })} label="Allow Write with AI" />
             <Switch checked={form.allowAssistant} onCheckedChange={(allowAssistant) => permit({ allowAssistant })} label="Allow the Assistant" />
           </>
         )}

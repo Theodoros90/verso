@@ -57,6 +57,8 @@ public sealed class AiConnectionApiTests(MigratedDatabaseFixture fixture) : IDis
         Assert.True(local.GetProperty("allWorkflows").GetBoolean() && local.GetProperty("allowMappings").GetBoolean() && local.GetProperty("allowAssistant").GetBoolean() && local.GetProperty("allowPrompts").GetBoolean() && local.GetProperty("allowPictures").GetBoolean() && local.GetProperty("allowChecks").GetBoolean());
 
         var cloud = await CreateAsync(Body(UniqueKey(), azure: true));
+        Assert.True(local.GetProperty("allowTemplateText").GetBoolean());
+        Assert.False(cloud.GetProperty("allowTemplateText").GetBoolean());
         Assert.False(cloud.GetProperty("allowChecks").GetBoolean() || cloud.GetProperty("allowPictures").GetBoolean() || cloud.GetProperty("allowPrompts").GetBoolean() || cloud.GetProperty("allWorkflows").GetBoolean() || cloud.GetProperty("allowMappings").GetBoolean() || cloud.GetProperty("allowAssistant").GetBoolean());
         Assert.Empty(cloud.GetProperty("workflows").EnumerateArray());
         Assert.Equal("bank-ai.openai.azure.com", cloud.GetProperty("address").GetString());

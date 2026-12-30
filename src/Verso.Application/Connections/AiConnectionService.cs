@@ -55,7 +55,7 @@ public sealed class AiConnectionService(IVersoDbContext db, ICurrentUser user, T
 
         var local = !AiProviders.IsCloud(provider);
         var content = Content(request, provider, errors);
-        var permissions = await PermissionsAsync(request, provider, new AiConnectionPermissions(local, "", local, local, local, local, local), errors, ct);
+        var permissions = await PermissionsAsync(request, provider, new AiConnectionPermissions(local, "", local, local, local, local, local, local), errors, ct);
         (content, var secret) = Secret(request, content, stored: null, errors);
         if (errors.Count > 0)
         {
@@ -359,7 +359,7 @@ public sealed class AiConnectionService(IVersoDbContext db, ICurrentUser user, T
             }
         }
 
-        return new AiConnectionPermissions(all, ids, r.AllowMappings ?? saved.AllowMappings, r.AllowAssistant ?? saved.AllowAssistant, r.AllowPrompts ?? saved.AllowPrompts, r.AllowPictures ?? saved.AllowPictures, r.AllowChecks ?? saved.AllowChecks);
+        return new AiConnectionPermissions(all, ids, r.AllowMappings ?? saved.AllowMappings, r.AllowAssistant ?? saved.AllowAssistant, r.AllowPrompts ?? saved.AllowPrompts, r.AllowPictures ?? saved.AllowPictures, r.AllowChecks ?? saved.AllowChecks, r.AllowTemplateText ?? saved.AllowTemplateText);
     }
 
     /// <summary>
@@ -449,12 +449,12 @@ public sealed class AiConnectionService(IVersoDbContext db, ICurrentUser user, T
             return new AiConnectionDto(
                 c.Id, c.Key, c.Name, c.Provider, c.Address, c.AuthType, c.TenantId, c.ClientId, c.SecretProtected is not null, AiProviders.ReadModels(c.Models),
                 c.ProcessingLocation, c.AllWorkflows, [.. workflows.Where(w => mine.Contains(w.Id)).OrderBy(w => w.Name, StringComparer.OrdinalIgnoreCase)],
-                c.AllowMappings, c.AllowAssistant, c.IsActive, c.UpdatedAt, c.UpdatedBy, c.RequestTemplate, c.AnswerPath, c.AllowPrompts, c.AllowPictures, c.AllowChecks);
+                c.AllowMappings, c.AllowAssistant, c.IsActive, c.UpdatedAt, c.UpdatedBy, c.RequestTemplate, c.AnswerPath, c.AllowPrompts, c.AllowPictures, c.AllowChecks, c.AllowTemplateText);
         })];
     }
 
     private static object Describe(string key, AiConnectionPermissions p) =>
-        new { key, allWorkflows = p.AllWorkflows, workflowIds = AiProviders.ReadWorkflowIds(p.WorkflowIds), allowMappings = p.AllowMappings, allowAssistant = p.AllowAssistant, allowPrompts = p.AllowPrompts, allowPictures = p.AllowPictures, allowChecks = p.AllowChecks };
+        new { key, allWorkflows = p.AllWorkflows, workflowIds = AiProviders.ReadWorkflowIds(p.WorkflowIds), allowMappings = p.AllowMappings, allowAssistant = p.AllowAssistant, allowPrompts = p.AllowPrompts, allowPictures = p.AllowPictures, allowChecks = p.AllowChecks, allowTemplateText = p.AllowTemplateText };
 
     private void Audit(string action, Guid id, DateTimeOffset now, object details) =>
         db.AuditEntries.Add(AuditEntry.Record(action, EntityType, id.ToString(), user.Id, user.Name, now, JsonSerializer.Serialize(details), Activity.Current?.TraceId.ToHexString()));

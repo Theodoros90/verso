@@ -47,6 +47,7 @@ public static class DependencyInjection
         services.AddScoped<Connections.AiConnectionService>(); // ADR 0087
         services.AddScoped<Connections.AiConnectionTests>();
         services.AddScoped<Connections.MappingSuggestionService>();
+        services.AddScoped<TemplateTextService>(); // ADR 0093
         services.AddScoped<Assistant.AssistantContextBuilder>();
         services.AddScoped<Assistant.AssistantService>(); // needs AssistantOptions, registered by the API from Assistant:Connection / Assistant:Model (ADR 0045)
         services.AddScoped<Configuration.ConfigurationService>();
@@ -91,6 +92,7 @@ public static class DependencyInjection
         services.AddScoped<Connections.AiModelClient>(); // Test connection of AI connections (ADR 0087); the other features make their own from the same parts
         services.AddScoped<Connections.AiConnectionTestRunner>();
         services.AddScoped<Connections.MappingSuggestionRunner>(); // Suggest mappings (ADR 0031); its IAiChatSender is registered only in the Worker
+        services.AddScoped<TemplateTextRunner>(); // Write with AI (ADR 0093)
         services.AddScoped<Assistant.AssistantRunner>(); // the Assistant's model call (ADR 0045); Worker only, like the above
         services.AddScoped<Connections.SmsConnectionTestRunner>();
         services.AddScoped<Mailboxes.MailboxConnectionTestRunner>();

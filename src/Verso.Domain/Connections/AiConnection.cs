@@ -12,8 +12,10 @@ public sealed record AiConnectionContent(string Name, string Address, string Aut
 /// <summary>What may be sent through an AI connection. <paramref name="WorkflowIds"/>: ids, sorted, separated by commas; used only when <paramref name="AllWorkflows"/> is false.
 /// <paramref name="AllowPrompts"/>: those workflows may also use Run AI prompt, which can send any field its author names (ADR 0089).
 /// <paramref name="AllowPictures"/>: their Extract fields steps may also send pictures of scanned pages, signatures and photos included (ADR 0090).
-/// <paramref name="AllowChecks"/>: those workflows may also use Check data with AI, which usually sends whole records (ADR 0091).</summary>
-public sealed record AiConnectionPermissions(bool AllWorkflows, string WorkflowIds, bool AllowMappings, bool AllowAssistant, bool AllowPrompts = false, bool AllowPictures = false, bool AllowChecks = false);
+/// <paramref name="AllowChecks"/>: those workflows may also use Check data with AI, which usually sends whole records (ADR 0091).
+/// <paramref name="AllowTemplateText"/>: template authors may ask it for wording (Write with AI, ADR 0093).</summary>
+public sealed record AiConnectionPermissions(bool AllWorkflows, string WorkflowIds, bool AllowMappings, bool AllowAssistant, bool AllowPrompts = false, bool AllowPictures = false, bool AllowChecks = false,
+    bool AllowTemplateText = false);
 
 /// <summary>
 /// A model server or cloud AI provider kept in Configuration, Connections (ADR 0087). The provider never changes and the key is never shared with an API
@@ -46,6 +48,7 @@ public sealed class AiConnection
     public bool AllowPrompts { get; private set; }
     public bool AllowPictures { get; private set; }
     public bool AllowChecks { get; private set; }
+    public bool AllowTemplateText { get; private set; }
     public bool IsActive { get; private set; }
     public DateTimeOffset CreatedAt { get; private set; }
     public string CreatedBy { get; private set; } = "";
@@ -54,7 +57,7 @@ public sealed class AiConnection
 
     public AiConnectionContent Content => new(Name, Address, AuthType, TenantId, ClientId, Models, ProcessingLocation, RequestTemplate, AnswerPath);
 
-    public AiConnectionPermissions Permissions => new(AllWorkflows, WorkflowIds, AllowMappings, AllowAssistant, AllowPrompts, AllowPictures, AllowChecks);
+    public AiConnectionPermissions Permissions => new(AllWorkflows, WorkflowIds, AllowMappings, AllowAssistant, AllowPrompts, AllowPictures, AllowChecks, AllowTemplateText);
 
     public static AiConnection Create(string key, string provider, AiConnectionContent content, AiConnectionPermissions permissions, string actor, DateTimeOffset now)
     {
@@ -75,8 +78,8 @@ public sealed class AiConnection
     public void SetPermissions(AiConnectionPermissions permissions, string actor, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(permissions);
-        (AllWorkflows, WorkflowIds, AllowMappings, AllowAssistant, AllowPrompts, AllowPictures, AllowChecks) =
-            (permissions.AllWorkflows, permissions.WorkflowIds, permissions.AllowMappings, permissions.AllowAssistant, permissions.AllowPrompts, permissions.AllowPictures, permissions.AllowChecks);
+        (AllWorkflows, WorkflowIds, AllowMappings, AllowAssistant, AllowPrompts, AllowPictures, AllowChecks, AllowTemplateText) =
+            (permissions.AllWorkflows, permissions.WorkflowIds, permissions.AllowMappings, permissions.AllowAssistant, permissions.AllowPrompts, permissions.AllowPictures, permissions.AllowChecks, permissions.AllowTemplateText);
         Touch(actor, now);
     }
 

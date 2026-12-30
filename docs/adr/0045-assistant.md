@@ -31,6 +31,8 @@ The design reference (v14) has an Assistant screen: a chat grounded in "your tem
 
 ## Stage 2 (not built)
 
+**Update 2026-12-29:** drafting template text is now done in the template designer instead, by Write with AI ([ADR 0093](0093-write-with-ai-in-the-template-designer.md)).
+
 **Update 2026-12-30:** workflows can mask values with the Redact data step ([ADR 0094](0094-redact-data-step.md)), which has its own rules; the Assistant's masking is unchanged.
 
 More kinds of proposed change, each applied only by the person through the endpoint that already exists for it: Map fields rows for a workflow draft (as ADR 0031), template text changes on a draft (drafting and translating copy), with their own audit. Each needs a change format and checks per object, so they wait for the owner to pick which come first.

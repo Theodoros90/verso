@@ -58,6 +58,7 @@ public interface IVersoDbContext
     DbSet<Verso.Domain.Connections.AiConnection> AiConnections { get; }
     DbSet<Verso.Domain.Connections.AiConnectionTest> AiConnectionTests { get; }
     DbSet<Verso.Domain.Connections.MappingSuggestion> MappingSuggestions { get; }
+    DbSet<Verso.Domain.Templates.TemplateTextRequest> TemplateTextRequests { get; }
     DbSet<Verso.Domain.Assistant.AssistantMessage> AssistantMessages { get; }
     DbSet<Upload> Uploads { get; }
     DbSet<MailAttachment> MailAttachments { get; }
