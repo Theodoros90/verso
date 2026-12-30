@@ -55,6 +55,14 @@ describe('AiConnectionSelect and AiModelSelect', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it('offers no cloud connection to Redact data, and refuses one that is already chosen (ADR 0094)', async () => {
+    const { rerender } = render(<AiConnectionSelect aria-label="AI" value="" onChange={vi.fn()} workflowId="w-1" localOnly />)
+    expect(await screen.findByRole('option', { name: /Bank LLM/ })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /Azure EU/ })).not.toBeInTheDocument()
+    rerender(<AiConnectionSelect aria-label="AI" value="azure-eu" onChange={vi.fn()} workflowId="w-1" localOnly />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('never uses a cloud AI provider')
+  })
+
   it('warns when the connection does not allow Check data with AI (ADR 0091)', async () => {
     render(<AiConnectionSelect aria-label="AI" value="azure-eu" onChange={vi.fn()} workflowId="w-1" forChecks />)
     expect(await screen.findByRole('alert')).toHaveTextContent('does not allow Check data with AI')

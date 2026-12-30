@@ -83,6 +83,19 @@ public sealed record AiCheckRequest(string ConnectionKey, string Model, string I
     }
 }
 
+/// <summary>One model call of Redact data (ADR 0094): the author's notes and the values, with what the rules found already masked. The rest is customer data: never printed.</summary>
+public sealed record AiRedactRequest(string ConnectionKey, string Model, string Instructions, IReadOnlyList<PromptValue> Values, TimeSpan Timeout)
+{
+    /// <summary>The run and step that ask, for the connection's permissions (ADR 0087).</summary>
+    public AiUse? Use { get; init; }
+
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append(CultureInfo.InvariantCulture, $"ConnectionKey = {ConnectionKey}, Model = {Model}, Values = [{Values?.Count ?? 0} redacted], Timeout = {Timeout}");
+        return true;
+    }
+}
+
 /// <summary>
 /// The outcome of a model call. <see cref="Answer"/> is the model's JSON object (not yet checked by Verso): callers check it and never log it.
 /// <see cref="Message"/> is Verso's own wording for <see cref="Code"/>, never the server's text, the address or a secret.
@@ -178,6 +191,9 @@ public interface IAiExtract
 
     /// <summary>Asks the model what looks wrong in the data; the result's answer is the model's JSON object (read with <see cref="AiCheckStep.Read"/>).</summary>
     Task<AiExtractResult> CheckAsync(AiCheckRequest request, CancellationToken ct);
+
+    /// <summary>Asks a model inside the bank for the personal details in the values; the result's answer is the model's JSON object (read with <see cref="RedactDataStep.Read"/>).</summary>
+    Task<AiExtractResult> RedactAsync(AiRedactRequest request, CancellationToken ct);
 }
 
 /// <summary>Posts one JSON body with <c>HttpClient</c> (Infrastructure, Worker only) through the guards of every API call: https only, no redirects, no blocked addresses.</summary>
@@ -200,6 +216,7 @@ public static class AiExtractMessages
         "ai.cloud_disabled" => "Sending to cloud AI providers is switched off on the Worker (AiConnections:CloudEnabled).",
         "ai.provider_not_enabled" => "This cloud AI provider is not on the Worker's list of approved providers (AiConnections:CloudProviders).",
         "ai.use_not_allowed" => "This AI connection doesn't allow this use. An administrator chooses the workflows and features that may use it in Configuration, Connections.",
+        "redact.cloud_not_allowed" => "Redact data sends text before it is fully masked, so it never uses a cloud AI provider. Choose a model on the bank's own servers.",
         "ai.model_not_allowed" => "This model is not on the AI connection's list of approved models.",
         "ai.pictures_not_supported" => "This model can't be sent pictures. An administrator marks the models that read pictures on the AI connection; a custom REST endpoint and an API connection of the older setup can't send them.",
         "ai.address_not_internal" => "The model server's address is not inside the bank. A self-hosted server needs a private address, or its network in AiConnections:InternalNetworks; a cloud provider needs an AI connection of that provider.",

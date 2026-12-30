@@ -485,6 +485,22 @@ function CheckResult({ step: s }: { step: ExecutionStepDto }) {
   )
 }
 
+/** What a Redact data step hid (ADR 0094): kinds and counts only. The copy itself isn't in the result; "masked" is never called anonymous. */
+function RedactResult({ step: s }: { step: ExecutionStepDto }) {
+  const r = s.result as { hidden?: { kind: string; count: number }[]; unused?: string[]; notFound?: number; model?: string } | null
+  if (!r?.hidden) return null
+  return (
+    <div className="mt-1 text-xs text-ink-2">
+      <p className="m-0">
+        {r.hidden.length === 0 ? 'Nothing was hidden.' : <>Hidden: {r.hidden.map((h) => `${h.kind} (${h.count})`).join(', ')}.</>} Something can be missed: treat the copy as personal data.
+      </p>
+      {(r.notFound ?? 0) > 0 && <p className="m-0 mt-0.5 text-warn">The model named {r.notFound} more that Verso couldn&rsquo;t find in the text.</p>}
+      {(r.unused?.length ?? 0) > 0 && <p className="m-0 mt-0.5 text-warn">Known values that were missing or too short to hide: <span className="font-mono">{r.unused!.join(', ')}</span></p>}
+      <p className="m-0 mt-0.5 text-ink-3">Masked by Verso&rsquo;s rules{r.model ? ` and ${r.model}` : ''}</p>
+    </div>
+  )
+}
+
 /** What OCR did for a scanned document (ADR 0068): pages read, confidence, pages skipped or left out. Nothing for a digital document. */
 function OcrNote({ result }: { result: unknown }) {
   const pictures = (result as { pictures?: { sent?: number; leftOut?: number } | null } | null)?.pictures
@@ -620,6 +636,7 @@ function Step({ step: s, executionId, onChanged }: { step: ExecutionStepDto; exe
         {s.type === 'ai-extract' && <ExtractFieldsResult result={s.result} />}
         {s.type === 'ai-prompt' && <ExtractFieldsResult result={s.result} prompt />}
         {s.type === 'ai-check' && <CheckResult step={s} />}
+        {s.type === 'redact-data' && <RedactResult step={s} />}
         {s.type === 'ai-draft' && typeof (s.result as { text?: unknown } | null)?.text === 'string' && (
           <div className="mt-1 text-xs text-ink-2">
             <p className="m-0 text-ink-3">Draft{(s.result as { truncated?: boolean }).truncated ? ' (cut at the word limit)' : ''}, to be reviewed by a person:</p>

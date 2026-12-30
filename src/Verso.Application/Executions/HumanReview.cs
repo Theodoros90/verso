@@ -76,11 +76,11 @@ public static class HumanReview
 
     /// <summary>
     /// The values after the reviewer's corrections. Only fields that were shown may be sent (a missing one keeps its value). A field whose shown value was a
-    /// number takes a number or null; true / false takes true / false or null; text takes text (trimmed, at most <see cref="MaxTextLength"/> characters) or
+    /// number takes a number or null; true / false takes true / false or null; text takes text (trimmed, at most <paramref name="maxTextLength"/> characters) or
     /// null; a field shown empty (null) takes text, a number or null. Problems name the field, never a value. <paramref name="changed"/> lists the fields
     /// whose value differs from what was shown.
     /// </summary>
-    public static (JsonObject? Corrected, List<string> Changed, Dictionary<string, string[]>? Problems) Correct(JsonObject shown, JsonElement? submitted)
+    public static (JsonObject? Corrected, List<string> Changed, Dictionary<string, string[]>? Problems) Correct(JsonObject shown, JsonElement? submitted, int maxTextLength = MaxTextLength)
     {
         var corrected = (JsonObject)shown.DeepClone();
         var changed = new List<string>();
@@ -107,7 +107,7 @@ public static class HumanReview
 
             if (before is JsonArray rows)
             {
-                if (CorrectRows(property.Name, rows, property.Value, changed, problems) is { } correctedRows)
+                if (CorrectRows(property.Name, rows, property.Value, changed, problems, maxTextLength) is { } correctedRows)
                 {
                     corrected[property.Name] = correctedRows;
                 }
@@ -115,7 +115,7 @@ public static class HumanReview
                 continue;
             }
 
-            var (after, problem) = Accept(before, property.Value);
+            var (after, problem) = Accept(before, property.Value, maxTextLength);
             if (problem is not null)
             {
                 problems[key] = [problem];
@@ -138,7 +138,7 @@ public static class HumanReview
     /// (a cell not sent keeps its value). Changed cells are added to <paramref name="changed"/> as <c>list[row].column</c>; problems are keyed
     /// <c>values.list</c>, <c>values.list[row]</c> or <c>values.list[row].column</c> and never quote a value. Null when there is a problem.
     /// </summary>
-    private static JsonArray? CorrectRows(string name, JsonArray shown, JsonElement submitted, List<string> changed, Dictionary<string, string[]> problems)
+    private static JsonArray? CorrectRows(string name, JsonArray shown, JsonElement submitted, List<string> changed, Dictionary<string, string[]> problems, int maxTextLength)
     {
         if (submitted.ValueKind != JsonValueKind.Array || submitted.GetArrayLength() != shown.Count)
         {
@@ -172,7 +172,7 @@ public static class HumanReview
                     continue;
                 }
 
-                var (after, problem) = Accept(shownCell, cell.Value);
+                var (after, problem) = Accept(shownCell, cell.Value, maxTextLength);
                 if (problem is not null)
                 {
                     problems[$"values.{cellKey}"] = [problem];
@@ -200,7 +200,7 @@ public static class HumanReview
         return corrected;
     }
 
-    private static (JsonNode? Value, string? Problem) Accept(JsonNode? before, JsonElement value)
+    private static (JsonNode? Value, string? Problem) Accept(JsonNode? before, JsonElement value, int maxTextLength)
     {
         if (value.ValueKind == JsonValueKind.Null)
         {
@@ -216,7 +216,7 @@ public static class HumanReview
                 return (JsonValue.Create(value.GetBoolean()), null);
             case JsonValueKind.String when kind is null or JsonValueKind.String:
                 var text = value.GetString()!.Trim();
-                return text.Length > MaxTextLength ? (null, $"At most {MaxTextLength} characters.") : (JsonValue.Create(text), null);
+                return text.Length > maxTextLength ? (null, $"At most {maxTextLength} characters.") : (JsonValue.Create(text), null);
             default:
                 return (null, kind switch
                 {

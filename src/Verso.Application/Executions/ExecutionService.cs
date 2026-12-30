@@ -496,7 +496,7 @@ public sealed partial class ExecutionService(IVersoDbContext db, IExecutionJobs 
         var changed = new List<string>();
         if (decision == "approved")
         {
-            var (corrected, fieldsChanged, problems) = HumanReview.Correct(shown, request?.Values);
+            var (corrected, fieldsChanged, problems) = HumanReview.Correct(shown, request?.Values, waiting["maxTextLength"]?.GetValue<int>() ?? HumanReview.MaxTextLength);
             if (problems is not null)
             {
                 return AppError.Validation(problems);
@@ -657,7 +657,7 @@ public sealed partial class ExecutionService(IVersoDbContext db, IExecutionJobs 
         e.FailureMessage,
         [.. e.Steps.OrderBy(s => s.Sequence).Select(s => new ExecutionStepDto(
             s.NodeId, s.NodeType, s.Title, s.Sequence, s.Status.ToString(), s.OutputPort, s.Attempt,
-            s.StartedAt, s.CompletedAt, s.DurationMs, s.Error, ParseResult(s.Result), s.Iteration))],
+            s.StartedAt, s.CompletedAt, s.DurationMs, s.Error, VisibleResult(s), s.Iteration))],
         [.. documents.Select(d => new ExecutionDocumentDto(
             d.Id, d.NodeId, d.TemplateVersionId, d.FileName, d.ContentType, d.SizeBytes, d.Sha256, d.Status.ToString(), d.CreatedAt,
             archives.TryGetValue(d.Id, out var a)
@@ -665,6 +665,18 @@ public sealed partial class ExecutionService(IVersoDbContext db, IExecutionJobs 
                 : null,
             d.Iteration))],
         e.IsTest);
+
+    /// <summary>The step's result as readers of the run see it: without the masked copy of a Redact data step, which may still hold a missed name (ADR 0094).</summary>
+    private static JsonElement? VisibleResult(ExecutionStep step)
+    {
+        if (step.NodeType != NodeCatalog.RedactData || step.Result is null || System.Text.Json.Nodes.JsonNode.Parse(step.Result) is not System.Text.Json.Nodes.JsonObject result)
+        {
+            return ParseResult(step.Result);
+        }
+
+        result.Remove(RedactDataStep.MaskedProperty);
+        return ParseResult(result.ToJsonString());
+    }
 
     private static JsonElement? ParseResult(string? json)
     {

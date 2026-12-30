@@ -149,6 +149,8 @@ public static partial class ValidationRules
     };
 
     /// <summary>IBAN lengths of SEPA countries; other countries get the generic shape and checksum checks.</summary>
+    internal static int? IbanLength(string country) => IbanLengths.TryGetValue(country, out var length) ? length : null;
+
     private static readonly Dictionary<string, int> IbanLengths = new(StringComparer.Ordinal)
     {
         ["AD"] = 24, ["AT"] = 20, ["BE"] = 16, ["BG"] = 22, ["CH"] = 21, ["CY"] = 28, ["CZ"] = 24, ["DE"] = 22,

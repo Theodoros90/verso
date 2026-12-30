@@ -8,6 +8,7 @@
  *  - Map fields: adds each row's destination.
  *  - Transform: adds each rule's target; Remove deletes it (and what is under it).
  *  - Extract fields and Run AI prompt: add the fields named in their settings, under the result name (ADR 0092).
+ *  - Redact data: adds the masked copy of each value it names, under the result name (ADR 0094).
  *  - Merge data: adds the fields of the lookup table's records (under "Write matches into" when set), unless it enriches a list.
  *  - For each: steps inside its loop also have the current item. Mode "each": the item's fields as <item name>.<field> (the item
  *    itself when it is a plain value). Mode "split": the item becomes the record, so its fields replace everything else.
@@ -80,6 +81,18 @@ function apply(node: DefNode, incoming: Set<string>): Set<string> {
     case 'ai-prompt':
       for (const p of declaredPaths(text(c.answer), text(c.resultName))) out.add(p)
       break
+    case 'redact-data': {
+      // The masked copy (ADR 0094): each value, and what is known under it, below the result name.
+      const name = text(c.resultName)
+      if (!name) break
+      for (const line of text(c.values).split('\n')) {
+        const match = /^\s*(\w+)\s*=\s*([\w.]+)\s*$/.exec(line)
+        if (!match) continue
+        const inside = [...incoming].filter((p) => under(match[2]!, p))
+        for (const p of inside.length > 0 ? inside : [match[2]!]) out.add(`${name}.${match[1]}${p.slice(match[2]!.length)}`)
+      }
+      break
+    }
     case 'parse':
       out.clear()
       break

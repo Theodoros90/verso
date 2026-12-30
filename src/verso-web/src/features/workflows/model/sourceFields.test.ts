@@ -87,6 +87,13 @@ describe('fields of AI results and of list items (ADR 0092)', () => {
     expect(listItemFields(line(node('t', 'file-upload'), extract, end), 'end', 'extracted.lines')).toEqual(['amount', 'description'])
   })
 
+  it('adds the masked copy of each value Redact data names (ADR 0094)', () => {
+    const redact = node('r', 'redact-data', { resultName: 'redacted', values: 'number = extracted.invoiceNumber\nall = extracted\nnot a line\nother = message' })
+    const def = line(node('t', 'file-upload'), extract, redact, end)
+    expect(sourceFields(def, 'end')).toEqual(['extracted.invoiceNumber', 'redacted.all.invoiceNumber', 'redacted.number', 'redacted.other'])
+    expect(listItemFields(def, 'end', 'redacted.all.lines')).toEqual(['amount', 'description'])
+  })
+
   it('knows the item fields of a list in the sample, until something removes or replaces it', () => {
     expect(listItemFields(line(trigger, end), 'end', 'lines')).toEqual(['qty'])
     expect(listItemFields(line(trigger, node('p', 'parse'), end), 'end', 'lines')).toEqual([])

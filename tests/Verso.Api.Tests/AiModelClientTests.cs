@@ -49,6 +49,7 @@ public sealed class AiModelClientTests(MigratedDatabaseFixture fixture)
         AiUse.DraftText => DraftTextStep.RequestBody(model, "Write a note.", [new("total", Marker)], 50),
         AiUse.RunPrompt => AiPromptStep.RequestBody(model, "Rate {{note}}.", AiPromptStep.ParseAnswer("urgency: choice(low, high) required").Items, [new("note", "\"" + Marker + "\"")], Marker),
         AiUse.CheckData => AiCheckStep.RequestBody(model, "", ["missing"], [new("note", "\"" + Marker + "\"")], []),
+        AiUse.RedactData => RedactDataStep.RequestBody(model, "", [new("note", "\"" + Marker + "\"")]),
         AiUse.SuggestMappings => MappingSuggest.RequestBody(model, ["inv_no"], ["invoice.number"]),
         _ => AssistantPrompt.RequestBody(model, "{}", [], Marker),
     };
@@ -106,6 +107,7 @@ public sealed class AiModelClientTests(MigratedDatabaseFixture fixture)
 
     [Theory]
     [MemberData(nameof(Features))]
+    [InlineData(AiUse.RedactData)] // not in Features: it never goes to a cloud provider
     public async Task A_self_hosted_standard_model_gets_the_request_unchanged(string feature)
     {
         var key = await ConnectionAsync(AiProviders.SelfHosted, authType: AiProviders.Bearer);
@@ -309,6 +311,44 @@ public sealed class AiModelClientTests(MigratedDatabaseFixture fixture)
         {
             Assert.Empty(await AuditAsync(use)); // nothing was sent, so nothing says it was
         }
+    }
+
+    /// <summary>ADR 0094: the text isn't masked yet, so no permission, provider or switch lets Redact data use the cloud, and nothing is sent or decrypted.</summary>
+    [Theory]
+    [InlineData(AiProviders.AzureOpenAi)]
+    [InlineData(AiProviders.OpenAi)]
+    [InlineData(AiProviders.Anthropic)]
+    [InlineData(AiProviders.GoogleGemini)]
+    [InlineData(AiProviders.AwsBedrock)]
+    public async Task Redact_data_never_uses_a_cloud_provider(string provider)
+    {
+        var key = await ConnectionAsync(provider, address: provider switch { AiProviders.AzureOpenAi => null, AiProviders.AwsBedrock => "eu-central-1", AiProviders.Anthropic => "global", _ => "eu" }, stored: "not-a-protected-value");
+        if (provider == AiProviders.GoogleGemini)
+        {
+            using var scope = fixture.Factory.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<IVersoDbContext>();
+            var row = await db.AiConnections.SingleAsync(c => c.Key == key);
+            row.Update(row.Content with { TenantId = "bank-project-1" }, "tests", DateTimeOffset.UtcNow); // its project, without which it isn't used at all
+            await db.SaveChangesAsync(CancellationToken.None);
+        }
+
+        var use = Use(AiUse.RedactData);
+        foreach (var options in new[] { CloudOn, new AiConnectionOptions { CloudEnabled = true, CloudProviders = [provider] } })
+        {
+            var (result, handler) = await AskAsync(key, use, options: options);
+            Assert.Equal(("redact.cloud_not_allowed", false), (result.Code, result.Retryable));
+            Assert.Empty(handler.Uris);
+        }
+
+        Assert.Empty(await AuditAsync(use));
+    }
+
+    [Fact]
+    public async Task Redact_data_needs_the_workflow_on_the_banks_own_server_too()
+    {
+        var (result, handler) = await AskAsync(await ConnectionAsync(AiProviders.SelfHosted, authType: AiProviders.Bearer), Use(AiUse.RedactData, Guid.NewGuid()), options: new AiConnectionOptions());
+        Assert.Equal("ai.use_not_allowed", result.Code);
+        Assert.Empty(handler.Uris);
     }
 
     /// <summary>ADR 0090: the connection and the model must each allow pictures, on a cloud provider and in the bank. The stored secret is unreadable, as above.</summary>

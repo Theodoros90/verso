@@ -47,7 +47,7 @@ export function countSchemaProperties(fields: string): number {
  * not in the list stays selected and is marked. Says when text will leave the bank, and warns when the connection doesn't allow this use.
  * `workflowId`: the workflow that will run the step; `forMappings`: Suggest mappings asks, not a step.
  */
-export function AiConnectionSelect({ value, onChange, workflowId, forMappings = false, forPrompts = false, forChecks = false, withPictures = false, fields = '', model = '', ...rest }: Omit<ComponentProps<typeof Select>, 'value' | 'onChange'> & {
+export function AiConnectionSelect({ value, onChange, workflowId, forMappings = false, forPrompts = false, forChecks = false, localOnly = false, withPictures = false, fields = '', model = '', ...rest }: Omit<ComponentProps<typeof Select>, 'value' | 'onChange'> & {
   value: string
   onChange: (v: string) => void
   workflowId?: string
@@ -56,6 +56,8 @@ export function AiConnectionSelect({ value, onChange, workflowId, forMappings = 
   forPrompts?: boolean
   /** A Check data with AI step: the connection must also allow data checks (ADR 0091). */
   forChecks?: boolean
+  /** A Redact data step: cloud connections are not offered, and one that is already chosen is refused (ADR 0094). */
+  localOnly?: boolean
   /** An Extract fields step that also reads handwriting: the connection must allow pictures and the model must read them (ADR 0090). */
   withPictures?: boolean
   /** The field list of an Extract fields or Run AI prompt step, to warn about one the provider won't take. */
@@ -87,7 +89,7 @@ export function AiConnectionSelect({ value, onChange, workflowId, forMappings = 
       <Select {...rest} aria-describedby={failed || cloud || notAllowed || stepOff || pictures ? noteId : undefined} value={value} onChange={(e) => onChange(e.target.value)}>
         <option value="">{ai === null ? 'Loading…' : 'Choose a connection…'}</option>
         {value && !known && <option value={value}>{ai === null ? value : `Unknown connection (${value})`}</option>}
-        {list.map((o) => (
+        {list.filter((o) => !localOnly || o.key === value || !isCloudProvider(o.provider)).map((o) => (
           <option key={o.key} value={o.key}>
             {o.name} ({aiProviderName(o.provider)}{isCloudProvider(o.provider) ? ', cloud' : ''})
           </option>
@@ -100,12 +102,17 @@ export function AiConnectionSelect({ value, onChange, workflowId, forMappings = 
       </Select>
       <div id={noteId} className="flex flex-col gap-1 empty:hidden">
         {failed && <p role="alert" className="text-xs text-err">The connections could not be loaded.</p>}
-        {cloud && (
+        {cloud && localOnly && (
+          <p role="alert" className="text-xs text-err">
+            Redact data never uses a cloud AI provider, because the text is not masked yet. Choose a model on the bank&rsquo;s own servers; until then runs fail at this step.
+          </p>
+        )}
+        {cloud && !localOnly && (
           <p className="text-xs text-warn">
             {forMappings ? 'The field names go' : withPictures ? 'The text this step reads and pictures of scanned pages go' : forChecks ? 'The data this step checks goes' : 'The text this step reads goes'} to {aiProviderName(selected.provider)}, outside the bank{forMappings ? '' : ', without masking'}.
           </p>
         )}
-        {notAllowed && (
+        {notAllowed && !(cloud && localOnly) && (
           <p role="alert" className="text-xs text-err">
             This connection does not allow {forMappings ? 'Suggest mappings' : 'this workflow'}. An administrator can allow it in Configuration, Connections; until then {forMappings ? 'requests fail' : 'runs fail at this step'}.
           </p>

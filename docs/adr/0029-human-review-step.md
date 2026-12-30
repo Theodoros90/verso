@@ -3,6 +3,7 @@
 - Status: accepted (implemented 2026-12-03, awaiting acceptance).
 - Requested by the product owner on 2026-12-03 as the second of the remaining AI assistance steps ("yes start Human review"). It completes Extract fields ([ADR 0027](0027-extract-fields-step.md)): until now its Needs review output could only go to an Approval ([ADR 0002](0002-approval-step.md)), which approves or declines but cannot fix a value. No new package, integration or migration, so no owner decision beyond the request; the design calls below are mine and listed under Consequences.
 - Since [ADR 0091](0091-check-data-with-ai-step.md) a review after Check data with AI also shows the problems that step found, above the values and at their fields.
+- Since [ADR 0094](0094-redact-data-step.md) a review straight after Redact data accepts corrected texts of up to 30,000 characters instead of 1,000, because it shows whole letters.
 
 ## Context
 

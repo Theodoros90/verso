@@ -55,6 +55,7 @@ public static class NodeCatalog
     public const string AiDraft = "ai-draft";
     public const string AiPrompt = "ai-prompt";
     public const string AiCheck = "ai-check";
+    public const string RedactData = "redact-data";
     public const string LookupEnrich = "lookup-enrich";
     public const string Deduplicate = "deduplicate";
     public const string IfElse = "if-else";
@@ -1843,6 +1844,43 @@ public static class NodeCatalog
               "required": ["connection", "model", "data", "resultName"] }
             """,
             """{ "connection": "", "model": "", "data": ["invoice", "customer", "lines", "totals"], "rules": "required invoice.number\ninvoice.dueDate >= invoice.date\ntotals.net = sum lines.amount within 0.01", "lookMissing": true, "lookInconsistent": true, "lookImplausible": true, "instructions": "", "resultName": "check", "timeoutSeconds": 60 }"""),
+        Node(RedactData, "Redact data", "ai",
+            "Makes a masked copy of the values you name: account numbers, emails, long numbers and known names are hidden by exact rules, and a model on the bank's own servers can point out other names and addresses. The original values stay in the data, so use the copy in later steps. Masked is not anonymous: something can be missed.",
+            [In],
+            [
+                new PortDto(Executions.RedactDataStep.Done, "Masked", true), new PortDto(Executions.RedactDataStep.NeedsReview, "Needs review", false),
+                new PortDto(Executions.RedactDataStep.Failed, "Failed", false),
+            ],
+            $$"""
+            { "type": "object",
+              "properties": {
+                "values": { "type": "string", "title": "Values to mask (one per line)", "minLength": 1, "maxLength": {{Executions.RedactDataStep.MaxValuesText}}, "x-widget": "multiline",
+                  "description": "One line per value, as name = data.path, such as text = complaint.text. Groups and lists are taken whole. Up to {{Executions.RedactDataStep.MaxValues}}." },
+                "known": { "type": "array", "title": "Known values to hide", "maxItems": {{Executions.RedactDataStep.MaxKnown}}, "description": "Fields such as customer.name. Their values are hidden wherever they appear in the text, whatever the capitals and accents. The best protection for names the data already holds.",
+                  "items": { "type": "string", "title": "Field or group", "pattern": "{{Escape(DataPathPattern)}}", "maxLength": 200, "x-widget": "data-path" } },
+                "findIban": { "type": "boolean", "title": "Hide IBANs" },
+                "findCard": { "type": "boolean", "title": "Hide card numbers" },
+                "findEmail": { "type": "boolean", "title": "Hide email addresses" },
+                "findNumbers": { "type": "boolean", "title": "Hide phone and other long numbers (8 digits or more)" },
+                "patterns": { "type": "string", "title": "The bank's own numbers (one per line, optional)", "maxLength": {{Executions.RedactDataStep.MaxPatternsText}}, "x-widget": "multiline",
+                  "description": "As label = pattern: # is a digit, @ a letter, anything else is itself. Such as customer number = C-######. Up to {{Executions.RedactDataStep.MaxPatterns}}." },
+                "useModel": { "type": "boolean", "title": "Also ask an AI model for names and addresses",
+                  "description": "The model reads the values after the rules have masked them, and only points at text. Only a model on the bank's own servers can be used." },
+                "connection": { "type": "string", "title": "AI connection", "maxLength": 64, "pattern": "{{Escape("^$|" + Connections.DatabaseServers.KeyPattern)}}", "x-widget": "ai-connection", "x-local-only": true, "x-showWhen": { "field": "useModel", "equals": true },
+                  "description": "A model server inside the bank, set up by an administrator in Configuration, Connections." },
+                "model": { "type": "string", "title": "Model", "maxLength": 100, "pattern": "{{Escape("^$|" + Executions.ExtractFieldsStep.ModelPattern)}}", "x-widget": "ai-model", "x-showWhen": { "field": "useModel", "equals": true },
+                  "description": "One of the connection's approved models." },
+                "instructions": { "type": "string", "title": "Notes for the model (optional)", "maxLength": {{Executions.RedactDataStep.MaxInstructionsLength}}, "x-widget": "multiline", "x-showWhen": { "field": "useModel", "equals": true },
+                  "description": "What else to hide, and what to leave, such as: leave the names of our branches." },
+                "review": { "type": "string", "title": "Review of the copy", "enum": {{JsonSerializer.Serialize(Executions.RedactDataStep.Reviews.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.RedactDataStep.Reviews.Values)}}, "x-showWhen": { "field": "useModel", "equals": true },
+                  "description": "A model can miss a name, and only a person notices. Connect the outputs that need it straight to a Human review of the result name below." },
+                "style": { "type": "string", "title": "What replaces a hidden value", "enum": {{JsonSerializer.Serialize(Executions.RedactDataStep.Styles.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.RedactDataStep.Styles.Values)}} },
+                "resultName": { "type": "string", "title": "Result name", "minLength": 1, "maxLength": 30, "pattern": "{{Escape(Executions.DatabaseQueryStep.ResultNamePattern)}}", "x-widget": "mono",
+                  "description": "The field of the data that gets the masked copy, such as redacted. Later steps use redacted.text." },
+                "timeoutSeconds": { "type": "integer", "title": "Time limit (seconds)", "minimum": {{Executions.ExtractFieldsStep.MinTimeoutSeconds}}, "maximum": {{Executions.ExtractFieldsStep.MaxTimeoutSeconds}}, "x-showWhen": { "field": "useModel", "equals": true } } },
+              "required": ["values", "style", "resultName"] }
+            """,
+            """{ "values": "text = message", "known": [], "findIban": true, "findCard": true, "findEmail": true, "findNumbers": true, "patterns": "", "useModel": false, "connection": "", "model": "", "instructions": "", "review": "always", "style": "label", "resultName": "redacted", "timeoutSeconds": 60 }"""),
     ];
 
     public static NodeTypeDto? Find(string type) => All.FirstOrDefault(t => t.Type == type);

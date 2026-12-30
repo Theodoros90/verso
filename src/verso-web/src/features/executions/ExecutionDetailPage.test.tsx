@@ -649,6 +649,22 @@ describe('Execution detail', () => {
     expect(box.tagName).toBe('TEXTAREA')
     expect(box).toHaveValue(draft)
   })
+  it('says what Redact data hid, in kinds and counts, and never calls it anonymous (ADR 0094)', async () => {
+    stubApi(
+      execution('Succeeded', [
+        step('redact', 'redact-data', 'Succeeded', {
+          title: 'Mask the complaint', outputPort: 'done',
+          result: { model: 'm1', hidden: [{ kind: 'iban', count: 1 }, { kind: 'name', count: 3 }], unused: ['customer.address'], notFound: 2, issues: [] } as never,
+        }),
+      ]),
+      [],
+    )
+    open()
+    expect(await screen.findByText(/Hidden: iban \(1\), name \(3\)\./)).toHaveTextContent('treat the copy as personal data')
+    expect(screen.getByText('customer.address')).toBeInTheDocument()
+    expect(screen.getByText(/named 2 more/)).toBeInTheDocument()
+    expect(screen.queryByText(/anonym/i)).not.toBeInTheDocument()
+  })
   it('shows what Check data with AI found, above the review and at its values (ADR 0091)', async () => {
     const findings = [
       { field: 'invoice.dueDate', otherField: 'invoice.date', kind: 'inconsistent', source: 'rule', explanation: 'Does not hold: invoice.dueDate >= invoice.date (rule line 2)', fieldKnown: true },

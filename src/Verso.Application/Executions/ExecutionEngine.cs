@@ -397,7 +397,7 @@ public sealed partial class ExecutionEngine(
             {
                 await RestoreAsync(run, node, step, shutdown);
             }
-            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.RunCommand or NodeCatalog.CallProcedure or NodeCatalog.FetchApi or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiPrompt or NodeCatalog.AiCheck or NodeCatalog.WaitBranches or NodeCatalog.DeliverApi or NodeCatalog.CallSoap or NodeCatalog.RequestSignature or NodeCatalog.ProtectPdf)
+            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.RunCommand or NodeCatalog.CallProcedure or NodeCatalog.FetchApi or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiPrompt or NodeCatalog.AiCheck or NodeCatalog.RedactData or NodeCatalog.WaitBranches or NodeCatalog.DeliverApi or NodeCatalog.CallSoap or NodeCatalog.RequestSignature or NodeCatalog.ProtectPdf)
             {
                 // A query read again (or an API fetched again) on resume can fail for reasons outside the run (the database is down, the row is gone). The step stays Succeeded
                 // (it did succeed); the run fails technically, so an operator retry resumes here and reads again.
@@ -568,6 +568,11 @@ public sealed partial class ExecutionEngine(
         if (FromStepBefore(run, node, n => n.Type == NodeCatalog.AiCheck, "findings") is { Count: > 0 } findings)
         {
             request["findings"] = findings; // shown above the values, and marked at their fields (ADR 0091)
+        }
+
+        if (run.Plan.Definition.Edges.Any(e => e.Target == node.Id && run.Plan.Node(e.Source).Type == NodeCatalog.RedactData))
+        {
+            request["maxTextLength"] = RedactDataStep.MaxReviewTextLength; // a masked letter is longer than an ordinary value (ADR 0094)
         }
 
         step.Start(now);
@@ -855,6 +860,7 @@ public sealed partial class ExecutionEngine(
         or (NodeCatalog.AiDraft, DraftTextStep.Failed)
         or (NodeCatalog.AiPrompt, AiPromptStep.Failed or AiPromptStep.NeedsReview)
         or (NodeCatalog.AiCheck, AiCheckStep.Failed)
+        or (NodeCatalog.RedactData, RedactDataStep.Failed or RedactDataStep.NeedsReview)
         or (NodeCatalog.LookupEnrich, "failed" or "missing")
         or (NodeCatalog.Deduplicate, "failed")
         or (NodeCatalog.AssemblePack, "failed")
@@ -1122,6 +1128,7 @@ public sealed partial class ExecutionEngine(
         NodeCatalog.AiDraft => DraftTextAsync(run, node, ct),
         NodeCatalog.AiPrompt => RunPromptAsync(run, node, ct),
         NodeCatalog.AiCheck => CheckDataAsync(run, node, ct),
+        NodeCatalog.RedactData => RedactDataAsync(run, node, ct),
         NodeCatalog.PrintQueue => PrintQueueAsync(run, node, ct),
         NodeCatalog.UploadSftp => UploadSftpStep.IsReal(node.Config) ? UploadSftpAsync(run, node, ct) : Task.FromResult(UploadSftp(node)),
         NodeCatalog.WriteMetadata => WriteMetadataAsync(run, node, ct),
@@ -2827,6 +2834,85 @@ public sealed partial class ExecutionEngine(
     }
 
     private static JsonObject CheckSummary(string outcome, int count) => new() { ["outcome"] = outcome, ["count"] = count };
+
+    /// <summary>
+    /// Redact data (ADR 0094): a masked copy of the values the author names. The exact rules hide what they know; with a model, a server inside the bank points
+    /// at the names and addresses left, and Verso hides them. A named text Verso can't find: 'needs-review'. A missing value, too much text or a refusal:
+    /// 'failed'. A model that doesn't answer completely fails the run: a copy with only the rules applied never goes on. What was hidden is never kept.
+    /// </summary>
+    private async Task<Outcome> RedactDataAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        var (items, valuesProblem) = RedactDataStep.ParseValues(QuerySetting(node, "values"));
+        var (patterns, patternsProblem) = RedactDataStep.ParsePatterns(QuerySetting(node, "patterns"));
+        if ((valuesProblem ?? patternsProblem) is { } problem)
+        {
+            throw new StepException("redact.bad_settings", problem, retryable: false); // checked at publish: only a definition changed outside Verso gets here
+        }
+
+        EnsureRecord(run.Data, "redact.data_not_object");
+        var paths = items.Select(i => i.Path).ToList();
+        var (copy, unusable) = RedactDataStep.Create(items, run.Data, QuerySetting(node, "style"));
+        if (copy is null)
+        {
+            return new Outcome(RedactDataStep.Failed, new { paths, issues = unusable });
+        }
+
+        var (known, unused) = RedactDataStep.ResolveKnown(RedactDataStep.Known(node.Config), run.Data);
+        copy.ApplyRules(RedactDataStep.Finds(node.Config), known, patterns);
+        var resultName = QuerySetting(node, "resultName");
+        if (!RedactDataStep.UsesModel(node.Config))
+        {
+            var byRules = copy.ToJson();
+            run.Data = WithResult(run.Data, resultName, byRules.DeepClone(), "redact.data_not_object");
+            return new Outcome(RedactDataStep.Done, new { paths, hidden = copy.Counts, unused, issues = Array.Empty<ExtractIssue>(), masked = byRules });
+        }
+
+        var (values, tooLong) = RedactDataStep.ForModel(copy);
+        if (tooLong is not null)
+        {
+            return new Outcome(RedactDataStep.Failed, new { paths, issues = new[] { tooLong } });
+        }
+
+        var connection = QuerySetting(node, "connection");
+        var model = QuerySetting(node, "model");
+        var timeout = TimeSpan.FromSeconds(Math.Clamp(QueryNumber(node, "timeoutSeconds", ExtractFieldsStep.DefaultTimeoutSeconds), ExtractFieldsStep.MinTimeoutSeconds, ExtractFieldsStep.MaxTimeoutSeconds));
+        AiExtractResult answered;
+        try
+        {
+            answered = await aiExtract.RedactAsync(new AiRedactRequest(connection, model, QuerySetting(node, "instructions"), values, timeout) { Use = Use(AiUse.RedactData, run, node) }, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new StepException("api.unreachable", AiExtractMessages.For("api.unreachable"), retryable: false); // unexpected; its text is not kept
+        }
+
+        if (answered.Declined)
+        {
+            return new Outcome(RedactDataStep.Failed, DeclinedResult(connection, model, answered));
+        }
+
+        if (!answered.Ok)
+        {
+            throw new StepException(answered.Code!, answered.Message ?? AiExtractMessages.For(answered.Code!), answered.Retryable);
+        }
+
+        var findings = RedactDataStep.Read(answered.Answer!.Value)
+            ?? throw new StepException("ai.bad_answer", AiExtractMessages.For("ai.bad_answer"), retryable: false); // never taken as "nothing found"
+        if (findings.Count > RedactDataStep.MaxFindings)
+        {
+            var tooMany = new ExtractIssue(null, "redact.too_many", $"The model named {findings.Count} texts; at most {RedactDataStep.MaxFindings}. Mask fewer values in one step.");
+            return new Outcome(RedactDataStep.Failed, new { connection, provider = answered.Provider, model, durationMs = answered.DurationMs, tokens = TokensOf(answered), paths, issues = new[] { tooMany } });
+        }
+
+        var notFound = copy.ApplyFindings(findings);
+        var masked = copy.ToJson();
+        run.Data = WithResult(run.Data, resultName, masked.DeepClone(), "redact.data_not_object");
+        var issues = notFound == 0 ? [] : new[] { new ExtractIssue(null, "redact.not_found", $"The model named {notFound} text(s) that Verso can't find in the values, so they are not hidden. A person must check the copy.") };
+        return new Outcome(notFound == 0 ? RedactDataStep.Done : RedactDataStep.NeedsReview, new
+        {
+            connection, provider = answered.Provider, model, durationMs = answered.DurationMs, tokens = TokensOf(answered), paths, hidden = copy.Counts, unused, notFound, issues, masked,
+        });
+    }
 
     /// <summary>Who asks the model, for the AI connection's permissions and the audit of requests that leave the bank (ADR 0087).</summary>
     private static AiUse Use(string feature, Run run, Workflows.WorkflowNode node) =>
@@ -5227,6 +5313,14 @@ public sealed partial class ExecutionEngine(
                 ?? throw new StepException("check.restore", $"Step '{node.Title}' checked the data before, but its result can't be found.", retryable: false)),
                 "check.data_not_object");
         }
+        else if (node.Type == NodeCatalog.RedactData && step.OutputPort is RedactDataStep.Done or RedactDataStep.NeedsReview)
+        {
+            // The same copy again, never masked anew (ADR 0094): the values may have been read again since, and the model is never asked twice.
+            var masked = step.Result is null ? null : (JsonNode.Parse(step.Result) as JsonObject)?[RedactDataStep.MaskedProperty]?.DeepClone();
+            run.Data = WithResult(run.Data, QuerySetting(node, "resultName"), masked
+                ?? throw new StepException("redact.restore", $"Step '{node.Title}' masked the values before, but its copy can't be found.", retryable: false),
+                "redact.data_not_object");
+        }
 
     }
 
@@ -5417,6 +5511,15 @@ public sealed partial class ExecutionEngine(
                 break;
             case (NodeCatalog.AiCheck, AiCheckStep.Failed):
                 execution.Reject("data.check_invalid", $"The data can't be checked in step '{last.Title}' (see its issues).", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
+            case (NodeCatalog.RedactData, RedactDataStep.Failed):
+                execution.Reject("data.redact_invalid", $"The values can't be masked in step '{last.Title}' (see its issues).", now);
+                Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
+                break;
+            case (NodeCatalog.RedactData, RedactDataStep.NeedsReview):
+                // Never a success: something personal is still in the copy (ADR 0094). Publishing requires a Human review here.
+                execution.Reject("data.redact_needs_review", $"The copy made by step '{last.Title}' may still hold personal details and needs a person's review.", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
             case (NodeCatalog.AiPrompt, AiPromptStep.NeedsReview):

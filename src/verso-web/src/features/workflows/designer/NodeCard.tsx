@@ -1,5 +1,5 @@
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
-import { Archive, Check, CircleCheck, CircleDashed, CircleX, Hourglass, LoaderCircle, TriangleAlert, ArrowLeftRight, CalendarClock, Circle, CloudDownload, Clock, CopyCheck, Database, DatabaseZap, ClipboardList, FileBraces, FileLock, FileCode, FileCode2, Files, FilePenLine, Folders, FolderOutput, FileSignature, FileText, LayoutTemplate, Link, FolderInput, FolderSync, GitBranch, GitFork, GitMerge, Inbox, Merge, Mail, MessageSquareText, MousePointerClick, PencilLine, PenLine, Printer, Repeat, Reply, ScanEye, ScanText, Send, Server, Shuffle, ShieldCheck, Search, SearchCheck, Sparkles, Split, SquareFunction, SquareTerminal, Stamp, TableProperties, Tags, Upload, UserCheck, Webhook, Sheet, FileSpreadsheet, Table, type LucideIcon } from 'lucide-react'
+import { Archive, Check, CircleCheck, CircleDashed, CircleX, Hourglass, LoaderCircle, TriangleAlert, ArrowLeftRight, CalendarClock, Circle, CloudDownload, Clock, EyeOff, CopyCheck, Database, DatabaseZap, ClipboardList, FileBraces, FileLock, FileCode, FileCode2, Files, FilePenLine, Folders, FolderOutput, FileSignature, FileText, LayoutTemplate, Link, FolderInput, FolderSync, GitBranch, GitFork, GitMerge, Inbox, Merge, Mail, MessageSquareText, MousePointerClick, PencilLine, PenLine, Printer, Repeat, Reply, ScanEye, ScanText, Send, Server, Shuffle, ShieldCheck, Search, SearchCheck, Sparkles, Split, SquareFunction, SquareTerminal, Stamp, TableProperties, Tags, Upload, UserCheck, Webhook, Sheet, FileSpreadsheet, Table, type LucideIcon } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 import type { NodeTypeDto, WorkflowIssueDto } from '@/lib/api/generated'
@@ -88,6 +88,7 @@ export const NODE_ICONS: Record<string, LucideIcon> = {
   'ai-draft': PenLine,
   'ai-prompt': Sparkles,
   'ai-check': SearchCheck,
+  'redact-data': EyeOff,
 }
 
 /** The one-line summary of a Classify document step: its model and how many categories it sorts into (ADR 0028). */
@@ -258,6 +259,16 @@ export function NodeCard({ data, selected }: NodeProps<VersoFlowNode>) {
           <span className="inline-flex items-center rounded-full bg-warn-soft px-1.5 py-px text-[11px] font-medium text-warn">Reports only</span>
           <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-3">
             check: {Array.isArray(node.config.data) && node.config.data.length > 0 ? node.config.data.join(', ') : '(no data)'}
+          </span>
+        </div>
+      )}
+      {node.type === 'redact-data' && (
+        <div className="flex items-center gap-1.5 px-2.5 pb-1.5">
+          <span className={`inline-flex items-center rounded-full px-1.5 py-px text-[11px] font-medium ${node.config.useModel === true && node.config.review !== 'when-unsure' ? 'bg-warn-soft text-warn' : 'bg-surface-2 text-ink-2'}`}>
+            {node.config.useModel !== true ? 'Exact rules' : node.config.review === 'when-unsure' ? 'Not always reviewed' : 'Reviewed by a person'}
+          </span>
+          <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-3">
+            copy: {typeof node.config.resultName === 'string' && node.config.resultName.trim() ? node.config.resultName.trim() : '(no result name)'}
           </span>
         </div>
       )}

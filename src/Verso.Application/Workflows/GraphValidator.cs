@@ -328,6 +328,16 @@ public static class GraphValidator
                     continue; // nothing to run after the last item is the normal case (ADR 0061)
                 }
 
+                if (type.Type == NodeCatalog.RedactData && port.Id == Executions.RedactDataStep.NeedsReview)
+                {
+                    if (Executions.RedactDataStep.UsesModel(node.Config))
+                    {
+                        issues.Add(new(Error, "port.unconnected", $"Connect '{port.Label}' to a Human review step: the model named something Verso can't find.", NodeId: node.Id, Port: port.Id));
+                    }
+
+                    continue; // the exact rules alone never take it (ADR 0094)
+                }
+
                 issues.Add(port.Required
                     ? new(Error, "port.unconnected", $"Connect '{port.Label}' to the next step.", NodeId: node.Id, Port: port.Id)
                     : new(Warning, "port.unconnected", realWait ? UnconnectedRealWait(port) : UnconnectedOptional(type, port), NodeId: node.Id, Port: port.Id));
@@ -367,6 +377,11 @@ public static class GraphValidator
             if (type.Type == NodeCatalog.AiCheck)
             {
                 issues.AddRange(AiCheckRules(definition, node, loops));
+            }
+
+            if (type.Type == NodeCatalog.RedactData)
+            {
+                issues.AddRange(RedactRules(definition, node, loops));
             }
 
             if (type.Type == NodeCatalog.AiDraft && DraftReviewProblem(definition, node) is { } reviewProblem)
@@ -480,6 +495,14 @@ public static class GraphValidator
                 {
                     yield return new(Warning, "protect.password_used_elsewhere",
                         $"This check sends the generated PDF password ('{needle}') to the AI model. Remove '{resultName}' from the data to check.", NodeId: other.Id, Field: "data");
+                    continue;
+                }
+
+                if (other.Type == NodeCatalog.RedactData && after.Contains(other.Id)
+                    && Executions.RedactDataStep.ParseValues(Setting(other.Config, "values")).Items.Any(i => HoldsPassword(i.Path)))
+                {
+                    yield return new(Warning, "protect.password_used_elsewhere",
+                        $"This step copies the generated PDF password ('{needle}'), and no rule hides it. Remove '{resultName}' from the values to mask.", NodeId: other.Id, Field: "values");
                     continue;
                 }
 
@@ -804,6 +827,69 @@ public static class GraphValidator
         }
     }
 
+    /// <summary>
+    /// Redact data (ADR 0094). Software can't tell that a model missed a name, so its copy goes straight to a Human review: always, or only from 'Needs review'
+    /// when the author chose that. Later AI steps that still use the original values, or the run's document, are warned about.
+    /// </summary>
+    private static IEnumerable<WorkflowIssueDto> RedactRules(ParsedDefinition definition, WorkflowNode node, IReadOnlyList<LoopInfo> loops)
+    {
+        var resultName = Setting(node.Config, "resultName");
+        if (Executions.RedactDataStep.UsesModel(node.Config))
+        {
+            if (loops.Any(l => l.Body.Contains(node.Id)))
+            {
+                yield return new(Warning, "redact.in_loop", "This step sends one request to the model for every item of the loop. A long list takes time.", NodeId: node.Id);
+            }
+
+            var always = Setting(node.Config, "review") != Executions.RedactDataStep.ReviewWhenUnsure;
+            if (!always)
+            {
+                yield return new(Warning, "redact.not_reviewed", "Nobody will see a name the model missed. Choose this only where the copy stays with people who may see the original.", NodeId: node.Id, Field: "review");
+            }
+
+            foreach (var (port, label) in new[] { (Executions.RedactDataStep.Done, "Masked"), (Executions.RedactDataStep.NeedsReview, "Needs review") })
+            {
+                if ((port == Executions.RedactDataStep.Done && !always) || definition.Edges.FirstOrDefault(e => e.Source == node.Id && e.SourcePort == port) is not { } edge)
+                {
+                    continue;
+                }
+
+                var target = definition.Nodes.FirstOrDefault(n => n.Id == edge.Target);
+                if (target?.Type != NodeCatalog.HumanReviewStep)
+                {
+                    yield return new(Error, "redact.review_required", $"A person must check the masked copy: connect '{label}' straight to a Human review step.", NodeId: node.Id, Port: port);
+                }
+                else if (Setting(target.Config, "field") != resultName)
+                {
+                    yield return new(Error, "redact.review_required", $"The Human review after '{label}' must review the masked copy: set its 'Values to review' to '{resultName}'.", NodeId: node.Id, Port: port);
+                }
+            }
+        }
+
+        var originals = Executions.RedactDataStep.ParseValues(Setting(node.Config, "values")).Items.Select(i => i.Path).Concat(Executions.RedactDataStep.Known(node.Config)).ToList();
+        var masked = definition.Edges.Where(e => definition.Nodes.Any(n => n.Id == e.Source) && definition.Nodes.Any(n => n.Id == e.Target))
+            .Where(e => e.Source != node.Id || e.SourcePort != Executions.RedactDataStep.Failed).ToList();
+        var after = LoopAnalysis.Reach(node.Id, masked, _ => false);
+        foreach (var other in definition.Nodes.Where(n => n.Id != node.Id && after.Contains(n.Id)))
+        {
+            IEnumerable<string> used = other.Type switch
+            {
+                NodeCatalog.AiPrompt => Executions.AiPromptStep.ParsePrompt(Setting(other.Config, "prompt")).Paths,
+                NodeCatalog.AiCheck => Executions.AiCheckStep.Paths(other.Config),
+                NodeCatalog.AiDraft => Executions.DraftTextStep.ParseFacts(Setting(other.Config, "facts")).Items.Select(f => f.Path),
+                _ => [],
+            };
+            if (used.FirstOrDefault(u => originals.Any(o => Overlaps(u, o))) is { } original)
+            {
+                yield return new(Warning, "redact.original_used", $"This step sends '{original}' to an AI model as it is, not the copy masked by '{node.Title}'. Use {resultName} instead.", NodeId: other.Id);
+            }
+            else if (other.Type is NodeCatalog.AiExtract or NodeCatalog.AiClassify || (other.Type == NodeCatalog.AiPrompt && Setting(other.Config, "source") is not ("" or Executions.AiPromptStep.SourceNone)))
+            {
+                yield return new(Warning, "redact.original_used", $"This step sends the run's document to an AI model as it is: '{node.Title}' masks values, not documents.", NodeId: other.Id);
+            }
+        }
+    }
+
     /// <summary>A real Wait for event (ADR 0036): a timeout or an unusable key ends the run as Rejected when its output is not connected.</summary>
     private static string UnconnectedRealWait(PortDto port) => port.Id == Executions.WaitEventStep.Failed
         ? "A missing key, a list or a group will end the run as Rejected."
@@ -827,6 +913,7 @@ public static class GraphValidator
         (NodeCatalog.AiPrompt, "needs-review") => "An incomplete or doubtful answer will end the run as Rejected. Connect it to a Human review so a person completes it.",
         (NodeCatalog.AiPrompt, "failed") => "A value the data doesn't have, or a document that can't be used, will end the run as Rejected.",
         (NodeCatalog.AiCheck, "failed") => "Data that can't be checked (no value at all, or too long) will end the run as Rejected.",
+        (NodeCatalog.RedactData, "failed") => "A value the data doesn't have, or text that can't be masked, will end the run as Rejected.",
         (NodeCatalog.ForEach, "empty") => "An empty list ends the run here: nothing is repeated.",
         (NodeCatalog.Deduplicate, "duplicate") => "Duplicate records end the run here.",
         (NodeCatalog.Deduplicate, "failed") => "A missing key, a list or a group will end the run as Rejected.",
@@ -1157,6 +1244,46 @@ public static class GraphValidator
                 if (Executions.AiCheckStep.Kinds(c).Count == 0)
                 {
                     yield return new(Error, "config.invalid", "Choose at least one thing the AI looks for. For exact rules alone, use Validate data.", NodeId: node.Id, Field: "lookMissing");
+                }
+
+                break;
+
+            case NodeCatalog.RedactData:
+                // The paths' form and limits are checked by the schema; the review by RedactRules.
+                var redactName = Setting(c, "resultName");
+                var (redactValues, valuesProblem) = Executions.RedactDataStep.ParseValues(Setting(c, "values"));
+                var redactKnown = Executions.RedactDataStep.Known(c);
+                if (Setting(c, "values").Trim().Length > 0 && valuesProblem is not null)
+                {
+                    yield return new(Error, "config.invalid", valuesProblem, NodeId: node.Id, Field: "values"); // blank: reported once, by the schema check
+                }
+
+                if (redactName == "iteration" || redactValues.Select(v => v.Path).Concat(redactKnown).Any(p => p.Split('.')[0] == redactName))
+                {
+                    yield return new(Error, "config.invalid", redactName == "iteration"
+                        ? "'iteration' is reserved for For each loops; choose another result name."
+                        : $"'{redactName}' holds original values, which the copy would replace. Choose another result name.", NodeId: node.Id, Field: "resultName");
+                }
+
+                var (redactPatterns, patternsProblem) = Executions.RedactDataStep.ParsePatterns(Setting(c, "patterns"));
+                if (patternsProblem is not null)
+                {
+                    yield return new(Error, "config.invalid", patternsProblem, NodeId: node.Id, Field: "patterns");
+                }
+
+                if (Executions.RedactDataStep.UsesModel(c))
+                {
+                    foreach (var (field, message) in new[] { ("connection", "Choose the model server that looks for names."), ("model", "Choose the model that looks for names.") })
+                    {
+                        if (Setting(c, field).Length == 0)
+                        {
+                            yield return new(Error, "config.required", message, NodeId: node.Id, Field: field);
+                        }
+                    }
+                }
+                else if (patternsProblem is null && redactPatterns.Count == 0 && redactKnown.Count == 0 && Executions.RedactDataStep.Finds(c).Count == 0)
+                {
+                    yield return new(Error, "config.invalid", "This step hides nothing. Switch on at least one rule, or name a known value.", NodeId: node.Id, Field: "findIban");
                 }
 
                 break;
@@ -1876,7 +2003,7 @@ public static class GraphValidator
 
         var paths = node.Type switch
         {
-            NodeCatalog.QueryDatabase or NodeCatalog.RunCommand or NodeCatalog.FetchApi or NodeCatalog.CallSoap or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiDraft or NodeCatalog.AiPrompt or NodeCatalog.AiCheck => [Setting(c, "resultName")],
+            NodeCatalog.QueryDatabase or NodeCatalog.RunCommand or NodeCatalog.FetchApi or NodeCatalog.CallSoap or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiDraft or NodeCatalog.AiPrompt or NodeCatalog.AiCheck or NodeCatalog.RedactData => [Setting(c, "resultName")],
             NodeCatalog.WaitEvent when Executions.WaitEventStep.Mode(c) == Executions.WaitEventStep.ModeReal =>
                 [Setting(c, "resultName") is { Length: > 0 } r ? r : Executions.WaitEventStep.DefaultResultName],
             NodeCatalog.LookupEnrich when Executions.LookupEnrichStep.Source(c) != Executions.LookupEnrichStep.SourceNone => [Setting(c, "destination")],
