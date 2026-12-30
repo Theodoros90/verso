@@ -832,6 +832,15 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 : null)
             .OfType<object>()
             .ToList();
+        // SharePoint folder inputs (ADR 0097): which folder a workflow reads, through which connection, and what it does with old and changed files.
+        var sharePointReads = parsed.Nodes.Where(n => n.Type == NodeCatalog.SharePointFolder)
+            .Select(n => (Node: n, Settings: SharePoint.SharePointInputSettings.Parse(n.Config)))
+            .Select(s => (object)new
+            {
+                nodeId = s.Node.Id, connection = s.Settings.Connection, site = s.Settings.Site, library = s.Settings.Library, folder = s.Settings.Folder,
+                pattern = s.Settings.Pattern, accept = s.Settings.Accept, runExisting = s.Settings.RunExisting, runChanged = s.Settings.RunChanged,
+            })
+            .ToList();
         // Inputs that unpack archives (ADR 0072 and addendum 1): Folder / SFTP / FTPS inputs set to unpack, with their formats; File upload and Email inbox steps
         // that accept ZIP, 7Z or RAR, with the archive types they accept.
         var zipInputs = parsed.Nodes
@@ -1105,6 +1114,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (sftpReads.Count > 0)
         {
             details["sftpReads"] = sftpReads;
+        }
+
+        if (sharePointReads.Count > 0)
+        {
+            details["sharePointReads"] = sharePointReads;
         }
 
         if (ftpsReads.Count > 0)

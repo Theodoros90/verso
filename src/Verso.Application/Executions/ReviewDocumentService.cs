@@ -32,9 +32,9 @@ public sealed class ReviewDocumentService(IVersoDbContext db, IDocumentStore sto
         }
 
         // The trigger is the run's first step; its id and type say where the Worker staged the file (ADR 0023 / 0024).
-        var trigger = execution.Steps.Where(s => s.NodeType is NodeCatalog.FileUpload or NodeCatalog.EmailInbox or NodeCatalog.FormSubmission).OrderBy(s => s.Sequence).FirstOrDefault();
+        var trigger = execution.Steps.Where(s => NodeCatalog.GivesUploadedFile(s.NodeType) || s.NodeType is NodeCatalog.EmailInbox or NodeCatalog.FormSubmission).OrderBy(s => s.Sequence).FirstOrDefault();
         (string Key, string Sha256, string Extension, string FileName)? file = null;
-        if (trigger?.NodeType == NodeCatalog.FileUpload && execution.IdempotencyKey.StartsWith(Uploads.UploadService.KeyPrefix, StringComparison.Ordinal)
+        if (trigger is not null && NodeCatalog.GivesUploadedFile(trigger.NodeType) && execution.IdempotencyKey.StartsWith(Uploads.UploadService.KeyPrefix, StringComparison.Ordinal)
             && Guid.TryParseExact(execution.IdempotencyKey[Uploads.UploadService.KeyPrefix.Length..], "N", out var uploadId))
         {
             var upload = await db.Uploads.AsNoTracking().SingleOrDefaultAsync(u => u.Id == uploadId && u.WorkflowId == execution.WorkflowId, ct);
@@ -70,7 +70,7 @@ public sealed class ReviewDocumentService(IVersoDbContext db, IDocumentStore sto
 
         if (file is not { } found)
         {
-            return AppError.NotFound("review.no_document", "This run has no document to show (it did not start from a File upload, an Email inbox attachment or a form with a file).");
+            return AppError.NotFound("review.no_document", "This run has no document to show (it did not start from a File upload, a SharePoint file, an Email inbox attachment or a form with a file).");
         }
 
         var bytes = await store.ReadAsync(found.Key, ct);

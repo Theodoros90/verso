@@ -397,6 +397,31 @@ public static class DependencyInjection
     }
 
     /// <summary>
+    /// Worker only: Test connection of SharePoint connections and the SharePoint folder input (ADR 0097, section <c>SharePointInput</c>), through
+    /// Microsoft Graph with <c>HttpClient</c>.
+    /// </summary>
+    public static IServiceCollection AddVersoSharePoint(this IServiceCollection services, IConfiguration configuration)
+    {
+        var section = configuration.GetSection(Application.SharePoint.SharePointInputOptions.Section);
+        var input = new Application.SharePoint.SharePointInputOptions();
+        if (int.TryParse(section[nameof(input.MaxFilesPerPoll)], CultureInfo.InvariantCulture, out var perPoll) && perPoll > 0)
+        {
+            input.MaxFilesPerPoll = perPoll;
+        }
+
+        if (TimeSpan.TryParse(section[nameof(input.Lease)], CultureInfo.InvariantCulture, out var lease) && lease > TimeSpan.Zero)
+        {
+            input.Lease = lease;
+        }
+
+        services.AddSingleton(input);
+        services.AddSingleton<Application.SharePoint.ISharePointClient>(_ => new SharePoint.GraphSharePointClient());
+        services.AddScoped<Application.SharePoint.SharePointConnectionTestRunner>();
+        services.AddScoped<Application.SharePoint.SharePointFolderPolling>();
+        return services;
+    }
+
+    /// <summary>
     /// Worker only: the optional <c>PrinterConnections:AllowedServers</c> limit, Test connection, the Print document step and the follow-up of its jobs (ADR 0084).
     /// </summary>
     public static IServiceCollection AddVersoPrinters(this IServiceCollection services, IConfiguration configuration)

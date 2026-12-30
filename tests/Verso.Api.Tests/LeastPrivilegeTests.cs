@@ -486,6 +486,33 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
     }
 
     [Fact]
+    public async Task SharePointConnectionTestAndPoll_RunUnderTheApiAndWorkerRoles()
+    {
+        using var client = grants.Api.CreateClient();
+        var key = $"lpsp-{Guid.NewGuid():N}"[..20];
+        using var created = await client.PostAsJsonAsync(new Uri("/api/v1/sharepoint-connections", UriKind.Relative),                    // API: create, encrypted secret
+            new { key, name = "LP SharePoint", tenantId = Guid.NewGuid(), clientId = Guid.NewGuid(), sites = new[] { FakeSharePoint.Site }, clientSecret = "lp-sharepoint-secret", allowReading = true });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = (await ExecutionTestKit.ReadAsync(created)).GetProperty("id").GetGuid();
+        using var test = await client.PostAsync(new Uri($"/api/v1/sharepoint-connections/{id}/tests", UriKind.Relative), null);         // API: request a test
+        Assert.Equal(HttpStatusCode.Accepted, test.StatusCode);
+        var testId = (await ExecutionTestKit.ReadAsync(test)).GetProperty("id").GetGuid();
+
+        var library = $"LP {Guid.NewGuid():N}";
+        var workflowKey = await new ExecutionTestKit(grants.BaseFactory, client).PublishInvoiceWorkflowAsync(trigger: SharePointTests.Trigger(key, library, existing: "run"));
+        var server = new FakeSharePoint();
+        server.Add(library, "a.csv", "number,total\nINV-1,10\n");
+        var protector = grants.BaseFactory.Services.GetRequiredService<ISecretProtector>();
+        await using var db = grants.WorkerDb();
+        await new Verso.Application.SharePoint.SharePointConnectionTestRunner(db, protector, server, TimeProvider.System).RunAsync(testId, CancellationToken.None);   // Worker: run the test
+        Assert.Equal("Succeeded", (await ExecutionTestKit.ReadAsync(await client.GetAsync(new Uri($"/api/v1/sharepoint-connections/tests/{testId}", UriKind.Relative)))).GetProperty("status").GetString());
+        await new Verso.Application.SharePoint.SharePointFolderPolling(db, protector, server, new Verso.Application.SharePoint.SharePointInputOptions(),            // Worker: poll, stage, submit, remember
+            new RecordingExecutionJobs(), TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance).RunOnceAsync(CancellationToken.None);
+        Assert.Equal(1, await db.Executions.CountAsync(e => e.WorkflowKey == workflowKey));
+        Assert.True(await new Verso.Application.SharePoint.SharePointConnectionTestRunner(db, protector, server, new ShiftedClock(TimeSpan.FromDays(2))).CleanupAsync(CancellationToken.None) >= 1);
+    }
+
+    [Fact]
     public async Task FtpsConnectionTestAndPoll_RunUnderTheApiAndWorkerRoles()
     {
         using var client = grants.Api.CreateClient();
@@ -915,6 +942,12 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
     [InlineData(LeastPrivilegeFixture.WorkerUser, "UPDATE [connections].[FtpsConnections] SET [AllowReading] = 1")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "UPDATE [connections].[FtpsConnections] SET [AllowUploads] = 1")]
     [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[FtpsConnectionTests]")]
+    [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[SharePointConnections]")]
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "DELETE FROM [connections].[SharePointConnections]")]
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "UPDATE [connections].[SharePointConnections] SET [AllowReading] = 1")]
+    [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[SharePointConnectionTests]")]
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "INSERT INTO [connections].[SharePointConnectionTests] ([Id], [ConnectionId], [ConnectionKey], [Status], [RequestedBy], [RequestedAt]) VALUES (NEWID(), NEWID(), N'x', N'Queued', N'x', SYSDATETIMEOFFSET())")]
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "DELETE FROM [ingestion].[SharePointItems]")]
     [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[AiConnections]")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "DELETE FROM [connections].[AiConnections]")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "UPDATE [connections].[AiConnections] SET [AllowAssistant] = 1")]

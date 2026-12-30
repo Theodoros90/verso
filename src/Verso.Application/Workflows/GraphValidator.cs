@@ -671,12 +671,14 @@ public static class GraphValidator
 
         var (needed, name) = Setting(node.Config, "source") switch
         {
-            Executions.ExtractFieldsStep.SourceUpload => (NodeCatalog.FileUpload, "File upload"),
+            Executions.ExtractFieldsStep.SourceUpload => (NodeCatalog.FileUpload, "File upload (or SharePoint folder)"),
             Executions.ExtractFieldsStep.SourceAttachment => (NodeCatalog.EmailInbox, "Email inbox (or Form submission with a file field)"),
             _ => ("", ""),
         };
         // ADR 0070: a form with a file field gives received files too, read by the same number as email attachments.
+        // ADR 0097: a file read from SharePoint is the run's uploaded file.
         bool Gives(WorkflowNode input) => input.Type == needed
+            || (needed == NodeCatalog.FileUpload && NodeCatalog.GivesUploadedFile(input.Type))
             || (needed == NodeCatalog.EmailInbox && input.Type == NodeCatalog.FormSubmission
                 && Executions.FormSubmissionStep.Fields(input.Config).Any(f => f.Type == Executions.FormSubmissionStep.File));
         if (needed.Length == 0 || leading.All(Gives))
@@ -1204,6 +1206,20 @@ public static class GraphValidator
                 if (uploadAccept.Trim().Length > 0 && Uploads.UploadRules.ValidateAccept(uploadAccept) is { } acceptProblem)
                 {
                     yield return new(Error, "config.invalid", acceptProblem, NodeId: node.Id, Field: "accept"); // a blank list is reported once, by the schema check (it trims)
+                }
+
+                break;
+
+            case NodeCatalog.SharePointFolder:
+                // ADR 0097. The schema reports what is missing; whether the connection exists and lists the site is checked by the Worker.
+                foreach (var (field, message) in SharePoint.SharePointInputSettings.Parse(c).Problems())
+                {
+                    yield return new(Error, "config.invalid", message, NodeId: node.Id, Field: field);
+                }
+
+                if (RemotePollProblem(node, SharePoint.SharePointInputSettings.MinCustomPollMs) is { } sharePointPoll)
+                {
+                    yield return sharePointPoll;
                 }
 
                 break;
@@ -1917,11 +1933,11 @@ public static class GraphValidator
     /// The connection key shape and the ranges are checked by the schema; whether the connection exists is not checked here (like the Query database step).
     /// </summary>
     /// <summary>An SFTP or FTPS folder input set to a custom check interval needs its milliseconds, as the Folder input does.</summary>
-    private static WorkflowIssueDto? RemotePollProblem(WorkflowNode node) =>
+    private static WorkflowIssueDto? RemotePollProblem(WorkflowNode node, int minimum = Sftp.SftpInputSettings.MinCustomPollMs) =>
         node.Config.ValueKind == JsonValueKind.Object
         && node.Config.TryGetProperty("poll", out var poll) && poll.ValueKind == JsonValueKind.String && poll.GetString() == Ingestion.FolderPaths.CustomInterval
         && !(node.Config.TryGetProperty("pollMs", out var ms) && ms.ValueKind == JsonValueKind.Number)
-            ? new(Error, "config.required", $"Type the check interval in milliseconds ({Sftp.SftpInputSettings.MinCustomPollMs} to {Ingestion.FolderPaths.MaxCustomIntervalMs}).", NodeId: node.Id, Field: "pollMs")
+            ? new(Error, "config.required", $"Type the check interval in milliseconds ({minimum} to {Ingestion.FolderPaths.MaxCustomIntervalMs}).", NodeId: node.Id, Field: "pollMs")
             : null;
 
     private static IEnumerable<WorkflowIssueDto> DatabaseInputRules(WorkflowNode node)

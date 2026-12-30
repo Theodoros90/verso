@@ -529,7 +529,7 @@ public sealed partial class UploadService(
     /// A file of more than 3 bytes per allowed character cannot fit (a UTF-8 character is at most 3 bytes per UTF-16 character),
     /// so its text is never decoded: a 25 MB CSV costs no extra memory here.
     /// </summary>
-    internal static JsonDocument Payload(Upload upload, byte[] content, UploadType type, JsonObject? zip = null)
+    internal static JsonDocument Payload(Upload upload, byte[] content, UploadType type, JsonObject? zip = null, JsonObject? sharePoint = null)
     {
         ArgumentNullException.ThrowIfNull(upload);
         ArgumentNullException.ThrowIfNull(content);
@@ -546,7 +546,7 @@ public sealed partial class UploadService(
         if (type.Extension == Ingestion.ExcelWorkbook.Extension && Ingestion.ExcelWorkbook.ToCsv(content).Csv is { } csv)
         {
             // ADR 0063: the first sheet as CSV text, for a Parse step, when it fits the data limit (as for a CSV file).
-            var withSheet = WithZip(new JsonObject { ["upload"] = reference.DeepClone(), ["content"] = csv }, zip).ToJsonString(PayloadJson);
+            var withSheet = WithSource(new JsonObject { ["upload"] = reference.DeepClone(), ["content"] = csv }, zip, sharePoint).ToJsonString(PayloadJson);
             if (withSheet.Length <= ExecutionService.MaxDataChars)
             {
                 return JsonDocument.Parse(withSheet);
@@ -558,7 +558,7 @@ public sealed partial class UploadService(
             if (Ingestion.FlatTextFile.Fields(content) is { } fields)
             {
                 fields["upload"] = reference.DeepClone();
-                var withFlat = WithZip(fields, zip).ToJsonString(PayloadJson);
+                var withFlat = WithSource(fields, zip, sharePoint).ToJsonString(PayloadJson);
                 if (withFlat.Length <= ExecutionService.MaxDataChars)
                 {
                     return JsonDocument.Parse(withFlat);
@@ -573,22 +573,27 @@ public sealed partial class UploadService(
                 bytes = bytes[3..];
             }
 
-            var withText = WithZip(new JsonObject { ["upload"] = reference.DeepClone(), ["content"] = Utf8.GetString(bytes).Trim() }, zip).ToJsonString(PayloadJson);
+            var withText = WithSource(new JsonObject { ["upload"] = reference.DeepClone(), ["content"] = Utf8.GetString(bytes).Trim() }, zip, sharePoint).ToJsonString(PayloadJson);
             if (withText.Length <= ExecutionService.MaxDataChars)
             {
                 return JsonDocument.Parse(withText);
             }
         }
 
-        return JsonDocument.Parse(WithZip(new JsonObject { ["upload"] = reference }, zip).ToJsonString(PayloadJson));
+        return JsonDocument.Parse(WithSource(new JsonObject { ["upload"] = reference }, zip, sharePoint).ToJsonString(PayloadJson));
     }
 
-    /// <summary>Adds <c>zip: { name, entry, number, of }</c> for a file of an uploaded ZIP (ADR 0072).</summary>
-    private static JsonObject WithZip(JsonObject payload, JsonObject? zip)
+    /// <summary>Adds <c>zip: { name, entry, number, of }</c> for a file of an uploaded ZIP (ADR 0072), or <c>sharepoint: { … }</c> for a file read from SharePoint (ADR 0097).</summary>
+    private static JsonObject WithSource(JsonObject payload, JsonObject? zip, JsonObject? sharePoint)
     {
         if (zip is not null)
         {
             payload[Ingestion.ZipInput.ReservedKey] = zip.DeepClone();
+        }
+
+        if (sharePoint is not null)
+        {
+            payload[SharePoint.SharePointFolderPolling.DataKey] = sharePoint.DeepClone();
         }
 
         return payload;

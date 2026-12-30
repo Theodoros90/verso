@@ -189,6 +189,7 @@ app.MapDatabaseConnectionEndpoints();
 app.MapMailboxConnectionEndpoints();
 app.MapSftpConnectionEndpoints();
 app.MapFtpsConnectionEndpoints();
+app.MapSharePointConnectionEndpoints();
 app.MapPrinterConnectionEndpoints();
 app.MapSignatureConnectionEndpoints();
 app.MapApiConnectionEndpoints();

@@ -388,6 +388,22 @@ An administrator can add an FTPS connection in **Configuration, Connections, New
 5. **`ftps.data_connection_refused`:** Verso signed in but the connection for the file was refused. Check that the passive ports are open; some servers also require TLS session reuse.
 6. **`ftps.outcome_unknown`:** the rename was sent but not clearly answered. The run is never retried automatically. Look in the partner's folder: if the file is there with the right size, it was delivered. If only a `.verso-….old` file is there, it is the previous version: rename it back, or retry the run, which puts the new file in place. Then remove leftover `.verso-` files.
 
+### B8g4. SharePoint connections and the SharePoint folder input
+
+An administrator can add a SharePoint connection in **Configuration, Connections, New connection, authentication SharePoint Online**, and a SharePoint folder input with it starts one run per new file in a library folder ([ADR 0097](adr/0097-sharepoint-files-and-lists.md)). Verso only reads. **Nothing is verified against a real SharePoint tenant: try it in a test tenant with synthetic files first.**
+
+1. **Stop the API and every Worker, then apply the migration** `SharePointConnections` (adds `connections.SharePointConnections`, `connections.SharePointConnectionTests`, `ingestion.SharePointWatches` and `ingestion.SharePointItems`, and updates the procedure `workflows.DeleteNeverRunWorkflow`). Re-run `tools/db/least-privilege.sql` on a locked-down server. `Secrets:MasterKey` must be set for the API and the Worker (section B8).
+2. **In Microsoft Entra ID**, register an application for Verso with the Microsoft Graph *application* permission `Sites.Selected`, and give it admin consent. Then grant it the `read` role on each site Verso should read. This grant is the real protection. With `Sites.Read.All` the application could read every site, and only Verso's own site list would limit it.
+3. **Create a client secret** and note when it expires: Verso can't know. An expired one stops every check with `sharepoint.login_failed`.
+4. **Egress.** The Worker server must reach `login.microsoftonline.com`, `graph.microsoft.com` and the tenant's `*.sharepoint.com` host over https.
+5. **Check:** Configure, Test connection. It signs in and shows the number of libraries and lists of each site, or why a site can't be read. No file is read.
+6. **Switch "Allow workflows to read" on** only after Test connection worked. Switching it off (`sharepoint.reading_not_allowed`), removing a site from the list (`sharepoint.site_not_allowed`) or deactivating the connection stops the checks before anything connects.
+7. **Files stay in SharePoint.** Verso remembers them in `ingestion.SharePointItems`. **Never empty that table:** files Verso has already handled would be treated as new, or left out as "already there".
+8. **The first check** leaves the files it finds alone unless the step says otherwise. After publishing, wait for one check (up to the step's interval) before adding a test file.
+9. **A refused file** is audited `SharePointFileRejected` with the reason and starts no run. Put a corrected version in its place: it is looked at again after 10 minutes without changes.
+10. **A failing check** keeps its code and is audited `SharePointPollFailed` once per outage. When SharePoint asks Verso to wait, the next check waits at least that long.
+11. **Settings** (Worker, section `SharePointInput`, both optional): `MaxFilesPerPoll` (25) and `Lease` (`00:10:00`). A folder with more than 5,000 files and folders is refused (`sharepoint.folder_too_large`).
+
 ### B8h. E-signature connections (DocuSign) and the Request e-signature step
 
 An administrator can add a DocuSign connection in **Configuration, Connections, New connection, authentication E-signature (DocuSign)** ([ADR 0042](adr/0042-request-e-signature.md)). A Request e-signature step with the connection sends the run's document to the signers named in its data and waits until they sign. **Nothing is verified against DocuSign** until the bank has a developer account to test with: start with the sandbox (`demo`).
@@ -770,3 +786,5 @@ Each archive record keeps `retentionUntil` (7 or 10 years from archiving, or per
 **`InputStepWatches`** ([ADR 0095](adr/0095-several-inputs-of-one-kind.md)): stop the API too before applying it, and deploy the API, the SPA and the Worker together. The versions before it can't write the poll state and uploads as this migration keys them, and the workflow list changed its contract. No new grants. Schedules and polls continue where they were.
 
 **`ErpConnector`** ([ADR 0096](adr/0096-erp-connector.md)): stop the API and every Worker before applying it. No new grants.
+
+**`SharePointConnections`** ([ADR 0097](adr/0097-sharepoint-files-and-lists.md)): stop the API and every Worker before applying it, then re-run `tools/db/least-privilege.sql` (new tables).

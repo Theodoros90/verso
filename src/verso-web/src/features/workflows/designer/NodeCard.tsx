@@ -30,6 +30,7 @@ export const NODE_ICONS: Record<string, LucideIcon> = {
   'file-upload': Upload,
   'sftp-folder': FolderInput,
   'ftps-folder': FolderInput,
+  'sharepoint-folder': FolderInput,
   'email-inbox': Inbox,
   'database-query': DatabaseZap,
   'query-database': TableProperties,

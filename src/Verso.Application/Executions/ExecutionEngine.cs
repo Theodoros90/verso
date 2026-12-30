@@ -552,7 +552,7 @@ public sealed partial class ExecutionEngine(
         var escalation = Text("escalateAfter", Approval.DefaultEscalation);
         var instructions = Text("instructions", "").Trim();
         var dueAt = Approval.Escalations.TryGetValue(escalation, out var e) ? now + e.After : (DateTimeOffset?)null;
-        var document = run.Start.Type is NodeCatalog.FileUpload or NodeCatalog.EmailInbox
+        var document = NodeCatalog.GivesUploadedFile(run.Start.Type) || run.Start.Type == NodeCatalog.EmailInbox
             || (run.Start.Type == NodeCatalog.FormSubmission && FormSubmissionStep.Fields(run.Start.Config).Any(f => f.Type == FormSubmissionStep.File));
         var request = new JsonObject
         {
@@ -1088,7 +1088,7 @@ public sealed partial class ExecutionEngine(
             or NodeCatalog.ManualTrigger or NodeCatalog.FolderInput => Task.FromResult(new Outcome("out", null)),
         NodeCatalog.FormSubmission => FormSubmissionAsync(run, node, ct),
         NodeCatalog.CreateFormLink => CreateFormLinkAsync(run, node, ct),
-        NodeCatalog.FileUpload => FileUploadAsync(run, node, ct),
+        NodeCatalog.FileUpload or NodeCatalog.SharePointFolder => FileUploadAsync(run, node, ct),
         NodeCatalog.EmailInbox => EmailInboxAsync(run, node, ct),
         NodeCatalog.LookupEnrich => LookupEnrichAsync(run, node, ct),
         NodeCatalog.Deduplicate => DeduplicateAsync(run, node, ct),
@@ -2017,7 +2017,7 @@ public sealed partial class ExecutionEngine(
         var execution = run.Execution;
         var trigger = run.Start;
         var staged = new List<(string Key, string Sha256, string Extension, string FileName)>();
-        if (trigger.Type == NodeCatalog.FileUpload && run.Data.TryGetProperty("upload", out var reference) && reference.ValueKind == JsonValueKind.Object
+        if (NodeCatalog.GivesUploadedFile(trigger.Type) && run.Data.TryGetProperty("upload", out var reference) && reference.ValueKind == JsonValueKind.Object
             && reference.TryGetProperty("id", out var uploadId) && uploadId.ValueKind == JsonValueKind.String && Guid.TryParse(uploadId.GetString(), out var id))
         {
             var upload = await db.Uploads.AsNoTracking().SingleOrDefaultAsync(u => u.Id == id, ct);
@@ -3041,7 +3041,7 @@ public sealed partial class ExecutionEngine(
         }
         else
         {
-            if (trigger.Type != NodeCatalog.FileUpload || !run.Data.TryGetProperty("upload", out var reference) || reference.ValueKind != JsonValueKind.Object
+            if (!NodeCatalog.GivesUploadedFile(trigger.Type) || !run.Data.TryGetProperty("upload", out var reference) || reference.ValueKind != JsonValueKind.Object
                 || !reference.TryGetProperty("id", out var idValue) || idValue.ValueKind != JsonValueKind.String || !Guid.TryParse(idValue.GetString(), out var id))
             {
                 return NoSource("The run has no uploaded file.");

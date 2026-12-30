@@ -8,12 +8,13 @@ public enum UploadStatus
     Expired,
 }
 
-/// <summary>What an upload is for: the file a File upload run starts with (ADR 0023), a file answer of a form (ADR 0070), or one file of an uploaded ZIP, which starts its own run (ADR 0072).</summary>
+/// <summary>What an upload is for: the file a File upload run starts with (ADR 0023), a file answer of a form (ADR 0070), one file of an uploaded ZIP, which starts its own run (ADR 0072), or a file read from SharePoint, which starts its own run too (ADR 0097).</summary>
 public enum UploadKind
 {
     Run,
     FormFile,
     ZipEntry,
+    SharePoint,
 }
 
 /// <summary>
@@ -83,6 +84,15 @@ public sealed class Upload
         Guid workflowId, string fileName, string extension, string contentType, byte[] content, string sha256, string uploadedBy, DateTimeOffset now, string startNodeId = "")
     {
         var upload = Create(UploadKind.Run, workflowId, fileName, extension, contentType, content, sha256, uploadedBy, now);
+        upload.StartNodeId = startNodeId;
+        return upload;
+    }
+
+    /// <summary>A file a SharePoint folder input read; it starts its own run (ADR 0097). The same content may be staged again: the step's own record of files decides what is new.</summary>
+    public static Upload StageSharePoint(
+        Guid workflowId, string fileName, string extension, string contentType, byte[] content, string sha256, string actor, DateTimeOffset now, string startNodeId)
+    {
+        var upload = Create(UploadKind.SharePoint, workflowId, fileName, extension, contentType, content, sha256, actor, now);
         upload.StartNodeId = startNodeId;
         return upload;
     }

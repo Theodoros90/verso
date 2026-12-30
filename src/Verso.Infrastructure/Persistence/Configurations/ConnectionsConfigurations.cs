@@ -311,6 +311,44 @@ internal sealed class FtpsConnectionTestConfiguration : IEntityTypeConfiguration
     }
 }
 
+/// <summary>SharePoint connections (ADR 0097): the client secret only as AES-GCM text.</summary>
+internal sealed class SharePointConnectionConfiguration : IEntityTypeConfiguration<SharePointConnection>
+{
+    public void Configure(EntityTypeBuilder<SharePointConnection> builder)
+    {
+        builder.ToTable("SharePointConnections", Schemas.Connections);
+        builder.HasKey(c => c.Id);
+        builder.Property(c => c.Id).ValueGeneratedNever();
+        builder.Property(c => c.Key).HasMaxLength(64).IsRequired().UseCollation("Latin1_General_100_CI_AS");
+        builder.HasIndex(c => c.Key).IsUnique().HasDatabaseName("UX_SharePointConnections_Key");
+        builder.Property(c => c.Name).HasMaxLength(100).IsRequired();
+        builder.Property(c => c.TenantId).HasMaxLength(36).IsRequired();
+        builder.Property(c => c.ClientId).HasMaxLength(36).IsRequired();
+        builder.Property(c => c.Sites).IsRequired();
+        builder.Ignore(c => c.SiteList);
+        builder.Property(c => c.AllowReading).HasDefaultValue(false);
+        builder.Property(c => c.SecretProtected).HasMaxLength(4000);
+        builder.Property(c => c.CreatedBy).HasMaxLength(200).IsRequired();
+        builder.Property(c => c.UpdatedBy).HasMaxLength(200).IsRequired();
+    }
+}
+
+internal sealed class SharePointConnectionTestConfiguration : IEntityTypeConfiguration<SharePointConnectionTest>
+{
+    public void Configure(EntityTypeBuilder<SharePointConnectionTest> builder)
+    {
+        builder.ToTable("SharePointConnectionTests", Schemas.Connections);
+        builder.HasKey(t => t.Id);
+        builder.Property(t => t.Id).ValueGeneratedNever();
+        builder.Property(t => t.ConnectionKey).HasMaxLength(64).IsRequired();
+        builder.Property(t => t.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(t => t.Code).HasMaxLength(64);
+        builder.Property(t => t.Message).HasMaxLength(SharePointConnectionTest.MaxMessageLength);
+        builder.Property(t => t.RequestedBy).HasMaxLength(200).IsRequired();
+        builder.HasIndex(t => t.RequestedAt).HasDatabaseName("IX_SharePointConnectionTests_RequestedAt"); // cleanup
+    }
+}
+
 /// <summary>Printer connections (ADR 0084): the password only as AES-GCM text.</summary>
 internal sealed class PrinterConnectionConfiguration : IEntityTypeConfiguration<PrinterConnection>
 {

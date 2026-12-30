@@ -626,9 +626,9 @@ function Step({ step: s, executionId, onChanged }: { step: ExecutionStepDto; exe
             Returned to the submitting system once the run succeeds: <span className="font-medium text-ink">{result.fileName}</span>
           </p>
         )}
-        {s.type === 'file-upload' && result?.fileName && (
+        {(s.type === 'file-upload' || s.type === 'sharepoint-folder') && result?.fileName && (
           <p className="mt-1 text-xs text-ink-2">
-            Uploaded file: <span className="font-medium text-ink">{result.fileName}</span>
+            {s.type === 'file-upload' ? 'Uploaded file' : 'File from SharePoint'}: <span className="font-medium text-ink">{result.fileName}</span>
             {typeof result.size === 'number' && <> ({formatBytes(result.size)})</>}
           </p>
         )}

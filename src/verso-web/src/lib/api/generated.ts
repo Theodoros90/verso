@@ -1231,6 +1231,18 @@ export interface SaveSftpConnectionRequest {
   allowReading?: boolean | null
 }
 
+export interface SaveSharePointConnectionRequest {
+  key: string | null
+  name: string | null
+  tenantId: string | null
+  clientId: string | null
+  sites: string[] | null
+  timeoutSeconds: number | null
+  clientSecret: string | null
+  clearClientSecret: boolean | null
+  allowReading: boolean | null
+}
+
 export interface SaveSignatureConnectionRequest {
   key: string | null
   name: string | null
@@ -1336,6 +1348,49 @@ export interface SftpConnectionTestDto {
   entryCount: number | null
   requestedAt: string
   completedAt: string | null
+}
+
+export interface SharePointConnectionDto {
+  id: string
+  key: string
+  name: string
+  tenantId: string
+  clientId: string
+  sites: string[]
+  timeoutSeconds: number
+  isActive: boolean
+  hasClientSecret: boolean
+  allowReading: boolean
+  updatedAt: string
+  updatedBy: string
+}
+
+export interface SharePointConnectionOptionDto {
+  key: string
+  name: string
+  allowsReading: boolean
+  sites: string[]
+}
+
+export interface SharePointConnectionTestDto {
+  id: string
+  connectionKey: string
+  status: string
+  code: string | null
+  message: string | null
+  sites: SharePointSiteResultDto[]
+  requestedAt: string
+  completedAt: string | null
+}
+
+export interface SharePointSiteResultDto {
+  site: string
+  ok: boolean
+  code: string | null
+  message: string | null
+  name: string | null
+  libraries: number | null
+  lists: number | null
 }
 
 export interface SharedImageDto {

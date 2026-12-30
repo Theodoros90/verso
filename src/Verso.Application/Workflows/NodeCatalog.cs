@@ -31,6 +31,7 @@ public static class NodeCatalog
     public const string FileUpload = "file-upload";
     public const string SftpFolder = "sftp-folder";
     public const string FtpsFolder = "ftps-folder";
+    public const string SharePointFolder = "sharepoint-folder";
     public const string EmailInbox = "email-inbox";
     public const string DatabaseQuery = "database-query";
     public const string FormSubmission = "form-submission";
@@ -92,6 +93,9 @@ public static class NodeCatalog
     public const string Archive = "archive";
 
     public const string LatestPublished = "latest-published";
+
+    /// <summary>The inputs that start a run with one staged file, "the uploaded file" to later steps: File upload and SharePoint folder (ADR 0097).</summary>
+    public static bool GivesUploadedFile(string type) => type is FileUpload or SharePointFolder;
 
     /// <summary>The steps that render a template version into a document (PDF or Word).</summary>
     public static bool IsDocumentStep(string type) => type is GeneratePdf or GenerateDocx;
@@ -348,6 +352,9 @@ public static class NodeCatalog
         [Ingestion.FolderPaths.CustomInterval] = "Custom (milliseconds)",
     };
 
+    /// <summary>How often a SharePoint folder input checks: every check reads the whole folder, so not every minute (ADR 0097).</summary>
+    public static readonly IReadOnlyDictionary<string, string> SharePointPolls = RemotePolls.Where(p => p.Key != "every-minute").ToDictionary(p => p.Key, p => p.Value);
+
     private const string HostPattern = @"^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$";
 
     /// <summary>An https address: a host, an optional port and path. No user name or password, no query string or fragment.</summary>
@@ -593,6 +600,37 @@ public static class NodeCatalog
               "required": ["connection", "folder", "poll", "processedFolder", "failedFolder"] }
             """,
             """{ "connection": "", "folder": "/inbound", "pattern": "*.xml", "poll": "every-5-minutes", "processedFolder": "/inbound/processed", "failedFolder": "/inbound/failed" }"""),
+
+        Node(SharePointFolder, "SharePoint folder", "input",
+            "Starts one run for each new file in a folder of a SharePoint Online document library, through a SharePoint connection an administrator created and allowed workflows to read (ADR 0097). The run gets the file as if it had been uploaded: later steps can use it as the uploaded file. Verso only reads: the files stay where they are, and it remembers the ones it has dealt with.",
+            [], [new PortDto("out", "Out", true)],
+            $$"""
+            { "type": "object",
+              "properties": {
+                "connection": { "type": "string", "title": "SharePoint connection", "minLength": 1, "maxLength": 64, "pattern": "{{Escape(SharePoint.SharePointRules.KeyPattern)}}", "x-widget": "sharepoint-connection",
+                  "description": "Which SharePoint connection to read through. Connections are created once in Configuration, Connections (authentication SharePoint Online)." },
+                "site": { "type": "string", "title": "Site", "minLength": 1, "maxLength": {{SharePoint.SharePointRules.MaxSiteLength}}, "x-widget": "sharepoint-site",
+                  "description": "One of the sites the administrator listed on the connection." },
+                "library": { "type": "string", "title": "Document library", "minLength": 1, "maxLength": {{SharePoint.SharePointRules.MaxNameLength}},
+                  "description": "The library's name as SharePoint shows it, such as Documents." },
+                "folder": { "type": "string", "title": "Folder", "maxLength": {{SharePoint.SharePointRules.MaxFolderLength}},
+                  "description": "A folder inside the library, such as Inbound/Loans. Leave empty for the top of the library. Sub-folders are not read." },
+                "pattern": { "type": "string", "title": "File pattern", "maxLength": 100, "x-widget": "mono",
+                  "description": "For example *.pdf. Leave empty for every file." },
+                "accept": { "type": "string", "title": "Accepted file types", "minLength": 1, "maxLength": 200,
+                  "description": "Comma-separated: PDF, XML, CSV, JSON, TXT, DAT, PNG, JPG, TIFF, XLSX. A file of another type, or whose content doesn't match its name, starts no run." },
+                "maxSize": { "type": "string", "title": "Largest file", "enum": {{JsonSerializer.Serialize(UploadSizes.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(UploadSizes.Values)}} },
+                "poll": { "type": "string", "title": "Check for files", "enum": {{JsonSerializer.Serialize(SharePointPolls.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(SharePointPolls.Values)}} },
+                "pollMs": { "type": "integer", "title": "Custom check interval (milliseconds)", "minimum": {{SharePoint.SharePointInputSettings.MinCustomPollMs}}, "maximum": {{Ingestion.FolderPaths.MaxCustomIntervalMs}},
+                  "x-showWhen": { "field": "poll", "equals": "{{Ingestion.FolderPaths.CustomInterval}}" },
+                  "description": "Time between checks, at least 60000 (one minute). Each check reads the whole folder." },
+                "existing": { "type": "string", "title": "Files already in the folder", "enum": ["skip", "{{SharePoint.SharePointInputSettings.ExistingRun}}"], "x-enumLabels": ["Leave them alone", "Start a run for each"], "default": "skip",
+                  "description": "What to do with the files the first check finds, and again when the site, library or folder is changed." },
+                "changed": { "type": "string", "title": "When a file changes later", "enum": ["ignore", "{{SharePoint.SharePointInputSettings.ChangedRunAgain}}"], "x-enumLabels": ["Do nothing", "Start another run"], "default": "ignore",
+                  "description": "Another run starts only after the file has been left unchanged for 10 minutes, because Office saves often while someone edits." } },
+              "required": ["connection", "site", "library", "accept", "maxSize", "poll"] }
+            """,
+            """{ "connection": "", "site": "", "library": "Documents", "folder": "", "pattern": "", "accept": "PDF", "maxSize": "25mb", "poll": "every-5-minutes", "existing": "skip", "changed": "ignore" }"""),
 
         Node(EmailInbox, "Email inbox", "input",
             "Starts one run for each new email in a mailbox an administrator connected and allowed workflows to read (ADR 0024): the Worker reads the folder, checks the attachments and starts a run with the sender, subject, text and attachment references, then marks the email processed. Without a mailbox connection the step is simulated and runs are submitted to POST /api/v1/workflows/{key}/executions.",
