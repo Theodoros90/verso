@@ -67,8 +67,8 @@ public sealed class MailAttachment
 }
 
 /// <summary>
-/// The poll state of one workflow whose start step is an Email inbox step with a mailbox connection (ADR 0024). A Worker takes a poll by a
-/// conditional update of <see cref="LockedUntil"/> (only one Worker polls a mailbox for a workflow at a time). <see cref="FailingSince"/> is set
+/// The poll state of one Email inbox step with a mailbox connection (ADR 0024). A Worker takes a poll by a
+/// conditional update of <see cref="LockedUntil"/> (only one Worker polls a step at a time). <see cref="FailingSince"/> is set
 /// while polls fail, so <c>MailboxPollFailed</c> is audited once per outage, not on every poll. Never holds an address, a subject or a secret.
 /// </summary>
 public sealed class MailboxWatch
@@ -76,6 +76,8 @@ public sealed class MailboxWatch
     private MailboxWatch() { } // EF Core
 
     public Guid WorkflowId { get; private set; }
+    /// <summary>The input step this state belongs to: a workflow may have several of one kind (ADR 0095).</summary>
+    public string NodeId { get; private set; } = "";
     public string WorkflowKey { get; private set; } = "";
     public string ConnectionKey { get; private set; } = "";
     public DateTimeOffset? LastPollAt { get; private set; }
@@ -85,8 +87,8 @@ public sealed class MailboxWatch
     public DateTimeOffset? FailingSince { get; private set; }
     public int LastStarted { get; private set; }
 
-    public static MailboxWatch Start(Guid workflowId, string workflowKey, string connectionKey) =>
-        new() { WorkflowId = workflowId, WorkflowKey = workflowKey, ConnectionKey = connectionKey };
+    public static MailboxWatch Start(Guid workflowId, string nodeId, string workflowKey, string connectionKey) =>
+        new() { WorkflowId = workflowId, NodeId = nodeId, WorkflowKey = workflowKey, ConnectionKey = connectionKey };
 
     /// <summary>Records a successful poll. Returns true when this ends an outage.</summary>
     public bool Succeed(string connectionKey, int started, DateTimeOffset now)

@@ -752,3 +752,5 @@ Each archive record keeps `retentionUntil` (7 or 10 years from archiving, or per
 3. Apply migrations as the deploy identity (B2), then re-run `tools/db/least-privilege.sql`.
 4. Deploy the API, the SPA and the Worker. A new Playwright version needs a new Chromium bundle (B5).
 5. Start the Worker and run the smoke test (B6).
+
+**`InputStepWatches`** ([ADR 0095](adr/0095-several-inputs-of-one-kind.md)): stop the API too before applying it, and deploy the API, the SPA and the Worker together. The versions before it can't write the poll state and uploads as this migration keys them, and the workflow list changed its contract. No new grants. Schedules and polls continue where they were.

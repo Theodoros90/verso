@@ -12,7 +12,7 @@ let fetchMock: ReturnType<typeof vi.fn>
 const closed = vi.fn()
 
 function openDialog(settings: { ask: string | null; field: string }) {
-  const manualRun = { ...settings, start: 'by-hand' }
+  const manualRun = { ...settings, start: 'by-hand', title: 'By hand' }
   render(
     <MemoryRouter>
       <RunWorkflowDialog workflowKey="invoice-standard" workflowName="Invoice standard" manualRun={manualRun} open onOpenChange={closed} />

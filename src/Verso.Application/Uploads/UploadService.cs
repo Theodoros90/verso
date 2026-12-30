@@ -17,7 +17,7 @@ namespace Verso.Application.Uploads;
 /// <summary>
 /// A person uploads one file to a workflow that starts with File upload (ADR 0023). In order: the workflow exists; it is active,
 /// published and its latest published version starts with a File upload step for signed-in staff; the file is within the size
-/// limit and passes <see cref="UploadRules.Check"/>; the same file (SHA-256) was not uploaded to this workflow before. Then the
+/// limit and passes <see cref="UploadRules.Check"/>; the same file (SHA-256) was not uploaded to this step before (a workflow may have several File upload steps, ADR 0095). Then the
 /// bytes are staged in <c>ingestion.Uploads</c> and a run is submitted whose input is a reference to the file (plus the text of a
 /// small text file), never the bytes. The staged row, the run and the <c>FileUploaded</c> audit entry are committed together.
 /// The API never writes the document store: the Worker copies the bytes there when the run starts.
@@ -45,9 +45,9 @@ public sealed partial class UploadService(
 
     private static readonly UTF8Encoding Utf8 = new(false, false);
 
-    public async Task<Result<UploadSettingsDto>> SettingsAsync(string workflowKey, CancellationToken ct)
+    public async Task<Result<UploadSettingsDto>> SettingsAsync(string workflowKey, CancellationToken ct, string? start = null)
     {
-        var target = await FindTargetAsync(workflowKey, ct);
+        var target = await FindTargetAsync(workflowKey, start, ct);
         if (target.Error is not null)
         {
             return target.Error;
@@ -75,9 +75,9 @@ public sealed partial class UploadService(
     /// The endpoint stopped reading a file larger than <see cref="UploadSettingsDto.MaxBytes"/> (or a body over the request limit):
     /// audits <c>FileUploadRejected</c> with the rule and returns the same <c>upload.too_large</c> error <see cref="AcceptAsync"/> gives.
     /// </summary>
-    public async Task<AppError> TooLargeAsync(string workflowKey, CancellationToken ct)
+    public async Task<AppError> TooLargeAsync(string workflowKey, CancellationToken ct, string? start = null)
     {
-        var target = await FindTargetAsync(workflowKey, ct);
+        var target = await FindTargetAsync(workflowKey, start, ct);
         if (target.Error is not null)
         {
             return target.Error;
@@ -94,10 +94,10 @@ public sealed partial class UploadService(
     private static AppError ToError(UploadProblem problem) =>
         new(ErrorKind.Validation, problem.Code, problem.Message, new Dictionary<string, string[]> { ["file"] = [problem.Message] });
 
-    public async Task<Result<Submission>> AcceptAsync(string workflowKey, string fileName, byte[] content, string? correlationId, CancellationToken ct)
+    public async Task<Result<Submission>> AcceptAsync(string workflowKey, string fileName, byte[] content, string? correlationId, CancellationToken ct, string? start = null)
     {
         ArgumentNullException.ThrowIfNull(content);
-        var target = await FindTargetAsync(workflowKey, ct);
+        var target = await FindTargetAsync(workflowKey, start, ct);
         if (target.Error is not null)
         {
             return target.Error;
@@ -118,13 +118,13 @@ public sealed partial class UploadService(
         }
 
         var sha256 = DocumentKeys.Sha256Hex(content);
-        if (await FindDuplicateAsync(target.WorkflowId, sha256, ct) is { } duplicate)
+        if (await FindDuplicateAsync(target, sha256, ct) is { } duplicate)
         {
             return duplicate;
         }
 
         var now = clock.GetUtcNow();
-        var upload = Upload.Stage(target.WorkflowId, StoredName(fileName, type.Extension), type.Extension, type.ContentType, content, sha256, user.Id, now);
+        var upload = Upload.Stage(target.WorkflowId, StoredName(fileName, type.Extension), type.Extension, type.ContentType, content, sha256, user.Id, now, target.NodeId);
         var audit = AuditEntry.Record(Actions.FileUploaded, EntityType, upload.Id.ToString(), user.Id, user.Name, now,
             JsonSerializer.Serialize(new { uploadId = upload.Id, workflowKey, fileName = upload.FileName, size = upload.Size, sha256 }),
             Activity.Current?.TraceId.ToHexString());
@@ -137,14 +137,14 @@ public sealed partial class UploadService(
         {
             using var payload = Payload(upload, content, type);
             submitted = await executions.SubmitAsync(workflowKey, KeyPrefix + upload.Id.ToString("N"), correlationId ?? upload.Id.ToString("N"),
-                new SubmitExecutionRequest(payload.RootElement), ct, startType: NodeCatalog.FileUpload);
+                new SubmitExecutionRequest(payload.RootElement), ct, startType: NodeCatalog.FileUpload, startNode: target.NodeId);
         }
         catch (DbUpdateException)
         {
             // The same file was uploaded to this workflow at the same moment and that upload won (unique index on workflow + SHA-256):
             // nothing of this one was saved; answer with the winner's run.
             db.ChangeTracker.Clear();
-            if (await FindDuplicateAsync(target.WorkflowId, sha256, CancellationToken.None) is { } winner)
+            if (await FindDuplicateAsync(target, sha256, CancellationToken.None) is { } winner)
             {
                 return winner;
             }
@@ -189,10 +189,10 @@ public sealed partial class UploadService(
     /// file inside is checked against the other listed types and the same size limit (one refused file refuses the ZIP, unless the step skips such
     /// files), and each accepted file is staged as its own upload and starts its own run, exactly as if it had been uploaded alone. The ZIP is not kept.
     /// </summary>
-    public async Task<Result<ZipUploadDto>> AcceptZipAsync(string workflowKey, string fileName, byte[] content, string? correlationId, CancellationToken ct)
+    public async Task<Result<ZipUploadDto>> AcceptZipAsync(string workflowKey, string fileName, byte[] content, string? correlationId, CancellationToken ct, string? start = null)
     {
         ArgumentNullException.ThrowIfNull(content);
-        var target = await FindTargetAsync(workflowKey, ct);
+        var target = await FindTargetAsync(workflowKey, start, ct);
         if (target.Error is not null)
         {
             return target.Error;
@@ -212,7 +212,7 @@ public sealed partial class UploadService(
         }
 
         var zipSha256 = DocumentKeys.Sha256Hex(content);
-        if (await FindZipDuplicateAsync(target.WorkflowId, zipSha256, ct) is { } duplicate)
+        if (await FindZipDuplicateAsync(target, zipSha256, ct) is { } duplicate)
         {
             return duplicate;
         }
@@ -261,7 +261,7 @@ public sealed partial class UploadService(
         {
             var (entry, type) = accepted[i];
             var upload = Upload.StageZipEntry(target.WorkflowId, StoredName(entry.Name, type.Extension), type.Extension, type.ContentType, entry.Content, entry.Sha256,
-                user.Id, now, zipSha256, i + 1);
+                user.Id, now, zipSha256, i + 1, target.NodeId);
             staged.Add((upload, entry.Content, type));
             db.Uploads.Add(upload);
             db.AuditEntries.Add(AuditEntry.Record(Actions.FileUploaded, EntityType, upload.Id.ToString(), user.Id, user.Name, now,
@@ -288,12 +288,12 @@ public sealed partial class UploadService(
             {
                 using var payload = Payload(upload, bytes, type, Ingestion.ZipInput.ZipField(zipName, upload.FileName, i + 1, staged.Count, format.Value));
                 submitted = await executions.SubmitAsync(workflowKey, KeyPrefix + upload.Id.ToString("N"), correlationId ?? upload.Id.ToString("N"),
-                    new SubmitExecutionRequest(payload.RootElement), ct, startType: NodeCatalog.FileUpload);
+                    new SubmitExecutionRequest(payload.RootElement), ct, startType: NodeCatalog.FileUpload, startNode: target.NodeId);
             }
             catch (DbUpdateException) when (i == 0)
             {
                 db.ChangeTracker.Clear();
-                if (await FindZipDuplicateAsync(target.WorkflowId, zipSha256, CancellationToken.None) is { } winner)
+                if (await FindZipDuplicateAsync(target, zipSha256, CancellationToken.None) is { } winner)
                 {
                     return winner;
                 }
@@ -330,11 +330,12 @@ public sealed partial class UploadService(
         return new ZipUploadDto(submissions, Created: true);
     }
 
-    /// <summary>The runs of an earlier upload of the same ZIP to this workflow; files whose upload expired before a run took them are deleted first.</summary>
-    private async Task<Result<ZipUploadDto>?> FindZipDuplicateAsync(Guid workflowId, string zipSha256, CancellationToken ct)
+    /// <summary>The runs of an earlier upload of the same ZIP to this step (or to one the workflow no longer has); files whose upload expired before a run took them are deleted first.</summary>
+    private async Task<Result<ZipUploadDto>?> FindZipDuplicateAsync(Target target, string zipSha256, CancellationToken ct)
     {
+        var (workflowId, siblings) = (target.WorkflowId, target.Siblings);
         var rows = await db.Uploads.AsNoTracking()
-            .Where(u => u.WorkflowId == workflowId && u.Kind == UploadKind.ZipEntry && u.ZipSha256 == zipSha256)
+            .Where(u => u.WorkflowId == workflowId && u.Kind == UploadKind.ZipEntry && u.ZipSha256 == zipSha256 && !siblings.Contains(u.StartNodeId))
             .OrderBy(u => u.ZipNumber)
             .Select(u => new { u.Id, u.Status })
             .ToListAsync(ct);
@@ -374,10 +375,19 @@ public sealed partial class UploadService(
     [LoggerMessage(Level = LogLevel.Warning, Message = "Linking upload {UploadId} to execution {ExecutionId} failed ({ErrorType}); the run is queued and the link is recovered by its key")]
     private static partial void LogAttachFailed(ILogger logger, Guid uploadId, Guid executionId, string errorType);
 
-    private sealed record Target(Guid WorkflowId, IReadOnlyList<UploadType> Types, long MaxBytes, AppError? Error = null, bool SkipBadZipEntries = false);
+    private sealed record Target(Guid WorkflowId, IReadOnlyList<UploadType> Types, long MaxBytes, AppError? Error = null, bool SkipBadZipEntries = false)
+    {
+        public string NodeId { get; init; } = "";
 
-    /// <summary>The workflow and its File upload step's settings, or why it does not take uploads.</summary>
-    private async Task<Target> FindTargetAsync(string workflowKey, CancellationToken ct)
+        /// <summary>The workflow's other File upload steps: a file uploaded to one of them is no duplicate here (ADR 0095).</summary>
+        public IReadOnlyList<string> Siblings { get; init; } = [];
+    }
+
+    /// <summary>
+    /// The workflow and the settings of its File upload step <paramref name="start"/> (a node id; needed only when it has several, ADR 0095), or why it
+    /// does not take uploads.
+    /// </summary>
+    private async Task<Target> FindTargetAsync(string workflowKey, string? start, CancellationToken ct)
     {
         var workflow = await db.Workflows.AsNoTracking().Include(w => w.Versions).SingleOrDefaultAsync(w => w.Key == workflowKey, ct);
         if (workflow is null)
@@ -395,40 +405,62 @@ public sealed partial class UploadService(
             return NotAvailable(workflowKey, "has no published version");
         }
 
-        var step = ReadStep(version.Definition);
+        var steps = ReadSteps(version.Definition);
+        StartStep step;
+        if (!string.IsNullOrEmpty(start))
+        {
+            if (steps.Find(s => s.NodeId == start) is not { } named)
+            {
+                return NotAvailable(workflowKey, "does not start with that File upload step");
+            }
+
+            step = named;
+        }
+        else if (steps.Count(s => s.Reason is null) > 1)
+        {
+            var message = $"Workflow '{workflowKey}' has several File upload steps: say which one with 'start', one of {string.Join(", ", steps.Where(s => s.Reason is null).Select(s => $"'{s.NodeId}' ({s.Title})"))}.";
+            return new(Guid.Empty, [], 0, new AppError(ErrorKind.Validation, "execution.start_required", message, new Dictionary<string, string[]> { ["start"] = [message] }));
+        }
+        else
+        {
+            step = steps.Find(s => s.Reason is null) ?? steps.FirstOrDefault() ?? new("", "", [], default, "does not start with a File upload step");
+        }
+
         if (step.Reason is not null)
         {
             return NotAvailable(workflowKey, step.Reason);
         }
 
         return new(workflow.Id, step.Types, UploadRules.MaxBytes(Text(step.Config, "maxSize") ?? "", options.Value.CeilingBytes),
-            SkipBadZipEntries: Text(step.Config, "zipBadEntries") == Ingestion.ZipSettings.BadEntriesSkip);
+            SkipBadZipEntries: Text(step.Config, "zipBadEntries") == Ingestion.ZipSettings.BadEntriesSkip)
+        {
+            NodeId = step.NodeId,
+            Siblings = [.. steps.Where(s => s.NodeId != step.NodeId).Select(s => s.NodeId)],
+        };
     }
 
     /// <summary>
-    /// True when a published definition starts with a File upload step for signed-in staff that accepts at least one type: the
-    /// same test the upload endpoint applies (the workflow must also be active). Used for <c>acceptsUpload</c> on the workflow list.
+    /// The File upload steps of a published definition a person can upload to (for signed-in staff, accepting at least one type): the same test the
+    /// upload endpoint applies (the workflow must also be active). Used for <c>uploads</c> on the workflow list.
     /// </summary>
-    public static bool StartsWithStaffUpload(string definition) => ReadStep(definition).Reason is null;
+    public static IReadOnlyList<UploadInputDto> StaffUploads(string definition) =>
+        [.. ReadSteps(definition).Where(s => s.Reason is null).Select(s => new UploadInputDto(s.Title, s.NodeId))];
 
-    private sealed record StartStep(IReadOnlyList<UploadType> Types, JsonElement Config, string? Reason);
+    private sealed record StartStep(string NodeId, string Title, IReadOnlyList<UploadType> Types, JsonElement Config, string? Reason);
 
-    private static StartStep ReadStep(string definition)
+    /// <summary>Every File upload step of the definition (ADR 0095), with why it takes no upload.</summary>
+    private static List<StartStep> ReadSteps(string definition) =>
+        [.. (WorkflowDefinitionParser.Parse(definition).Definition?.Nodes ?? []).Where(n => n.Type == NodeCatalog.FileUpload).Select(ReadStep)];
+
+    private static StartStep ReadStep(WorkflowNode node)
     {
-        // One of the workflow's inputs (ADR 0055: at most one of each type).
-        var trigger = WorkflowDefinitionParser.Parse(definition).Definition?.Nodes.FirstOrDefault(n => n.Type == NodeCatalog.FileUpload);
-        if (trigger is null)
+        if (Text(node.Config, "who") != "staff")
         {
-            return new([], default, "does not start with a File upload step");
+            return new(node.Id, node.Title, [], default, "lets someone other than signed-in staff upload, which Verso does not support");
         }
 
-        if (Text(trigger.Config, "who") != "staff")
-        {
-            return new([], default, "lets someone other than signed-in staff upload, which Verso does not support");
-        }
-
-        var types = UploadRules.ParseAccept(Text(trigger.Config, "accept") ?? "");
-        return types.Count == 0 ? new([], default, "accepts no file types") : new(types, trigger.Config, null);
+        var types = UploadRules.ParseAccept(Text(node.Config, "accept") ?? "");
+        return types.Count == 0 ? new(node.Id, node.Title, [], default, "accepts no file types") : new(node.Id, node.Title, types, node.Config, null);
     }
 
     private static Target NotAvailable(string workflowKey, string reason) =>
@@ -438,36 +470,35 @@ public sealed partial class UploadService(
         config.ValueKind == JsonValueKind.Object && config.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
     /// <summary>
-    /// The run of an earlier upload of the same bytes to this workflow, answered as not created. An expired upload (its run failed
-    /// with <c>upload.expired</c>) is deleted instead, so the file can be uploaded again as a new run; a taken one still counts.
+    /// The run of an earlier upload of the same bytes to this step (or to one the workflow no longer has), answered as not created. An expired upload
+    /// (its run failed with <c>upload.expired</c>) is deleted instead, so the file can be uploaded again as a new run; a taken one still counts.
     /// </summary>
-    private async Task<Result<Submission>?> FindDuplicateAsync(Guid workflowId, string sha256, CancellationToken ct)
+    private async Task<Result<Submission>?> FindDuplicateAsync(Target target, string sha256, CancellationToken ct)
     {
+        var (workflowId, siblings) = (target.WorkflowId, target.Siblings);
         var existing = await db.Uploads.AsNoTracking()
-            .Where(u => u.WorkflowId == workflowId && u.Sha256 == sha256 && u.Kind == UploadKind.Run)
+            .Where(u => u.WorkflowId == workflowId && u.Sha256 == sha256 && u.Kind == UploadKind.Run && !siblings.Contains(u.StartNodeId))
             .Select(u => new { u.Id, u.Status })
-            .SingleOrDefaultAsync(ct);
-        if (existing is null)
+            .ToListAsync(ct);
+        if (existing.Count == 0)
         {
             return null;
         }
 
-        if (existing.Status != UploadStatus.Expired)
+        var keys = existing.Where(u => u.Status != UploadStatus.Expired).Select(u => KeyPrefix + u.Id.ToString("N")).ToList();
+        var run = await db.Executions.AsNoTracking()
+            .Where(e => e.WorkflowId == workflowId && keys.Contains(e.IdempotencyKey))
+            .OrderBy(e => e.SubmittedAt)
+            .Select(e => new { e.Id, e.Status, e.WorkflowKey, e.WorkflowVersionNumber, e.CorrelationId })
+            .FirstOrDefaultAsync(ct);
+        if (run is not null)
         {
-            var key = KeyPrefix + existing.Id.ToString("N");
-            var run = await db.Executions.AsNoTracking()
-                .Where(e => e.WorkflowId == workflowId && e.IdempotencyKey == key)
-                .Select(e => new { e.Id, e.Status, e.WorkflowKey, e.WorkflowVersionNumber, e.CorrelationId })
-                .SingleOrDefaultAsync(ct);
-            if (run is not null)
-            {
-                return new Submission(new SubmissionDto(run.Id, run.Status.ToString(), run.WorkflowKey, run.WorkflowVersionNumber, run.CorrelationId), Created: false);
-            }
-
-            // A row without its run cannot be written by this service (both commit together); treat it like an expired one.
+            return new Submission(new SubmissionDto(run.Id, run.Status.ToString(), run.WorkflowKey, run.WorkflowVersionNumber, run.CorrelationId), Created: false);
         }
 
-        await db.Uploads.Where(u => u.Id == existing.Id).ExecuteDeleteAsync(ct);
+        // A row without its run cannot be written by this service (both commit together); treat it like an expired one.
+        var ids = existing.Select(u => u.Id).ToList();
+        await db.Uploads.Where(u => ids.Contains(u.Id)).ExecuteDeleteAsync(ct);
         return null;
     }
 

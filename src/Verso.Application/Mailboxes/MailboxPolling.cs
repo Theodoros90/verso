@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Verso.Application.Documents;
 using Verso.Application.Executions;
+using Verso.Application.Ingestion;
 using Verso.Application.Mail;
 using Verso.Application.Uploads;
 using Verso.Application.Workflows;
@@ -66,11 +67,12 @@ public sealed partial class MailboxPolling(
     public async Task<MailboxPassResult> RunOnceAsync(CancellationToken ct)
     {
         var counters = new Counters();
-        foreach (var (workflowId, workflowKey, settings) in await InboxWorkflowsAsync(ct))
+        foreach (var step in await InboxWorkflowsAsync(ct))
         {
+            var (workflowId, workflowKey, nodeId, settings, _) = step;
             ct.ThrowIfCancellationRequested();
             db.ChangeTracker.Clear();
-            if (!await TryTakePollAsync(workflowId, workflowKey, settings.Connection, ct))
+            if (!await TryTakePollAsync(workflowId, nodeId, workflowKey, settings.Connection, ct))
             {
                 continue; // not due, or another Worker is polling it
             }
@@ -80,7 +82,7 @@ public sealed partial class MailboxPolling(
             var started = 0;
             try
             {
-                started = await PollAsync(workflowId, workflowKey, settings, counters, ct);
+                started = await PollAsync(step, counters, ct);
             }
             catch (MailboxException ex)
             {
@@ -92,7 +94,7 @@ public sealed partial class MailboxPolling(
                 LogPollError(_logger, workflowKey, ex.GetType().Name);
             }
 
-            await FinishPollAsync(workflowId, workflowKey, settings.Connection, failure, started, counters, ct);
+            await FinishPollAsync(workflowId, nodeId, workflowKey, settings.Connection, failure, started, counters, ct);
         }
 
         await ExpireAttachmentsAsync(ct);
@@ -108,34 +110,15 @@ public sealed partial class MailboxPolling(
     }
 
     /// <summary>Active workflows whose latest published version starts with an Email inbox step that names a connection.</summary>
-    private async Task<List<(Guid WorkflowId, string WorkflowKey, EmailInboxSettings Settings)>> InboxWorkflowsAsync(CancellationToken ct)
-    {
-        var marker = $"\"{NodeCatalog.EmailInbox}\"";
-        var latest = await db.WorkflowVersions.AsNoTracking()
-            .Where(v => v.Status == WorkflowVersionStatus.Published
-                        && v.VersionNumber == db.WorkflowVersions.Where(o => o.WorkflowId == v.WorkflowId && o.Status == WorkflowVersionStatus.Published).Max(o => o.VersionNumber)
-                        && v.Definition.Contains(marker))
-            .Join(db.Workflows.AsNoTracking().Where(w => w.IsActive), v => v.WorkflowId, w => w.Id, (v, w) => new { v.WorkflowId, w.Key, v.Definition })
-            .ToListAsync(ct);
-
-        var result = new List<(Guid, string, EmailInboxSettings)>();
-        foreach (var row in latest)
-        {
-            if (EmailInboxNodes.StartStep(row.Definition) is { } node && EmailInboxSettings.Parse(node.Config, UploadRules.DefaultCeilingBytes) is { } settings)
-            {
-                result.Add((row.WorkflowId, row.Key, settings));
-            }
-        }
-
-        return result;
-    }
+    private Task<List<InputStep<EmailInboxSettings>>> InboxWorkflowsAsync(CancellationToken ct) =>
+        InputSteps.FindAsync(db, NodeCatalog.EmailInbox, c => EmailInboxSettings.Parse(c, UploadRules.DefaultCeilingBytes), ct);
 
     /// <summary>Creates the watch row when missing, then takes the poll with one conditional update: due, and not held by another Worker.</summary>
-    private async Task<bool> TryTakePollAsync(Guid workflowId, string workflowKey, string connectionKey, CancellationToken ct)
+    private async Task<bool> TryTakePollAsync(Guid workflowId, string nodeId, string workflowKey, string connectionKey, CancellationToken ct)
     {
-        if (!await db.MailboxWatches.AnyAsync(w => w.WorkflowId == workflowId, ct))
+        if (!await db.MailboxWatches.AnyAsync(w => w.WorkflowId == workflowId && w.NodeId == nodeId, ct))
         {
-            db.MailboxWatches.Add(MailboxWatch.Start(workflowId, workflowKey, connectionKey));
+            db.MailboxWatches.Add(MailboxWatch.Start(workflowId, nodeId, workflowKey, connectionKey));
             try
             {
                 await db.SaveChangesAsync(ct);
@@ -152,15 +135,15 @@ public sealed partial class MailboxPolling(
         var due = now - options.EffectiveInterval;
         var lockedUntil = now + options.Lease;
         var taken = await db.MailboxWatches
-            .Where(w => w.WorkflowId == workflowId && (w.LockedUntil == null || w.LockedUntil < now) && (w.LastPollAt == null || w.LastPollAt <= due))
+            .Where(w => w.WorkflowId == workflowId && w.NodeId == nodeId && (w.LockedUntil == null || w.LockedUntil < now) && (w.LastPollAt == null || w.LastPollAt <= due))
             .ExecuteUpdateAsync(s => s.SetProperty(w => w.LockedUntil, lockedUntil), ct);
         return taken == 1;
     }
 
-    private async Task FinishPollAsync(Guid workflowId, string workflowKey, string connectionKey, string? failure, int started, Counters counters, CancellationToken ct)
+    private async Task FinishPollAsync(Guid workflowId, string nodeId, string workflowKey, string connectionKey, string? failure, int started, Counters counters, CancellationToken ct)
     {
         db.ChangeTracker.Clear(); // a failed save above must not be retried here
-        var watch = await db.MailboxWatches.SingleAsync(w => w.WorkflowId == workflowId, CancellationToken.None);
+        var watch = await db.MailboxWatches.SingleAsync(w => w.WorkflowId == workflowId && w.NodeId == nodeId, CancellationToken.None);
         var now = clock.GetUtcNow();
         if (failure is null)
         {
@@ -180,8 +163,9 @@ public sealed partial class MailboxPolling(
     }
 
     /// <returns>How many runs were started.</returns>
-    private async Task<int> PollAsync(Guid workflowId, string workflowKey, EmailInboxSettings settings, Counters counters, CancellationToken ct)
+    private async Task<int> PollAsync(InputStep<EmailInboxSettings> step, Counters counters, CancellationToken ct)
     {
+        var (workflowId, workflowKey, nodeId, settings, siblings) = step;
         var connection = await db.MailboxConnections.AsNoTracking().SingleOrDefaultAsync(c => c.Key == settings.Connection, ct);
         var mailbox = Settings(connection, settings);
         await using var session = await readers.OpenAsync(mailbox, settings.Folder, ct);
@@ -194,6 +178,7 @@ public sealed partial class MailboxPolling(
                 .Select(e => e.IdempotencyKey)
                 .ToListAsync(ct))
             .ToHashSet(StringComparer.Ordinal);
+        var siblingRuns = await InputRunKeys.TakenBySiblingsAsync(db, workflowId, [.. existing], siblings, ct);
 
         var after = AfterFor(connection!.Provider, settings.After);
         var started = 0;
@@ -201,6 +186,11 @@ public sealed partial class MailboxPolling(
         {
             ct.ThrowIfCancellationRequested();
             var runKey = keys[summary.Id];
+            if (siblingRuns.Contains(runKey))
+            {
+                continue; // another step of this workflow reads the same mailbox and ran this email; that step marks it (ADR 0095)
+            }
+
             if (existing.Contains(runKey))
             {
                 await MarkAsync(session, summary.Id, after, settings, workflowKey, ct); // the run exists; only the marking failed before
@@ -222,7 +212,7 @@ public sealed partial class MailboxPolling(
                 continue;
             }
 
-            if (await StartRunAsync(workflowId, workflowKey, connection.Key, runKey, settings, content, ct))
+            if (await StartRunAsync(workflowId, nodeId, workflowKey, connection.Key, runKey, settings, content, ct))
             {
                 started++;
                 counters.Started++;
@@ -297,7 +287,7 @@ public sealed partial class MailboxPolling(
     /// Stages the accepted attachments and submits the run; both commit together, or nothing is kept. A ZIP the step accepts is replaced by the
     /// files inside it (ADR 0072), numbered in place among the attachments.
     /// </summary>
-    private async Task<bool> StartRunAsync(Guid workflowId, string workflowKey, string connectionKey, string runKey, EmailInboxSettings settings, MailContent content, CancellationToken ct)
+    private async Task<bool> StartRunAsync(Guid workflowId, string nodeId, string workflowKey, string connectionKey, string runKey, EmailInboxSettings settings, MailContent content, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
         var staged = new List<MailAttachment>();
@@ -374,7 +364,7 @@ public sealed partial class MailboxPolling(
         Result<Submission> submitted;
         try
         {
-            submitted = await executions.SubmitAsync(workflowKey, runKey, runKey[RunKeyPrefix.Length..], new SubmitExecutionRequest(payload.RootElement), ct, startType: NodeCatalog.EmailInbox);
+            submitted = await executions.SubmitAsync(workflowKey, runKey, runKey[RunKeyPrefix.Length..], new SubmitExecutionRequest(payload.RootElement), ct, startType: NodeCatalog.EmailInbox, startNode: nodeId);
         }
         catch (DbUpdateException)
         {

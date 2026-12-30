@@ -146,10 +146,3 @@ public interface ISftpFolderSession : IAsyncDisposable
     /// </summary>
     Task MoveAsync(string folder, string name, string toFolder, string otherName, CancellationToken ct);
 }
-
-internal static class SftpInputNodes
-{
-    /// <summary>The SFTP folder input of a published definition (one of its inputs, ADR 0055), or null.</summary>
-    public static WorkflowNode? StartStep(string definition) =>
-        WorkflowDefinitionParser.Parse(definition).Definition?.Nodes.FirstOrDefault(n => n.Type == NodeCatalog.SftpFolder);
-}

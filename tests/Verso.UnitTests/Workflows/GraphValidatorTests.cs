@@ -142,19 +142,85 @@ public sealed class GraphValidatorTests
     }
 
     [Fact]
-    public void Triggers_AtLeastOne_AndEachTypeOnce()
+    public void Triggers_AtLeastOne()
     {
         var none = InvoiceStandard(TemplateId);
         none["nodes"]!.AsArray().RemoveAt(0);
         none["edges"]!.AsArray().RemoveAt(0);
         Assert.Contains(":graph.no_trigger", Codes(Validate(none)));
+    }
 
+    /// <summary>ADR 0095: several inputs of one kind share the workflow's steps.</summary>
+    [Fact]
+    public void SeveralInputs_OfOneType_AreValid()
+    {
         var two = InvoiceStandard(TemplateId);
-        two["nodes"]!.AsArray().Add(JsonNode.Parse("""{ "id": "t2", "type": "api-trigger", "title": "Second", "position": { "x": 0, "y": 300 }, "config": { "path": "/hooks/invoices", "auth": "hmac-sha256" } }"""));
-        two["edges"]!.AsArray().Add(JsonNode.Parse("""{ "id": "e9", "source": "t2", "sourcePort": "out", "target": "validate", "targetPort": "in" }"""));
-        var duplicate = Assert.Single(Validate(two).Issues, i => i.Severity == GraphValidator.Error);
-        Assert.Equal(("t2", "graph.duplicate_trigger"), (duplicate.NodeId, duplicate.Code));
-        Assert.Contains("'API trigger'", duplicate.Message, StringComparison.Ordinal);
+        AddInput(two, "t2", "api-trigger", """{ "path": "/hooks/invoices", "auth": "hmac-sha256" }""");
+        AddInput(two, "t3", "api-trigger", """{ "path": "/hooks/other", "auth": "none" }""");
+
+        var result = Validate(two);
+
+        Assert.True(result.Valid, string.Join("; ", Codes(result)));
+    }
+
+    private static void AddInput(JsonNode definition, string id, string type, string config)
+    {
+        definition["nodes"]!.AsArray().Add(JsonNode.Parse($$"""{ "id": "{{id}}", "type": "{{type}}", "title": "Input {{id}}", "position": { "x": 0, "y": 300 }, "config": {{config}} }"""));
+        definition["edges"]!.AsArray().Add(JsonNode.Parse($$"""{ "id": "e-{{id}}", "source": "{{id}}", "sourcePort": "out", "target": "validate", "targetPort": "in" }"""));
+    }
+
+    private static string FolderConfig(string source, string processed, string failed, string pattern = "*.json", bool includeSubfolders = false) => new JsonObject
+    {
+        ["sourcePath"] = source, ["pattern"] = pattern, ["includeSubfolders"] = includeSubfolders, ["interval"] = "every-minute", ["processedPath"] = processed, ["failedPath"] = failed,
+    }.ToJsonString();
+
+    private static List<WorkflowIssueDto> PairIssues(string type, string first, string second)
+    {
+        var definition = InvoiceStandard(TemplateId);
+        AddInput(definition, "a", type, first);
+        AddInput(definition, "b", type, second);
+        return [.. Validate(definition).Issues.Where(i => i.Code is "input.destination_read" or "input.same_source" or "form.several_customer_forms")];
+    }
+
+    /// <summary>ADR 0095: files one Folder input moves away must not land where the other one reads.</summary>
+    [Fact]
+    public void TwoFolderInputs_AreCheckedAgainstEachOther()
+    {
+        Assert.Empty(PairIssues("folder-input", FolderConfig(@"C:\in\a", @"C:\done\a", @"C:\bad\a"), FolderConfig(@"C:\in\b", @"C:\done\a", @"C:\bad\a"))); // shared destinations are fine
+
+        var chained = Assert.Single(PairIssues("folder-input", FolderConfig(@"C:\in\a", @"C:\in\b", @"C:\bad\a"), FolderConfig(@"C:\in\b", @"C:\done\b", @"C:\bad\b")));
+        Assert.Equal((GraphValidator.Error, "input.destination_read", "a", "processedPath"), (chained.Severity, chained.Code, chained.NodeId, chained.Field));
+
+        var same = Assert.Single(PairIssues("folder-input", FolderConfig(@"C:\in", @"C:\done\a", @"C:\bad\a"), FolderConfig(@"C:\in", @"C:\done\b", @"C:\bad\b")));
+        Assert.Equal((GraphValidator.Warning, "input.same_source", "b"), (same.Severity, same.Code, same.NodeId));
+
+        Assert.Empty(PairIssues("folder-input", FolderConfig(@"C:\in", @"C:\done\a", @"C:\bad\a"), FolderConfig(@"C:\in", @"C:\done\b", @"C:\bad\b", "*.xml"))); // one folder, two kinds of file
+    }
+
+    [Fact]
+    public void TwoSftpInputs_AreCheckedAgainstEachOther()
+    {
+        static string Config(string connection, string folder, string processed) => $$"""
+            { "connection": "{{connection}}", "folder": "{{folder}}", "pattern": "", "poll": "every-minute", "processedFolder": "{{processed}}", "failedFolder": "/failed" }
+            """;
+
+        Assert.Empty(PairIssues("sftp-folder", Config("bank", "/a", "/done"), Config("bank", "/b", "/done")));
+        Assert.Empty(PairIssues("sftp-folder", Config("bank", "/a", "/b"), Config("partner", "/b", "/done"))); // two servers
+        Assert.Equal(["input.destination_read"], PairIssues("sftp-folder", Config("bank", "/a", "/b"), Config("bank", "/b", "/done")).Select(i => i.Code));
+        Assert.Equal(["input.same_source"], PairIssues("sftp-folder", Config("bank", "/a", "/done"), Config("bank", "/a", "/done")).Select(i => i.Code));
+    }
+
+    [Fact]
+    public void Forms_AnyNumberForStaff_ButOneForCustomers()
+    {
+        static string Form(string access) => $$"""
+            { "name": "Request", "access": "{{access}}", "fields": [ { "label": "Customer", "path": "customer.id", "type": "text", "required": true } ] }
+            """;
+
+        Assert.Empty(PairIssues("form-submission", Form("staff"), Form("staff")));
+        Assert.Empty(PairIssues("form-submission", Form("staff"), Form("portal-customers")));
+        var second = Assert.Single(PairIssues("form-submission", Form("portal-customers"), Form("portal-customers")));
+        Assert.Equal(("form.several_customer_forms", "b"), (second.Code, second.NodeId));
     }
 
     /// <summary>ADR 0055: inputs of different types may share the workflow's steps; a step reached from only one of them still counts as reachable.</summary>
@@ -170,7 +236,7 @@ public sealed class GraphValidatorTests
         var result = Validate(definition);
 
         Assert.True(result.Valid, string.Join("; ", Codes(result)));
-        Assert.DoesNotContain(result.Issues, i => i.Code is "graph.duplicate_trigger" or "node.unreachable");
+        Assert.DoesNotContain(result.Issues, i => i.Code == "node.unreachable");
     }
 
     [Fact]

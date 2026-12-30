@@ -40,13 +40,22 @@ function uniqueId(taken: Set<string>, base: string): string {
 
 const round = (v: number) => Math.round(v)
 
+/** A step's title, numbered when an input step already has it ("Folder input 2"): a workflow may start with several of a kind (ADR 0095), and people choose between them by title. */
+function newTitle(def: WorkflowDefinition, type: NodeTypeDto): string {
+  if (type.category !== 'input') return type.label
+  const taken = new Set(def.nodes.map((n) => n.title))
+  let title = type.label
+  for (let i = 2; taken.has(title); i++) title = `${type.label} ${i}`
+  return title
+}
+
 /** Adds a node of a catalog type with its default settings. */
 export function addNode(def: WorkflowDefinition, type: NodeTypeDto, position: { x: number; y: number }): { def: WorkflowDefinition; id: string } {
   const id = uniqueId(new Set(def.nodes.map((n) => n.id)), type.type)
   const node: DefNode = {
     id,
     type: type.type,
-    title: type.label,
+    title: newTitle(def, type),
     position: { x: round(position.x), y: round(position.y) },
     config: structuredClone((type.defaults ?? {}) as Record<string, unknown>),
   }

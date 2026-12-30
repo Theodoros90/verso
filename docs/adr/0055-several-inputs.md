@@ -2,6 +2,7 @@
 
 - Status: accepted and implemented (2026-12-20); awaiting acceptance.
 - Requested by the product owner on 2026-12-20 ("can we have multible inputs in one flow?", then "proceed"). Built without further questions; the design calls below are mine and open to correction.
+- Points 1 and 7 ("one of each kind") are superseded by [ADR 0095](0095-several-inputs-of-one-kind.md) (2026-12-30): a workflow may have several inputs of the same kind.
 - Changes the rule "exactly one trigger" of plan §5.4 (M6). New package: none. Migration: none. Endpoint changes: optional `start` on the submit and test-run bodies; `start` on `WorkflowSummary.manualRun` and `WorkflowSummary.form`.
 
 ## Context
@@ -26,4 +27,4 @@ Until now a workflow had exactly one input step (`graph.multiple_triggers`). A t
 
 - A workflow published before this change is unchanged; nothing is migrated.
 - An external system that submits without `start` to a workflow that later gains a second input keeps working when the workflow has an API submission step; otherwise it gets `execution.start_required` and must send `start`.
-- Not built: two inputs of the same type in one workflow (it would need the input states keyed by step, and a choice of step on the card actions).
+- Not built here, built by [ADR 0095](0095-several-inputs-of-one-kind.md): two inputs of the same type in one workflow (it would need the input states keyed by step, and a choice of step on the card actions).

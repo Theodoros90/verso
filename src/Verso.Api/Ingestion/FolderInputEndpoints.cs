@@ -40,8 +40,8 @@ public static class FolderInputEndpoints
             .Produces<FolderAccessTestDto>()
             .ProducesProblem(StatusCodes.Status404NotFound);
 
-        app.MapGet("/api/v1/workflows/{id:guid}/folder-input", async (Guid id, FolderInputQueries queries, CancellationToken ct) =>
-                (await queries.StatusAsync(id, ct)).ToResult())
+        app.MapGet("/api/v1/workflows/{id:guid}/folder-input", async (Guid id, string? node, FolderInputQueries queries, CancellationToken ct) =>
+                (await queries.StatusAsync(id, string.IsNullOrEmpty(node) ? null : node, ct)).ToResult())
             .WithTags("Folder input")
             .WithName("GetWorkflowFolderInput")
             .RequireAuthorization(Policies.Read)

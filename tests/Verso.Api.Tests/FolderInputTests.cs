@@ -603,6 +603,54 @@ public sealed class FolderInputTests : IDisposable
         Assert.DoesNotContain(_root, error, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>ADR 0095: every Folder input of a workflow reads its own folder, keeps its own scan state and starts its runs at its own step.</summary>
+    [Fact]
+    public async Task TwoFolderInputs_EachReadTheirFolder_AndTheSameFileRunsOncePerStep()
+    {
+        await WithDb(db => Ingestion(db).SyncLocationsAsync(CancellationToken.None));
+        var key = await _kit.PublishWithInputsAsync(ExecutionTestKit.As(Trigger("a"), "north"), ExecutionTestKit.As(Trigger("b"), "south"));
+        var invoice = ExecutionTestKit.Fixture("invoice/sample.json");
+        Drop("inv.json", invoice, "in/a");
+        Drop("inv.json", invoice, "in/b");                                     // the same content for the other step
+        Drop("only-south.json", invoice.Replace("INV-", "INV-S-", StringComparison.Ordinal), "in/b");
+
+        await PassAsync();
+
+        Assert.Equal(["north", "south", "south"], (await _kit.StartsAsync(key, "folder-input")).Select(s => s.NodeId));
+        Assert.Empty(FilesIn("in/a"));
+        Assert.Empty(FilesIn("in/b"));
+        Assert.Equal(2, await WithDb(db => db.FolderWatches.CountAsync(w => w.WorkflowKey == key)));
+        await RunQueuedExecutionsAsync();
+        Assert.Equal(3, await WithDb(db => db.Executions.CountAsync(e => e.WorkflowKey == key && e.Status == Verso.Domain.Executions.ExecutionStatus.Succeeded)));
+
+        Drop("inv-again.json", invoice, "in/b");                               // the same content for the same step: still a duplicate
+        await PassAsync(TimeSpan.FromMinutes(1));
+        Assert.Equal(3, (await _kit.StartsAsync(key, "folder-input")).Count);
+        Assert.Contains(await RowsAsync(key), r => r.FileName == "inv-again.json" && r.ErrorCode == "file.duplicate");
+    }
+
+    [Fact]
+    public async Task TwoFolderInputs_TheStatusNamesItsStep()
+    {
+        await WithDb(db => Ingestion(db).SyncLocationsAsync(CancellationToken.None));
+        Directory.CreateDirectory(Path.Combine(_root, "in", "a"));
+        var key = await _kit.PublishWithInputsAsync(ExecutionTestKit.As(Trigger("a"), "north"), ExecutionTestKit.As(Trigger("not-there"), "south"));
+        await PassAsync();
+        var id = await WithDb(db => db.Workflows.Where(w => w.Key == key).Select(w => w.Id).SingleAsync());
+
+        async Task<HttpResponseMessage> Get(string query) => await _client.GetAsync(new Uri($"/api/v1/workflows/{id}/folder-input{query}", UriKind.Relative));
+
+        using (var north = await Get("?node=north"))
+        {
+            Assert.Equal("Ok", (await ExecutionTestKit.ReadAsync(north)).GetProperty("watch").GetProperty("lastStatus").GetString());
+        }
+
+        using (var south = await Get("?node=south"))
+        {
+            Assert.Equal("Unavailable", (await ExecutionTestKit.ReadAsync(south)).GetProperty("watch").GetProperty("lastStatus").GetString());
+        }
+    }
+
     [Fact]
     public async Task Scans_FollowTheInterval()
     {

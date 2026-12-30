@@ -44,6 +44,7 @@ export function FolderInputSettings({
   readOnly,
   canTest,
   workflowId,
+  nodeId,
   published,
 }: {
   schema: FieldSchema
@@ -54,6 +55,8 @@ export function FolderInputSettings({
   /** Workflow authors may run access tests, also on a published version. */
   canTest: boolean
   workflowId: string
+  /** This step: a workflow may have several Folder inputs, each with its own scans and files (ADR 0095). */
+  nodeId: string
   /** The workflow has a published version (only then does the Worker scan). */
   published: boolean
 }) {
@@ -70,7 +73,7 @@ export function FolderInputSettings({
         passwords are stored.
       </p>
       {canTest && <AccessTest targets={accessTargets(value)} />}
-      {published && <FolderActivity workflowId={workflowId} />}
+      {published && <FolderActivity workflowId={workflowId} nodeId={nodeId} />}
     </div>
   )
 }
@@ -144,13 +147,13 @@ const SCAN_LABELS: Record<string, string> = {
   Error: 'Error',
 }
 
-function FolderActivity({ workflowId }: { workflowId: string }) {
+function FolderActivity({ workflowId, nodeId }: { workflowId: string; nodeId: string }) {
   const [status, setStatus] = useState<FolderInputStatusDto | null>(null)
   const [failed, setFailed] = useState(false)
 
   const refresh = useCallback((signal?: AbortSignal) => {
     folderInputApi
-      .status(workflowId, signal)
+      .status(workflowId, nodeId, signal)
       .then((s) => {
         setStatus(s)
         setFailed(false)
@@ -158,7 +161,7 @@ function FolderActivity({ workflowId }: { workflowId: string }) {
       .catch(() => {
         if (!signal?.aborted) setFailed(true)
       })
-  }, [workflowId])
+  }, [workflowId, nodeId])
 
   useEffect(() => {
     const controller = new AbortController()

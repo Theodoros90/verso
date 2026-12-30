@@ -146,6 +146,38 @@ public sealed class SftpFolderInputTests(MigratedDatabaseFixture fixture) : IDis
         Assert.Equal(Pinned, Assert.Single(server.Opened).PinnedFingerprint);
     }
 
+    /// <summary>ADR 0095: two SFTP folder inputs of one workflow read two folders; two that read the same folder start one run per file.</summary>
+    [Fact]
+    public async Task Two_inputs_each_read_their_folder_and_share_a_common_one()
+    {
+        var connection = await CreateConnectionAsync();
+        JsonObject Input(string id, string folder)
+        {
+            var step = ExecutionTestKit.As(Trigger(connection), id);
+            step["config"]!["folder"] = folder;
+            return step;
+        }
+
+        var apart = await Kit.PublishWithInputsAsync(Input("north", "/north"), Input("south", "/south"));
+        var server = new RecordingSftpClient();
+        var invoice = Utf8(ExecutionTestKit.Sample.ToJsonString());
+        server.Files["/north/a.json"] = (invoice, Old);
+        server.Files["/south/a.json"] = (invoice, Old);
+        await PollAsync(server);
+
+        Assert.Equal(["north", "south"], (await Kit.StartsAsync(apart, "sftp-folder")).Select(s => s.NodeId));
+        Assert.Equal(2, await Kit.WithDbAsync(db => db.SftpWatches.CountAsync(w => w.WorkflowKey == apart)));
+
+        var common = await Kit.PublishWithInputsAsync(Input("one", "/common"), Input("two", "/common"));
+        server.Files["/common/b.json"] = (invoice, Old);
+        await PollAsync(server);
+        await MakeDueAsync(common);
+        await PollAsync(server);
+
+        Assert.Single(await RunsAsync(common));
+        Assert.DoesNotContain("/common/b.json", server.Files.Keys);
+    }
+
     [Fact]
     public async Task A_zip_starts_one_run_per_file_inside_and_moves_once_even_after_a_failed_move()
     {

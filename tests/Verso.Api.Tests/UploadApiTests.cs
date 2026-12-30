@@ -13,7 +13,7 @@ namespace Verso.Api.Tests;
 
 /// <summary>
 /// The upload endpoints (ADR 0023): <c>POST /api/v1/workflows/{key}/uploads</c> (multipart, one part <c>file</c>) and
-/// <c>GET /api/v1/workflows/{key}/upload-settings</c>, their roles, size limits, rate limit, and <c>acceptsUpload</c> on the
+/// <c>GET /api/v1/workflows/{key}/upload-settings</c>, their roles, size limits, rate limit, and <c>uploads</c> on the
 /// workflow list. The in-memory server shows the streaming size check; the per-request body limit (and the 2 MB cap on every
 /// other route) is enforced by Kestrel, so those tests host the API on Kestrel. Synthetic files only.
 /// </summary>
@@ -165,6 +165,44 @@ public sealed class UploadApiTests : IDisposable
         Assert.Equal("Queued", body.GetProperty("status").GetString());
         Assert.Equal(key, body.GetProperty("workflowKey").GetString());
         Assert.Equal(1, await UploadRowsAsync(key));
+    }
+
+    /// <summary>ADR 0095: a workflow with two File upload steps needs <c>start</c>, keeps each step's own rules, and takes one file once per step.</summary>
+    [Fact]
+    public async Task Two_upload_steps_are_chosen_with_start_and_take_the_same_file_once_each()
+    {
+        var key = await _kit.PublishWithInputsAsync(ExecutionTestKit.As(UploadTrigger("PDF", "1mb"), "contracts"), ExecutionTestKit.As(UploadTrigger("PDF, CSV", "10mb"), "lists"));
+        var content = Pdf();
+
+        async Task<HttpResponseMessage> Post(string query)
+        {
+            using var form = FileForm("statement.pdf", content);
+            return await _operator.PostAsync(new Uri($"/api/v1/workflows/{key}/uploads{query}", UriKind.Relative), form);
+        }
+
+        using (var missing = await Post(""))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+            Assert.Equal("execution.start_required", (await ReadAsync(missing)).GetProperty("code").GetString());
+        }
+
+        using (var unknown = await Post("?start=validate"))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, unknown.StatusCode);
+            Assert.Equal("upload.not_available", (await ReadAsync(unknown)).GetProperty("code").GetString());
+        }
+
+        using var first = await Post("?start=contracts");
+        using var second = await Post("?start=lists");
+        using var again = await Post("?start=lists");
+        Assert.Equal(HttpStatusCode.Accepted, first.StatusCode);
+        Assert.True(second.StatusCode == HttpStatusCode.Accepted, await second.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+        Assert.Equal((await ReadAsync(second)).GetProperty("executionId").GetGuid(), (await ReadAsync(again)).GetProperty("executionId").GetGuid());
+        Assert.Equal(["contracts", "lists"], (await _kit.StartsAsync(key, "file-upload")).Select(s => s.NodeId));
+
+        using var settings = await _operator.GetAsync(new Uri($"/api/v1/workflows/{key}/upload-settings?start=lists", UriKind.Relative));
+        Assert.Contains(".csv", await settings.Content.ReadAsStringAsync(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -374,7 +412,7 @@ public sealed class UploadApiTests : IDisposable
     }
 
     [Fact]
-    public async Task Summary_dto_flags_AcceptsUpload()
+    public async Task Summary_dto_lists_the_upload_steps()
     {
         var upload = await PublishAsync();
         var api = await _kit.PublishInvoiceWorkflowAsync();
@@ -410,7 +448,7 @@ public sealed class UploadApiTests : IDisposable
             var body = await ReadAsync(response);
             foreach (var item in body.GetProperty("items").EnumerateArray())
             {
-                flags[item.GetProperty("key").GetString()!] = item.GetProperty("acceptsUpload").GetBoolean();
+                flags[item.GetProperty("key").GetString()!] = item.GetProperty("uploads").GetArrayLength() > 0;
             }
 
             if (page * 100 >= body.GetProperty("total").GetInt32())

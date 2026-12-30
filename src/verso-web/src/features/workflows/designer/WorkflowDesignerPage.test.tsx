@@ -698,14 +698,14 @@ describe('Workflow designer', { timeout: 20_000 }, () => {
     expect(screen.queryByLabelText('Which attachment')).not.toBeInTheDocument() // shown only for an email attachment
   })
 
-  it('adds steps from the palette, and each kind of input once', async () => {
+  it('adds steps from the palette, also another input of a kind the workflow has', async () => {
     const calls = mockApi()
     await open()
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Expand all' }))
 
-    // ADR 0055: the workflow already starts with an API submission; the other kinds of input can still be added.
-    expect(screen.getByRole('button', { name: 'Add API submission' })).toBeDisabled()
+    // ADR 0095: the workflow already starts with an API submission; another one, or any other kind of input, can be added.
+    expect(screen.getByRole('button', { name: 'Add API submission' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Add Scheduled trigger' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Add Manual trigger' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Add SFTP folder' })).toBeEnabled() // real since ADR 0044
@@ -726,14 +726,31 @@ describe('Workflow designer', { timeout: 20_000 }, () => {
     expect(saved.nodes[3]).toMatchObject({ type: 'validate', title: 'Validate data', config: { required: [], types: [] } })
   })
 
-  it('duplicates any step with its settings (button and Ctrl+D), but not an input step', async () => {
+  it('adds a second and third input of one kind, numbered so they can be told apart, and saves them (ADR 0095)', async () => {
+    const calls = mockApi()
+    await open()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Expand all' }))
+    for (let i = 0; i < 3; i++) await user.click(screen.getByRole('button', { name: 'Add SFTP folder' }))
+
+    await user.click(screen.getByRole('button', { name: /Save draft/ }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    const saved = (calls.find((c) => c.method === 'PUT')!.body as { definition: typeof definition }).definition
+    expect(saved.nodes.slice(-3).map((n) => [n.id, n.type, n.title])).toEqual([
+      ['sftp-folder', 'sftp-folder', 'SFTP folder'],
+      ['sftp-folder-2', 'sftp-folder', 'SFTP folder 2'],
+      ['sftp-folder-3', 'sftp-folder', 'SFTP folder 3'],
+    ])
+  })
+
+  it('duplicates any step with its settings (button and Ctrl+D), an input step too', async () => {
     const calls = mockApi()
     await open()
     const user = userEvent.setup()
 
-    // An input: each kind once (ADR 0055), so it can't be copied.
     selectNode(await screen.findByText('ERP webhook'))
-    expect(await screen.findByRole('button', { name: /Duplicate/ })).toBeDisabled()
+    await user.click(await screen.findByRole('button', { name: /Duplicate/ }))
+    expect(await screen.findByText('ERP webhook copy', { selector: '.truncate.text-\\[13px\\]' })).toBeInTheDocument()
 
     selectNode(screen.getByText('Validate invoice data'))
     await user.click(await screen.findByRole('button', { name: /Duplicate/ }))
@@ -747,9 +764,10 @@ describe('Workflow designer', { timeout: 20_000 }, () => {
     await user.click(screen.getByRole('button', { name: /Save draft/ }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
     const saved = (calls.find((c) => c.method === 'PUT')!.body as { definition: typeof definition }).definition
-    expect(saved.nodes.map((n) => n.id)).toEqual(['trigger', 'validate', 'pdf', 'validate-2', 'generate-pdf'])
-    expect(saved.nodes[3]!.config).toEqual(definition.nodes[1]!.config)
-    expect(saved.nodes[4]!.config).toEqual(definition.nodes[2]!.config)
+    expect(saved.nodes.map((n) => n.id)).toEqual(['trigger', 'validate', 'pdf', 'api-trigger', 'validate-2', 'generate-pdf'])
+    expect(saved.nodes[3]!.config).toEqual(definition.nodes[0]!.config)
+    expect(saved.nodes[4]!.config).toEqual(definition.nodes[1]!.config)
+    expect(saved.nodes[5]!.config).toEqual(definition.nodes[2]!.config)
     expect(saved.edges).toEqual(definition.edges) // copies start unconnected
   })
 
@@ -1189,14 +1207,14 @@ describe('Workflow designer', { timeout: 20_000 }, () => {
     expect(screen.getByLabelText(/^Generate invoice PDF, Generate PDF: .*test run: Succeeded$/)).toBeInTheDocument()
   })
 
-  it('with a second input, greys that kind out and lets a test run choose where it starts (ADR 0055)', async () => {
+  it('with a second input, still offers that kind and lets a test run choose where it starts (ADR 0055, ADR 0095)', async () => {
     const calls = mockApi()
     await open()
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Expand all' }))
 
     await user.click(screen.getByRole('button', { name: 'Add Manual trigger' }))
-    expect(screen.getByRole('button', { name: 'Add Manual trigger' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Add Manual trigger' })).toBeEnabled()
 
     await user.click(screen.getByRole('tab', { name: 'Test run' })) // opens the panel without starting a test
     const startFrom = await screen.findByRole('combobox', { name: 'Start from' })

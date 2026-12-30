@@ -739,7 +739,7 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
         using var client = grants.Api.CreateClient();
         var kit = new ExecutionTestKit(grants.BaseFactory, client);
         var (id, key) = await NewWorkflowAsync(client);
-        await kit.WithDbAsync(db => { db.ScheduleWatches.Add(Verso.Domain.Ingestion.ScheduleWatch.Start(id, key, "0 * * * *", null)); return db.SaveChangesAsync(); });
+        await kit.WithDbAsync(db => { db.ScheduleWatches.Add(Verso.Domain.Ingestion.ScheduleWatch.Start(id, "trigger", key, "0 * * * *", null)); return db.SaveChangesAsync(); });
         await DeactivateAsync(client, id);
 
         Assert.Equal(0, await DeleteAsApiAsync(id));

@@ -146,10 +146,3 @@ public sealed class MailboxUser : ICurrentUser
     public string Name => ActorName;
     public IReadOnlyCollection<string> Roles => [];
 }
-
-internal static class EmailInboxNodes
-{
-    /// <summary>The Email inbox start step of a published definition, or null.</summary>
-    public static WorkflowNode? StartStep(string definition) =>
-        WorkflowDefinitionParser.Parse(definition).Definition?.Nodes.FirstOrDefault(n => n.Type == NodeCatalog.EmailInbox);
-}

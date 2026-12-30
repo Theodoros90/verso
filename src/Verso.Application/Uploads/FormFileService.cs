@@ -33,16 +33,16 @@ public sealed class FormFileService(IVersoDbContext db, ICurrentUser user, TimeP
     private sealed record Target(Guid WorkflowId, IReadOnlyList<UploadType> Types, long MaxBytes, AppError? Error = null);
 
     /// <summary>The largest file the field takes, or why the workflow takes no file for it.</summary>
-    public async Task<Result<long>> MaxBytesAsync(string workflowKey, string field, CancellationToken ct)
+    public async Task<Result<long>> MaxBytesAsync(string workflowKey, string field, CancellationToken ct, string? start = null)
     {
-        var target = await FindTargetAsync(workflowKey, field, ct);
+        var target = await FindTargetAsync(workflowKey, field, start, ct);
         return target.Error is not null ? target.Error : target.MaxBytes;
     }
 
     /// <summary>The endpoint stopped reading a file over the field's limit: audited, answered with <c>upload.too_large</c>.</summary>
-    public async Task<AppError> TooLargeAsync(string workflowKey, string field, CancellationToken ct)
+    public async Task<AppError> TooLargeAsync(string workflowKey, string field, CancellationToken ct, string? start = null)
     {
-        var target = await FindTargetAsync(workflowKey, field, ct);
+        var target = await FindTargetAsync(workflowKey, field, start, ct);
         if (target.Error is not null)
         {
             return target.Error;
@@ -53,10 +53,10 @@ public sealed class FormFileService(IVersoDbContext db, ICurrentUser user, TimeP
         return ToError(problem);
     }
 
-    public async Task<Result<FormFileDto>> AcceptAsync(string workflowKey, string field, string fileName, byte[] content, CancellationToken ct)
+    public async Task<Result<FormFileDto>> AcceptAsync(string workflowKey, string field, string fileName, byte[] content, CancellationToken ct, string? start = null)
     {
         ArgumentNullException.ThrowIfNull(content);
-        var target = await FindTargetAsync(workflowKey, field, ct);
+        var target = await FindTargetAsync(workflowKey, field, start, ct);
         if (target.Error is not null)
         {
             return target.Error;
@@ -81,7 +81,7 @@ public sealed class FormFileService(IVersoDbContext db, ICurrentUser user, TimeP
         return new FormFileDto(upload.Id, upload.FileName, upload.ContentType, upload.Size, upload.Sha256);
     }
 
-    private async Task<Target> FindTargetAsync(string workflowKey, string field, CancellationToken ct)
+    private async Task<Target> FindTargetAsync(string workflowKey, string field, string? start, CancellationToken ct)
     {
         var workflow = await db.Workflows.AsNoTracking().Include(w => w.Versions).SingleOrDefaultAsync(w => w.Key == workflowKey, ct);
         if (workflow is null)
@@ -94,8 +94,18 @@ public sealed class FormFileService(IVersoDbContext db, ICurrentUser user, TimeP
             return NotAvailable(workflowKey, field);
         }
 
-        var trigger = WorkflowDefinitionParser.Parse(version.Definition).Definition?.Nodes.FirstOrDefault(n => n.Type == NodeCatalog.FormSubmission);
-        if (trigger is null || FormSubmissionStep.Access(trigger.Config) != FormSubmissionStep.AccessStaff || FormSubmissionStep.Problems(trigger.Config).Any())
+        // The staff form named by its step (needed only when the workflow has several, ADR 0095).
+        var forms = (WorkflowDefinitionParser.Parse(version.Definition).Definition?.Nodes ?? [])
+            .Where(n => n.Type == NodeCatalog.FormSubmission && (string.IsNullOrEmpty(start) || n.Id == start)
+                        && FormSubmissionStep.Access(n.Config) == FormSubmissionStep.AccessStaff && !FormSubmissionStep.Problems(n.Config).Any())
+            .ToList();
+        if (forms.Count > 1)
+        {
+            var message = $"Workflow '{workflowKey}' has several forms: say which one with 'start', one of {string.Join(", ", forms.Select(n => $"'{n.Id}' ({n.Title})"))}.";
+            return new(Guid.Empty, [], 0, new AppError(ErrorKind.Validation, "execution.start_required", message, new Dictionary<string, string[]> { ["start"] = [message] }));
+        }
+
+        if (forms is not [var trigger])
         {
             return NotAvailable(workflowKey, field);
         }

@@ -15,19 +15,21 @@ export interface UploadResult {
 const path = (key: string) => `/api/v1/workflows/${encodeURIComponent(key)}`
 
 export const uploadsApi = {
-  settings: (key: string, signal?: AbortSignal) => request<UploadSettingsDto>(`${path(key)}/upload-settings`, { signal }).then((r) => r.body),
+  /** `start`: the File upload step's node id (a workflow may have several, ADR 0095). */
+  settings: (key: string, start: string, signal?: AbortSignal) =>
+    request<UploadSettingsDto>(`${path(key)}/upload-settings?start=${encodeURIComponent(start)}`, { signal }).then((r) => r.body),
 
   /**
    * Sends the file as multipart/form-data with the signed-in user's bearer token. XMLHttpRequest is used because
    * fetch can't report upload progress. A refused or interrupted connection becomes an ApiError with status 0.
    */
-  async upload(key: string, file: File, onProgress?: (fraction: number) => void, signal?: AbortSignal): Promise<UploadResult> {
+  async upload(key: string, start: string, file: File, onProgress?: (fraction: number) => void, signal?: AbortSignal): Promise<UploadResult> {
     const token = await getAccessToken()
     const form = new FormData()
     form.append('file', file)
     return new Promise<UploadResult>((resolve, reject) => {
       const xhr = new XMLHttpRequest()
-      xhr.open('POST', `${path(key)}/uploads`)
+      xhr.open('POST', `${path(key)}/uploads?start=${encodeURIComponent(start)}`)
       xhr.setRequestHeader('Accept', 'application/json')
       if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`)
       xhr.upload.onprogress = (e) => {
@@ -72,9 +74,9 @@ export const uploadsApi = {
 
 /**
  * Stages a file answer of a staff form before the form is sent (ADR 0070): `field` is the file field's path, or `section.path` inside a repeating section.
- * The answer to put under the field is the returned reference; the form's run takes the file.
+ * `start` is the form's step (its node id). The answer to put under the field is the returned reference; the form's run takes the file.
  */
-export async function uploadFormFile(key: string, field: string, file: File, signal?: AbortSignal): Promise<FormFileDto> {
+export async function uploadFormFile(key: string, start: string, field: string, file: File, signal?: AbortSignal): Promise<FormFileDto> {
   const token = await getAccessToken()
   const form = new FormData()
   form.append('file', file)
@@ -82,7 +84,7 @@ export async function uploadFormFile(key: string, field: string, file: File, sig
   if (token) headers.set('Authorization', `Bearer ${token}`)
   let response: Response
   try {
-    response = await fetch(`${path(key)}/form-files?field=${encodeURIComponent(field)}`, { method: 'POST', body: form, headers, signal })
+    response = await fetch(`${path(key)}/form-files?field=${encodeURIComponent(field)}&start=${encodeURIComponent(start)}`, { method: 'POST', body: form, headers, signal })
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error
     throw new ApiError(0, { title: 'The upload was refused or interrupted: check the file size limit and try again.' })

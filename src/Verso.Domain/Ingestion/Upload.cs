@@ -31,6 +31,9 @@ public sealed class Upload
     public Guid Id { get; private set; }
     public Guid WorkflowId { get; private set; }
 
+    /// <summary>The File upload step the file was uploaded to (ADR 0095): the same file starts one run per step. Empty for a form file.</summary>
+    public string StartNodeId { get; private set; } = "";
+
     public UploadKind Kind { get; private set; }
 
     /// <summary>Sanitised (no path, at most 200 characters).</summary>
@@ -65,18 +68,24 @@ public sealed class Upload
 
     /// <summary>One file of an uploaded ZIP; it starts its own run (ADR 0072).</summary>
     public static Upload StageZipEntry(
-        Guid workflowId, string fileName, string extension, string contentType, byte[] content, string sha256, string uploadedBy, DateTimeOffset now, string zipSha256, int zipNumber)
+        Guid workflowId, string fileName, string extension, string contentType, byte[] content, string sha256, string uploadedBy, DateTimeOffset now, string zipSha256, int zipNumber, string startNodeId = "")
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(zipSha256);
         ArgumentOutOfRangeException.ThrowIfLessThan(zipNumber, 1);
         var upload = Create(UploadKind.ZipEntry, workflowId, fileName, extension, contentType, content, sha256, uploadedBy, now);
         upload.ZipSha256 = zipSha256;
         upload.ZipNumber = zipNumber;
+        upload.StartNodeId = startNodeId;
         return upload;
     }
 
-    public static Upload Stage(Guid workflowId, string fileName, string extension, string contentType, byte[] content, string sha256, string uploadedBy, DateTimeOffset now) =>
-        Create(UploadKind.Run, workflowId, fileName, extension, contentType, content, sha256, uploadedBy, now);
+    public static Upload Stage(
+        Guid workflowId, string fileName, string extension, string contentType, byte[] content, string sha256, string uploadedBy, DateTimeOffset now, string startNodeId = "")
+    {
+        var upload = Create(UploadKind.Run, workflowId, fileName, extension, contentType, content, sha256, uploadedBy, now);
+        upload.StartNodeId = startNodeId;
+        return upload;
+    }
 
     /// <summary>A file answer of a form, staged before the form is sent; no run yet (ADR 0070).</summary>
     public static Upload StageFormFile(Guid workflowId, string fileName, string extension, string contentType, byte[] content, string sha256, string uploadedBy, DateTimeOffset now) =>

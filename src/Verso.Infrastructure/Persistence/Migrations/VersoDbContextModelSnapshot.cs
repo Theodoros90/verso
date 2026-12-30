@@ -2073,6 +2073,10 @@ namespace Verso.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("WorkflowId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("NodeId")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
                     b.Property<string>("ConnectionKey")
                         .IsRequired()
                         .HasMaxLength(64)
@@ -2110,7 +2114,7 @@ namespace Verso.Infrastructure.Persistence.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
 
-                    b.HasKey("WorkflowId");
+                    b.HasKey("WorkflowId", "NodeId");
 
                     b.ToTable("DatabaseWatches", "ingestion");
                 });
@@ -2472,6 +2476,10 @@ namespace Verso.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("WorkflowId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("NodeId")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
                     b.Property<string>("LastError")
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
@@ -2489,11 +2497,6 @@ namespace Verso.Infrastructure.Persistence.Migrations
                         .HasMaxLength(16)
                         .HasColumnType("nvarchar(16)");
 
-                    b.Property<string>("NodeId")
-                        .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("nvarchar(64)");
-
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()
                         .IsRequired()
@@ -2505,7 +2508,7 @@ namespace Verso.Infrastructure.Persistence.Migrations
                         .HasMaxLength(48)
                         .HasColumnType("nvarchar(48)");
 
-                    b.HasKey("WorkflowId");
+                    b.HasKey("WorkflowId", "NodeId");
 
                     b.ToTable("FolderWatches", "ingestion");
                 });
@@ -2596,6 +2599,10 @@ namespace Verso.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("WorkflowId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("NodeId")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
                     b.Property<string>("ConnectionKey")
                         .IsRequired()
                         .HasMaxLength(64)
@@ -2622,7 +2629,7 @@ namespace Verso.Infrastructure.Persistence.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
 
-                    b.HasKey("WorkflowId");
+                    b.HasKey("WorkflowId", "NodeId");
 
                     b.ToTable("FtpsWatches", "ingestion");
                 });
@@ -2702,6 +2709,10 @@ namespace Verso.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("WorkflowId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("NodeId")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
                     b.Property<string>("ConnectionKey")
                         .IsRequired()
                         .HasMaxLength(64)
@@ -2728,7 +2739,7 @@ namespace Verso.Infrastructure.Persistence.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
 
-                    b.HasKey("WorkflowId");
+                    b.HasKey("WorkflowId", "NodeId");
 
                     b.ToTable("MailboxWatches", "ingestion");
                 });
@@ -2798,6 +2809,10 @@ namespace Verso.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("WorkflowId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("NodeId")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
                     b.Property<DateTimeOffset?>("FailingSince")
                         .HasColumnType("datetimeoffset");
 
@@ -2827,7 +2842,7 @@ namespace Verso.Infrastructure.Persistence.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
 
-                    b.HasKey("WorkflowId");
+                    b.HasKey("WorkflowId", "NodeId");
 
                     b.ToTable("ScheduleWatches", "ingestion");
                 });
@@ -2836,6 +2851,10 @@ namespace Verso.Infrastructure.Persistence.Migrations
                 {
                     b.Property<Guid>("WorkflowId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("NodeId")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
 
                     b.Property<string>("ConnectionKey")
                         .IsRequired()
@@ -2863,7 +2882,7 @@ namespace Verso.Infrastructure.Persistence.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
 
-                    b.HasKey("WorkflowId");
+                    b.HasKey("WorkflowId", "NodeId");
 
                     b.ToTable("SftpWatches", "ingestion");
                 });
@@ -3019,6 +3038,13 @@ namespace Verso.Infrastructure.Persistence.Migrations
                     b.Property<long>("Size")
                         .HasColumnType("bigint");
 
+                    b.Property<string>("StartNodeId")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)")
+                        .HasDefaultValue("");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(16)
@@ -3050,12 +3076,12 @@ namespace Verso.Infrastructure.Persistence.Migrations
                     b.HasIndex("Status", "CreatedAt")
                         .HasDatabaseName("IX_Uploads_StatusCreated");
 
-                    b.HasIndex("WorkflowId", "Sha256")
+                    b.HasIndex("WorkflowId", "StartNodeId", "Sha256")
                         .IsUnique()
                         .HasDatabaseName("UX_Uploads_WorkflowHash")
                         .HasFilter("[Kind] = 'Run'");
 
-                    b.HasIndex("WorkflowId", "ZipSha256", "ZipNumber")
+                    b.HasIndex("WorkflowId", "StartNodeId", "ZipSha256", "ZipNumber")
                         .IsUnique()
                         .HasDatabaseName("UX_Uploads_ZipEntries")
                         .HasFilter("[Kind] = 'ZipEntry'");

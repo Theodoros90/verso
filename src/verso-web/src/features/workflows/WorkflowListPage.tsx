@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { Field, Input, Textarea } from '@/components/ui/form'
 import { ApiError } from '@/lib/api/client'
-import type { NodeTypeDto, WorkflowSummaryDto } from '@/lib/api/generated'
+import type { FormRunDto, ManualRunDto, NodeTypeDto, WorkflowSummaryDto } from '@/lib/api/generated'
 import { workflowsApi } from '@/lib/api/workflows'
 
 import { DeactivateWorkflowDialog } from './DeactivateWorkflowDialog'
@@ -36,9 +36,7 @@ export function WorkflowListPage() {
   const [deactivating, setDeactivating] = useState<WorkflowSummaryDto | null>(null)
   const [deleting, setDeleting] = useState<WorkflowSummaryDto | null>(null)
   const [duplicating, setDuplicating] = useState<WorkflowSummaryDto | null>(null)
-  const [uploading, setUploading] = useState<WorkflowSummaryDto | null>(null)
-  const [running, setRunning] = useState<WorkflowSummaryDto | null>(null)
-  const [filling, setFilling] = useState<WorkflowSummaryDto | null>(null)
+  const [starting, setStarting] = useState<{ workflow: WorkflowSummaryDto; start: HandStart } | null>(null)
   const navigate = useNavigate()
   const permissions = usePermissions()
   const canCreate = permissions.workflowAuthoring
@@ -211,16 +209,12 @@ export function WorkflowListPage() {
                   <span className="rounded-lg border border-line px-3 py-1 text-[12px] text-ink">{w.hasDraft ? 'View draft' : 'Open'}</span>
                 </span>
               </Link>
-              {(canCreate || (permissions.administer && !w.isActive) || (canUpload && w.isActive && (w.acceptsUpload || w.manualRun || w.form))) && (
+              {(canCreate || (permissions.administer && !w.isActive) || (canUpload && w.isActive && startsOf(w).length > 0)) && (
                 <WorkflowMenu
                   workflow={w}
                   canEdit={canCreate}
-                  canRun={canUpload && w.isActive && Boolean(w.manualRun)}
-                  onRun={() => setRunning(w)}
-                  canFill={canUpload && w.isActive && Boolean(w.form)}
-                  onFill={() => setFilling(w)}
-                  canUpload={canUpload && w.isActive && w.acceptsUpload}
-                  onUpload={() => setUploading(w)}
+                  starts={canUpload && w.isActive ? startsOf(w) : []}
+                  onStart={(start) => setStarting({ workflow: w, start })}
                   onDuplicate={() => setDuplicating(w)}
                   onDeactivate={() => setDeactivating(w)}
                   onActivate={() => void change(() => workflowsApi.activate(w.id), `“${w.name}” is active again and is back in the list.`)}
@@ -250,13 +244,15 @@ export function WorkflowListPage() {
         onOpenChange={(open) => !open && setStep('closed')}
         onSeedFailed={() => setReloads((n) => n + 1)}
       />
-      {running?.manualRun && (
-        <RunWorkflowDialog workflowKey={running.key} workflowName={running.name} manualRun={running.manualRun} open onOpenChange={(open) => !open && setRunning(null)} />
+      {starting?.start.kind === 'run' && (
+        <RunWorkflowDialog workflowKey={starting.workflow.key} workflowName={starting.workflow.name} manualRun={starting.start.manualRun} open onOpenChange={(open) => !open && setStarting(null)} />
       )}
-      {filling?.form && (
-        <FillFormDialog workflowKey={filling.key} workflowName={filling.name} form={filling.form} open onOpenChange={(open) => !open && setFilling(null)} />
+      {starting?.start.kind === 'form' && (
+        <FillFormDialog workflowKey={starting.workflow.key} workflowName={starting.workflow.name} form={starting.start.form} open onOpenChange={(open) => !open && setStarting(null)} />
       )}
-      {uploading && <UploadFileDialog workflowKey={uploading.key} workflowName={uploading.name} open onOpenChange={(open) => !open && setUploading(null)} />}
+      {starting?.start.kind === 'upload' && (
+        <UploadFileDialog workflowKey={starting.workflow.key} workflowName={starting.workflow.name} start={starting.start.id} open onOpenChange={(open) => !open && setStarting(null)} />
+      )}
       {duplicating && (
         <DuplicateWorkflowDialog
           workflow={duplicating}
@@ -291,19 +287,28 @@ export function WorkflowListPage() {
   )
 }
 
+/** One way a person starts a run from a card: an input step of the published version (its node id), and what its dialog needs. */
+type HandStart = { id: string; label: string } & ({ kind: 'run'; manualRun: ManualRunDto } | { kind: 'form'; form: FormRunDto } | { kind: 'upload' })
+
+/** The ways to start a workflow by hand. A workflow may have several of a kind (ADR 0095); then each entry names its step. */
+function startsOf(w: WorkflowSummaryDto): HandStart[] {
+  const label = (action: string, name: string, of: number) => (of > 1 ? `${action}: ${name}…` : `${action}…`)
+  return [
+    ...w.manualRuns.map((m): HandStart => ({ kind: 'run', id: m.start, label: label('Run', m.title, w.manualRuns.length), manualRun: m })),
+    ...w.forms.map((f): HandStart => ({ kind: 'form', id: f.start, label: label('Fill in form', f.name, w.forms.length), form: f })),
+    ...w.uploads.map((u): HandStart => ({ kind: 'upload', id: u.start, label: label('Upload file', u.title, w.uploads.length) })),
+  ]
+}
+
 /**
- * The “⋯” menu of a card: Run, Fill in form and Upload file (operators, workflows that start that way), then for authors Duplicate, Deactivate (asks
+ * The “⋯” menu of a card: Run, Fill in form and Upload file (operators, one entry per input step that starts that way), then for authors Duplicate, Deactivate (asks
  * first) or Activate, and for administrators Delete on a deactivated workflow (asks first; the API refuses one that has run, ADR 0057).
  */
 function WorkflowMenu({
   workflow,
   canEdit,
-  canRun,
-  onRun,
-  canFill,
-  onFill,
-  canUpload,
-  onUpload,
+  starts,
+  onStart,
   onDuplicate,
   onDeactivate,
   onActivate,
@@ -312,12 +317,8 @@ function WorkflowMenu({
 }: {
   workflow: WorkflowSummaryDto
   canEdit: boolean
-  canRun: boolean
-  onRun: () => void
-  canFill: boolean
-  onFill: () => void
-  canUpload: boolean
-  onUpload: () => void
+  starts: HandStart[]
+  onStart: (start: HandStart) => void
   onDuplicate: () => void
   onDeactivate: () => void
   onActivate: () => void
@@ -334,21 +335,11 @@ function WorkflowMenu({
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content align="end" sideOffset={4} className="z-50 min-w-44 rounded-lg border border-line bg-surface p-1 shadow-lg">
-          {canRun && (
-            <DropdownMenu.Item className={item} onSelect={onRun}>
-              Run…
+          {starts.map((s) => (
+            <DropdownMenu.Item key={s.id} className={item} onSelect={() => onStart(s)}>
+              {s.label}
             </DropdownMenu.Item>
-          )}
-          {canFill && (
-            <DropdownMenu.Item className={item} onSelect={onFill}>
-              Fill in form…
-            </DropdownMenu.Item>
-          )}
-          {canUpload && (
-            <DropdownMenu.Item className={item} onSelect={onUpload}>
-              Upload file…
-            </DropdownMenu.Item>
-          )}
+          ))}
           {canEdit && (
             <DropdownMenu.Item className={item} onSelect={onDuplicate}>
               Duplicate…

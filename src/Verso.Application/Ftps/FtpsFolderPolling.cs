@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Verso.Application.Executions;
+using Verso.Application.Ingestion;
 using Verso.Application.Mail;
 using Verso.Application.Sftp;
 using Verso.Application.Workflows;
@@ -41,13 +42,6 @@ public sealed class FtpsInputUser : ICurrentUser
     public IReadOnlyCollection<string> Roles => [];
 }
 
-internal static class FtpsInputNodes
-{
-    /// <summary>The FTPS folder input of a published definition (one of its inputs, ADR 0055), or null.</summary>
-    public static WorkflowNode? StartStep(string definition) =>
-        WorkflowDefinitionParser.Parse(definition).Definition?.Nodes.FirstOrDefault(n => n.Type == NodeCatalog.FtpsFolder);
-}
-
 /// <summary>
 /// The FTPS folder input's poll (ADR 0064), run by the Worker only, with the rules of the SFTP folder input (ADR 0044, points 3 to 8): for every active
 /// workflow whose latest published version has an FTPS folder input, when its poll is due and no other Worker holds it, checks the connection, signs in
@@ -78,11 +72,12 @@ public sealed partial class FtpsFolderPolling(
     public async Task<SftpPassResult> RunOnceAsync(CancellationToken ct)
     {
         var counters = new Counters();
-        foreach (var (workflowId, workflowKey, settings) in await InputWorkflowsAsync(ct))
+        foreach (var step in await InputWorkflowsAsync(ct))
         {
+            var (workflowId, workflowKey, nodeId, settings, _) = step;
             ct.ThrowIfCancellationRequested();
             db.ChangeTracker.Clear();
-            if (settings.Problems().Any() || !await TryTakePollAsync(workflowId, workflowKey, settings, ct))
+            if (settings.Problems().Any() || !await TryTakePollAsync(workflowId, nodeId, workflowKey, settings, ct))
             {
                 continue; // not pollable as saved, not due, or another Worker is polling it
             }
@@ -92,7 +87,7 @@ public sealed partial class FtpsFolderPolling(
             var started = 0;
             try
             {
-                started = await PollAsync(workflowId, workflowKey, settings, counters, ct);
+                started = await PollAsync(step, counters, ct);
             }
             catch (SftpInputException ex)
             {
@@ -104,7 +99,7 @@ public sealed partial class FtpsFolderPolling(
                 LogPollError(_logger, workflowKey, ex.GetType().Name);
             }
 
-            await FinishPollAsync(workflowId, workflowKey, settings.Connection, failure, started, counters);
+            await FinishPollAsync(workflowId, nodeId, workflowKey, settings.Connection, failure, started, counters);
         }
 
         return new SftpPassResult(counters.Polled, counters.Started, counters.Rejected, counters.Failed);
@@ -118,33 +113,14 @@ public sealed partial class FtpsFolderPolling(
         public int Failed;
     }
 
-    private async Task<List<(Guid WorkflowId, string WorkflowKey, SftpInputSettings Settings)>> InputWorkflowsAsync(CancellationToken ct)
+    private Task<List<InputStep<SftpInputSettings>>> InputWorkflowsAsync(CancellationToken ct) =>
+        InputSteps.FindAsync(db, NodeCatalog.FtpsFolder, SftpInputSettings.Parse, ct);
+
+    private async Task<bool> TryTakePollAsync(Guid workflowId, string nodeId, string workflowKey, SftpInputSettings settings, CancellationToken ct)
     {
-        var marker = $"\"{NodeCatalog.FtpsFolder}\"";
-        var latest = await db.WorkflowVersions.AsNoTracking()
-            .Where(v => v.Status == WorkflowVersionStatus.Published
-                        && v.VersionNumber == db.WorkflowVersions.Where(o => o.WorkflowId == v.WorkflowId && o.Status == WorkflowVersionStatus.Published).Max(o => o.VersionNumber)
-                        && v.Definition.Contains(marker))
-            .Join(db.Workflows.AsNoTracking().Where(w => w.IsActive), v => v.WorkflowId, w => w.Id, (v, w) => new { v.WorkflowId, w.Key, v.Definition })
-            .ToListAsync(ct);
-
-        var result = new List<(Guid, string, SftpInputSettings)>();
-        foreach (var row in latest)
+        if (!await db.FtpsWatches.AnyAsync(w => w.WorkflowId == workflowId && w.NodeId == nodeId, ct))
         {
-            if (FtpsInputNodes.StartStep(row.Definition) is { } node && SftpInputSettings.Parse(node.Config) is { } settings)
-            {
-                result.Add((row.WorkflowId, row.Key, settings));
-            }
-        }
-
-        return result;
-    }
-
-    private async Task<bool> TryTakePollAsync(Guid workflowId, string workflowKey, SftpInputSettings settings, CancellationToken ct)
-    {
-        if (!await db.FtpsWatches.AnyAsync(w => w.WorkflowId == workflowId, ct))
-        {
-            db.FtpsWatches.Add(FtpsWatch.Start(workflowId, workflowKey, settings.Connection));
+            db.FtpsWatches.Add(FtpsWatch.Start(workflowId, nodeId, workflowKey, settings.Connection));
             try
             {
                 await db.SaveChangesAsync(ct);
@@ -161,15 +137,15 @@ public sealed partial class FtpsFolderPolling(
         var due = now - settings.Interval;
         var lockedUntil = now + options.Lease;
         var taken = await db.FtpsWatches
-            .Where(w => w.WorkflowId == workflowId && (w.LockedUntil == null || w.LockedUntil < now) && (w.LastPollAt == null || w.LastPollAt <= due))
+            .Where(w => w.WorkflowId == workflowId && w.NodeId == nodeId && (w.LockedUntil == null || w.LockedUntil < now) && (w.LastPollAt == null || w.LastPollAt <= due))
             .ExecuteUpdateAsync(s => s.SetProperty(w => w.LockedUntil, lockedUntil), ct);
         return taken == 1;
     }
 
-    private async Task FinishPollAsync(Guid workflowId, string workflowKey, string connectionKey, string? failure, int started, Counters counters)
+    private async Task FinishPollAsync(Guid workflowId, string nodeId, string workflowKey, string connectionKey, string? failure, int started, Counters counters)
     {
         db.ChangeTracker.Clear();
-        var watch = await db.FtpsWatches.SingleAsync(w => w.WorkflowId == workflowId, CancellationToken.None);
+        var watch = await db.FtpsWatches.SingleAsync(w => w.WorkflowId == workflowId && w.NodeId == nodeId, CancellationToken.None);
         var now = clock.GetUtcNow();
         if (failure is null)
         {
@@ -192,8 +168,9 @@ public sealed partial class FtpsFolderPolling(
         await db.SaveChangesAsync(CancellationToken.None);
     }
 
-    private async Task<int> PollAsync(Guid workflowId, string workflowKey, SftpInputSettings settings, Counters counters, CancellationToken ct)
+    private async Task<int> PollAsync(InputStep<SftpInputSettings> step, Counters counters, CancellationToken ct)
     {
+        var (workflowId, workflowKey, nodeId, settings, siblings) = step;
         var connection = await db.FtpsConnections.AsNoTracking().SingleOrDefaultAsync(c => c.Key == settings.Connection, ct);
         var (ftps, code) = FtpsConnectionChecks.Settings(connection, connectionOptions, secrets, requireReading: true);
         if (code is not null)
@@ -215,6 +192,7 @@ public sealed partial class FtpsFolderPolling(
                 .Select(e => e.IdempotencyKey)
                 .ToListAsync(ct))
             .ToHashSet(StringComparer.Ordinal);
+        var siblingRuns = await InputRunKeys.TakenBySiblingsAsync(db, workflowId, [.. existing], siblings, ct);
 
         var started = 0;
         var handled = 0;
@@ -222,6 +200,11 @@ public sealed partial class FtpsFolderPolling(
         {
             ct.ThrowIfCancellationRequested();
             var runKey = keys[file.Name];
+            if (siblingRuns.Contains(runKey))
+            {
+                continue; // another step of this workflow reads the same folder and ran this file; that step moves it (ADR 0095)
+            }
+
             if (existing.Contains(runKey))
             {
                 await MoveAsync(session, settings.Folder, file.Name, settings.ProcessedFolder, runKey, workflowKey, ct); // the run exists; only the move failed before
@@ -253,7 +236,7 @@ public sealed partial class FtpsFolderPolling(
                     var outcome = Start.Started;
                     foreach (var run in zipRuns.Runs)
                     {
-                        outcome = await StartRunAsync(workflowKey, Ingestion.ZipInput.EntryKey(RunKeyPrefix, runKey, run.Number), run.Data.RootElement, ct);
+                        outcome = await StartRunAsync(workflowKey, nodeId, Ingestion.ZipInput.EntryKey(RunKeyPrefix, runKey, run.Number), run.Data.RootElement, ct);
                         if (outcome != Start.Started)
                         {
                             break;
@@ -299,7 +282,7 @@ public sealed partial class FtpsFolderPolling(
 
             using (data)
             {
-                switch (await StartRunAsync(workflowKey, runKey, data.RootElement, ct))
+                switch (await StartRunAsync(workflowKey, nodeId, runKey, data.RootElement, ct))
                 {
                     case Start.Started:
                         started++;
@@ -328,13 +311,13 @@ public sealed partial class FtpsFolderPolling(
         Raced,
     }
 
-    private async Task<Start> StartRunAsync(string workflowKey, string runKey, JsonElement data, CancellationToken ct)
+    private async Task<Start> StartRunAsync(string workflowKey, string nodeId, string runKey, JsonElement data, CancellationToken ct)
     {
         var executions = new ExecutionService(db, jobs, _actor, clock, loggers.CreateLogger<ExecutionService>());
         Result<Submission> submitted;
         try
         {
-            submitted = await executions.SubmitAsync(workflowKey, runKey, runKey[RunKeyPrefix.Length..], new SubmitExecutionRequest(data), ct, startType: NodeCatalog.FtpsFolder);
+            submitted = await executions.SubmitAsync(workflowKey, runKey, runKey[RunKeyPrefix.Length..], new SubmitExecutionRequest(data), ct, startType: NodeCatalog.FtpsFolder, startNode: nodeId);
         }
         catch (DbUpdateException)
         {

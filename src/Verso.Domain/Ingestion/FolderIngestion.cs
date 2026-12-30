@@ -64,7 +64,7 @@ public enum FolderScanStatus
 }
 
 /// <summary>
-/// Scan state of one workflow's folder-input trigger. A Worker takes a scan by moving <see cref="LastScanStartedAt"/>
+/// Scan state of one folder-input step of a workflow (which may have several, ADR 0095). A Worker takes a scan by moving <see cref="LastScanStartedAt"/>
 /// forward under optimistic concurrency, so with several Workers each folder is scanned once per interval.
 /// </summary>
 public sealed class FolderWatch
@@ -92,14 +92,13 @@ public sealed class FolderWatch
     public bool IsDue(DateTimeOffset now, TimeSpan interval) => LastScanStartedAt is not { } started || started + interval <= now;
 
     /// <summary>Takes this interval's scan. The caller saves; a concurrency failure means another Worker took it.</summary>
-    public bool TryStartScan(string nodeId, DateTimeOffset now, TimeSpan interval)
+    public bool TryStartScan(DateTimeOffset now, TimeSpan interval)
     {
         if (!IsDue(now, interval))
         {
             return false;
         }
 
-        NodeId = nodeId;
         LastScanStartedAt = now;
         return true;
     }

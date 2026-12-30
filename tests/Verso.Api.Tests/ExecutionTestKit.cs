@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -614,6 +615,44 @@ internal sealed class ExecutionTestKit(VersoApiFactory factory, HttpClient clien
         Assert.True(publish.StatusCode == HttpStatusCode.OK, await publish.Content.ReadAsStringAsync());
         return key;
     }
+
+    /// <summary>A workflow with several inputs (ADR 0095), each leading to the same Validate, Generate PDF and Archive steps.</summary>
+    public async Task<string> PublishWithInputsAsync(params JsonObject[] inputs)
+    {
+        var templateId = await PublishInvoiceTemplateAsync();
+        var definition = JsonNode.Parse($$"""
+            { "nodes": [
+                { "id": "validate", "type": "validate", "title": "Validate", "position": { "x": 260, "y": 80 }, "config": {{StandardRules.ToJsonString()}} },
+                { "id": "pdf", "type": "generate-pdf", "title": "PDF", "position": { "x": 520, "y": 80 },
+                  "config": { "templateId": "{{templateId}}", "templateVersion": "latest-published", "fileName": "invoice.pdf" } },
+                { "id": "archive", "type": "archive", "title": "Archive", "position": { "x": 780, "y": 80 }, "config": { "folderPattern": "invoices", "retention": "7y", "metadata": [] } } ],
+              "edges": [
+                { "id": "e1", "source": "validate", "sourcePort": "valid", "target": "pdf", "targetPort": "in" },
+                { "id": "e2", "source": "pdf", "sourcePort": "success", "target": "archive", "targetPort": "in" } ] }
+            """)!;
+        foreach (var input in inputs)
+        {
+            var id = (string)input["id"]!;
+            definition["nodes"]!.AsArray().Add(input.DeepClone());
+            definition["edges"]!.AsArray().Add(new JsonObject { ["id"] = "in-" + id, ["source"] = id, ["sourcePort"] = "out", ["target"] = "validate", ["targetPort"] = "in" });
+        }
+
+        return await PublishDefinitionAsync(definition);
+    }
+
+    /// <summary>The same input step under another node id, so a workflow can have it twice.</summary>
+    public static JsonObject As(JsonObject input, string id)
+    {
+        input["id"] = id;
+        input["title"] = "Input " + id;
+        return input;
+    }
+
+    /// <summary>The input step each run of a workflow started at: a run has a step row for no input but its own.</summary>
+    public Task<List<(string NodeId, string Key)>> StartsAsync(string workflowKey, string nodeType) => WithDbAsync(async db =>
+        (await db.Executions.AsNoTracking().Where(e => e.WorkflowKey == workflowKey)
+            .SelectMany(e => e.Steps.Where(s => s.NodeType == nodeType).Select(s => new { s.NodeId, e.IdempotencyKey })).ToListAsync())
+        .Select(s => (s.NodeId, s.IdempotencyKey)).OrderBy(s => s.NodeId, StringComparer.Ordinal).ToList());
 
     public async Task<Guid> PublishInvoiceTemplateAsync(Guid? categoryId = null)
     {

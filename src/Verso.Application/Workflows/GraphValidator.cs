@@ -25,8 +25,8 @@ public sealed record TemplateRef(
 public sealed record FolderLocationRef(string Key, string Name, bool Input, bool Output, bool Enabled);
 
 /// <summary>
-/// Server-side graph validation (plan §5.4, M6): exactly one trigger; known node types and ports; one edge per
-/// output port; no cycles; every node reachable from the trigger; required ports connected; settings valid
+/// Server-side graph validation (plan §5.4, M6): one or more inputs; known node types and ports; one edge per
+/// output port; no cycles; every node reachable from an input; required ports connected; settings valid
 /// against the node's schema; referenced template versions exist and are published. Errors block publishing;
 /// warnings (e.g. an unconnected optional 'invalid' port) don't.
 /// </summary>
@@ -62,21 +62,14 @@ public static class GraphValidator
         issues.AddRange(definition.Nodes.Where(n => n.Type == NodeCatalog.RunCommand).SelectMany(n => CommandRules(n, commands)));
         issues.AddRange(definition.Nodes.Where(n => n.Type == NodeCatalog.GenerateExcel).SelectMany(n => ExcelTemplateRules(n, excelTemplates ?? new Dictionary<string, bool>())));
 
-        // Inputs (ADR 0055): one or more, at most one of each type.
+        // Inputs: one or more (ADR 0055), also several of one type (ADR 0095).
         var triggers = definition.Nodes.Where(n => types.TryGetValue(n.Id, out var t) && t.Category == "input").ToList();
         if (triggers.Count == 0)
         {
             issues.Add(new(Error, "graph.no_trigger", "Add a trigger: every workflow starts with one."));
         }
 
-        foreach (var group in triggers.GroupBy(t => t.Type, StringComparer.Ordinal).Where(g => g.Count() > 1))
-        {
-            foreach (var extra in group.Skip(1))
-            {
-                issues.Add(new(Error, "graph.duplicate_trigger",
-                    $"This workflow already starts with a {types[extra.Id].Label} step ('{group.First().Title}'); it can start with each kind of input once.", NodeId: extra.Id));
-            }
-        }
+        issues.AddRange(InputPairRules.Check(triggers));
 
         // Edges
         var outgoing = new Dictionary<string, List<WorkflowEdge>>(StringComparer.Ordinal);

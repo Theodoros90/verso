@@ -49,7 +49,7 @@ function mockApi() {
           ],
         })
       }
-      if (url === `/api/v1/workflows/${WF}/folder-input`) {
+      if (url === `/api/v1/workflows/${WF}/folder-input?node=trigger`) {
         return json({
           watch: { nodeId: 'trigger', lastScanAt: '2026-11-11T08:00:00Z', lastStatus: 'Unavailable', lastError: "Folder 'D:\\Invoices\\in' doesn't exist or isn't reachable from VERSO-WRK01.", lastFilesFound: 0 },
           files: [
@@ -72,7 +72,7 @@ function renderSettings(over: Partial<React.ComponentProps<typeof FolderInputSet
     <MemoryRouter>
       <FolderInputSettings
         schema={schema} value={config} onChange={onChange} errorsFor={() => []} readOnly={false} canTest
-        workflowId={WF} published={false} {...over}
+        workflowId={WF} nodeId="trigger" published={false} {...over}
       />
     </MemoryRouter>,
   )

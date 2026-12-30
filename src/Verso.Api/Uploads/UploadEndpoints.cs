@@ -68,12 +68,13 @@ public static class UploadEndpoints
             .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesProblem(StatusCodes.Status413PayloadTooLarge);
 
-        app.MapGet("/api/v1/workflows/{key}/upload-settings", async (string key, UploadService service, CancellationToken ct) =>
-                (await service.SettingsAsync(key, ct)).ToResult())
+        app.MapGet("/api/v1/workflows/{key}/upload-settings", async (string key, string? start, UploadService service, CancellationToken ct) =>
+                (await service.SettingsAsync(key, ct, start)).ToResult())
             .WithTags("Uploads")
             .WithName("GetUploadSettings")
             .RequireAuthorization(Policies.Operate)
             .Produces<UploadSettingsDto>()
+            .ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
@@ -117,9 +118,9 @@ public static class UploadEndpoints
     /// In order: the workflow's published staff form has a file field <paramref name="field"/> (404 / 409, before the body is read); the request's body
     /// limit is raised to the ceiling + 1 MB; one file part, read only up to the field's limit + 1 byte (400 / 413); then it is checked and staged (201).
     /// </summary>
-    private static async Task<IResult> FormFileAsync(string key, string? field, FormFileService service, IOptions<UploadOptions> options, HttpContext http, CancellationToken ct)
+    private static async Task<IResult> FormFileAsync(string key, string? field, string? start, FormFileService service, IOptions<UploadOptions> options, HttpContext http, CancellationToken ct)
     {
-        var maxBytes = await service.MaxBytesAsync(key, field ?? "", ct);
+        var maxBytes = await service.MaxBytesAsync(key, field ?? "", ct, start);
         if (!maxBytes.IsSuccess)
         {
             return maxBytes.Error!.ToProblem();
@@ -133,7 +134,7 @@ public static class UploadEndpoints
         var file = await ReadOneFileAsync(http, maxBytes.Value, ct);
         if (file.TooLarge)
         {
-            return TooLarge(await service.TooLargeAsync(key, field!, ct));
+            return TooLarge(await service.TooLargeAsync(key, field!, ct, start));
         }
 
         if (file.Problem is { } problem)
@@ -141,7 +142,7 @@ public static class UploadEndpoints
             return Invalid(problem);
         }
 
-        var result = await service.AcceptAsync(key, field!, file.FileName!, file.Content!, ct);
+        var result = await service.AcceptAsync(key, field!, file.FileName!, file.Content!, ct, start);
         if (!result.IsSuccess)
         {
             return result.Error!.Code == "upload.too_large" ? TooLarge(result.Error) : result.Error.ToProblem();
@@ -156,10 +157,10 @@ public static class UploadEndpoints
     /// is read into memory only up to the step's limit + 1 byte, and a larger one is refused at once without reading the rest (413);
     /// then the upload service checks and stages it and starts the run (202 new, 200 the same file again).
     /// </summary>
-    private static async Task<IResult> UploadAsync(string key, UploadService service, IOptions<UploadOptions> options, HttpContext http, CancellationToken ct)
+    private static async Task<IResult> UploadAsync(string key, string? start, UploadService service, IOptions<UploadOptions> options, HttpContext http, CancellationToken ct)
     {
         // Never more than min(step limit, ceiling) + 1 bytes of the file are held: the step's limit is known before reading.
-        var settings = await service.SettingsAsync(key, ct);
+        var settings = await service.SettingsAsync(key, ct, start);
         if (!settings.IsSuccess)
         {
             return settings.Error!.ToProblem();
@@ -173,7 +174,7 @@ public static class UploadEndpoints
         var file = await ReadOneFileAsync(http, settings.Value!.MaxBytes, ct);
         if (file.TooLarge)
         {
-            return TooLarge(await service.TooLargeAsync(key, ct));
+            return TooLarge(await service.TooLargeAsync(key, ct, start));
         }
 
         if (file.Problem is { } problem)
@@ -185,7 +186,7 @@ public static class UploadEndpoints
         if (Application.Ingestion.ArchiveFormats.IsArchiveName(fileName))
         {
             // ADR 0072 (ZIP) and addendum 1 (7z, RAR): one run per file inside; always 201 with the list, Created false when the same archive was uploaded before.
-            var zip = await service.AcceptZipAsync(key, fileName, content, http.Request.Headers[CorrelationId.Header].FirstOrDefault() ?? CorrelationId.Get(http), ct);
+            var zip = await service.AcceptZipAsync(key, fileName, content, http.Request.Headers[CorrelationId.Header].FirstOrDefault() ?? CorrelationId.Get(http), ct, start);
             if (!zip.IsSuccess)
             {
                 return zip.Error!.Code == "upload.too_large" ? TooLarge(zip.Error) : zip.Error.ToProblem();
@@ -194,7 +195,7 @@ public static class UploadEndpoints
             return Results.Json(zip.Value, statusCode: StatusCodes.Status201Created);
         }
 
-        var result = await service.AcceptAsync(key, fileName, content, http.Request.Headers[CorrelationId.Header].FirstOrDefault() ?? CorrelationId.Get(http), ct);
+        var result = await service.AcceptAsync(key, fileName, content, http.Request.Headers[CorrelationId.Header].FirstOrDefault() ?? CorrelationId.Get(http), ct, start);
         if (!result.IsSuccess)
         {
             return result.Error!.Code == "upload.too_large" ? TooLarge(result.Error) : result.Error.ToProblem();

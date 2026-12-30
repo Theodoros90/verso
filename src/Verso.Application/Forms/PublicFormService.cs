@@ -168,7 +168,7 @@ public sealed partial class PublicFormService(
 
         var workflow = await db.Workflows.AsNoTracking().Include(w => w.Versions).SingleOrDefaultAsync(w => w.Id == link.WorkflowId, ct);
         if (workflow is null || !workflow.IsActive || workflow.LatestPublished is not { } version
-            || FormRunStep.Read(version.Definition, FormSubmissionStep.AccessPortal) is not { } form)
+            || FormRunStep.ReadCustomer(version.Definition) is not { } form)
         {
             return new(null, null, null, LinkInvalid());
         }

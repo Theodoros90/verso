@@ -38,8 +38,8 @@ public sealed record FolderPassResult(int Scanned, int Claimed, int Submitted, i
 /// <list type="number">
 /// <item>finishes files left unfinished (Worker restart, crash, unreachable destination), and moves the files of
 /// finished runs to the processed or failed location;</item>
-/// <item>scans the source folder of every workflow whose latest published version starts with a <c>folder-input</c>
-/// trigger, when its interval is due, and ingests new files.</item>
+/// <item>scans the source folder of every <c>folder-input</c> step of every active workflow's latest published version
+/// (ADR 0095: a workflow may have several), when its interval is due, and ingests new files.</item>
 /// </list>
 /// Ingesting a file: a <see cref="FolderFile"/> row is inserted first (a filtered unique index on the source file
 /// means only one Worker can claim it), then the file is moved into the <c>.verso-inflight</c> folder inside the processed folder, read,
@@ -135,9 +135,7 @@ public sealed partial class FolderIngestion(
             .OrderBy(f => f.ClaimedAt)
             .Take(BatchSize)
             .ToListAsync(ct);
-        var handling = stale.Count == 0
-            ? new Dictionary<Guid, Handling>()
-            : (await FolderWorkflowsAsync(ct)).GroupBy(w => w.WorkflowId).ToDictionary(g => g.Key, g => Handling.Of(g.First().Settings));
+        var steps = stale.Count == 0 ? [] : await FolderStepsAsync(ct);
         foreach (var file in stale)
         {
             if (!await TryLockAsync(file, ct))
@@ -146,7 +144,8 @@ public sealed partial class FolderIngestion(
             }
 
             LogResuming(logger, file.Id, file.Status);
-            await ProcessClaimedAsync(file, handling.GetValueOrDefault(file.WorkflowId, Handling.Default), counters, ct);
+            var step = steps.Find(s => s.WorkflowId == file.WorkflowId && s.NodeId == file.NodeId) ?? steps.Find(s => s.WorkflowId == file.WorkflowId); // the step may have been replaced since
+            await ProcessClaimedAsync(file, step is null ? Handling.Default : Handling.Of(step), counters, ct);
         }
     }
 
@@ -220,31 +219,33 @@ public sealed partial class FolderIngestion(
 
     private async Task ScanDueFoldersAsync(Counters counters, CancellationToken ct)
     {
-        var workflows = await FolderWorkflowsAsync(ct);
-        ShortestInterval = workflows.Count == 0 ? null : workflows.Min(w => w.Settings.IntervalTime);
-        foreach (var (workflowId, workflowKey, node, settings) in workflows)
+        var steps = await FolderStepsAsync(ct);
+        ShortestInterval = steps.Count == 0 ? null : steps.Min(s => s.Settings.IntervalTime);
+        foreach (var step in steps)
         {
+            var (workflowId, workflowKey, nodeId, settings, _) = step;
             ct.ThrowIfCancellationRequested();
             var now = clock.GetUtcNow();
-            var watch = await db.FolderWatches.SingleOrDefaultAsync(w => w.WorkflowId == workflowId, ct);
+            var watch = await db.FolderWatches.SingleOrDefaultAsync(w => w.WorkflowId == workflowId && w.NodeId == nodeId, ct);
             if (watch is null)
             {
-                watch = FolderWatch.Start(workflowId, workflowKey, node.Id);
+                watch = FolderWatch.Start(workflowId, workflowKey, nodeId);
                 db.FolderWatches.Add(watch);
             }
 
-            if (!watch.TryStartScan(node.Id, now, settings.IntervalTime) || !await SaveOrSkipAsync(ct))
+            if (!watch.TryStartScan(now, settings.IntervalTime) || !await SaveOrSkipAsync(ct))
             {
                 continue; // not due, or another Worker took this scan
             }
 
             counters.Scanned++;
-            await ScanAsync(watch, workflowId, workflowKey, node.Id, settings, counters, ct);
+            await ScanAsync(watch, step, counters, ct);
         }
     }
 
-    private async Task ScanAsync(FolderWatch watch, Guid workflowId, string workflowKey, string nodeId, FolderInputSettings settings, Counters counters, CancellationToken ct)
+    private async Task ScanAsync(FolderWatch watch, InputStep<FolderInputSettings> step, Counters counters, CancellationToken ct)
     {
+        var (workflowId, workflowKey, nodeId, settings, _) = step;
         IReadOnlyList<FoundFile> found;
         try
         {
@@ -291,7 +292,7 @@ public sealed partial class FolderIngestion(
                 // E.g. the files can be read but not moved (no modify right): record it on the scan and stop here.
                 counters.Errors++;
                 db.FolderFiles.Remove(file);
-                var current = await db.FolderWatches.SingleAsync(w => w.WorkflowId == workflowId, ct); // tracked even after an earlier lost race
+                var current = await db.FolderWatches.SingleAsync(w => w.WorkflowId == workflowId && w.NodeId == nodeId, ct); // tracked even after an earlier lost race
                 current.FinishScan(ScanStatus(ex.Code), ex.Message, found.Count, clock.GetUtcNow());
                 await SaveOrSkipAsync(ct);
                 LogScanFailed(logger, workflowKey, ex.Code);
@@ -308,7 +309,7 @@ public sealed partial class FolderIngestion(
 
             counters.Claimed++;
             LogClaimed(logger, file.Id, workflowKey);
-            await ProcessClaimedAsync(file, Handling.Of(settings), counters, ct);
+            await ProcessClaimedAsync(file, Handling.Of(step), counters, ct);
         }
     }
 
@@ -349,7 +350,6 @@ public sealed partial class FolderIngestion(
         }
 
         file.Read(content.Sha256, content.SizeBytes);
-        var runAgain = handling.RunAgain;
         if (content.Content is null)
         {
             file.Route(FolderFileOutcome.Failed, "file.too_large", $"The file is larger than {options.MaxFileBytes:N0} bytes.");
@@ -369,7 +369,7 @@ public sealed partial class FolderIngestion(
             else
             {
                 using var data = JsonDocument.Parse(JsonSerializer.Serialize(new Dictionary<string, string> { ["content"] = csv }));
-                await SubmitAsync(file, data.RootElement, runAgain, counters, ct);
+                await SubmitAsync(file, data.RootElement, handling, counters, ct);
             }
         }
         else if (FlatTextFile.IsFlatName(file.FileName))
@@ -382,7 +382,7 @@ public sealed partial class FolderIngestion(
             }
             else
             {
-                await SubmitAsync(file, flat.RootElement, runAgain, counters, ct);
+                await SubmitAsync(file, flat.RootElement, handling, counters, ct);
             }
         }
         else if ((IsTextName(file.FileName) ? WrapText(content.Content) : ParseObject(content.Content)) is not { } data)
@@ -395,7 +395,7 @@ public sealed partial class FolderIngestion(
         {
             using (data)
             {
-                await SubmitAsync(file, data.RootElement, runAgain, counters, ct);
+                await SubmitAsync(file, data.RootElement, handling, counters, ct);
             }
         }
 
@@ -405,12 +405,12 @@ public sealed partial class FolderIngestion(
         }
     }
 
-    /// <summary>How a workflow's Folder input treats its files: "run again" (ADR 0001 addendum 5) and ZIPs (ADR 0072).</summary>
-    private sealed record Handling(bool RunAgain, ZipSettings Zip)
+    /// <summary>How a Folder input step treats its files: "run again" (ADR 0001 addendum 5) and ZIPs (ADR 0072); and the workflow's other Folder inputs (ADR 0095).</summary>
+    private sealed record Handling(bool RunAgain, ZipSettings Zip, IReadOnlyList<string> Siblings)
     {
-        public static readonly Handling Default = new(false, ZipSettings.Off);
+        public static readonly Handling Default = new(false, ZipSettings.Off, []);
 
-        public static Handling Of(FolderInputSettings settings) => new(settings.RunAgain, settings.ZipOptions);
+        public static Handling Of(InputStep<FolderInputSettings> step) => new(step.Settings.RunAgain, step.Settings.ZipOptions, step.Siblings);
     }
 
     /// <summary>
@@ -427,9 +427,15 @@ public sealed partial class FolderIngestion(
             return file;
         }
 
+        var stepSuffix = "";
         string Key(int number) =>
             "folder:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"zip:{file.Sha256}:{number}")))
-            + (handling.RunAgain ? ":" + file.Id.ToString("N")[^28..] : "");
+            + (handling.RunAgain ? ":" + file.Id.ToString("N")[^28..] : "") + stepSuffix;
+
+        if (await IsSiblingRunAsync(file, Key(1), handling, ct))
+        {
+            stepSuffix = InputRunKeys.ForStep("", file.NodeId);
+        }
 
         // The same ZIP picked up before (under any name) owns the run of its first file: a duplicate, never run again. Checked before submitting,
         // because the runs' data names the ZIP, so a copy under another name would otherwise conflict with the first runs' keys.
@@ -452,7 +458,7 @@ public sealed partial class FolderIngestion(
             foreach (var run in zipRuns.Runs)
             {
                 var key = Key(run.Number);
-                var result = await executions.SubmitAsync(file.WorkflowKey, key, file.Id.ToString("N"), new SubmitExecutionRequest(run.Data.RootElement), ct, startType: NodeCatalog.FolderInput);
+                var result = await executions.SubmitAsync(file.WorkflowKey, key, file.Id.ToString("N"), new SubmitExecutionRequest(run.Data.RootElement), ct, startType: NodeCatalog.FolderInput, startNode: file.NodeId);
                 if (!result.IsSuccess)
                 {
                     var error = result.Error!;
@@ -503,13 +509,25 @@ public sealed partial class FolderIngestion(
         }
     }
 
-    private async Task SubmitAsync(FolderFile file, JsonElement data, bool runAgain, Counters counters, CancellationToken ct)
+    /// <summary>
+    /// Whether another Folder input of this workflow already ran this content (ADR 0095): each step runs what lands in its own folder, so this file isn't a
+    /// duplicate. With "run again" the key holds the pickup's id and can't be another step's.
+    /// </summary>
+    private async Task<bool> IsSiblingRunAsync(FolderFile file, string key, Handling handling, CancellationToken ct) =>
+        !handling.RunAgain && (await InputRunKeys.TakenBySiblingsAsync(db, file.WorkflowId, [key], handling.Siblings, ct)).Count > 0;
+
+    private async Task SubmitAsync(FolderFile file, JsonElement data, Handling handling, Counters counters, CancellationToken ct)
     {
-        // Content-derived key: identical data for this workflow always maps to the same run. With "run again" the pickup's own id is
+        // Content-derived key: identical data for this step always maps to the same run. With "run again" the pickup's own id is
         // part of the key (its last 28 hex digits: a run key holds at most 100 characters): a file dropped again starts a new run, while this same pickup found again after a restart is still one run.
-        var key = "folder:" + CanonicalJson.Sha256Hex(data) + (runAgain ? ":" + file.Id.ToString("N")[^28..] : "");
+        var key = "folder:" + CanonicalJson.Sha256Hex(data) + (handling.RunAgain ? ":" + file.Id.ToString("N")[^28..] : "");
+        if (await IsSiblingRunAsync(file, key, handling, ct))
+        {
+            key = InputRunKeys.ForStep(key, file.NodeId);
+        }
+
         var correlationId = file.Id.ToString("N"); // the ingestion id, so a run and its file are easy to link
-        var result = await executions.SubmitAsync(file.WorkflowKey, key, correlationId, new SubmitExecutionRequest(data), ct, startType: NodeCatalog.FolderInput);
+        var result = await executions.SubmitAsync(file.WorkflowKey, key, correlationId, new SubmitExecutionRequest(data), ct, startType: NodeCatalog.FolderInput, startNode: file.NodeId);
         if (!result.IsSuccess)
         {
             var error = result.Error!;
@@ -605,30 +623,9 @@ public sealed partial class FolderIngestion(
         }
     }
 
-    /// <summary>Active workflows whose latest published version starts with a folder-input trigger, with that trigger's settings. An inactive workflow's folder is not scanned.</summary>
-    private async Task<List<(Guid WorkflowId, string WorkflowKey, WorkflowNode Node, FolderInputSettings Settings)>> FolderWorkflowsAsync(CancellationToken ct)
-    {
-        var marker = $"\"{NodeCatalog.FolderInput}\"";
-        var latest = await db.WorkflowVersions.AsNoTracking()
-            .Where(v => v.Status == WorkflowVersionStatus.Published
-                        && v.VersionNumber == db.WorkflowVersions.Where(o => o.WorkflowId == v.WorkflowId && o.Status == WorkflowVersionStatus.Published).Max(o => o.VersionNumber)
-                        && v.Definition.Contains(marker))
-            .Join(db.Workflows.AsNoTracking().Where(w => w.IsActive), v => v.WorkflowId, w => w.Id, (v, w) => new { v.WorkflowId, w.Key, v.Definition })
-            .ToListAsync(ct);
-
-        var result = new List<(Guid, string, WorkflowNode, FolderInputSettings)>();
-        foreach (var row in latest)
-        {
-            var definition = WorkflowDefinitionParser.Parse(row.Definition).Definition;
-            var trigger = definition?.Nodes.FirstOrDefault(n => n.Type == NodeCatalog.FolderInput);
-            if (trigger is not null && FolderInputSettings.Parse(trigger.Config) is { } settings)
-            {
-                result.Add((row.WorkflowId, row.Key, trigger, settings));
-            }
-        }
-
-        return result;
-    }
+    /// <summary>The Folder input steps of active workflows. An inactive workflow's folders are not scanned.</summary>
+    private Task<List<InputStep<FolderInputSettings>>> FolderStepsAsync(CancellationToken ct) =>
+        InputSteps.FindAsync(db, NodeCatalog.FolderInput, FolderInputSettings.Parse, ct);
 
     /// <summary>
     /// Destinations whose files would be scanned again: by configuration (same key) or physically (two keys for the

@@ -14,7 +14,7 @@ public sealed record FolderFileDto(
     Guid Id, string FileName, string RelativePath, long SizeBytes, string Status, string? Outcome, string? ErrorCode, string? ErrorMessage,
     Guid? ExecutionId, string? DeliveredName, string? DeliveryError, DateTimeOffset ClaimedAt, DateTimeOffset? CompletedAt);
 
-/// <summary>Folder-input state of a workflow: the last scan (errors such as an unreachable folder show here) and recent files.</summary>
+/// <summary>Folder-input state of a workflow, or of one of its Folder input steps (ADR 0095): the last scan (errors such as an unreachable folder show here) and recent files.</summary>
 public sealed record FolderInputStatusDto(FolderWatchDto? Watch, IReadOnlyList<FolderFileDto> Files);
 
 public sealed class FolderInputQueries(IVersoDbContext db)
@@ -27,16 +27,20 @@ public sealed class FolderInputQueries(IVersoDbContext db)
             .Select(l => new FolderLocationDto(l.Key, l.Name, l.AllowInput, l.AllowOutput, l.Enabled, l.Problem, l.UpdatedAt))
             .ToListAsync(ct);
 
-    public async Task<Result<FolderInputStatusDto>> StatusAsync(Guid workflowId, CancellationToken ct)
+    /// <summary>The state of the step <paramref name="node"/> (a node id); without it, the most recent scan of any Folder input step and the files of all.</summary>
+    public async Task<Result<FolderInputStatusDto>> StatusAsync(Guid workflowId, string? node, CancellationToken ct)
     {
         if (!await db.Workflows.AnyAsync(w => w.Id == workflowId, ct))
         {
             return AppError.NotFound("workflow.not_found", $"Workflow {workflowId} was not found.");
         }
 
-        var watch = await db.FolderWatches.AsNoTracking().SingleOrDefaultAsync(w => w.WorkflowId == workflowId, ct);
+        var watch = await db.FolderWatches.AsNoTracking()
+            .Where(w => w.WorkflowId == workflowId && (node == null || w.NodeId == node))
+            .OrderByDescending(w => w.LastScanAt)
+            .FirstOrDefaultAsync(ct);
         var files = await db.FolderFiles.AsNoTracking()
-            .Where(f => f.WorkflowId == workflowId)
+            .Where(f => f.WorkflowId == workflowId && (node == null || f.NodeId == node))
             .OrderByDescending(f => f.ClaimedAt)
             .Take(RecentFiles)
             .ToListAsync(ct);

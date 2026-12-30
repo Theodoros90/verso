@@ -132,6 +132,40 @@ public sealed class ExecutionApiTests(MigratedDatabaseFixture fixture) : IDispos
         Assert.Equal(["first", "validate", "pdf", "archive"], Nodes(await RunAsync(withoutApi, "first")));
     }
 
+    /// <summary>ADR 0095: with two API submission steps a caller names one; the first is never taken silently.</summary>
+    [Fact]
+    public async Task TwoApiInputs_NeedAStart()
+    {
+        static JsonObject Api(string id, string path) => new()
+        {
+            ["id"] = id, ["type"] = "api-trigger", ["title"] = "API " + id, ["position"] = new JsonObject { ["x"] = 0, ["y"] = 0 }, ["config"] = new JsonObject { ["path"] = path, ["auth"] = "none" },
+        };
+        var key = await Kit.PublishWithInputsAsync(Api("one", "/hooks/one"), Api("two", "/hooks/two"));
+
+        async Task<HttpResponseMessage> Submit(string? start)
+        {
+            var body = new JsonObject { ["data"] = ExecutionTestKit.Sample };
+            if (start is not null)
+            {
+                body["start"] = start;
+            }
+
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri($"/api/v1/workflows/{key}/executions", UriKind.Relative)) { Content = System.Net.Http.Json.JsonContent.Create(body) };
+            request.Headers.TryAddWithoutValidation("Idempotency-Key", Guid.NewGuid().ToString());
+            return await _client.SendAsync(request);
+        }
+
+        using (var required = await Submit(null))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, required.StatusCode);
+            Assert.Equal("execution.start_required", (await ExecutionTestKit.ReadAsync(required)).GetProperty("code").GetString());
+        }
+
+        using var accepted = await Submit("two");
+        Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
+        Assert.Equal(["two"], (await Kit.StartsAsync(key, "api-trigger")).Select(s => s.NodeId));
+    }
+
     /// <summary>
     /// Regression: the run's audit entry stores the correlation id as its trace id. The API accepts correlation ids of
     /// up to 64 characters, and the column held only 32, so such a run failed at its last save and never finished.

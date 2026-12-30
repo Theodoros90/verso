@@ -52,8 +52,9 @@ public sealed partial class DatabasePolling(
     public async Task<DatabasePassResult> RunOnceAsync(CancellationToken ct)
     {
         var counters = new Counters();
-        foreach (var (workflowId, workflowKey, settings) in await InputWorkflowsAsync(ct))
+        foreach (var step in await InputWorkflowsAsync(ct))
         {
+            var (workflowId, workflowKey, nodeId, settings, _) = step;
             ct.ThrowIfCancellationRequested();
             db.ChangeTracker.Clear();
             var schedule = CronSchedule.Parse(settings.Cron).Schedule;
@@ -64,7 +65,7 @@ public sealed partial class DatabasePolling(
                 continue;
             }
 
-            if (!await TryTakePollAsync(workflowId, workflowKey, settings, schedule, zone, ct))
+            if (!await TryTakePollAsync(workflowId, nodeId, workflowKey, settings, schedule, zone, ct))
             {
                 continue; // not due, or another Worker is polling it
             }
@@ -74,7 +75,7 @@ public sealed partial class DatabasePolling(
             var outcome = new PollOutcome(0, false);
             try
             {
-                outcome = await PollAsync(workflowId, workflowKey, settings, counters, ct);
+                outcome = await PollAsync(step, counters, ct);
             }
             catch (DatabaseInputException ex)
             {
@@ -86,7 +87,7 @@ public sealed partial class DatabasePolling(
                 LogPollError(_logger, workflowKey, ex.GetType().Name);
             }
 
-            await FinishPollAsync(workflowId, workflowKey, settings.Connection, schedule, zone, failure, outcome, counters);
+            await FinishPollAsync(workflowId, nodeId, workflowKey, settings.Connection, schedule, zone, failure, outcome, counters);
         }
 
         return new DatabasePassResult(counters.Polled, counters.Started, counters.Skipped, counters.Failed);
@@ -108,39 +109,20 @@ public sealed partial class DatabasePolling(
     }
 
     /// <summary>Active workflows whose latest published version starts with a Database query input that names a connection.</summary>
-    private async Task<List<(Guid WorkflowId, string WorkflowKey, DatabaseInputSettings Settings)>> InputWorkflowsAsync(CancellationToken ct)
-    {
-        var marker = $"\"{NodeCatalog.DatabaseQuery}\"";
-        var latest = await db.WorkflowVersions.AsNoTracking()
-            .Where(v => v.Status == WorkflowVersionStatus.Published
-                        && v.VersionNumber == db.WorkflowVersions.Where(o => o.WorkflowId == v.WorkflowId && o.Status == WorkflowVersionStatus.Published).Max(o => o.VersionNumber)
-                        && v.Definition.Contains(marker))
-            .Join(db.Workflows.AsNoTracking().Where(w => w.IsActive), v => v.WorkflowId, w => w.Id, (v, w) => new { v.WorkflowId, w.Key, v.Definition })
-            .ToListAsync(ct);
-
-        var result = new List<(Guid, string, DatabaseInputSettings)>();
-        foreach (var row in latest)
-        {
-            if (DatabaseInputNodes.StartStep(row.Definition) is { } node && DatabaseInputSettings.Parse(node.Config) is { } settings)
-            {
-                result.Add((row.WorkflowId, row.Key, settings));
-            }
-        }
-
-        return result;
-    }
+    private Task<List<InputStep<DatabaseInputSettings>>> InputWorkflowsAsync(CancellationToken ct) =>
+        InputSteps.FindAsync(db, NodeCatalog.DatabaseQuery, DatabaseInputSettings.Parse, ct);
 
     /// <summary>
     /// Creates the watch row when missing (first due time: the next scheduled time after now), reschedules it when the published schedule or connection
     /// changed, then takes the poll with one conditional update: due, and not held by another Worker.
     /// </summary>
-    private async Task<bool> TryTakePollAsync(Guid workflowId, string workflowKey, DatabaseInputSettings settings, CronSchedule schedule, TimeZoneInfo zone, CancellationToken ct)
+    private async Task<bool> TryTakePollAsync(Guid workflowId, string nodeId, string workflowKey, DatabaseInputSettings settings, CronSchedule schedule, TimeZoneInfo zone, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
-        var watch = await db.DatabaseWatches.SingleOrDefaultAsync(w => w.WorkflowId == workflowId, ct);
+        var watch = await db.DatabaseWatches.SingleOrDefaultAsync(w => w.WorkflowId == workflowId && w.NodeId == nodeId, ct);
         if (watch is null)
         {
-            db.DatabaseWatches.Add(DatabaseWatch.Start(workflowId, workflowKey, settings.Connection, settings.Schedule, schedule.Next(now, zone)));
+            db.DatabaseWatches.Add(DatabaseWatch.Start(workflowId, nodeId, workflowKey, settings.Connection, settings.Schedule, schedule.Next(now, zone)));
             await SaveIgnoringRaceAsync(ct);
             return false; // the first poll waits for the first scheduled time
         }
@@ -157,7 +139,7 @@ public sealed partial class DatabasePolling(
         db.ChangeTracker.Clear();
         var lockedUntil = now + options.Lease;
         var taken = await db.DatabaseWatches
-            .Where(w => w.WorkflowId == workflowId && w.NextDueAt != null && w.NextDueAt <= now && (w.LockedUntil == null || w.LockedUntil < now))
+            .Where(w => w.WorkflowId == workflowId && w.NodeId == nodeId && w.NextDueAt != null && w.NextDueAt <= now && (w.LockedUntil == null || w.LockedUntil < now))
             .ExecuteUpdateAsync(s => s.SetProperty(w => w.LockedUntil, lockedUntil), ct);
         return taken == 1;
     }
@@ -177,10 +159,10 @@ public sealed partial class DatabasePolling(
     }
 
     private async Task FinishPollAsync(
-        Guid workflowId, string workflowKey, string connectionKey, CronSchedule schedule, TimeZoneInfo zone, string? failure, PollOutcome outcome, Counters counters)
+        Guid workflowId, string nodeId, string workflowKey, string connectionKey, CronSchedule schedule, TimeZoneInfo zone, string? failure, PollOutcome outcome, Counters counters)
     {
         db.ChangeTracker.Clear(); // a failed save above must not be retried here
-        var watch = await db.DatabaseWatches.SingleAsync(w => w.WorkflowId == workflowId, CancellationToken.None);
+        var watch = await db.DatabaseWatches.SingleAsync(w => w.WorkflowId == workflowId && w.NodeId == nodeId, CancellationToken.None);
         var now = clock.GetUtcNow();
         var next = schedule.Next(now, zone);
         if (failure is null)
@@ -201,8 +183,9 @@ public sealed partial class DatabasePolling(
         await db.SaveChangesAsync(CancellationToken.None);
     }
 
-    private async Task<PollOutcome> PollAsync(Guid workflowId, string workflowKey, DatabaseInputSettings settings, Counters counters, CancellationToken ct)
+    private async Task<PollOutcome> PollAsync(InputStep<DatabaseInputSettings> step, Counters counters, CancellationToken ct)
     {
+        var (workflowId, workflowKey, nodeId, settings, siblings) = step;
         var read = await query.RunAsync(
             new DatabaseQueryRequest(settings.Connection, settings.Sql, new Dictionary<string, object?>(), settings.MaxRows, TimeSpan.FromSeconds(settings.TimeoutSeconds)), ct);
         if (!read.Ok)
@@ -234,6 +217,10 @@ public sealed partial class DatabasePolling(
             }
         }
 
+        // Two steps may read different tables with the same key values: a key a sibling step ran already gets this step's own suffix (ADR 0095).
+        var taken = await InputRunKeys.TakenBySiblingsAsync(db, workflowId, [.. candidates.Select(c => c.RunKey)], siblings, ct);
+        candidates = [.. candidates.Select(c => taken.Contains(c.RunKey) ? (InputRunKeys.ForStep(c.RunKey, nodeId), c.Row) : c)];
+
         var keyList = candidates.Select(c => c.RunKey).ToList();
         var existing = keyList.Count == 0
             ? []
@@ -255,7 +242,7 @@ public sealed partial class DatabasePolling(
 
             using (payload)
             {
-                if (await StartRunAsync(workflowKey, runKey, payload, ct))
+                if (await StartRunAsync(workflowKey, nodeId, runKey, payload, ct))
                 {
                     started++;
                     counters.Started++;
@@ -300,13 +287,13 @@ public sealed partial class DatabasePolling(
     }
 
     /// <summary>Submits one run. False when another Worker started it at the same moment (its run stands).</summary>
-    private async Task<bool> StartRunAsync(string workflowKey, string runKey, JsonDocument payload, CancellationToken ct)
+    private async Task<bool> StartRunAsync(string workflowKey, string nodeId, string runKey, JsonDocument payload, CancellationToken ct)
     {
         var executions = new ExecutionService(db, jobs, _actor, clock, loggers.CreateLogger<ExecutionService>());
         Result<Submission> submitted;
         try
         {
-            submitted = await executions.SubmitAsync(workflowKey, runKey, runKey[DatabaseInputKeys.RunKeyPrefix.Length..], new SubmitExecutionRequest(payload.RootElement), ct, startType: NodeCatalog.DatabaseQuery);
+            submitted = await executions.SubmitAsync(workflowKey, runKey, runKey[DatabaseInputKeys.RunKeyPrefix.Length..], new SubmitExecutionRequest(payload.RootElement), ct, startType: NodeCatalog.DatabaseQuery, startNode: nodeId);
         }
         catch (DbUpdateException)
         {

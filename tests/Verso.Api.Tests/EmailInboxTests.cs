@@ -166,6 +166,31 @@ public sealed class EmailInboxTests : IDisposable
         new("customer@bank.example", ["accounts@bank.example"], subject, DateTimeOffset.Parse("2026-11-28T09:00:00Z", System.Globalization.CultureInfo.InvariantCulture),
             "Please find the invoice attached.", attachments);
 
+    /// <summary>ADR 0095: two Email inbox steps on one mailbox sort its mail by their filters; an email both would take starts one run.</summary>
+    [Fact]
+    public async Task Two_inboxes_of_one_workflow_take_their_own_mail_and_share_none()
+    {
+        var address = UniqueAddress();
+        var connection = await CreateConnectionAsync(address);
+        var workflowKey = await _kit.PublishWithInputsAsync(
+            ExecutionTestKit.As(InboxTrigger(connection, new JsonObject { ["subjectContains"] = "Invoice" }), "invoices"),
+            ExecutionTestKit.As(InboxTrigger(connection, new JsonObject { ["subjectContains"] = "Order" }), "orders"));
+        var box = new FakeMailbox(address);
+        box.Add("1:1", "customer@bank.example", "Invoice 1", Mail("Invoice 1", new MailFile("a.pdf", SyntheticPdf())));
+        box.Add("1:2", "customer@bank.example", "Order 2", Mail("Order 2", new MailFile("b.pdf", SyntheticPdf())));
+        box.Add("1:3", "customer@bank.example", "Invoice for Order 3", Mail("Invoice for Order 3", new MailFile("c.pdf", SyntheticPdf())));
+
+        await PollAsync(box);
+        await PollAsync(box, TimeSpan.FromMinutes(5));
+
+        var starts = await _kit.StartsAsync(workflowKey, "email-inbox");
+        Assert.Equal(3, starts.Count);
+        Assert.Contains(starts, s => s.NodeId == "invoices" && s.Key == MailboxPolling.RunKey(connection, "Inbox", "1:1"));
+        Assert.Contains(starts, s => s.NodeId == "orders" && s.Key == MailboxPolling.RunKey(connection, "Inbox", "1:2"));
+        Assert.Empty(box.Messages);
+        Assert.Equal(3, box.Marked.Count);
+    }
+
     [Fact]
     public async Task A_new_email_starts_one_run_with_references_and_is_then_marked_processed()
     {

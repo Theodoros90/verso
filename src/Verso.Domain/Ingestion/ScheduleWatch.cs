@@ -1,8 +1,8 @@
 namespace Verso.Domain.Ingestion;
 
 /// <summary>
-/// The schedule state of one workflow whose start step is an enabled Scheduled trigger (ADR 0026). A Worker takes a fire by a conditional update of
-/// <see cref="LockedUntil"/> (one Worker fires a workflow at a time). <see cref="Schedule"/> is the step's cron and time zone as last seen, so a new
+/// The schedule state of one enabled Scheduled trigger of a workflow (ADR 0026). A Worker takes a fire by a conditional update of
+/// <see cref="LockedUntil"/> (one Worker fires a step at a time). <see cref="Schedule"/> is the step's cron and time zone as last seen, so a new
 /// published schedule recomputes <see cref="NextDueAt"/>. <see cref="RetryOf"/> is the scheduled time whose run could not be started and is tried
 /// again. <see cref="FailingSince"/> is set while fires fail, so <c>ScheduledRunFailed</c> is audited once per outage. Never holds data or a secret.
 /// </summary>
@@ -13,6 +13,8 @@ public sealed class ScheduleWatch
     private ScheduleWatch() { } // EF Core
 
     public Guid WorkflowId { get; private set; }
+    /// <summary>The input step this state belongs to: a workflow may have several of one kind (ADR 0095).</summary>
+    public string NodeId { get; private set; } = "";
     public string WorkflowKey { get; private set; } = "";
     /// <summary><c>&lt;cron&gt; | &lt;time zone&gt;</c>.</summary>
     public string Schedule { get; private set; } = "";
@@ -24,8 +26,8 @@ public sealed class ScheduleWatch
     public string? LastCode { get; private set; }
     public DateTimeOffset? FailingSince { get; private set; }
 
-    public static ScheduleWatch Start(Guid workflowId, string workflowKey, string schedule, DateTimeOffset? nextDueAt) =>
-        new() { WorkflowId = workflowId, WorkflowKey = workflowKey, Schedule = Cut(schedule, MaxScheduleLength), NextDueAt = nextDueAt };
+    public static ScheduleWatch Start(Guid workflowId, string nodeId, string workflowKey, string schedule, DateTimeOffset? nextDueAt) =>
+        new() { WorkflowId = workflowId, NodeId = nodeId, WorkflowKey = workflowKey, Schedule = Cut(schedule, MaxScheduleLength), NextDueAt = nextDueAt };
 
     /// <summary>A new published schedule: the next fire is recomputed from it and a pending retry is dropped.</summary>
     public void Reschedule(string workflowKey, string schedule, DateTimeOffset? nextDueAt)

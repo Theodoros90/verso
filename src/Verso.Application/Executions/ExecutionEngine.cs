@@ -757,7 +757,7 @@ public sealed partial class ExecutionEngine(
         {
             var target = await db.Workflows.AsNoTracking().Include(w => w.Versions).SingleOrDefaultAsync(w => w.Key == workflowKey, ct);
             if (target is null || !target.IsActive || target.LatestPublished is not { } version
-                || FormRunStep.Read(version.Definition, FormSubmissionStep.AccessPortal) is null)
+                || FormRunStep.ReadCustomer(version.Definition) is null)
             {
                 throw new StepException("form_link.target_invalid",
                     $"Step '{node.Title}' can't make a link: workflow '{workflowKey}' must be active and its latest published version must start with a Form submission step for customers that has fields.", retryable: false);

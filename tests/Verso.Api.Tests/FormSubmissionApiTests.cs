@@ -53,7 +53,7 @@ public sealed class FormSubmissionApiTests(MigratedDatabaseFixture fixture) : ID
             var body = await ExecutionTestKit.ReadAsync(response);
             foreach (var item in body.GetProperty("items").EnumerateArray())
             {
-                forms[item.GetProperty("key").GetString()!] = item.GetProperty("form").Clone();
+                forms[item.GetProperty("key").GetString()!] = item.GetProperty("forms").Clone();
             }
 
             if (page * 100 >= body.GetProperty("total").GetInt32())
@@ -78,14 +78,16 @@ public sealed class FormSubmissionApiTests(MigratedDatabaseFixture fixture) : ID
         var forms = await FormsAsync(inactive: false);
         var inactiveForms = await FormsAsync(inactive: true);
 
-        Assert.Equal("Invoice request", forms[form].GetProperty("name").GetString());
-        var fields = forms[form].GetProperty("fields").EnumerateArray().ToList();
+        var offered = Assert.Single(forms[form].EnumerateArray());
+        Assert.Equal("Invoice request", offered.GetProperty("name").GetString());
+        Assert.Equal("trigger", offered.GetProperty("start").GetString());
+        var fields = offered.GetProperty("fields").EnumerateArray().ToList();
         Assert.Equal(["invoice.number", "invoice.date", "totals.gross", "invoice.currency", "urgent"], fields.Select(f => f.GetProperty("path").GetString()));
         Assert.Equal(["EUR", "USD"], fields[3].GetProperty("options").EnumerateArray().Select(o => o.GetString()));
         Assert.True(fields[0].GetProperty("required").GetBoolean());
         Assert.Equal("yes-no", fields[4].GetProperty("type").GetString());
-        Assert.Equal(JsonValueKind.Null, forms[api].ValueKind);
-        Assert.Equal(JsonValueKind.Null, inactiveForms[deactivated].ValueKind); // a deactivated workflow takes no runs
+        Assert.Empty(forms[api].EnumerateArray());
+        Assert.Empty(inactiveForms[deactivated].EnumerateArray()); // a deactivated workflow takes no runs
     }
 
     [Fact]

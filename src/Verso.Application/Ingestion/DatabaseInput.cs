@@ -95,10 +95,3 @@ public static class DatabaseInputKeys
         return text is { Length: > 0 and <= MaxKeyLength } ? text : null;
     }
 }
-
-internal static class DatabaseInputNodes
-{
-    /// <summary>The Database query input of a published definition, or null.</summary>
-    public static WorkflowNode? StartStep(string definition) =>
-        WorkflowDefinitionParser.Parse(definition).Definition?.Nodes.FirstOrDefault(n => n.Type == NodeCatalog.DatabaseQuery);
-}

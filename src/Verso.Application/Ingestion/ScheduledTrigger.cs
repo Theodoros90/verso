@@ -96,10 +96,3 @@ public static class ScheduledTriggerKeys
     public static string RunKey(DateTimeOffset scheduledFor) =>
         RunKeyPrefix + scheduledFor.UtcDateTime.ToString("yyyyMMddHHmm", CultureInfo.InvariantCulture);
 }
-
-internal static class ScheduledTriggerNodes
-{
-    /// <summary>The Scheduled trigger of a published definition, or null.</summary>
-    public static WorkflowNode? StartStep(string definition) =>
-        WorkflowDefinitionParser.Parse(definition).Definition?.Nodes.FirstOrDefault(n => n.Type == NodeCatalog.ScheduledTrigger);
-}

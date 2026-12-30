@@ -385,12 +385,10 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
     [actions, def, readOnly],
   )
 
-  /** Why a step can't be copied: a workflow starts with each kind of input once (ADR 0055); undefined when it can. */
+  /** Why a step can't be copied (its type isn't available yet); undefined when it can. */
   const duplicateBlocked = (id: string): string | undefined => {
     const node = def.nodes.find((n) => n.id === id)
     if (!node) return 'Select a step to duplicate.'
-    const t = typeOf.get(node.type)
-    if (t?.category === 'input') return `A workflow starts with each kind of input once, so a${/^[AEIOU]/.test(t.label) ? 'n' : ''} ${t.label} step can't be duplicated.`
     if (NOT_AVAILABLE_TYPES.has(node.type)) return 'This step is not available yet.'
     return undefined
   }
@@ -577,7 +575,6 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
     for (const t of nodeTypes) groups.set(t.category, [...(groups.get(t.category) ?? []), t])
     return [...groups.entries()]
   }, [nodeTypes])
-  const inputTypes = new Set(inputs.map((n) => n.type)) // a workflow starts with each kind of input once (ADR 0055)
   const [stepSearch, setStepSearch] = useState('')
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set()) // every category starts collapsed
   const searching = stepSearch.trim() !== ''
@@ -607,8 +604,7 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
   const paletteButton = (t: NodeTypeDto) => {
     const Icon = NODE_ICONS[t.type] ?? CircleAlert
     const notAvailable = NOT_AVAILABLE_TYPES.has(t.type)
-    const alreadyThere = t.category === 'input' && inputTypes.has(t.type)
-    const disabled = readOnly || notAvailable || alreadyThere
+    const disabled = readOnly || notAvailable
     return (
       <Tooltip
         key={t.type}
@@ -618,11 +614,6 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
             {t.description}
             {notAvailable && (
               <span className="mt-1.5 block border-t border-line pt-1.5 text-ink-3">Not available yet: this integration is not connected.</span>
-            )}
-            {!notAvailable && alreadyThere && (
-              <span className="mt-1.5 block border-t border-line pt-1.5 text-ink-3">
-                This workflow already starts with a{/^[AEIOU]/.test(t.label) ? 'n' : ''} {t.label} step; each kind of input once.
-              </span>
             )}
           </>
         }
@@ -1027,7 +1018,7 @@ function NodeSettings({
   onChange: (patch: { title?: string; config?: Record<string, unknown> }, key: string) => void
   onDelete: () => void
   onDuplicate: () => void
-  /** Why this step can't be copied (an input step: each kind once); undefined when it can. */
+  /** Why this step can't be copied; undefined when it can. */
   duplicateBlockedReason?: string
 }) {
   const Icon = NODE_ICONS[node.type] ?? CircleAlert
@@ -1082,6 +1073,8 @@ function NodeSettings({
           />
         ) : nodeType && node.type === 'folder-input' ? (
           <FolderInputSettings
+            key={node.id}
+            nodeId={node.id}
             schema={nodeType.configSchema as FieldSchema}
             value={node.config}
             onChange={(config, key) => onChange({ config }, key)}

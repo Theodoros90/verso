@@ -1,7 +1,7 @@
 namespace Verso.Domain.Ingestion;
 
 /// <summary>
-/// The poll state of one workflow whose inputs include an FTPS folder input (ADR 0064), exactly as <see cref="SftpWatch"/> is for SFTP: taken by a
+/// The poll state of one FTPS folder input of a workflow (ADR 0064), exactly as <see cref="SftpWatch"/> is for SFTP: taken by a
 /// conditional update of <see cref="LockedUntil"/>, <see cref="FailingSince"/> set while polls fail. Never holds a host, a login, a file name or a secret.
 /// </summary>
 public sealed class FtpsWatch
@@ -9,6 +9,8 @@ public sealed class FtpsWatch
     private FtpsWatch() { } // EF Core
 
     public Guid WorkflowId { get; private set; }
+    /// <summary>The input step this state belongs to: a workflow may have several of one kind (ADR 0095).</summary>
+    public string NodeId { get; private set; } = "";
     public string WorkflowKey { get; private set; } = "";
     public string ConnectionKey { get; private set; } = "";
     public DateTimeOffset? LastPollAt { get; private set; }
@@ -18,8 +20,8 @@ public sealed class FtpsWatch
     public DateTimeOffset? FailingSince { get; private set; }
     public int LastStarted { get; private set; }
 
-    public static FtpsWatch Start(Guid workflowId, string workflowKey, string connectionKey) =>
-        new() { WorkflowId = workflowId, WorkflowKey = workflowKey, ConnectionKey = connectionKey };
+    public static FtpsWatch Start(Guid workflowId, string nodeId, string workflowKey, string connectionKey) =>
+        new() { WorkflowId = workflowId, NodeId = nodeId, WorkflowKey = workflowKey, ConnectionKey = connectionKey };
 
     /// <summary>Records a successful poll. Returns true when this ends an outage.</summary>
     public bool Succeed(string connectionKey, int started, DateTimeOffset now)

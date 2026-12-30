@@ -1,8 +1,8 @@
 namespace Verso.Domain.Ingestion;
 
 /// <summary>
-/// The poll state of one workflow whose start step is a Database query input with a database connection (ADR 0025). A Worker takes a poll by a
-/// conditional update of <see cref="LockedUntil"/> (one Worker polls a workflow at a time). <see cref="Schedule"/> is the step's cron and time
+/// The poll state of one Database query input with a database connection (ADR 0025). A Worker takes a poll by a
+/// conditional update of <see cref="LockedUntil"/> (one Worker polls a step at a time). <see cref="Schedule"/> is the step's cron and time
 /// zone as last seen, so a new published schedule recomputes <see cref="NextDueAt"/>. <see cref="FailingSince"/> is set while polls fail, so
 /// <c>DatabasePollFailed</c> is audited once per outage. Never holds a SQL text, a row value or a secret.
 /// </summary>
@@ -13,6 +13,8 @@ public sealed class DatabaseWatch
     private DatabaseWatch() { } // EF Core
 
     public Guid WorkflowId { get; private set; }
+    /// <summary>The input step this state belongs to: a workflow may have several of one kind (ADR 0095).</summary>
+    public string NodeId { get; private set; } = "";
     public string WorkflowKey { get; private set; } = "";
     public string ConnectionKey { get; private set; } = "";
     /// <summary><c>&lt;cron&gt; | &lt;time zone&gt;</c>.</summary>
@@ -27,8 +29,8 @@ public sealed class DatabaseWatch
     /// <summary>The last successful poll read <c>maxRows</c> rows and more existed: rows may be waiting behind already-handled ones.</summary>
     public bool LastTruncated { get; private set; }
 
-    public static DatabaseWatch Start(Guid workflowId, string workflowKey, string connectionKey, string schedule, DateTimeOffset? nextDueAt) =>
-        new() { WorkflowId = workflowId, WorkflowKey = workflowKey, ConnectionKey = connectionKey, Schedule = Cut(schedule, MaxScheduleLength), NextDueAt = nextDueAt };
+    public static DatabaseWatch Start(Guid workflowId, string nodeId, string workflowKey, string connectionKey, string schedule, DateTimeOffset? nextDueAt) =>
+        new() { WorkflowId = workflowId, NodeId = nodeId, WorkflowKey = workflowKey, ConnectionKey = connectionKey, Schedule = Cut(schedule, MaxScheduleLength), NextDueAt = nextDueAt };
 
     /// <summary>A new published schedule (or connection): the next poll is recomputed from it.</summary>
     public void Reschedule(string workflowKey, string connectionKey, string schedule, DateTimeOffset? nextDueAt)

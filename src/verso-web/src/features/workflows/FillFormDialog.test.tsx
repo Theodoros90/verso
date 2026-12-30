@@ -156,7 +156,7 @@ describe('FillFormDialog with Show when, repeating sections and files (ADR 0070)
     await user.click(screen.getByRole('button', { name: 'Send' }))
 
     await screen.findByRole('link', { name: 'Open the run' })
-    expect((fetchMock.mock.calls[0] as [string])[0]).toBe('/api/v1/workflows/account-opening/form-files?field=idScan')
+    expect((fetchMock.mock.calls[0] as [string])[0]).toBe('/api/v1/workflows/account-opening/form-files?field=idScan&start=form')
     const [, init] = fetchMock.mock.calls[1] as [string, RequestInit]
     expect(JSON.parse(init.body as string)).toEqual({
       data: { urgent: false, holders: [{ name: 'Ann' }, { name: 'Ben' }], idScan: { id: 'f-1', fileName: 'id.pdf', contentType: 'application/pdf', size: 2048, sha256: 'a'.repeat(64) } },

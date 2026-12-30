@@ -30,7 +30,7 @@ public sealed class ManualRunApiTests(MigratedDatabaseFixture fixture) : IDispos
             var body = await ExecutionTestKit.ReadAsync(response);
             foreach (var item in body.GetProperty("items").EnumerateArray())
             {
-                runs[item.GetProperty("key").GetString()!] = item.GetProperty("manualRun").Clone();
+                runs[item.GetProperty("key").GetString()!] = item.GetProperty("manualRuns").Clone();
             }
 
             if (page * 100 >= body.GetProperty("total").GetInt32())
@@ -55,9 +55,11 @@ public sealed class ManualRunApiTests(MigratedDatabaseFixture fixture) : IDispos
         var runs = await ManualRunsAsync(inactive: false);
         var inactiveRuns = await ManualRunsAsync(inactive: true);
 
-        Assert.Equal("Invoice number", runs[manual].GetProperty("ask").GetString());
-        Assert.Equal("invoice.reference", runs[manual].GetProperty("field").GetString());
-        Assert.Equal(JsonValueKind.Null, runs[api].ValueKind);
-        Assert.Equal(JsonValueKind.Null, inactiveRuns[deactivated].ValueKind); // a deactivated workflow can't be run
+        var run = Assert.Single(runs[manual].EnumerateArray());
+        Assert.Equal("Invoice number", run.GetProperty("ask").GetString());
+        Assert.Equal("invoice.reference", run.GetProperty("field").GetString());
+        Assert.Equal("trigger", run.GetProperty("start").GetString());
+        Assert.Empty(runs[api].EnumerateArray());
+        Assert.Empty(inactiveRuns[deactivated].EnumerateArray()); // a deactivated workflow can't be run
     }
 }

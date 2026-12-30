@@ -52,7 +52,7 @@ const closed = vi.fn()
 function openDialog() {
   render(
     <MemoryRouter>
-      <UploadFileDialog workflowKey="invoice-standard" workflowName="Invoice standard" open onOpenChange={closed} />
+      <UploadFileDialog workflowKey="invoice-standard" workflowName="Invoice standard" start="upload" open onOpenChange={closed} />
     </MemoryRouter>,
   )
 }
@@ -77,7 +77,7 @@ beforeEach(() => {
   vi.stubGlobal('XMLHttpRequest', FakeXhr)
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (url: string) => (url === '/api/v1/workflows/invoice-standard/upload-settings' ? json(settings) : json({ title: 'Not found' }, 404))),
+    vi.fn(async (url: string) => (url === '/api/v1/workflows/invoice-standard/upload-settings?start=upload' ? json(settings) : json({ title: 'Not found' }, 404))),
   )
 })
 afterEach(() => vi.unstubAllGlobals())
@@ -93,7 +93,7 @@ describe('UploadFileDialog', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) =>
-        url === '/api/v1/workflows/invoice-standard/upload-settings' ? json({ accept: ['.pdf', '.tif', '.tiff'], maxBytes: 1_048_576 }) : json({ title: 'Not found' }, 404),
+        url === '/api/v1/workflows/invoice-standard/upload-settings?start=upload' ? json({ accept: ['.pdf', '.tif', '.tiff'], maxBytes: 1_048_576 }) : json({ title: 'Not found' }, 404),
       ),
     )
     openDialog()
@@ -129,7 +129,7 @@ describe('UploadFileDialog', () => {
   it('posts_the_file_and_links_to_the_new_run_on_202', async () => {
     const { xhr } = await sendFile()
     expect(xhr.method).toBe('POST')
-    expect(xhr.url).toBe('/api/v1/workflows/invoice-standard/uploads')
+    expect(xhr.url).toBe('/api/v1/workflows/invoice-standard/uploads?start=upload')
     expect(xhr.headers.Authorization).toBe('Bearer dev:dev.admin')
     expect((xhr.body as FormData).get('file')).toBeInstanceOf(File)
     xhr.finish(202, submission)
@@ -158,7 +158,7 @@ describe('UploadFileDialog', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) =>
-        url === '/api/v1/workflows/invoice-standard/upload-settings' ? json({ accept: ['.7z', '.rar', '.pdf'], maxBytes: 1_048_576 }) : json({ title: 'Not found' }, 404),
+        url === '/api/v1/workflows/invoice-standard/upload-settings?start=upload' ? json({ accept: ['.7z', '.rar', '.pdf'], maxBytes: 1_048_576 }) : json({ title: 'Not found' }, 404),
       ),
     )
     openDialog()

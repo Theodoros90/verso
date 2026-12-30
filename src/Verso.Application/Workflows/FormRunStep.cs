@@ -22,41 +22,35 @@ public sealed record FormRunDto(string Name, IReadOnlyList<FormRunFieldDto> Fiel
 public static class FormRunStep
 {
     /// <summary>
-    /// The form when one of the definition's inputs is a Form submission step for signed-in staff that has at least one field whose settings can be
-    /// filled in; null otherwise (or when the definition can't be read).
+    /// The form of each Form submission step for signed-in staff among the definition's inputs (ADR 0095) that has at least one field and whose settings
+    /// can be filled in; empty when there is none (or the definition can't be read).
     /// </summary>
-    public static FormRunDto? Read(string definition, long ceilingBytes = Uploads.UploadRules.DefaultCeilingBytes) =>
-        Read(definition, FormSubmissionStep.AccessStaff, ceilingBytes);
+    public static IReadOnlyList<FormRunDto> ReadStaff(string definition, long ceilingBytes = Uploads.UploadRules.DefaultCeilingBytes) =>
+        ReadAll(definition, FormSubmissionStep.AccessStaff, ceilingBytes);
 
-    /// <summary>The form of a definition whose Form submission input has <paramref name="access"/> and usable fields; null otherwise.</summary>
-    public static FormRunDto? Read(string definition, string access, long ceilingBytes = Uploads.UploadRules.DefaultCeilingBytes)
+    /// <summary>The form customers fill in through a personal link (ADR 0071): a workflow has at most one (<c>form.several_customer_forms</c>). Null when there is none.</summary>
+    public static FormRunDto? ReadCustomer(string definition) =>
+        ReadAll(definition, FormSubmissionStep.AccessPortal, Uploads.UploadRules.DefaultCeilingBytes) is [var form, ..] ? form : null;
+
+    private static IReadOnlyList<FormRunDto> ReadAll(string definition, string access, long ceilingBytes)
     {
-        WorkflowNode? trigger;
+        List<WorkflowNode> steps;
         try
         {
-            trigger = WorkflowDefinitionParser.Parse(definition).Definition?.Nodes.FirstOrDefault(n => n.Type == NodeCatalog.FormSubmission); // one of its inputs (ADR 0055)
+            steps = [.. (WorkflowDefinitionParser.Parse(definition).Definition?.Nodes ?? []).Where(n => n.Type == NodeCatalog.FormSubmission && FormSubmissionStep.Access(n.Config) == access)];
         }
         catch (JsonException)
         {
-            return null;
+            return [];
         }
 
-        if (trigger is null || FormSubmissionStep.Access(trigger.Config) != access)
-        {
-            return null;
-        }
-
-        var fields = FormSubmissionStep.Fields(trigger.Config);
-        if (fields.Count == 0 || FormSubmissionStep.Problems(trigger.Config).Any())
-        {
-            return null;
-        }
-
-        var name = trigger.Config.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String && n.GetString()!.Trim() is { Length: > 0 } text
-            ? text
-            : trigger.Title;
-        return new FormRunDto(name, [.. fields.Select(f => Describe(f, ceilingBytes))], trigger.Id);
+        return [.. steps
+            .Where(n => FormSubmissionStep.Fields(n.Config).Count > 0 && !FormSubmissionStep.Problems(n.Config).Any())
+            .Select(n => new FormRunDto(Name(n), [.. FormSubmissionStep.Fields(n.Config).Select(f => Describe(f, ceilingBytes))], n.Id))];
     }
+
+    private static string Name(WorkflowNode step) =>
+        step.Config.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String && n.GetString()!.Trim() is { Length: > 0 } text ? text : step.Title;
 
     private static FormRunFieldDto Describe(FormField f, long ceilingBytes)
     {

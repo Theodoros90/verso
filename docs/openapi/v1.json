@@ -671,6 +671,13 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "start",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -780,6 +787,13 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "start",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -789,6 +803,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/UploadSettingsDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
                 }
               }
             }
@@ -833,6 +857,13 @@
           },
           {
             "name": "field",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "start",
             "in": "query",
             "schema": {
               "type": "string"
@@ -1036,6 +1067,13 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "node",
+            "in": "query",
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -13112,7 +13150,8 @@
         "required": [
           "ask",
           "field",
-          "start"
+          "start",
+          "title"
         ],
         "type": "object",
         "properties": {
@@ -13126,6 +13165,9 @@
             "type": "string"
           },
           "start": {
+            "type": "string"
+          },
+          "title": {
             "type": "string"
           }
         }
@@ -17376,6 +17418,21 @@
           }
         }
       },
+      "UploadInputDto": {
+        "required": [
+          "title",
+          "start"
+        ],
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "start": {
+            "type": "string"
+          }
+        }
+      },
       "UploadSettingsDto": {
         "required": [
           "accept",
@@ -17768,9 +17825,9 @@
           "hasDraft",
           "updatedAt",
           "isActive",
-          "acceptsUpload",
-          "manualRun",
-          "form"
+          "uploads",
+          "manualRuns",
+          "forms"
         ],
         "type": "object",
         "properties": {
@@ -17803,28 +17860,23 @@
           "isActive": {
             "type": "boolean"
           },
-          "acceptsUpload": {
-            "type": "boolean"
+          "uploads": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UploadInputDto"
+            }
           },
-          "manualRun": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/ManualRunDto"
-              }
-            ]
+          "manualRuns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ManualRunDto"
+            }
           },
-          "form": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/FormRunDto"
-              }
-            ]
+          "forms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FormRunDto"
+            }
           }
         }
       },

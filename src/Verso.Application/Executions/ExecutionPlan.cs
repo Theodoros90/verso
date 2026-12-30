@@ -24,7 +24,7 @@ public sealed class ExecutionPlan
 
     public ParsedDefinition Definition { get; }
 
-    /// <summary>The input steps, in definition order: one or more, at most one of each type (ADR 0055). A run starts at one of them.</summary>
+    /// <summary>The input steps, in definition order: one or more, also several of one type (ADR 0055, ADR 0095). A run starts at one of them.</summary>
     public IReadOnlyList<WorkflowNode> Triggers { get; }
 
     /// <summary>All nodes, topologically sorted (ties keep definition order). Used as the step sequence.</summary>
@@ -54,8 +54,12 @@ public sealed class ExecutionPlan
             : throw new InvalidOperationException("The run doesn't have exactly one input step; every run is submitted with one.");
     }
 
-    /// <summary>The input of type <paramref name="type"/>, or null (a workflow has at most one of each type).</summary>
-    public WorkflowNode? TriggerOfType(string type) => Triggers.FirstOrDefault(t => t.Type == type);
+    /// <summary>The input of type <paramref name="type"/> with node id <paramref name="nodeId"/>; else the only input of that type; else null (none, or several).</summary>
+    public WorkflowNode? TriggerOfType(string type, string? nodeId = null)
+    {
+        var typed = Triggers.Where(t => t.Type == type).ToList();
+        return typed.Find(t => t.Id == nodeId) ?? (typed is [var only] ? only : null);
+    }
 
     public WorkflowNode Node(string id) => Ordered.Single(n => n.Id == id);
 

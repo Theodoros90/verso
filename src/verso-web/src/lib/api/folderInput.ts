@@ -12,7 +12,7 @@ export const folderInputApi = {
 
   test: (id: string, signal?: AbortSignal) => request<FolderAccessTestDto>(`/api/v1/folder-access-tests/${id}`, { signal }).then((r) => r.body),
 
-  /** Last scan (errors such as an unreachable folder) and recent files of a workflow's folder trigger. */
-  status: (workflowId: string, signal?: AbortSignal) =>
-    request<FolderInputStatusDto>(`/api/v1/workflows/${workflowId}/folder-input`, { signal }).then((r) => r.body),
+  /** Last scan (errors such as an unreachable folder) and recent files of one Folder input step of a workflow. */
+  status: (workflowId: string, nodeId: string, signal?: AbortSignal) =>
+    request<FolderInputStatusDto>(`/api/v1/workflows/${workflowId}/folder-input?node=${encodeURIComponent(nodeId)}`, { signal }).then((r) => r.body),
 }

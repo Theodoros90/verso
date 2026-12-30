@@ -15,13 +15,12 @@ public sealed class FormRunStepTests
     [Fact]
     public void A_staff_form_gives_its_name_and_fields()
     {
-        var form = FormRunStep.Read(Definition("form-submission", """
+        var form = Assert.Single(FormRunStep.ReadStaff(Definition("form-submission", """
             { "name": " Agreement request ", "access": "staff", "fields": [
               { "label": "Customer ID", "path": "customer.id", "type": "text", "required": true },
               { "label": "Document type", "path": "documentType", "type": "choice", "options": " Agreement, ,Letter ", "required": false } ] }
-            """));
+            """)));
 
-        Assert.NotNull(form);
         Assert.Equal("Agreement request", form.Name);
         Assert.Equal(2, form.Fields.Count);
         Assert.Equal(("Customer ID", "customer.id", "text", true), (form.Fields[0].Label, form.Fields[0].Path, form.Fields[0].Type, form.Fields[0].Required));
@@ -37,12 +36,12 @@ public sealed class FormRunStepTests
     [InlineData("""{ "name": "Agreement request", "access": "staff", "fields": [ { "label": "A", "path": "a", "type": "text" }, { "label": "B", "path": "a.b", "type": "text" } ] }""")] // overlapping paths
     [InlineData("""{ "name": "Agreement request", "access": "staff", "fields": [ { "label": "A", "path": "a", "type": "choice", "options": "" } ] }""")] // a choice without choices
     public void No_form_is_offered_unless_the_step_has_fields_that_can_be_filled_in(string config) =>
-        Assert.Null(FormRunStep.Read(Definition("form-submission", config)));
+        Assert.Empty(FormRunStep.ReadStaff(Definition("form-submission", config)));
 
     [Fact]
     public void Another_start_step_has_no_form() =>
-        Assert.Null(FormRunStep.Read(Definition("manual-trigger", """{ "ask": "Invoice number" }""")));
+        Assert.Empty(FormRunStep.ReadStaff(Definition("manual-trigger", """{ "ask": "Invoice number" }""")));
 
     [Fact]
-    public void An_unreadable_definition_has_no_form() => Assert.Null(FormRunStep.Read("not json"));
+    public void An_unreadable_definition_has_no_form() => Assert.Empty(FormRunStep.ReadStaff("not json"));
 }

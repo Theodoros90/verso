@@ -24,11 +24,14 @@ const typesText = (accept: string[]) => accept.filter((e) => e !== '.jpeg' && e 
 export function UploadFileDialog({
   workflowKey,
   workflowName,
+  start,
   open,
   onOpenChange,
 }: {
   workflowKey: string
   workflowName: string
+  /** The File upload step the file goes to (its node id). */
+  start: string
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
@@ -66,14 +69,14 @@ export function UploadFileDialog({
     setProgress(0)
     const controller = new AbortController()
     uploadsApi
-      .settings(workflowKey, controller.signal)
+      .settings(workflowKey, start, controller.signal)
       .then((value) => setSettings({ kind: 'ready', value }))
       .catch((e: unknown) => {
         if (e instanceof DOMException && e.name === 'AbortError') return
         setSettings({ kind: 'error', message: e instanceof Error ? e.message : 'Could not load the upload settings.' })
       })
     return () => controller.abort()
-  }, [open, workflowKey])
+  }, [open, workflowKey, start])
 
   const choose = (picked: File | undefined) => {
     if (!picked || settings.kind !== 'ready') return
@@ -102,7 +105,7 @@ export function UploadFileDialog({
     const controller = new AbortController()
     sending.current = controller
     try {
-      const done = await uploadsApi.upload(workflowKey, file, (f) => setProgress(f), controller.signal)
+      const done = await uploadsApi.upload(workflowKey, start, file, (f) => setProgress(f), controller.signal)
       if (controller.signal.aborted) return
       sending.current = null
       setResult(done)

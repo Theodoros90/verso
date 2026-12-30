@@ -85,10 +85,11 @@ public sealed partial class ExecutionService(IVersoDbContext db, IExecutionJobs 
 
     /// <summary>
     /// Submits a run of the workflow's latest published version. <paramref name="startType"/>: set by Verso's own sources (a Worker poll, the upload
-    /// endpoint) to start at the workflow's input of that type (ADR 0055); a caller of the API names the input with <c>start</c> instead, or neither.
+    /// endpoint) to start at the workflow's input of that type (ADR 0055), <paramref name="startNode"/> naming the step when there are several
+    /// (ADR 0095); a caller of the API names the input with <c>start</c> instead, or neither.
     /// </summary>
     public async Task<Result<Submission>> SubmitAsync(
-        string workflowKey, string? idempotencyKey, string? correlationId, SubmitExecutionRequest? request, CancellationToken ct, string? startType = null)
+        string workflowKey, string? idempotencyKey, string? correlationId, SubmitExecutionRequest? request, CancellationToken ct, string? startType = null, string? startNode = null)
     {
         if (string.IsNullOrEmpty(idempotencyKey))
         {
@@ -145,7 +146,7 @@ public sealed partial class ExecutionService(IVersoDbContext db, IExecutionJobs 
 
         var plan = ExecutionPlan.Create(WorkflowDefinitionParser.Parse(version.Definition).Definition
             ?? throw new InvalidOperationException($"Published workflow version {version.Id} has an invalid definition."));
-        var start = ResolveStart(plan, request.Start, startType, $"Workflow '{workflowKey}'");
+        var start = ResolveStart(plan, request.Start, startType, startNode, $"Workflow '{workflowKey}'");
         if (start.Error is not null)
         {
             return start.Error;
@@ -221,7 +222,7 @@ public sealed partial class ExecutionService(IVersoDbContext db, IExecutionJobs 
         }
 
         var plan = ExecutionPlan.Create(definition.Parsed);
-        var startNode = ResolveStart(plan, start, null, "The workflow");
+        var startNode = ResolveStart(plan, start, null, null, "The workflow");
         if (startNode.Error is not null)
         {
             return startNode.Error;
@@ -256,9 +257,9 @@ public sealed partial class ExecutionService(IVersoDbContext db, IExecutionJobs 
 
     /// <summary>
     /// The input step a run starts at (ADR 0055): the one named by <paramref name="start"/> (a node id from the caller), else the input of
-    /// <paramref name="startType"/> (Verso's own sources), else the only input, else the API submission step. Errors name the input steps, never data.
+    /// <paramref name="startType"/> (Verso's own sources, the step named by <paramref name="startNode"/>), else the only input, else the only API submission step. Errors name the input steps, never data.
     /// </summary>
-    private static (WorkflowNode? Node, AppError? Error) ResolveStart(ExecutionPlan plan, string? start, string? startType, string subject)
+    private static (WorkflowNode? Node, AppError? Error) ResolveStart(ExecutionPlan plan, string? start, string? startType, string? startNode, string subject)
     {
         string Choices() => string.Join(", ", plan.Triggers.Select(t => $"'{t.Id}' ({t.Title})"));
         if (!string.IsNullOrEmpty(start))
@@ -270,9 +271,9 @@ public sealed partial class ExecutionService(IVersoDbContext db, IExecutionJobs 
 
         if (startType is not null)
         {
-            return plan.TriggerOfType(startType) is { } typed
+            return plan.TriggerOfType(startType, startNode) is { } typed
                 ? (typed, null)
-                : (null, AppError.Conflict("execution.start_unknown", $"{subject} no longer starts with a {NodeCatalog.Find(startType)?.Label ?? startType} step."));
+                : (null, AppError.Conflict("execution.start_unknown", $"{subject} no longer starts with this {NodeCatalog.Find(startType)?.Label ?? startType} step."));
         }
 
         if (plan.Triggers is [var only])

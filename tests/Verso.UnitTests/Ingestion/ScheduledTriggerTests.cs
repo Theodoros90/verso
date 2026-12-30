@@ -59,7 +59,7 @@ public sealed class ScheduledTriggerTests
     [Fact]
     public void Watch_RetriesTheSameTimeUntilTheNextScheduledTimeComes()
     {
-        var watch = ScheduleWatch.Start(Guid.NewGuid(), "nightly", "0 1 * * * | UTC", T0);
+        var watch = ScheduleWatch.Start(Guid.NewGuid(), "trigger", "nightly", "0 1 * * * | UTC", T0);
 
         var first = watch.Fail("schedule.run_not_started", T0, T0.AddSeconds(5), T0.AddMinutes(1), T0.AddDays(1));
         Assert.True(first);                       // an outage starts
@@ -82,7 +82,7 @@ public sealed class ScheduledTriggerTests
     [Fact]
     public void Watch_ANewPublishedScheduleDropsAPendingRetry()
     {
-        var watch = ScheduleWatch.Start(Guid.NewGuid(), "nightly", "0 1 * * * | UTC", T0);
+        var watch = ScheduleWatch.Start(Guid.NewGuid(), "trigger", "nightly", "0 1 * * * | UTC", T0);
         watch.Fail("schedule.run_not_started", T0, T0, T0.AddMinutes(1), T0.AddDays(1));
 
         watch.Reschedule("nightly", "0 2 * * * | UTC", T0.AddHours(1));

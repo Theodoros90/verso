@@ -23,7 +23,7 @@ internal sealed class FolderWatchConfiguration : IEntityTypeConfiguration<Folder
     {
         // Workflow ids reference the workflows schema by value, no foreign key (plan §3).
         builder.ToTable("FolderWatches", Schemas.Ingestion);
-        builder.HasKey(w => w.WorkflowId);
+        builder.HasKey(w => new { w.WorkflowId, w.NodeId }); // one row per input step (ADR 0095)
         builder.Property(w => w.WorkflowId).ValueGeneratedNever();
         builder.Property(w => w.WorkflowKey).HasMaxLength(48).IsRequired();
         builder.Property(w => w.NodeId).HasMaxLength(64).IsRequired();
@@ -106,6 +106,7 @@ internal sealed class UploadConfiguration : IEntityTypeConfiguration<Upload>
         builder.ToTable("Uploads", Schemas.Ingestion);
         builder.HasKey(u => u.Id);
         builder.Property(u => u.Id).ValueGeneratedNever();
+        builder.Property(u => u.StartNodeId).HasMaxLength(64).HasDefaultValue("").IsRequired();
         builder.Property(u => u.FileName).HasMaxLength(Upload.MaxFileNameLength).IsRequired();
         builder.Property(u => u.Extension).HasMaxLength(Upload.MaxExtensionLength).IsUnicode(false).IsRequired();
         builder.Property(u => u.ContentType).HasMaxLength(Upload.MaxContentTypeLength).IsUnicode(false).IsRequired();
@@ -115,13 +116,13 @@ internal sealed class UploadConfiguration : IEntityTypeConfiguration<Upload>
         builder.Property(u => u.UploadedBy).HasMaxLength(200).IsRequired();
         builder.Property(u => u.Kind).HasConversion<string>().HasMaxLength(16).IsUnicode(false).HasDefaultValue(UploadKind.Run).HasSentinel((UploadKind)(-1)).IsRequired();
 
-        // The same file starts one File upload run only; form files (ADR 0070) may repeat.
-        builder.HasIndex(u => new { u.WorkflowId, u.Sha256 }).IsUnique().HasFilter("[Kind] = 'Run'").HasDatabaseName("UX_Uploads_WorkflowHash");
+        // The same file starts one run per File upload step only (ADR 0095); form files (ADR 0070) may repeat.
+        builder.HasIndex(u => new { u.WorkflowId, u.StartNodeId, u.Sha256 }).IsUnique().HasFilter("[Kind] = 'Run'").HasDatabaseName("UX_Uploads_WorkflowHash");
         builder.HasIndex(u => new { u.ExecutionId, u.Position }).HasFilter("[Kind] = 'FormFile'").HasDatabaseName("IX_Uploads_FormFiles");
 
         // ADR 0072: the same ZIP starts its files' runs once; two uploads of it at the same moment can't both stage them.
         builder.Property(u => u.ZipSha256).HasMaxLength(64).IsFixedLength().IsUnicode(false);
-        builder.HasIndex(u => new { u.WorkflowId, u.ZipSha256, u.ZipNumber }).IsUnique().HasFilter("[Kind] = 'ZipEntry'").HasDatabaseName("UX_Uploads_ZipEntries");
+        builder.HasIndex(u => new { u.WorkflowId, u.StartNodeId, u.ZipSha256, u.ZipNumber }).IsUnique().HasFilter("[Kind] = 'ZipEntry'").HasDatabaseName("UX_Uploads_ZipEntries");
         builder.HasIndex(u => new { u.Status, u.CreatedAt }).HasDatabaseName("IX_Uploads_StatusCreated");
     }
 }
@@ -163,9 +164,10 @@ internal sealed class MailboxWatchConfiguration : IEntityTypeConfiguration<Mailb
     public void Configure(EntityTypeBuilder<MailboxWatch> builder)
     {
         builder.ToTable("MailboxWatches", Schemas.Ingestion);
-        builder.HasKey(w => w.WorkflowId);
+        builder.HasKey(w => new { w.WorkflowId, w.NodeId }); // one row per input step (ADR 0095)
         builder.Property(w => w.WorkflowId).ValueGeneratedNever();
         builder.Property(w => w.WorkflowKey).HasMaxLength(100).IsRequired();
+        builder.Property(w => w.NodeId).HasMaxLength(64);
         builder.Property(w => w.ConnectionKey).HasMaxLength(64).IsRequired();
         builder.Property(w => w.LastCode).HasMaxLength(64);
     }
@@ -177,9 +179,10 @@ internal sealed class SftpWatchConfiguration : IEntityTypeConfiguration<SftpWatc
     {
         // ADR 0044. The workflow id references another schema by value, no foreign key (plan section 3).
         builder.ToTable("SftpWatches", Schemas.Ingestion);
-        builder.HasKey(w => w.WorkflowId);
+        builder.HasKey(w => new { w.WorkflowId, w.NodeId }); // one row per input step (ADR 0095)
         builder.Property(w => w.WorkflowId).ValueGeneratedNever();
         builder.Property(w => w.WorkflowKey).HasMaxLength(100).IsRequired();
+        builder.Property(w => w.NodeId).HasMaxLength(64);
         builder.Property(w => w.ConnectionKey).HasMaxLength(64).IsRequired();
         builder.Property(w => w.LastCode).HasMaxLength(64);
     }
@@ -191,9 +194,10 @@ internal sealed class DatabaseWatchConfiguration : IEntityTypeConfiguration<Data
     {
         // ADR 0025. The workflow id references another schema by value, no foreign key (plan section 3).
         builder.ToTable("DatabaseWatches", Schemas.Ingestion);
-        builder.HasKey(w => w.WorkflowId);
+        builder.HasKey(w => new { w.WorkflowId, w.NodeId }); // one row per input step (ADR 0095)
         builder.Property(w => w.WorkflowId).ValueGeneratedNever();
         builder.Property(w => w.WorkflowKey).HasMaxLength(100).IsRequired();
+        builder.Property(w => w.NodeId).HasMaxLength(64);
         builder.Property(w => w.ConnectionKey).HasMaxLength(64).IsRequired();
         builder.Property(w => w.Schedule).HasMaxLength(DatabaseWatch.MaxScheduleLength).IsRequired();
         builder.Property(w => w.LastCode).HasMaxLength(64);
@@ -206,9 +210,10 @@ internal sealed class ScheduleWatchConfiguration : IEntityTypeConfiguration<Sche
     {
         // ADR 0026. The workflow id references another schema by value, no foreign key (plan section 3).
         builder.ToTable("ScheduleWatches", Schemas.Ingestion);
-        builder.HasKey(w => w.WorkflowId);
+        builder.HasKey(w => new { w.WorkflowId, w.NodeId }); // one row per input step (ADR 0095)
         builder.Property(w => w.WorkflowId).ValueGeneratedNever();
         builder.Property(w => w.WorkflowKey).HasMaxLength(100).IsRequired();
+        builder.Property(w => w.NodeId).HasMaxLength(64);
         builder.Property(w => w.Schedule).HasMaxLength(ScheduleWatch.MaxScheduleLength).IsRequired();
         builder.Property(w => w.LastCode).HasMaxLength(64);
     }
@@ -302,9 +307,10 @@ internal sealed class FtpsWatchConfiguration : IEntityTypeConfiguration<FtpsWatc
     {
         // ADR 0064. The workflow id references another schema by value, no foreign key (plan section 3).
         builder.ToTable("FtpsWatches", Schemas.Ingestion);
-        builder.HasKey(w => w.WorkflowId);
+        builder.HasKey(w => new { w.WorkflowId, w.NodeId }); // one row per input step (ADR 0095)
         builder.Property(w => w.WorkflowId).ValueGeneratedNever();
         builder.Property(w => w.WorkflowKey).HasMaxLength(100).IsRequired();
+        builder.Property(w => w.NodeId).HasMaxLength(64);
         builder.Property(w => w.ConnectionKey).HasMaxLength(64).IsRequired();
         builder.Property(w => w.LastCode).HasMaxLength(64);
     }

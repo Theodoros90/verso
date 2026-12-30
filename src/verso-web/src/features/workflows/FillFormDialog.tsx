@@ -70,7 +70,7 @@ export function FillFormDialog({
     }
   }
 
-  const upload: UploadFile = (field, file) => uploadFormFile(workflowKey, field.section ? `${field.section}.${field.path}` : field.path, file)
+  const upload: UploadFile = (field, file) => uploadFormFile(workflowKey, form.start, field.section ? `${field.section}.${field.path}` : field.path, file)
   const locked = busy || result !== null
 
   return (

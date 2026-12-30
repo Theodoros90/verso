@@ -42,8 +42,9 @@ public sealed partial class ScheduledTriggerPolling(
     public async Task<ScheduledPassResult> RunOnceAsync(CancellationToken ct)
     {
         int fired = 0, started = 0, failed = 0;
-        foreach (var (workflowId, workflowKey, settings) in await ScheduledWorkflowsAsync(ct))
+        foreach (var step in await ScheduledWorkflowsAsync(ct))
         {
+            var (workflowId, workflowKey, nodeId, settings, _) = step;
             ct.ThrowIfCancellationRequested();
             db.ChangeTracker.Clear();
             var schedule = CronSchedule.Parse(settings.Cron).Schedule;
@@ -54,7 +55,7 @@ public sealed partial class ScheduledTriggerPolling(
                 continue;
             }
 
-            if (await TryTakeFireAsync(workflowId, workflowKey, settings, schedule, zone, ct) is not { } firedFor)
+            if (await TryTakeFireAsync(workflowId, nodeId, workflowKey, settings, schedule, zone, ct) is not { } firedFor)
             {
                 continue; // not due, or another Worker has it
             }
@@ -63,7 +64,7 @@ public sealed partial class ScheduledTriggerPolling(
             string? failure = null;
             try
             {
-                if (await StartRunAsync(workflowId, workflowKey, settings, firedFor, ct))
+                if (await StartRunAsync(step, firedFor, ct))
                 {
                     started++;
                 }
@@ -84,7 +85,7 @@ public sealed partial class ScheduledTriggerPolling(
                 LogFireFailed(_logger, workflowKey, failure);
             }
 
-            await FinishFireAsync(workflowId, workflowKey, schedule, zone, firedFor, failure);
+            await FinishFireAsync(workflowId, nodeId, workflowKey, schedule, zone, firedFor, failure);
         }
 
         return new ScheduledPassResult(fired, started, failed);
@@ -96,40 +97,21 @@ public sealed partial class ScheduledTriggerPolling(
     }
 
     /// <summary>Active workflows whose latest published version starts with an enabled Scheduled trigger.</summary>
-    private async Task<List<(Guid WorkflowId, string WorkflowKey, ScheduledTriggerSettings Settings)>> ScheduledWorkflowsAsync(CancellationToken ct)
-    {
-        var marker = $"\"{NodeCatalog.ScheduledTrigger}\"";
-        var latest = await db.WorkflowVersions.AsNoTracking()
-            .Where(v => v.Status == WorkflowVersionStatus.Published
-                        && v.VersionNumber == db.WorkflowVersions.Where(o => o.WorkflowId == v.WorkflowId && o.Status == WorkflowVersionStatus.Published).Max(o => o.VersionNumber)
-                        && v.Definition.Contains(marker))
-            .Join(db.Workflows.AsNoTracking().Where(w => w.IsActive), v => v.WorkflowId, w => w.Id, (v, w) => new { v.WorkflowId, w.Key, v.Definition })
-            .ToListAsync(ct);
-
-        var result = new List<(Guid, string, ScheduledTriggerSettings)>();
-        foreach (var row in latest)
-        {
-            if (ScheduledTriggerNodes.StartStep(row.Definition) is { } node && ScheduledTriggerSettings.Parse(node.Config) is { } settings)
-            {
-                result.Add((row.WorkflowId, row.Key, settings));
-            }
-        }
-
-        return result;
-    }
+    private Task<List<InputStep<ScheduledTriggerSettings>>> ScheduledWorkflowsAsync(CancellationToken ct) =>
+        InputSteps.FindAsync(db, NodeCatalog.ScheduledTrigger, ScheduledTriggerSettings.Parse, ct);
 
     /// <summary>
     /// Creates the watch row when missing (first fire: the next scheduled time after now), reschedules it when the published schedule changed or a
     /// time was missed, then takes the fire with one conditional update: due, and not held by another Worker. Returns the scheduled time to fire for.
     /// </summary>
     private async Task<DateTimeOffset?> TryTakeFireAsync(
-        Guid workflowId, string workflowKey, ScheduledTriggerSettings settings, CronSchedule schedule, TimeZoneInfo zone, CancellationToken ct)
+        Guid workflowId, string nodeId, string workflowKey, ScheduledTriggerSettings settings, CronSchedule schedule, TimeZoneInfo zone, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
-        var watch = await db.ScheduleWatches.SingleOrDefaultAsync(w => w.WorkflowId == workflowId, ct);
+        var watch = await db.ScheduleWatches.SingleOrDefaultAsync(w => w.WorkflowId == workflowId && w.NodeId == nodeId, ct);
         if (watch is null)
         {
-            db.ScheduleWatches.Add(ScheduleWatch.Start(workflowId, workflowKey, settings.Schedule, schedule.Next(now, zone)));
+            db.ScheduleWatches.Add(ScheduleWatch.Start(workflowId, nodeId, workflowKey, settings.Schedule, schedule.Next(now, zone)));
             await SaveIgnoringRaceAsync(ct);
             return null; // the first fire waits for the first scheduled time
         }
@@ -147,7 +129,7 @@ public sealed partial class ScheduledTriggerPolling(
         db.ChangeTracker.Clear();
         var lockedUntil = now + options.Lease;
         var taken = await db.ScheduleWatches
-            .Where(w => w.WorkflowId == workflowId && w.NextDueAt != null && w.NextDueAt <= now && (w.LockedUntil == null || w.LockedUntil < now))
+            .Where(w => w.WorkflowId == workflowId && w.NodeId == nodeId && w.NextDueAt != null && w.NextDueAt <= now && (w.LockedUntil == null || w.LockedUntil < now))
             .ExecuteUpdateAsync(s => s.SetProperty(w => w.LockedUntil, lockedUntil), ct);
         return taken == 1 ? firedFor : null;
     }
@@ -166,10 +148,10 @@ public sealed partial class ScheduledTriggerPolling(
         db.ChangeTracker.Clear();
     }
 
-    private async Task FinishFireAsync(Guid workflowId, string workflowKey, CronSchedule schedule, TimeZoneInfo zone, DateTimeOffset firedFor, string? failure)
+    private async Task FinishFireAsync(Guid workflowId, string nodeId, string workflowKey, CronSchedule schedule, TimeZoneInfo zone, DateTimeOffset firedFor, string? failure)
     {
         db.ChangeTracker.Clear(); // a failed save above must not be retried here
-        var watch = await db.ScheduleWatches.SingleAsync(w => w.WorkflowId == workflowId, CancellationToken.None);
+        var watch = await db.ScheduleWatches.SingleAsync(w => w.WorkflowId == workflowId && w.NodeId == nodeId, CancellationToken.None);
         var now = clock.GetUtcNow();
         var next = schedule.Next(now, zone);
         if (failure is null)
@@ -185,8 +167,9 @@ public sealed partial class ScheduledTriggerPolling(
     }
 
     /// <summary>Starts the run for a scheduled time. False when another Worker (or an earlier try) already started it: that run stands.</summary>
-    private async Task<bool> StartRunAsync(Guid workflowId, string workflowKey, ScheduledTriggerSettings settings, DateTimeOffset firedFor, CancellationToken ct)
+    private async Task<bool> StartRunAsync(InputStep<ScheduledTriggerSettings> step, DateTimeOffset firedFor, CancellationToken ct)
     {
+        var (workflowId, workflowKey, nodeId, settings, siblings) = step;
         var (data, _) = ScheduledTriggerSettings.ParseData(settings.Data);
         if (data is null)
         {
@@ -209,11 +192,16 @@ public sealed partial class ScheduledTriggerPolling(
 
         using var document = JsonDocument.Parse(text);
         var runKey = ScheduledTriggerKeys.RunKey(firedFor);
+        if (siblings.Count > 0)
+        {
+            runKey = InputRunKeys.ForStep(runKey, nodeId); // two schedules can come due in the same minute; each starts its own run (ADR 0095)
+        }
+
         var executions = new ExecutionService(db, jobs, _actor, clock, loggers.CreateLogger<ExecutionService>());
         Result<Submission> submitted;
         try
         {
-            submitted = await executions.SubmitAsync(workflowKey, runKey, runKey[ScheduledTriggerKeys.RunKeyPrefix.Length..], new SubmitExecutionRequest(document.RootElement), ct, startType: NodeCatalog.ScheduledTrigger);
+            submitted = await executions.SubmitAsync(workflowKey, runKey, runKey[ScheduledTriggerKeys.RunKeyPrefix.Length..], new SubmitExecutionRequest(document.RootElement), ct, startType: NodeCatalog.ScheduledTrigger, startNode: nodeId);
         }
         catch (DbUpdateException)
         {

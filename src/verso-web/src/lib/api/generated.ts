@@ -771,6 +771,7 @@ export interface ManualRunDto {
   ask: string | null
   field: string
   start: string
+  title: string
 }
 
 export interface MappingSuggestionDto {
@@ -1587,6 +1588,11 @@ export interface UpdateSharedImageRequest {
   dataUri: string | null
 }
 
+export interface UploadInputDto {
+  title: string
+  start: string
+}
+
 export interface UploadSettingsDto {
   accept: string[]
   maxBytes: number
@@ -1673,9 +1679,9 @@ export interface WorkflowSummaryDto {
   hasDraft: boolean
   updatedAt: string
   isActive: boolean
-  acceptsUpload: boolean
-  manualRun: null | ManualRunDto
-  form: null | FormRunDto
+  uploads: UploadInputDto[]
+  manualRuns: ManualRunDto[]
+  forms: FormRunDto[]
 }
 
 export interface WorkflowValidationDto {

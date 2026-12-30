@@ -96,6 +96,23 @@ public sealed class ScheduledTriggerTests : IDisposable
         Assert.DoesNotContain("monthly", started, StringComparison.Ordinal); // the starting data is never audited
     }
 
+    /// <summary>ADR 0095: two schedules due in the same minute both run, each from its own step.</summary>
+    [Fact]
+    public async Task Two_schedules_due_in_the_same_minute_both_start_a_run()
+    {
+        var workflowKey = await _kit.PublishWithInputsAsync(
+            ExecutionTestKit.As(Trigger(data: """{ "report": "a" }"""), "first"), ExecutionTestKit.As(Trigger(data: """{ "report": "b" }"""), "second"));
+
+        await PassAsync();
+        await PassAsync(TimeSpan.FromMinutes(2));
+        await PassAsync(TimeSpan.FromMinutes(2));
+
+        var starts = await _kit.StartsAsync(workflowKey, "scheduled-trigger");
+        Assert.Equal(["first", "second"], starts.Select(s => s.NodeId));
+        Assert.Equal(2, starts.Select(s => s.Key).Distinct().Count());
+        Assert.Equal(["a", "b"], (await RunsAsync(workflowKey)).Select(r => JsonDocument.Parse(r.InputPayload).RootElement.GetProperty("report").GetString()).Order());
+    }
+
     [Fact]
     public async Task The_same_time_never_starts_a_second_run()
     {

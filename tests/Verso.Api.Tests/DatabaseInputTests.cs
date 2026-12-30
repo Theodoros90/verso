@@ -124,6 +124,29 @@ public sealed class DatabaseInputTests : IDisposable
         Assert.Contains("\"First\"", runs[0].InputPayload, StringComparison.Ordinal); // the first run keeps the values it started with
     }
 
+    /// <summary>ADR 0095: two queries of one workflow poll on their own; the same key value in both is a row of each.</summary>
+    [Fact]
+    public async Task Two_database_inputs_each_start_a_run_for_the_same_key_and_never_again()
+    {
+        var connection = UniqueConnection();
+        var workflowKey = await _kit.PublishWithInputsAsync(
+            ExecutionTestKit.As(Trigger(connection, sql: "SELECT id, name FROM customers"), "customers"),
+            ExecutionTestKit.As(Trigger(connection, sql: "SELECT id, name FROM suppliers"), "suppliers"));
+        var query = new FakeDatabaseQuery { Rows = [FakeDatabaseQuery.Row(("id", 5), ("name", "Synthetic"))] };
+
+        await PollAsync(query);
+        await PollAsync(query, TimeSpan.FromMinutes(2));
+        await PollAsync(query, TimeSpan.FromMinutes(4)); // the same rows again: nothing new for either step
+
+        Assert.Equal(4, Calls(query, connection));
+        var starts = await _kit.StartsAsync(workflowKey, "database-query");
+        Assert.Equal(["customers", "suppliers"], starts.Select(s => s.NodeId));
+        var plain = DatabaseInputKeys.RunKey(connection, "id", "5");
+        Assert.Contains(starts, s => s.Key == plain);
+        Assert.All(starts, s => Assert.StartsWith(plain, s.Key, StringComparison.Ordinal));
+        Assert.Equal(2, starts.Select(s => s.Key).Distinct().Count());
+    }
+
     [Fact]
     public async Task Rows_without_a_usable_key_are_skipped_and_audited_by_count_and_reason_only()
     {

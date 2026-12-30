@@ -9,7 +9,7 @@ import { setSession } from '@/lib/auth'
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
 const summary = (over: Record<string, unknown>) => ({
-  id: 'w1', key: 'invoice-standard', name: 'Invoice standard', latestPublishedVersion: 1, hasDraft: false, updatedAt: '2026-11-09T08:00:00Z', isActive: true, ...over,
+  id: 'w1', key: 'invoice-standard', name: 'Invoice standard', latestPublishedVersion: 1, hasDraft: false, updatedAt: '2026-11-09T08:00:00Z', isActive: true, manualRuns: [], forms: [], uploads: [], ...over,
 })
 
 /** A tiny in-memory API: the lists reflect the state changes the page makes. */
@@ -282,7 +282,7 @@ describe('Workflow list: delete (ADR 0057)', () => {
 
 describe('Workflow list: upload action', () => {
   it('shows_upload_action_only_for_workflows_that_accept_uploads_and_hides_it_for_viewers', async () => {
-    stubApi([summary({ acceptsUpload: true }), summary({ id: 'w2', key: 'other', name: 'Other flow', acceptsUpload: false })])
+    stubApi([summary({ uploads: [{ title: 'File upload', start: 'upload' }] }), summary({ id: 'w2', key: 'other', name: 'Other flow', uploads: [] })])
     open()
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Actions for Invoice standard' }))
@@ -295,7 +295,7 @@ describe('Workflow list: upload action', () => {
 
   it('hides the upload action from a viewer', async () => {
     roleSession('dev.viewer', {})
-    stubApi([summary({ acceptsUpload: true })])
+    stubApi([summary({ uploads: [{ title: 'File upload', start: 'upload' }] })])
     open()
     await screen.findByRole('link', { name: /Invoice standard/ })
     expect(screen.queryByRole('button', { name: /Actions for/ })).not.toBeInTheDocument()
@@ -303,7 +303,7 @@ describe('Workflow list: upload action', () => {
 
   it('gives an operator the upload action and nothing that changes the workflow', async () => {
     roleSession('dev.operator', { operate: true })
-    stubApi([summary({ acceptsUpload: true })])
+    stubApi([summary({ uploads: [{ title: 'File upload', start: 'upload' }] })])
     open()
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Actions for Invoice standard' }))
@@ -317,8 +317,8 @@ describe('Workflow list: run action', () => {
   it('gives an operator Run… only on workflows that start with a Manual trigger, and opens the run dialog', async () => {
     roleSession('dev.operator', { operate: true })
     stubApi([
-      summary({ manualRun: { ask: 'Invoice number', field: 'invoice.number' } }),
-      summary({ id: 'w2', key: 'other', name: 'Other flow', manualRun: null, acceptsUpload: true }),
+      summary({ manualRuns: [{ ask: 'Invoice number', field: 'invoice.number', start: 'manual', title: 'By hand' }] }),
+      summary({ id: 'w2', key: 'other', name: 'Other flow', manualRuns: [], uploads: [{ title: 'File upload', start: 'upload' }] }),
     ])
     open()
     const user = userEvent.setup()
@@ -336,8 +336,8 @@ describe('Workflow list: run action', () => {
   it('gives an operator Fill in form… only on workflows that start with a form, and opens the form', async () => {
     roleSession('dev.operator', { operate: true })
     stubApi([
-      summary({ form: { name: 'Invoice request', fields: [{ label: 'Invoice number', path: 'invoice.number', type: 'text', required: true, options: [] }] } }),
-      summary({ id: 'w2', key: 'other', name: 'Other flow', form: null, acceptsUpload: true }),
+      summary({ forms: [{ name: 'Invoice request', start: 'form', fields: [{ label: 'Invoice number', path: 'invoice.number', type: 'text', required: true, options: [] }] }] }),
+      summary({ id: 'w2', key: 'other', name: 'Other flow', forms: [], uploads: [{ title: 'File upload', start: 'upload' }] }),
     ])
     open()
     const user = userEvent.setup()
@@ -352,9 +352,29 @@ describe('Workflow list: run action', () => {
     expect(screen.queryByRole('menuitem', { name: 'Fill in form…' })).not.toBeInTheDocument()
   })
 
+  it('names each step when a workflow has several of one kind (ADR 0095)', async () => {
+    roleSession('dev.operator', { operate: true })
+    stubApi([
+      summary({
+        manualRuns: [
+          { ask: 'Invoice number', field: 'invoice.number', start: 'one', title: 'By invoice' },
+          { ask: 'Customer number', field: 'customer.id', start: 'two', title: 'By customer' },
+        ],
+        uploads: [{ title: 'File upload', start: 'upload' }],
+      }),
+    ])
+    open()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Actions for Invoice standard' }))
+    expect(await screen.findByRole('menuitem', { name: 'Run: By invoice…' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Upload file…' })).toBeInTheDocument() // the only one of its kind keeps the short name
+    await user.click(screen.getByRole('menuitem', { name: 'Run: By customer…' }))
+    expect(await screen.findByLabelText('Customer number')).toBeInTheDocument()
+  })
+
   it('hides Run… from a viewer', async () => {
     roleSession('dev.viewer', {})
-    stubApi([summary({ manualRun: { ask: null, field: 'input' } })])
+    stubApi([summary({ manualRuns: [{ ask: null, field: 'input', start: 'manual', title: 'By hand' }] })])
     open()
     await screen.findByRole('link', { name: /Invoice standard/ })
     expect(screen.queryByRole('button', { name: /Actions for/ })).not.toBeInTheDocument()

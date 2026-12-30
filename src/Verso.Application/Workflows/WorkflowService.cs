@@ -26,14 +26,16 @@ public sealed record ValidateWorkflowRequest(JsonElement? Definition);
 public sealed record TestRunDefinition(Guid WorkflowId, string WorkflowKey, Guid VersionId, string Definition, ParsedDefinition Parsed);
 
 /// <summary>
-/// <see cref="AcceptsUpload"/>: the workflow is active and its latest published version starts with a File upload step for signed-in staff (ADR 0023).
-/// <see cref="ManualRun"/>: what the Run button asks for, when the workflow is active and its latest published version starts with a Manual trigger; null otherwise.
-/// <see cref="Form"/>: the form the Fill in form… dialog shows, when the workflow is active and its latest published version starts with a Form submission
-/// step for signed-in staff that has fields (ADR 0043); null otherwise.
+/// What people can start by hand, one entry per input step of the latest published version (a workflow may have several of each, ADR 0095); empty for an
+/// inactive workflow. <see cref="Uploads"/>: its File upload steps for signed-in staff (ADR 0023). <see cref="ManualRuns"/>: what the Run button asks for,
+/// per Manual trigger. <see cref="Forms"/>: the form the Fill in form… dialog shows, per Form submission step for signed-in staff that has fields (ADR 0043).
 /// </summary>
 public sealed record WorkflowSummaryDto(
-    Guid Id, string Key, string Name, int? LatestPublishedVersion, bool HasDraft, DateTimeOffset UpdatedAt, bool IsActive, bool AcceptsUpload,
-    ManualRunDto? ManualRun, FormRunDto? Form);
+    Guid Id, string Key, string Name, int? LatestPublishedVersion, bool HasDraft, DateTimeOffset UpdatedAt, bool IsActive,
+    IReadOnlyList<UploadInputDto> Uploads, IReadOnlyList<ManualRunDto> ManualRuns, IReadOnlyList<FormRunDto> Forms);
+
+/// <summary>A File upload step a person can upload to: its title and its node id, sent as <c>start</c> with the upload (ADR 0095).</summary>
+public sealed record UploadInputDto(string Title, string Start);
 
 public sealed record WorkflowDto(
     Guid Id, string Key, string Name, string? Description, DateTimeOffset CreatedAt, string CreatedBy, int? LatestPublishedVersion, Guid? DraftVersionId,
@@ -181,9 +183,9 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
             .ToListAsync(ct);
         return new PageResult<WorkflowSummaryDto>(
             [.. rows.Select(r => new WorkflowSummaryDto(r.Id, r.Key, r.Name, r.LatestPublished, r.HasDraft, r.UpdatedAt, r.IsActive,
-                AcceptsUpload: r.IsActive && r.StartDefinition is not null && Uploads.UploadService.StartsWithStaffUpload(r.StartDefinition),
-                ManualRun: r.IsActive && r.StartDefinition is not null ? ManualRunStep.Read(r.StartDefinition) : null,
-                Form: r.IsActive && r.StartDefinition is not null ? FormRunStep.Read(r.StartDefinition) : null))],
+                Uploads: r.IsActive && r.StartDefinition is not null ? Verso.Application.Uploads.UploadService.StaffUploads(r.StartDefinition) : [],
+                ManualRuns: r.IsActive && r.StartDefinition is not null ? ManualRunStep.Read(r.StartDefinition) : [],
+                Forms: r.IsActive && r.StartDefinition is not null ? FormRunStep.ReadStaff(r.StartDefinition) : []))],
             page, pageSize, total);
     }
 
