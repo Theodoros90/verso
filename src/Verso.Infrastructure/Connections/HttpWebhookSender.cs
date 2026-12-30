@@ -23,7 +23,7 @@ public sealed class HttpWebhookSender(Func<HttpMessageHandler>? handlerFactory =
         WebhookSendResult Failed(string code, int? status = null) => new(code, status, clock.ElapsedMilliseconds);
 
         if (HttpApiFetchSender.TryBuildUri(settings, new ApiFetchRequest("", request.Path, [], 0, request.Timeout)) is not { } uri
-            || (settings.AuthType == ApiAuthTypes.OAuthClientCredentials && !HttpApiFetchSender.IsPlainHttps(settings.TokenUrl)))
+            || (ApiAuthTypes.UsesTokenEndpoint(settings.AuthType) && !HttpApiFetchSender.IsPlainHttps(settings.TokenUrl)))
         {
             return Failed("api.bad_request");
         }
@@ -36,7 +36,7 @@ public sealed class HttpWebhookSender(Func<HttpMessageHandler>? handlerFactory =
         try
         {
             string? bearer = null;
-            if (settings.AuthType == ApiAuthTypes.OAuthClientCredentials && (bearer = await ApiHttp.RequestTokenAsync(http, settings, deadline.Token)) is null)
+            if (ApiAuthTypes.UsesTokenEndpoint(settings.AuthType) && (bearer = await ApiHttp.RequestTokenAsync(http, settings, deadline.Token)) is null)
             {
                 return Failed("api.token_failed");
             }

@@ -253,6 +253,66 @@ public sealed class ApiFetchTests(MigratedDatabaseFixture fixture)
         Assert.DoesNotContain("the-token", JsonSerializer.Serialize(result), StringComparison.Ordinal);
     }
 
+    /// <summary>ADR 0096: a statement signed with the certificate's key instead of a client secret, and one token for the requests of one poll.</summary>
+    [Fact]
+    public async Task Auth_certificate_sends_a_signed_statement_and_one_token_serves_a_whole_poll()
+    {
+        const string tokenUrl = "https://auth.fetch-host.example/token";
+        using var rsa = System.Security.Cryptography.RSA.Create(3072);
+        var settings = new ApiConnectionSettings(BaseUrl, "/status", "OAuthCertificate", "client-1", rsa.ExportPkcs8PrivateKeyPem(), tokenUrl, "rest_webservices, restlets", TimeSpan.FromSeconds(5)) { CertificateId = "cert-1" };
+        var handler = new FakeHandler((request, _) => Task.FromResult(request.Method == HttpMethod.Post ? Json("{\"access_token\":\"the-token\"}") : Json()));
+        var sender = new HttpApiFetchSender(() => handler);
+        var request = Request("any") with { Token = new ApiTokenHolder() };
+
+        Assert.True((await sender.SendAsync(settings, request, CancellationToken.None)).Found);
+        Assert.True((await sender.SendAsync(settings, request, CancellationToken.None)).Found);
+
+        Assert.Equal([HttpMethod.Post, HttpMethod.Get, HttpMethod.Get], handler.Requests.Select(r => r.Method));
+        Assert.Equal(tokenUrl, handler.Uris[0]);
+        Assert.Null(handler.Requests[0].Headers.Authorization);
+        Assert.All(handler.Requests.Skip(1), r => Assert.Equal("Bearer the-token", r.Headers.Authorization!.ToString()));
+
+        var form = handler.Bodies[0].Split('&').Select(p => p.Split('=')).ToDictionary(p => p[0], p => Uri.UnescapeDataString(p[1]));
+        Assert.Equal("client_credentials", form["grant_type"]);
+        Assert.Equal("urn:ietf:params:oauth:client-assertion-type:jwt-bearer", form["client_assertion_type"]);
+        var parts = form["client_assertion"].Split('.');
+        Assert.True(rsa.VerifyData(Encoding.ASCII.GetBytes($"{parts[0]}.{parts[1]}"), FromBase64Url(parts[2]), System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pss));
+        using var header = JsonDocument.Parse(FromBase64Url(parts[0]));
+        using var claims = JsonDocument.Parse(FromBase64Url(parts[1]));
+        Assert.Equal("PS256", header.RootElement.GetProperty("alg").GetString());
+        Assert.Equal("cert-1", header.RootElement.GetProperty("kid").GetString());
+        Assert.Equal("client-1", claims.RootElement.GetProperty("iss").GetString());
+        Assert.Equal(tokenUrl, claims.RootElement.GetProperty("aud").GetString());
+        Assert.Equal(["rest_webservices", "restlets"], claims.RootElement.GetProperty("scope").EnumerateArray().Select(s => s.GetString()!));
+        Assert.Equal(300, claims.RootElement.GetProperty("exp").GetInt64() - claims.RootElement.GetProperty("iat").GetInt64());
+
+        static byte[] FromBase64Url(string text) => Convert.FromBase64String(text.Replace('-', '+').Replace('_', '/').PadRight((text.Length + 3) / 4 * 4, '='));
+    }
+
+    /// <summary>ADR 0096: a scheduled read needs the connection's switch, checked before the secret is decrypted; Fetch from API is not affected.</summary>
+    [Fact]
+    public async Task A_scheduled_read_needs_the_reading_switch()
+    {
+        var key = await CreateConnectionAsync("Bearer", secret: Secret);
+        var sender = new RecordingSender();
+        var otherKey = new AesGcmSecretProtector(AesGcmSecretProtector.GenerateKey()); // decrypting with it would fail as secret_unreadable
+
+        var refused = await RunAsync(Request(key) with { Scheduled = true }, sender, protector: otherKey);
+        Assert.Equal("api.reading_not_allowed", refused.Code);
+        Assert.False(refused.Retryable);
+        Assert.Empty(sender.Seen);
+        Assert.True((await RunAsync(Request(key), sender)).Ok);
+
+        using (var scope = fixture.Factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<IVersoDbContext>();
+            db.ApiConnections.Single(c => c.Key == key).SetAllowReading(true, "tests", DateTimeOffset.UtcNow);
+            await db.SaveChangesAsync(CancellationToken.None);
+        }
+
+        Assert.True((await RunAsync(Request(key) with { Scheduled = true }, sender)).Ok);
+    }
+
     [Fact]
     public async Task Auth_oauth_token_endpoint_failing_is_token_failed_and_the_api_is_never_called()
     {

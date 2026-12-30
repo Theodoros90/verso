@@ -17,7 +17,7 @@ public sealed class HttpSoapSender(Func<HttpMessageHandler>? handlerFactory = nu
     {
         var clock = Stopwatch.StartNew();
         if (HttpApiFetchSender.TryBuildUri(settings, new ApiFetchRequest(request.ConnectionKey, request.Path, [], request.MaxResponseBytes, request.Timeout)) is not { } uri
-            || (settings.AuthType == ApiAuthTypes.OAuthClientCredentials && !HttpApiFetchSender.IsPlainHttps(settings.TokenUrl)))
+            || (ApiAuthTypes.UsesTokenEndpoint(settings.AuthType) && !HttpApiFetchSender.IsPlainHttps(settings.TokenUrl)))
         {
             return SoapCallResult.NotDone("api.bad_request");
         }
@@ -31,7 +31,7 @@ public sealed class HttpSoapSender(Func<HttpMessageHandler>? handlerFactory = nu
         http.DefaultRequestHeaders.UserAgent.ParseAdd("Verso-soap/1.0");
 
         string? bearer = null;
-        if (settings.AuthType == ApiAuthTypes.OAuthClientCredentials)
+        if (ApiAuthTypes.UsesTokenEndpoint(settings.AuthType))
         {
             try
             {

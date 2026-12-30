@@ -22,6 +22,13 @@ import { SftpConnectionSelect } from './SftpConnectionSelect'
 import { SignatureConnectionSelect } from './SignatureConnectionSelect'
 import { SmsConnectionSelect } from './SmsConnectionSelect'
 
+interface ShowWhen {
+  field: string
+  equals?: string | boolean
+  notEquals?: string
+  filled?: boolean
+}
+
 /** The JSON Schema subset the node catalog uses (see ConfigSchemaValidator on the server), plus designer hints. */
 export interface FieldSchema {
   type: 'object' | 'array' | 'string' | 'boolean' | 'integer'
@@ -46,7 +53,7 @@ export interface FieldSchema {
   'x-for-checks'?: boolean
   /** Only AI connections inside the bank can be chosen (Redact data, ADR 0094). */
   'x-local-only'?: boolean
-  /** An SFTP connection the step reads files through (SFTP folder input, ADR 0044): its reading switch must be on. */
+  /** An SFTP connection the step reads files through (SFTP folder input, ADR 0044), or an API connection it reads records through (ERP connector, ADR 0096): its reading switch must be on. */
   'x-requires-reading'?: boolean
   /** An FTPS connection the step uploads through (Upload to FTPS, ADR 0080): its uploads switch must be on. Without it, the step reads. */
   'x-requires-uploads'?: boolean
@@ -57,8 +64,8 @@ export interface FieldSchema {
   'x-allow-none'?: boolean
   /** On a SQL field: the statement may not use @parameters (it runs before any run data exists, ADR 0025). */
   'x-no-parameters'?: boolean
-  /** Shown only while another setting of the same step (or of the same list row) has this value (`equals`), any other value (`notEquals`), or is filled in / left empty (`filled`). */
-  'x-showWhen'?: { field: string; equals?: string | boolean; notEquals?: string; filled?: boolean }
+  /** Shown only while another setting of the same step (or of the same list row) has this value (`equals`), any other value (`notEquals`), or is filled in / left empty (`filled`). A list: every rule must hold. */
+  'x-showWhen'?: ShowWhen | ShowWhen[]
   maxItems?: number
   maxLength?: number
   minimum?: number
@@ -145,6 +152,7 @@ export function SchemaForm({
 
 function shown(rule: FieldSchema['x-showWhen'], value: Value, properties: Record<string, FieldSchema>): boolean {
   if (!rule) return true
+  if (Array.isArray(rule)) return rule.every((r) => shown(r, value, properties))
   if (!shown(properties[rule.field]?.['x-showWhen'], value, properties)) return false // a setting of a hidden choice is hidden with it
   const other = value[rule.field] ?? properties[rule.field]?.default // a step saved before the setting existed has its default
   if (rule.filled !== undefined)
@@ -407,6 +415,7 @@ function StringInput({
         allowNone={field['x-allow-none'] === true}
         requiresSending={field['x-requires-sending'] === true}
         requiresModifying={field['x-requires-sending'] === true && typeof parent.method === 'string' && parent.method !== 'POST'}
+        requiresReading={field['x-requires-reading'] === true}
         value={value}
         onChange={(v) => onChange(v, path)}
       />

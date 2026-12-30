@@ -157,6 +157,22 @@ public static class DependencyInjection
         services.AddSingleton(input);
         services.AddScoped<Application.Ingestion.DatabasePolling>();
 
+        // The ERP connector's scheduled poll (ADR 0096, section ErpInput): retry interval after a failed poll and the poll lease.
+        var erpSection = configuration.GetSection(Application.Ingestion.ErpInputOptions.Section);
+        var erp = new Application.Ingestion.ErpInputOptions();
+        if (TimeSpan.TryParse(erpSection[nameof(erp.RetryInterval)], CultureInfo.InvariantCulture, out var erpRetry) && erpRetry > TimeSpan.Zero)
+        {
+            erp.RetryInterval = erpRetry;
+        }
+
+        if (TimeSpan.TryParse(erpSection[nameof(erp.Lease)], CultureInfo.InvariantCulture, out var erpLease) && erpLease > TimeSpan.Zero)
+        {
+            erp.Lease = erpLease;
+        }
+
+        services.AddSingleton(erp);
+        services.AddScoped<Application.Ingestion.ErpPolling>();
+
         // The Scheduled trigger (ADR 0026, section ScheduledTrigger): retry interval after a run could not be started, and the lease.
         var scheduleSection = configuration.GetSection(Application.Ingestion.ScheduledTriggerOptions.Section);
         var schedule = new Application.Ingestion.ScheduledTriggerOptions();

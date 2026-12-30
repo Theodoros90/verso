@@ -21,7 +21,7 @@ internal static class ApiConnectionResolver
 
         // A stored address the save rules would refuse is never used, whatever AllowedHosts says.
         if (!ApiUrls.IsValidBaseUrl(connection.BaseUrl)
-            || (connection.AuthType == ApiAuthTypes.OAuthClientCredentials && !ApiUrls.IsValidTokenUrl(connection.TokenUrl)))
+            || (ApiAuthTypes.UsesTokenEndpoint(connection.AuthType) && !ApiUrls.IsValidTokenUrl(connection.TokenUrl)))
         {
             return (null, "api.bad_request");
         }
@@ -42,7 +42,7 @@ internal static class ApiConnectionResolver
             }
         }
 
-        return (new ApiConnectionSettings(connection.BaseUrl, connection.TestPath, connection.AuthType, connection.AuthName, secret, connection.TokenUrl, connection.Scope, timeout), null);
+        return (new ApiConnectionSettings(connection.BaseUrl, connection.TestPath, connection.AuthType, connection.AuthName, secret, connection.TokenUrl, connection.Scope, timeout) { CertificateId = connection.CertificateId }, null);
     }
 
     private static bool HostsAllowed(ApiConnectionOptions options, ApiConnection connection)
@@ -52,8 +52,8 @@ internal static class ApiConnectionResolver
             return true;
         }
 
-        var hosts = new[] { ApiUrls.HostOf(connection.BaseUrl), connection.AuthType == ApiAuthTypes.OAuthClientCredentials ? ApiUrls.HostOf(connection.TokenUrl) : null };
-        if (connection.AuthType == ApiAuthTypes.OAuthClientCredentials && hosts[1] is null)
+        var hosts = new[] { ApiUrls.HostOf(connection.BaseUrl), ApiAuthTypes.UsesTokenEndpoint(connection.AuthType) ? ApiUrls.HostOf(connection.TokenUrl) : null };
+        if (ApiAuthTypes.UsesTokenEndpoint(connection.AuthType) && hosts[1] is null)
         {
             return false; // OAuth without a valid token address: nothing to allow
         }

@@ -93,6 +93,19 @@ describe('ApiConnectionSelect', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it('with requiresReading warns when the chosen connection may not be read on a schedule', async () => {
+    stubOptions([
+      { key: 'off', name: 'Off', host: 'a.example.test', allowsReading: false },
+      { key: 'on', name: 'On', host: 'b.example.test', allowsReading: true },
+    ])
+    const { rerender } = render(<ApiConnectionSelect aria-label="API connection" value="off" onChange={() => {}} allowNone requiresReading />)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Reading on a schedule is switched off/)
+    expect(screen.getByRole('option', { name: 'Off (a.example.test), reading off' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'None (simulated: nothing is read)' })).toBeInTheDocument()
+    rerender(<ApiConnectionSelect aria-label="API connection" value="on" onChange={() => {}} allowNone requiresReading />)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('cancels the request when it is removed before the answer arrives', async () => {
     const fetchMock = vi.fn((_url: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))))
     vi.stubGlobal('fetch', fetchMock)

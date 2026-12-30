@@ -25,6 +25,8 @@ const connection = (over: Partial<ApiConnectionDto> = {}): ApiConnectionDto => (
   updatedBy: 'dev.admin',
   allowSending: false,
   allowModifying: false,
+  certificateId: '',
+  allowReading: false,
   ...over,
 })
 
@@ -57,7 +59,7 @@ function apiApi(initial: ApiConnectionDto[], fail?: () => Response | undefined, 
     const failure = fail?.()
     if (failure) return failure
     if (method === 'POST') {
-      const created = connection({ id: `a-${items.length + 1}`, key: String(body.key), name: String(body.name), baseUrl: String(body.baseUrl), testPath: String(body.testPath), authType: String(body.authType), hasSecret: !!body.secret, allowSending: body.allowSending === true, allowModifying: body.allowModifying === true })
+      const created = connection({ id: `a-${items.length + 1}`, key: String(body.key), name: String(body.name), baseUrl: String(body.baseUrl), testPath: String(body.testPath), authType: String(body.authType), hasSecret: !!body.secret, allowSending: body.allowSending === true, allowModifying: body.allowModifying === true, allowReading: body.allowReading === true })
       items.push(created)
       return json(created, 201)
     }
@@ -68,6 +70,7 @@ function apiApi(initial: ApiConnectionDto[], fail?: () => Response | undefined, 
       hasSecret: body.clearSecret || body.authType === 'None' ? false : body.secret ? true : c.hasSecret,
       allowSending: typeof body.allowSending === 'boolean' ? body.allowSending : c.allowSending,
       allowModifying: typeof body.allowModifying === 'boolean' ? body.allowModifying : c.allowModifying,
+      allowReading: typeof body.allowReading === 'boolean' ? body.allowReading : c.allowReading,
     })
     return json(c)
   }
@@ -345,6 +348,46 @@ describe('API connections (real HTTP APIs in the Connections tab)', () => {
       await within(drawer).findByText('Settings saved for Frankfurter.')
       expect(api.bodies[0]).toMatchObject({ allowSending: false, allowModifying: false })
     })
+  })
+
+  it('reading on a schedule is its own switch, asked first, and shown on the card (ADR 0096)', async () => {
+    const api = apiApi([connection()])
+    const drawer = await openConfiguration('Connections', api.handler)
+    await userEvent.click(await within(drawer).findByRole('button', { name: 'Configure Frankfurter' }))
+    const dialog = screen.getByRole('dialog', { name: 'Frankfurter' })
+    const toggle = within(dialog).getByRole('switch', { name: 'Allow workflows to read records on a schedule' })
+
+    await userEvent.click(toggle)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Keep reading off' }))
+    expect(toggle).not.toBeChecked()
+    await userEvent.click(toggle)
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Allow reading' }))
+    expect(toggle).toBeChecked()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save settings' }))
+
+    await within(drawer).findByText('Settings saved for Frankfurter.')
+    expect(api.bodies[0]).toMatchObject({ allowReading: true, allowSending: null, allowModifying: null })
+    expect(within(within(drawer).getByRole('heading', { name: 'Frankfurter' }).closest('li')!).getByText('Reading on')).toBeInTheDocument()
+  })
+
+  it('OAuth with a certificate asks for its id and the private key (ADR 0096)', async () => {
+    const api = apiApi([connection()])
+    const drawer = await openConfiguration('Connections', api.handler)
+    await userEvent.click(await within(drawer).findByRole('button', { name: 'Configure Frankfurter' }))
+    const dialog = screen.getByRole('dialog', { name: 'Frankfurter' })
+    await userEvent.selectOptions(within(dialog).getByLabelText('API credentials'), 'OAuthCertificate')
+    await userEvent.type(within(dialog).getByLabelText('Client id'), 'client-1')
+    await userEvent.type(within(dialog).getByLabelText('Token URL'), 'https://auth.example.com/token')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save settings' }))
+    expect(within(dialog).getByText('Enter the certificate id the API shows for the uploaded certificate.')).toBeInTheDocument()
+    expect(api.bodies).toHaveLength(0)
+
+    await userEvent.type(within(dialog).getByLabelText('Certificate id'), 'cert-1')
+    await userEvent.click(within(dialog).getByLabelText('Private key (PEM)'))
+    await userEvent.paste('synthetic line 1\nsynthetic line 2')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save settings' }))
+    await within(drawer).findByText('Settings saved for Frankfurter.')
+    expect(api.bodies[0]).toMatchObject({ authType: 'OAuthCertificate', authName: 'client-1', certificateId: 'cert-1', tokenUrl: 'https://auth.example.com/token', secret: 'synthetic line 1\nsynthetic line 2' })
   })
 
   it('Test connection sends one GET through the Worker and shows only status, time, type and size', async () => {

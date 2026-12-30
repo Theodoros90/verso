@@ -21,7 +21,7 @@ public sealed class HttpApiFetchSender(Func<HttpMessageHandler>? handlerFactory 
     {
         var clock = Stopwatch.StartNew();
         if (TryBuildUri(settings, request) is not { } uri
-            || (settings.AuthType == ApiAuthTypes.OAuthClientCredentials && !IsPlainHttps(settings.TokenUrl)))
+            || (ApiAuthTypes.UsesTokenEndpoint(settings.AuthType) && !IsPlainHttps(settings.TokenUrl)))
         {
             return ApiFetchResult.Failure("api.bad_request", retryable: false);
         }
@@ -36,13 +36,15 @@ public sealed class HttpApiFetchSender(Func<HttpMessageHandler>? handlerFactory 
         try
         {
             string? bearer = null;
-            if (settings.AuthType == ApiAuthTypes.OAuthClientCredentials)
+            if (ApiAuthTypes.UsesTokenEndpoint(settings.AuthType))
             {
-                bearer = await ApiHttp.RequestTokenAsync(http, settings, token);
+                bearer = request.Token?.Get() ?? await ApiHttp.RequestTokenAsync(http, settings, token);
                 if (bearer is null)
                 {
                     return Fail("api.token_failed", null, clock);
                 }
+
+                request.Token?.Set(bearer);
             }
 
             using var message = new HttpRequestMessage(HttpMethod.Get, uri);

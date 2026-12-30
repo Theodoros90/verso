@@ -60,9 +60,11 @@ internal sealed class ApiConnectionConfiguration : IEntityTypeConfiguration<ApiC
         builder.Property(c => c.AuthName).HasMaxLength(200).IsRequired();
         builder.Property(c => c.TokenUrl).HasMaxLength(500).IsRequired();
         builder.Property(c => c.Scope).HasMaxLength(500).IsRequired();
-        builder.Property(c => c.SecretProtected).HasMaxLength(4000); // AES-GCM text, never the secret
+        builder.Property(c => c.CertificateId).HasMaxLength(100).IsRequired().HasDefaultValue(""); // ADR 0096
+        builder.Property(c => c.SecretProtected); // AES-GCM text, never the secret; no length limit because a private key (ADR 0096) is long
         builder.Property(c => c.AllowSending).HasDefaultValue(false); // ADR 0041
         builder.Property(c => c.AllowModifying).HasDefaultValue(false); // ADR 0081
+        builder.Property(c => c.AllowReading).HasDefaultValue(false); // ADR 0096
         builder.Property(c => c.CreatedBy).HasMaxLength(200).IsRequired();
         builder.Property(c => c.UpdatedBy).HasMaxLength(200).IsRequired();
     }

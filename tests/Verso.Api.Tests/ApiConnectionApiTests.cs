@@ -82,7 +82,7 @@ public sealed class ApiConnectionApiTests(MigratedDatabaseFixture fixture) : IDi
         Assert.Contains(options, o => o.GetProperty("key").GetString() == active);
         Assert.DoesNotContain(options, o => o.GetProperty("key").GetString() == inactive);
         var option = options.Single(o => o.GetProperty("key").GetString() == active);
-        Assert.Equal(["allowsModifying", "allowsSending", "host", "key", "name"], option.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(["allowsModifying", "allowsReading", "allowsSending", "host", "key", "name"], option.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
         Assert.False(option.GetProperty("allowsSending").GetBoolean());
         Assert.Equal(Host, option.GetProperty("host").GetString());
         Assert.Equal("API " + active, option.GetProperty("name").GetString());
@@ -251,6 +251,67 @@ public sealed class ApiConnectionApiTests(MigratedDatabaseFixture fixture) : IDi
         Assert.False(await SaveAsync(null, false));
         var audit = (await _client.GetFromJsonAsync<JsonElement>($"/api/v1/audit?entityType=ApiConnection&entityId={id}")).GetRawText();
         Assert.Equal(2, audit.Split("ApiConnectionModifyingChanged").Length - 1);
+    }
+
+    /// <summary>ADR 0096: reading records on a schedule is its own switch.</summary>
+    [Fact]
+    public async Task Reading_IsItsOwnSwitch_OffByDefault_KeptWhenLeftOut_AuditedAndShownInTheOptions()
+    {
+        var key = UniqueKey();
+        var id = (await CreateAsync(key)).GetProperty("id").GetGuid();
+        async Task<bool> SaveAsync(bool? reading) =>
+            (await (await _client.PutAsJsonAsync($"/api/v1/api-connections/{id}", new { name = "API " + key, baseUrl = $"https://{Host}/v1", testPath = "/status", authType = "Bearer", allowSending = true, allowReading = reading }))
+                .Content.ReadFromJsonAsync<JsonElement>()).GetProperty("allowReading").GetBoolean();
+
+        Assert.False(await SaveAsync(null)); // sending alone never switches it on
+        Assert.True(await SaveAsync(true));
+        Assert.True(await SaveAsync(null));
+        using (var author = fixture.Factory.CreateClientAs("dev.workflow-author"))
+        {
+            var options = (await author.GetFromJsonAsync<JsonElement>("/api/v1/api-connection-options")).EnumerateArray();
+            Assert.True(options.Single(o => o.GetProperty("key").GetString() == key).GetProperty("allowsReading").GetBoolean());
+        }
+
+        Assert.False(await SaveAsync(false));
+        var audit = (await _client.GetFromJsonAsync<JsonElement>($"/api/v1/audit?entityType=ApiConnection&entityId={id}")).GetRawText();
+        Assert.Equal(2, audit.Split("ApiConnectionReadingChanged").Length - 1);
+    }
+
+    /// <summary>ADR 0096: a certificate's private key is checked, stored encrypted and never given back.</summary>
+    [Fact]
+    public async Task ACertificateConnection_NeedsAnIdAndAStrongKey_AndNeverShowsIt()
+    {
+        static string Pem(int bits)
+        {
+            using var rsa = System.Security.Cryptography.RSA.Create(bits);
+            return rsa.ExportPkcs8PrivateKeyPem();
+        }
+
+        var strong = Pem(3072);
+        Task<HttpResponseMessage> CreateAsync(string certificateId, string secret) => _client.PostAsJsonAsync("/api/v1/api-connections", new
+        {
+            key = UniqueKey(), name = "Certificate", baseUrl = "https://erp.example.test", testPath = "/s", authType = "OAuthCertificate", authName = "client", tokenUrl = "https://erp.example.test/token", scope = "rest_webservices", certificateId, secret,
+        });
+
+        async Task RefusedAsync(string certificateId, string secret, string field)
+        {
+            var response = await CreateAsync(certificateId, secret);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            var text = await response.Content.ReadAsStringAsync();
+            Assert.Contains($"\"{field}\"", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("PRIVATE KEY-----\\n", text, StringComparison.Ordinal);
+        }
+
+        await RefusedAsync("", strong, "certificateId");
+        await RefusedAsync("cert-1", Pem(2048), "secret");
+        await RefusedAsync("cert-1", "not a key", "secret");
+
+        var created = await CreateAsync("cert-1", strong);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var body = await created.Content.ReadAsStringAsync();
+        Assert.Contains("\"certificateId\":\"cert-1\"", body, StringComparison.Ordinal);
+        Assert.Contains("\"hasSecret\":true", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("PRIVATE KEY", body, StringComparison.Ordinal);
     }
 
     [Fact]

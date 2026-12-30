@@ -22,7 +22,7 @@ public sealed class HttpAiChatSender(Func<HttpMessageHandler>? handlerFactory = 
     {
         var clock = Stopwatch.StartNew();
         var request = new ApiFetchRequest("", path, [], maxResponseBytes, timeout);
-        var signsIn = settings.AuthType is ApiAuthTypes.OAuthClientCredentials or ApiAuthTypes.GoogleServiceAccount;
+        var signsIn = ApiAuthTypes.UsesTokenEndpoint(settings.AuthType) || settings.AuthType == ApiAuthTypes.GoogleServiceAccount;
         // Base + the fixed path (plus the API key for the "key in the address" kind); null unless it keeps the base's https host and port.
         if (HttpApiFetchSender.TryBuildUri(settings, request) is not { } uri
             || (signsIn && !HttpApiFetchSender.IsPlainHttps(settings.TokenUrl)))

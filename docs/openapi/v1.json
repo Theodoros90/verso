@@ -9877,7 +9877,9 @@
           "updatedAt",
           "updatedBy",
           "allowSending",
-          "allowModifying"
+          "allowModifying",
+          "certificateId",
+          "allowReading"
         ],
         "type": "object",
         "properties": {
@@ -9935,6 +9937,12 @@
           },
           "allowModifying": {
             "type": "boolean"
+          },
+          "certificateId": {
+            "type": "string"
+          },
+          "allowReading": {
+            "type": "boolean"
           }
         }
       },
@@ -9944,7 +9952,8 @@
           "name",
           "host",
           "allowsSending",
-          "allowsModifying"
+          "allowsModifying",
+          "allowsReading"
         ],
         "type": "object",
         "properties": {
@@ -9961,6 +9970,9 @@
             "type": "boolean"
           },
           "allowsModifying": {
+            "type": "boolean"
+          },
+          "allowsReading": {
             "type": "boolean"
           }
         }
@@ -14818,6 +14830,18 @@
             ]
           },
           "allowModifying": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "certificateId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "allowReading": {
             "type": [
               "null",
               "boolean"

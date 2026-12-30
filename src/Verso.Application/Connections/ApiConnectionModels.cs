@@ -8,15 +8,17 @@ namespace Verso.Application.Connections;
 /// </summary>
 public sealed record SaveApiConnectionRequest(
     string? Key, string? Name, string? BaseUrl, string? TestPath, string? AuthType, string? AuthName, string? TokenUrl, string? Scope,
-    int? TimeoutSeconds, string? Secret, bool? ClearSecret, bool? AllowSending = null, bool? AllowModifying = null);
+    int? TimeoutSeconds, string? Secret, bool? ClearSecret, bool? AllowSending = null, bool? AllowModifying = null,
+    string? CertificateId = null, bool? AllowReading = null);
 
 /// <summary>An API connection as the Configuration screen sees it. No secret: only whether one is stored.</summary>
 public sealed record ApiConnectionDto(
     Guid Id, string Key, string Name, string BaseUrl, string TestPath, string AuthType, string AuthName, string TokenUrl, string Scope,
-    int TimeoutSeconds, bool IsActive, bool HasSecret, DateTimeOffset UpdatedAt, string UpdatedBy, bool AllowSending, bool AllowModifying);
+    int TimeoutSeconds, bool IsActive, bool HasSecret, DateTimeOffset UpdatedAt, string UpdatedBy, bool AllowSending, bool AllowModifying,
+    string CertificateId, bool AllowReading);
 
-/// <summary>What a workflow author needs to pick an API connection in a Fetch from API or Deliver via API step: key, name, the host and whether workflows may send through it (ADR 0041) and replace, change or delete (ADR 0081). Never the address path, the authentication or a secret.</summary>
-public sealed record ApiConnectionOptionDto(string Key, string Name, string Host, bool AllowsSending, bool AllowsModifying);
+/// <summary>What a workflow author needs to pick an API connection in a Fetch from API or Deliver via API step: key, name, the host and whether workflows may send through it (ADR 0041) and replace, change or delete (ADR 0081), and whether an ERP connector may read through it (ADR 0096). Never the address path, the authentication or a secret.</summary>
+public sealed record ApiConnectionOptionDto(string Key, string Name, string Host, bool AllowsSending, bool AllowsModifying, bool AllowsReading);
 
 /// <summary>The state of an API connection test. Never carries the response body, headers, the URL or a secret.</summary>
 public sealed record ApiConnectionTestDto(
@@ -35,6 +37,9 @@ public sealed record ApiConnectionSettings(
 
     /// <summary>Fixed headers a provider needs, such as its API version (ADR 0088). Never a secret.</summary>
     public IReadOnlyList<KeyValuePair<string, string>> Headers { get; init; } = [];
+
+    /// <summary>OAuth with a certificate (ADR 0096): the id the API gave the certificate, sent as the statement's <c>kid</c>.</summary>
+    public string CertificateId { get; init; } = "";
 
     /// <summary>Holds the secret and the addresses: ToString shows only the authentication kind and the timeout.</summary>
     private bool PrintMembers(System.Text.StringBuilder builder)
@@ -85,7 +90,8 @@ public static class ApiProbeMessages
         "api.certificate_untrusted" => "The API's certificate is not trusted. Install its certificate authority on the Worker server.",
         "api.blocked_address" => "The address resolves to a loopback or link-local address, which Verso does not connect to.",
         "api.host_not_allowed" => "The administrator has not allowed the Worker to call this host (ApiConnections:AllowedHosts).",
-        "api.token_failed" => "The token request failed (the token endpoint refused the client id or secret, or sent no access token).",
+        "api.token_failed" => "The token request failed (the token endpoint refused the client id, secret or certificate, or sent no access token).",
+        "api.reading_not_allowed" => "Reading records on a schedule is switched off for this connection. An administrator can switch it on in Configuration, Connections.",
         "api.secret_unreadable" => "The stored secret can't be read: the Worker's Secrets:MasterKey is missing or differs from the API's. Set it, or type the secret again.",
         "api.connection_unavailable" => "The connection no longer exists or is switched off.",
         _ => "The test could not be run.",
@@ -113,20 +119,29 @@ public static class ApiAuthTypes
     public const string Basic = "Basic";
     public const string OAuthClientCredentials = "OAuthClientCredentials";
 
+    /// <summary>
+    /// OAuth 2.0 client credentials with a certificate instead of a client secret (ADR 0096): a short statement signed with the stored private key (PS256)
+    /// goes to the token endpoint, as Oracle NetSuite requires.
+    /// </summary>
+    public const string OAuthCertificate = "OAuthCertificate";
+
     /// <summary>AI connections only (ADR 0088), not a choice for API connections: Google's signed token request.</summary>
     public const string GoogleServiceAccount = "GoogleServiceAccount";
 
     /// <summary>AI connections only (ADR 0088): AWS Signature Version 4, the region in <c>Scope</c>.</summary>
     public const string AwsSignature = "AwsSignature";
 
-    public static readonly IReadOnlyList<string> All = [None, ApiKeyHeader, ApiKeyQuery, Bearer, Basic, OAuthClientCredentials];
+    public static readonly IReadOnlyList<string> All = [None, ApiKeyHeader, ApiKeyQuery, Bearer, Basic, OAuthClientCredentials, OAuthCertificate];
 
     public static bool IsValid(string? type) => type is not null && All.Contains(type, StringComparer.Ordinal);
 
     public static bool NeedsSecret(string type) => type != None;
 
     /// <summary>Whether <c>AuthName</c> is used: the header or parameter name, the user name, or the client id.</summary>
-    public static bool NeedsName(string type) => type is ApiKeyHeader or ApiKeyQuery or Basic or OAuthClientCredentials;
+    public static bool NeedsName(string type) => type is ApiKeyHeader or ApiKeyQuery or Basic or OAuthClientCredentials or OAuthCertificate;
+
+    /// <summary>Whether an access token is requested at <c>TokenUrl</c> before the call.</summary>
+    public static bool UsesTokenEndpoint(string type) => type is OAuthClientCredentials or OAuthCertificate;
 }
 
 /// <summary>Address rules for API connections: https only, no credentials in the address, no query on the base.</summary>

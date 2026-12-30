@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
@@ -16,6 +17,9 @@ public sealed partial class ApiConnectionService(IVersoDbContext db, ICurrentUse
 {
     public const string EntityType = "ApiConnection";
     private const int MaxSecretLength = 2000;
+    private const int MaxPrivateKeyLength = 16 * 1024;
+    /// <summary>The smallest RSA key Oracle NetSuite takes for its certificate sign-in.</summary>
+    private const int MinCertificateKeyBits = 3072;
 
     public static class Actions
     {
@@ -26,6 +30,7 @@ public sealed partial class ApiConnectionService(IVersoDbContext db, ICurrentUse
         public const string Activated = "ApiConnectionActivated";
         public const string SendingChanged = "ApiConnectionSendingChanged";
         public const string ModifyingChanged = "ApiConnectionModifyingChanged";
+        public const string ReadingChanged = "ApiConnectionReadingChanged";
     }
 
     public async Task<IReadOnlyList<ApiConnectionDto>> ListAsync(bool includeInactive, CancellationToken ct)
@@ -41,8 +46,8 @@ public sealed partial class ApiConnectionService(IVersoDbContext db, ICurrentUse
 
     /// <summary>What a workflow author needs to pick a connection in a Fetch from API or Deliver via API step: active connections, by name, with the host and the sending switches only (never the path, authentication or secret).</summary>
     public async Task<IReadOnlyList<ApiConnectionOptionDto>> ListOptionsAsync(CancellationToken ct) =>
-        (await db.ApiConnections.AsNoTracking().Where(c => c.IsActive).OrderBy(c => c.Name).Select(c => new { c.Key, c.Name, c.BaseUrl, c.AllowSending, c.AllowModifying }).ToListAsync(ct))
-        .Select(c => new ApiConnectionOptionDto(c.Key, c.Name, ApiUrls.HostOf(c.BaseUrl) ?? "", c.AllowSending, c.AllowModifying)).ToList();
+        (await db.ApiConnections.AsNoTracking().Where(c => c.IsActive).OrderBy(c => c.Name).Select(c => new { c.Key, c.Name, c.BaseUrl, c.AllowSending, c.AllowModifying, c.AllowReading }).ToListAsync(ct))
+        .Select(c => new ApiConnectionOptionDto(c.Key, c.Name, ApiUrls.HostOf(c.BaseUrl) ?? "", c.AllowSending, c.AllowModifying, c.AllowReading)).ToList();
 
     public async Task<Result<ApiConnectionDto>> CreateAsync(SaveApiConnectionRequest request, CancellationToken ct)
     {
@@ -59,11 +64,11 @@ public sealed partial class ApiConnectionService(IVersoDbContext db, ICurrentUse
         }
 
         var now = clock.GetUtcNow();
-        var connection = ApiConnection.Create(key, f!.Name, f.BaseUrl, f.TestPath, f.AuthType, f.AuthName, f.TokenUrl, f.Scope, f.Timeout, user.Id, now);
+        var connection = ApiConnection.Create(key, f!.Name, f.BaseUrl, f.TestPath, f.AuthType, f.AuthName, f.TokenUrl, f.Scope, f.Timeout, user.Id, now, f.CertificateId);
         var hasSecret = !string.IsNullOrEmpty(request.Secret);
         if (hasSecret)
         {
-            connection.SetSecret(secrets.Protect(request.Secret!, ApiConnectionContexts.For(key)), user.Id, now);
+            connection.SetSecret(secrets.Protect(StoredSecret(request.Secret!, f.AuthType), ApiConnectionContexts.For(key)), user.Id, now);
         }
 
         var allowSending = request.AllowSending == true;
@@ -76,6 +81,12 @@ public sealed partial class ApiConnectionService(IVersoDbContext db, ICurrentUse
         if (allowModifying)
         {
             connection.SetAllowModifying(true, user.Id, now);
+        }
+
+        var allowReading = request.AllowReading == true;
+        if (allowReading)
+        {
+            connection.SetAllowReading(true, user.Id, now);
         }
 
         db.ApiConnections.Add(connection);
@@ -93,6 +104,11 @@ public sealed partial class ApiConnectionService(IVersoDbContext db, ICurrentUse
         if (allowModifying)
         {
             Audit(Actions.ModifyingChanged, connection.Id, now, new { key, allowModifying });
+        }
+
+        if (allowReading)
+        {
+            Audit(Actions.ReadingChanged, connection.Id, now, new { key, allowReading });
         }
 
         try
@@ -143,10 +159,11 @@ public sealed partial class ApiConnectionService(IVersoDbContext db, ICurrentUse
         Note("authName", connection.AuthName != f.AuthName);
         Note("tokenUrl", connection.TokenUrl != f.TokenUrl);
         Note("scope", connection.Scope != f.Scope);
+        Note("certificateId", connection.CertificateId != f.CertificateId);
         Note("timeout", connection.TimeoutSeconds != f.Timeout);
         if (changed.Count > 0)
         {
-            connection.Update(f.Name, f.BaseUrl, f.TestPath, f.AuthType, f.AuthName, f.TokenUrl, f.Scope, f.Timeout, user.Id, now);
+            connection.Update(f.Name, f.BaseUrl, f.TestPath, f.AuthType, f.AuthName, f.TokenUrl, f.Scope, f.Timeout, user.Id, now, f.CertificateId);
             Audit(Actions.Updated, id, now, new { key = connection.Key, changed });
         }
 
@@ -157,7 +174,7 @@ public sealed partial class ApiConnectionService(IVersoDbContext db, ICurrentUse
         }
         else if (!string.IsNullOrEmpty(request.Secret))
         {
-            connection.SetSecret(secrets.Protect(request.Secret, ApiConnectionContexts.For(connection.Key)), user.Id, now);
+            connection.SetSecret(secrets.Protect(StoredSecret(request.Secret, f.AuthType), ApiConnectionContexts.For(connection.Key)), user.Id, now);
             Audit(Actions.SecretChanged, id, now, new { key = connection.Key, action = "set" });
         }
 
@@ -171,6 +188,12 @@ public sealed partial class ApiConnectionService(IVersoDbContext db, ICurrentUse
         {
             connection.SetAllowModifying(modifying, user.Id, now);
             Audit(Actions.ModifyingChanged, id, now, new { key = connection.Key, allowModifying = modifying });
+        }
+
+        if (request.AllowReading is { } reading && reading != connection.AllowReading) // null keeps the saved value
+        {
+            connection.SetAllowReading(reading, user.Id, now);
+            Audit(Actions.ReadingChanged, id, now, new { key = connection.Key, allowReading = reading });
         }
 
         await db.SaveChangesAsync(ct);
@@ -207,7 +230,7 @@ public sealed partial class ApiConnectionService(IVersoDbContext db, ICurrentUse
         return ToDto(connection);
     }
 
-    private sealed record Fields(string Name, string BaseUrl, string TestPath, string AuthType, string AuthName, string TokenUrl, string Scope, int Timeout);
+    private sealed record Fields(string Name, string BaseUrl, string TestPath, string AuthType, string AuthName, string TokenUrl, string Scope, int Timeout, string CertificateId);
 
     private Dictionary<string, string[]>? Validate(SaveApiConnectionRequest r, bool creating, out Fields? fields)
     {
@@ -271,7 +294,7 @@ public sealed partial class ApiConnectionService(IVersoDbContext db, ICurrentUse
         }
 
         var tokenUrl = (r.TokenUrl ?? "").Trim();
-        if (authType == ApiAuthTypes.OAuthClientCredentials)
+        if (ApiAuthTypes.UsesTokenEndpoint(authType))
         {
             if (!ApiUrls.IsValidTokenUrl(tokenUrl))
             {
@@ -283,10 +306,16 @@ public sealed partial class ApiConnectionService(IVersoDbContext db, ICurrentUse
             tokenUrl = "";
         }
 
-        var scope = authType == ApiAuthTypes.OAuthClientCredentials ? (r.Scope ?? "").Trim() : "";
+        var scope = ApiAuthTypes.UsesTokenEndpoint(authType) ? (r.Scope ?? "").Trim() : "";
         if (scope.Length > 500 || scope.Any(char.IsControl))
         {
             Fail("scope", "The scope can be at most 500 characters.");
+        }
+
+        var certificateId = authType == ApiAuthTypes.OAuthCertificate ? (r.CertificateId ?? "").Trim() : "";
+        if (authType == ApiAuthTypes.OAuthCertificate && !CertificateIdRegex().IsMatch(certificateId))
+        {
+            Fail("certificateId", "Enter the certificate id the API shows for the uploaded certificate (letters, digits, - and _, at most 100).");
         }
 
         var timeout = r.TimeoutSeconds ?? 15;
@@ -300,6 +329,17 @@ public sealed partial class ApiConnectionService(IVersoDbContext db, ICurrentUse
             if (!ApiAuthTypes.NeedsSecret(authType))
             {
                 Fail("secret", "No secret is needed when the authentication is None.");
+            }
+            else if (authType == ApiAuthTypes.OAuthCertificate)
+            {
+                if (RsaPrivateKey(r.Secret) is null)
+                {
+                    Fail("secret", $"Paste the certificate's RSA private key in PEM form (-----BEGIN PRIVATE KEY-----), at least {MinCertificateKeyBits} bits and without a password.");
+                }
+                else if (!secrets.IsConfigured)
+                {
+                    Fail("secret", "A secret can't be stored yet: the administrator must set Secrets:MasterKey for the API and the Worker (see the runbook).");
+                }
             }
             else if (r.Secret.Length > MaxSecretLength || r.Secret.Any(char.IsControl))
             {
@@ -316,13 +356,35 @@ public sealed partial class ApiConnectionService(IVersoDbContext db, ICurrentUse
             return errors;
         }
 
-        fields = new Fields(name, baseUrl, testPath, authType, authName, tokenUrl, scope, timeout);
+        fields = new Fields(name, baseUrl, testPath, authType, authName, tokenUrl, scope, timeout, certificateId);
         return null;
+    }
+
+    /// <summary>A pasted private key is stored as the key alone (PKCS#8), without anything else that was in the file.</summary>
+    private static string StoredSecret(string secret, string authType) => authType == ApiAuthTypes.OAuthCertificate ? RsaPrivateKey(secret)! : secret;
+
+    private static string? RsaPrivateKey(string pem)
+    {
+        if (pem.Length > MaxPrivateKeyLength || !pem.Contains("PRIVATE KEY-----", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var rsa = RSA.Create();
+            rsa.ImportFromPem(pem);
+            return rsa.KeySize >= MinCertificateKeyBits ? rsa.ExportPkcs8PrivateKeyPem() : null;
+        }
+        catch (Exception ex) when (ex is ArgumentException or CryptographicException)
+        {
+            return null;
+        }
     }
 
     private static ApiConnectionDto ToDto(ApiConnection c) => new(
         c.Id, c.Key, c.Name, c.BaseUrl, c.TestPath, c.AuthType, c.AuthName, c.TokenUrl, c.Scope, c.TimeoutSeconds, c.IsActive,
-        c.SecretProtected is not null, c.UpdatedAt, c.UpdatedBy, c.AllowSending, c.AllowModifying);
+        c.SecretProtected is not null, c.UpdatedAt, c.UpdatedBy, c.AllowSending, c.AllowModifying, c.CertificateId, c.AllowReading);
 
     private void Audit(string action, Guid id, DateTimeOffset now, object details) =>
         db.AuditEntries.Add(AuditEntry.Record(
@@ -338,6 +400,9 @@ public sealed partial class ApiConnectionService(IVersoDbContext db, ICurrentUse
 
     [GeneratedRegex(@"^[A-Za-z0-9_.\-\[\]]{1,64}$", RegexOptions.CultureInvariant)]
     private static partial Regex QueryNameRegex();
+
+    [GeneratedRegex(@"^[A-Za-z0-9_\-]{1,100}$", RegexOptions.CultureInvariant)]
+    private static partial Regex CertificateIdRegex();
 }
 
 /// <summary>API side of "Test connection" (ADR 0017): records the request (audited) and queues the Worker. The API never calls the remote API itself.</summary>
@@ -432,7 +497,7 @@ public sealed class ApiConnectionTestRunner(IVersoDbContext db, ISecretProtector
                 }
 
                 var result = await probe.ProbeAsync(
-                    new ApiConnectionSettings(connection.BaseUrl, connection.TestPath, connection.AuthType, connection.AuthName, secret, connection.TokenUrl, connection.Scope, TimeSpan.FromSeconds(connection.TimeoutSeconds)), ct);
+                    new ApiConnectionSettings(connection.BaseUrl, connection.TestPath, connection.AuthType, connection.AuthName, secret, connection.TokenUrl, connection.Scope, TimeSpan.FromSeconds(connection.TimeoutSeconds)) { CertificateId = connection.CertificateId }, ct);
                 if (result.Ok)
                 {
                     test.Succeed(result.HttpStatus, result.ElapsedMs, result.ContentType, result.ResponseBytes, clock.GetUtcNow());
@@ -458,7 +523,7 @@ public sealed class ApiConnectionTestRunner(IVersoDbContext db, ISecretProtector
             return true;
         }
 
-        var hosts = new[] { ApiUrls.HostOf(connection.BaseUrl), connection.AuthType == ApiAuthTypes.OAuthClientCredentials ? ApiUrls.HostOf(connection.TokenUrl) : null };
+        var hosts = new[] { ApiUrls.HostOf(connection.BaseUrl), ApiAuthTypes.UsesTokenEndpoint(connection.AuthType) ? ApiUrls.HostOf(connection.TokenUrl) : null };
         return hosts.Where(h => h is not null).All(h => options.AllowedHosts.Contains(h!, StringComparer.OrdinalIgnoreCase));
     }
 

@@ -74,6 +74,7 @@ export function ApiCard({ connection, onToggle, onConfigure }: { connection: Api
         <StatusPill tone={!connection.isActive ? 'neutral' : missingSecret ? 'warn' : 'ok'}>
           {!connection.isActive ? 'Off' : missingSecret ? 'No secret' : 'Ready'}
         </StatusPill>
+        {connection.allowReading && <StatusPill tone="warn">Reading on</StatusPill>}
         {connection.allowSending && <StatusPill tone="warn">Sending on</StatusPill>}
         {connection.allowSending && connection.allowModifying && <StatusPill tone="warn">Changing on</StatusPill>}
         {connection.hasSecret && <span>Secret saved</span>}

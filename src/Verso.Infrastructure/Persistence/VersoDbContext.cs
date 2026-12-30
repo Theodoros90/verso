@@ -70,6 +70,7 @@ public sealed class VersoDbContext(DbContextOptions<VersoDbContext> options) : D
     public DbSet<SftpWatch> SftpWatches => Set<SftpWatch>();
     public DbSet<FtpsWatch> FtpsWatches => Set<FtpsWatch>();
     public DbSet<DatabaseWatch> DatabaseWatches => Set<DatabaseWatch>();
+    public DbSet<ErpWatch> ErpWatches => Set<ErpWatch>();
     public DbSet<ScheduleWatch> ScheduleWatches => Set<ScheduleWatch>();
     public DbSet<DedupKey> DedupKeys => Set<DedupKey>();
     public DbSet<EventWait> EventWaits => Set<EventWait>();

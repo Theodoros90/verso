@@ -62,7 +62,7 @@ public sealed class HttpApiProbe(Func<HttpMessageHandler>? handlerFactory = null
         try
         {
             string? bearer = null;
-            if (settings.AuthType == ApiAuthTypes.OAuthClientCredentials)
+            if (ApiAuthTypes.UsesTokenEndpoint(settings.AuthType))
             {
                 bearer = await ApiHttp.RequestTokenAsync(http, settings, ct);
                 if (bearer is null)

@@ -47,6 +47,27 @@ describe('SchemaForm x-showWhen filled on a list', () => {
   })
 })
 
+describe('SchemaForm x-showWhen with several rules (ERP connector, ADR 0096)', () => {
+  const erpSchema: FieldSchema = {
+    type: 'object',
+    properties: {
+      system: { type: 'string', title: 'System', enum: ['a', 'b'], default: 'a' },
+      path: { type: 'string', title: 'Path' },
+      lines: { type: 'string', title: 'Lines', 'x-showWhen': [{ field: 'path', filled: true }, { field: 'system', equals: 'b' }] },
+    },
+    required: [],
+  }
+
+  it('shows the setting only while every rule holds', () => {
+    const { rerender } = render(<SchemaForm schema={erpSchema} value={{ system: 'b', path: '' }} onChange={() => {}} ctx={ctx} />)
+    expect(screen.queryByLabelText('Lines')).not.toBeInTheDocument()
+    rerender(<SchemaForm schema={erpSchema} value={{ system: 'a', path: '/x' }} onChange={() => {}} ctx={ctx} />)
+    expect(screen.queryByLabelText('Lines')).not.toBeInTheDocument()
+    rerender(<SchemaForm schema={erpSchema} value={{ system: 'b', path: '/x' }} onChange={() => {}} ctx={ctx} />)
+    expect(screen.getByLabelText('Lines')).toBeInTheDocument()
+  })
+})
+
 describe('SchemaForm x-showWhen filled', () => {
   it('shows the simulated settings while no connection is chosen', async () => {
     stubOptions()

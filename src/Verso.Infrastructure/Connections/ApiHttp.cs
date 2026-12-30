@@ -76,15 +76,23 @@ internal static class ApiHttp
             case ApiAuthTypes.Basic:
                 request.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{s.AuthName}:{s.Secret}")));
                 break;
-            case ApiAuthTypes.OAuthClientCredentials or ApiAuthTypes.GoogleServiceAccount when oauthToken is not null:
+            case ApiAuthTypes.OAuthClientCredentials or ApiAuthTypes.OAuthCertificate or ApiAuthTypes.GoogleServiceAccount when oauthToken is not null:
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", oauthToken);
                 break;
         }
     }
 
-    /// <summary>OAuth 2.0 client credentials: the client id and secret go as HTTP Basic to the token endpoint; the token is used once and never stored.</summary>
+    /// <summary>
+    /// OAuth 2.0 client credentials: the client id and secret go as HTTP Basic to the token endpoint, or a statement signed with the certificate's private
+    /// key (<see cref="ApiAuthTypes.OAuthCertificate"/>). The token is never stored.
+    /// </summary>
     internal static async Task<string?> RequestTokenAsync(HttpClient http, ApiConnectionSettings s, CancellationToken ct)
     {
+        if (s.AuthType == ApiAuthTypes.OAuthCertificate)
+        {
+            return await RequestCertificateTokenAsync(http, s, TimeProvider.System.GetUtcNow(), ct);
+        }
+
         var form = new List<KeyValuePair<string, string>> { new("grant_type", "client_credentials") };
         if (s.Scope.Length > 0)
         {
@@ -102,7 +110,6 @@ internal static class ApiHttp
     /// </summary>
     internal static async Task<string?> RequestGoogleTokenAsync(HttpClient http, ApiConnectionSettings s, DateTimeOffset now, CancellationToken ct)
     {
-        static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         string assertion;
         try
         {
@@ -120,6 +127,49 @@ internal static class ApiHttp
         using var request = new HttpRequestMessage(HttpMethod.Post, s.TokenUrl)
         {
             Content = new FormUrlEncodedContent([new("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"), new("assertion", assertion)]),
+        };
+        return await SendTokenRequestAsync(http, request, ct);
+    }
+
+    private static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    /// <summary>
+    /// Client credentials with a certificate (ADR 0096), as Oracle NetSuite documents it: a five-minute statement (PS256, <c>kid</c> = the certificate's id,
+    /// <c>iss</c> = the client id, the scopes as a list) in <c>client_assertion</c>. The private key never leaves the Worker. Null when the key can't be used
+    /// or the endpoint refuses it.
+    /// </summary>
+    internal static async Task<string?> RequestCertificateTokenAsync(HttpClient http, ApiConnectionSettings s, DateTimeOffset now, CancellationToken ct)
+    {
+        string assertion;
+        try
+        {
+            var header = JsonSerializer.SerializeToUtf8Bytes(new { typ = "JWT", alg = "PS256", kid = s.CertificateId });
+            var claims = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                iss = s.AuthName,
+                scope = s.Scope.Split([' ', ','], StringSplitOptions.RemoveEmptyEntries),
+                aud = s.TokenUrl,
+                iat = now.ToUnixTimeSeconds(),
+                exp = now.AddMinutes(5).ToUnixTimeSeconds(),
+            });
+            var statement = Base64Url(header) + "." + Base64Url(claims);
+            using var rsa = RSA.Create();
+            rsa.ImportFromPem(s.Secret);
+            assertion = statement + "." + Base64Url(rsa.SignData(Encoding.ASCII.GetBytes(statement), HashAlgorithmName.SHA256, RSASignaturePadding.Pss));
+        }
+        catch (Exception ex) when (ex is ArgumentException or CryptographicException)
+        {
+            return null;
+        }
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, s.TokenUrl)
+        {
+            Content = new FormUrlEncodedContent(
+            [
+                new("grant_type", "client_credentials"),
+                new("client_assertion_type", "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"),
+                new("client_assertion", assertion),
+            ]),
         };
         return await SendTokenRequestAsync(http, request, ct);
     }

@@ -22,7 +22,7 @@ public sealed class HttpApiDeliverySender(Func<HttpMessageHandler>? handlerFacto
     {
         var clock = Stopwatch.StartNew();
         if (HttpApiFetchSender.TryBuildUri(settings, new ApiFetchRequest(request.ConnectionKey, request.Path, [], request.MaxResponseBytes, request.Timeout)) is not { } uri
-            || (settings.AuthType == ApiAuthTypes.OAuthClientCredentials && !HttpApiFetchSender.IsPlainHttps(settings.TokenUrl)))
+            || (ApiAuthTypes.UsesTokenEndpoint(settings.AuthType) && !HttpApiFetchSender.IsPlainHttps(settings.TokenUrl)))
         {
             return ApiDeliveryResult.NotDelivered("api.bad_request");
         }
@@ -36,7 +36,7 @@ public sealed class HttpApiDeliverySender(Func<HttpMessageHandler>? handlerFacto
         http.DefaultRequestHeaders.UserAgent.ParseAdd("Verso-deliver/1.0");
 
         string? bearer = null;
-        if (settings.AuthType == ApiAuthTypes.OAuthClientCredentials)
+        if (ApiAuthTypes.UsesTokenEndpoint(settings.AuthType))
         {
             try
             {

@@ -15,7 +15,7 @@ describe('AiConnectionSelect and AiModelSelect', () => {
       { key: 'azure-eu', name: 'Azure EU', provider: 'azure-openai', models, allWorkflows: false, workflowIds: ['w-1'], allowsMappings: false, allowsPrompts: false, allowsPictures: false, allowsChecks: false },
       { key: 'claude', name: 'Claude', provider: 'anthropic', models: [{ name: 'small', label: '', kind: 'reasoning', largeForms: false }, { name: 'large', label: '', kind: 'reasoning', largeForms: true, pictures: true }], allWorkflows: false, workflowIds: ['w-1'], allowsMappings: false, allowsPrompts: false, allowsPictures: true, allowsChecks: true },
     ])
-    vi.spyOn(apiConnectionsApi, 'listOptions').mockResolvedValue([{ key: 'old', name: 'Old server', host: 'ai.bank.internal', allowsSending: false, allowsModifying: false }])
+    vi.spyOn(apiConnectionsApi, 'listOptions').mockResolvedValue([{ key: 'old', name: 'Old server', host: 'ai.bank.internal', allowsSending: false, allowsModifying: false, allowsReading: false }])
   })
   afterEach(() => vi.restoreAllMocks())
 

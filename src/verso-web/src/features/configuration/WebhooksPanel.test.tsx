@@ -35,7 +35,7 @@ function webhooksApi(items: unknown[] = [webhook], refuse?: () => Response) {
   const calls: { method: string; url: string; body?: unknown }[] = []
   const handler = (url: string, init?: RequestInit) => {
     if (url === '/api/v1/api-connection-options')
-      return json([{ key: 'ops', name: 'Operations', host: 'ops.example', allowsSending: true, allowsModifying: false }])
+      return json([{ key: 'ops', name: 'Operations', host: 'ops.example', allowsSending: true, allowsModifying: false, allowsReading: false }])
     if (url.startsWith('/api/v1/workflows?')) return json({ items: [{ id: 'f1', name: 'Invoices' }, { id: 'f2', name: 'Statements' }], page: 1, pageSize: 100, total: 2 })
     if (!url.startsWith('/api/v1/webhooks')) return undefined
     const method = init?.method ?? 'GET'

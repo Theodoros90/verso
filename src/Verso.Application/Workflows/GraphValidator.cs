@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Verso.Domain.Templates;
+using Verso.Rendering.Binding;
 
 namespace Verso.Application.Workflows;
 
@@ -560,7 +561,7 @@ public static class GraphValidator
         HashSet<string> From(string id, string port) => LoopAnalysis.Reach(id, known.Where(e => e.Source != id || e.SourcePort == port).ToList(), _ => false);
         var branches = definition.Nodes.Where(n => n.Type == NodeCatalog.ParallelBranches)
             .Select(f => (A: From(f.Id, Executions.Fanout.A), B: From(f.Id, Executions.Fanout.B))).ToList();
-        var hasCaller = definition.Nodes.Any(n => n.Type is NodeCatalog.ApiTrigger or NodeCatalog.ErpConnector);
+        var hasCaller = definition.Nodes.Any(n => n.Type == NodeCatalog.ApiTrigger || (n.Type == NodeCatalog.ErpConnector && Ingestion.ErpInputSettings.Parse(n.Config) is null));
 
         foreach (var node in returns)
         {
@@ -1029,6 +1030,26 @@ public static class GraphValidator
                 if (Ingestion.ScheduledTriggerSettings.ParseData(scheduled.Data).Problem is { } dataProblem)
                 {
                     yield return new(Error, "config.invalid", dataProblem, NodeId: node.Id, Field: "data");
+                }
+
+                break;
+
+            case NodeCatalog.ErpConnector when Ingestion.ErpInputSettings.Parse(c) is { } erp:
+                foreach (var issue in ErpInputRules(node, erp))
+                {
+                    yield return issue;
+                }
+
+                break;
+
+            case NodeCatalog.ErpConnector:
+                // Simulated (no connection, ADR 0096): the descriptive settings it always needed.
+                foreach (var (field, label) in new[] { ("entity", "Record type"), ("mode", "Start a run") })
+                {
+                    if (!c.TryGetProperty(field, out var described) || described.ValueKind != JsonValueKind.String || described.GetString()!.Trim().Length == 0)
+                    {
+                        yield return new(Error, "config.required", $"{label} is required for a simulated step.", NodeId: node.Id, Field: field);
+                    }
                 }
 
                 break;
@@ -1929,18 +1950,75 @@ public static class GraphValidator
             yield return new(Error, "config.required", "Name the key column: the column whose value identifies a row, such as id.", NodeId: node.Id, Field: "keyColumn");
         }
 
-        if (settings.Cron.Length == 0)
+        if (CronProblem(node, settings.Cron, settings.TimeZone) is { } schedule)
         {
-            yield return new(Error, "config.required", "Enter a cron schedule, such as */15 * * * * for every 15 minutes.", NodeId: node.Id, Field: "cron");
+            yield return schedule;
         }
-        else if (Ingestion.CronSchedule.Parse(settings.Cron) is { Problem: { } cronProblem })
+    }
+
+    /// <summary>An input's schedule: required, one the Worker can evaluate, and one that comes round.</summary>
+    private static WorkflowIssueDto? CronProblem(WorkflowNode node, string cron, string timeZone)
+    {
+        if (cron.Length == 0)
         {
-            yield return new(Error, "config.invalid", cronProblem, NodeId: node.Id, Field: "cron");
+            return new(Error, "config.required", "Enter a cron schedule, such as */15 * * * * for every 15 minutes.", NodeId: node.Id, Field: "cron");
         }
-        else if (Ingestion.CronSchedule.Zone(settings.TimeZone) is { } zone
-                 && Ingestion.CronSchedule.Parse(settings.Cron).Schedule!.Next(DateTimeOffset.UtcNow, zone) is null)
+
+        var parsed = Ingestion.CronSchedule.Parse(cron);
+        return parsed.Problem is { } problem ? new(Error, "config.invalid", problem, NodeId: node.Id, Field: "cron")
+            : Ingestion.CronSchedule.Zone(timeZone) is { } zone && parsed.Schedule!.Next(DateTimeOffset.UtcNow, zone) is null
+                ? new(Error, "config.invalid", "This schedule never comes round (for example 31 February).", NodeId: node.Id, Field: "cron")
+                : null;
+    }
+
+    /// <summary>
+    /// An ERP connector with a connection (ADR 0096): a path the Worker may ask for, a filter and query lines without run data, key fields and a schedule.
+    /// Whether the connection exists and allows reading is not checked here (as for the other steps with a connection).
+    /// </summary>
+    private static IEnumerable<WorkflowIssueDto> ErpInputRules(WorkflowNode node, Ingestion.ErpInputSettings settings)
+    {
+        if (settings.Path.Length == 0)
         {
-            yield return new(Error, "config.invalid", "This schedule never comes round (for example 31 February).", NodeId: node.Id, Field: "cron");
+            yield return new(Error, "config.required", "Enter the path of the records, starting with /.", NodeId: node.Id, Field: "path");
+        }
+        else if (settings.Path.Contains("{{", StringComparison.Ordinal))
+        {
+            yield return new(Error, "config.invalid", "The request is made before any run data exists, so the path can't use {{ }}.", NodeId: node.Id, Field: "path");
+        }
+        else if (Executions.ApiPathTemplate.Validate(settings.Path) is { } pathProblem)
+        {
+            yield return new(Error, "config.invalid", pathProblem, NodeId: node.Id, Field: "path");
+        }
+
+        var netSuite = settings.System == Ingestion.ErpInputSettings.NetSuite;
+        var other = settings.System == Ingestion.ErpInputSettings.Other;
+        if (!other && Ingestion.ErpRequestText.Problem(settings.Filter) is { } filterProblem)
+        {
+            yield return new(Error, "config.invalid", filterProblem, NodeId: node.Id, Field: "filter");
+        }
+
+        if (Ingestion.ErpRequestText.ParseQuery(settings.Query, settings.System).Problem is { } queryProblem)
+        {
+            yield return new(Error, "config.invalid", queryProblem, NodeId: node.Id, Field: "query");
+        }
+
+        if (other && settings.ListPath.Length > 0 && !DataPath.IsValid(settings.ListPath))
+        {
+            yield return new(Error, "config.invalid", "This isn't a valid path (such as data.invoices).", NodeId: node.Id, Field: "listPath");
+        }
+
+        if (!netSuite && settings.Keys.Count == 0)
+        {
+            yield return new(Error, "config.required", "Name the key field: the field that identifies a record, such as id.", NodeId: node.Id, Field: "keyFields");
+        }
+        else if (Ingestion.ErpRequestText.KeyFieldsProblem(settings.Keys) is { } keyProblem)
+        {
+            yield return new(Error, "config.invalid", keyProblem, NodeId: node.Id, Field: "keyFields");
+        }
+
+        if (CronProblem(node, settings.Cron, settings.TimeZone) is { } schedule)
+        {
+            yield return schedule;
         }
     }
 

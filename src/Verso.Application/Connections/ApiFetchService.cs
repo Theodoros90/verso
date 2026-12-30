@@ -11,6 +11,8 @@ public sealed class ApiFetchService(IVersoDbContext db, ISecretProtector secrets
 {
     public const int MinResponseBytes = 1024;
     public const int MaxResponseBytesLimit = 256 * 1024;
+    /// <summary>A list of ERP records (ADR 0096); each run's data still has its own limit.</summary>
+    public const int MaxScheduledResponseBytes = 4 * 1024 * 1024;
     public const int MaxTimeoutSeconds = 60;
     public const int MaxQueryValues = 20;
 
@@ -20,7 +22,7 @@ public sealed class ApiFetchService(IVersoDbContext db, ISecretProtector secrets
         var timeout = TimeSpan.FromSeconds(Math.Clamp(request.Timeout.TotalSeconds, 1, MaxTimeoutSeconds));
         request = request with
         {
-            MaxResponseBytes = Math.Clamp(request.MaxResponseBytes, MinResponseBytes, MaxResponseBytesLimit),
+            MaxResponseBytes = Math.Clamp(request.MaxResponseBytes, MinResponseBytes, request.Scheduled ? MaxScheduledResponseBytes : MaxResponseBytesLimit),
             Timeout = timeout,
         };
 
@@ -34,6 +36,11 @@ public sealed class ApiFetchService(IVersoDbContext db, ISecretProtector secrets
         if (connection is null)
         {
             return ApiFetchResult.Failure(problem!, retryable: false);
+        }
+
+        if (request.Scheduled && !connection.AllowReading)
+        {
+            return ApiFetchResult.Failure("api.reading_not_allowed", retryable: false);
         }
 
         if (connection.AuthType == ApiAuthTypes.ApiKeyQuery && request.Query.Any(p => string.Equals(p.Key, connection.AuthName, StringComparison.OrdinalIgnoreCase)))

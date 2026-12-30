@@ -37,8 +37,6 @@ import { suggestTargetOf } from '../model/mappingTargets'
 import { listItemFields, sampleLists, sampleValue, sourceFields } from '../model/sourceFields'
 import { AI_PREVIEW_CATEGORY, AI_PREVIEW_STEPS } from './aiPreviewSteps'
 
-/** Steps the palette shows but cannot add: placeholders until an ADR approves a real integration (ERP connector). */
-const NOT_AVAILABLE_TYPES: ReadonlySet<string> = new Set(['erp-connector'])
 import { CATEGORY_COLORS, CATEGORY_LABELS, NODE_ICONS, NodeCard, portLabel, type VersoFlowNode } from './NodeCard'
 import { parseJsonObject } from '../model/payloadSchema'
 import { ApiTriggerSettings, type TemplateSample } from './ApiTriggerSettings'
@@ -385,27 +383,14 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
     [actions, def, readOnly],
   )
 
-  /** Why a step can't be copied (its type isn't available yet); undefined when it can. */
-  const duplicateBlocked = (id: string): string | undefined => {
-    const node = def.nodes.find((n) => n.id === id)
-    if (!node) return 'Select a step to duplicate.'
-    if (NOT_AVAILABLE_TYPES.has(node.type)) return 'This step is not available yet.'
-    return undefined
-  }
-
   const duplicateStep = (id: string) => {
     if (readOnly) return
-    const blocked = duplicateBlocked(id)
-    if (blocked) {
-      setBanner({ tone: 'warn', message: blocked })
-      return
-    }
     const result = duplicateNode(def, id)
     if (result.id) actions.edit(() => result.def, { select: result.id })
   }
 
   const addType = (type: NodeTypeDto, position?: { x: number; y: number }) => {
-    if (readOnly || NOT_AVAILABLE_TYPES.has(type.type)) return
+    if (readOnly) return
     const result = addNode(def, type, position ?? nextPosition(def, state.selection ?? undefined))
     actions.edit(() => result.def, { select: result.id })
   }
@@ -603,25 +588,16 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
 
   const paletteButton = (t: NodeTypeDto) => {
     const Icon = NODE_ICONS[t.type] ?? CircleAlert
-    const notAvailable = NOT_AVAILABLE_TYPES.has(t.type)
-    const disabled = readOnly || notAvailable
     return (
       <Tooltip
         key={t.type}
         title={t.label}
-        content={
-          <>
-            {t.description}
-            {notAvailable && (
-              <span className="mt-1.5 block border-t border-line pt-1.5 text-ink-3">Not available yet: this integration is not connected.</span>
-            )}
-          </>
-        }
+        content={t.description}
       >
         <button
           type="button"
-          disabled={disabled}
-          draggable={!disabled}
+          disabled={readOnly}
+          draggable={!readOnly}
           onDragStart={(e) => {
             e.dataTransfer.setData('application/x-verso-node', t.type)
             e.dataTransfer.effectAllowed = 'copy'
@@ -950,7 +926,6 @@ function Designer({ loaded, flash, onReload }: { loaded: Loaded; flash: string |
             onChange={(patch, key) => actions.edit((d) => updateNode(d, selected.id, patch), { key: `${selected.id}:${key}` })}
             onDelete={() => actions.edit((d) => removeNodes(d, [selected.id]), { select: null })}
             onDuplicate={() => duplicateStep(selected.id)}
-            duplicateBlockedReason={duplicateBlocked(selected.id)}
           />
         ) : (
           <div className="px-3.5 py-3.5">
@@ -994,7 +969,6 @@ function NodeSettings({
   onChange,
   onDelete,
   onDuplicate,
-  duplicateBlockedReason,
 }: {
   node: WorkflowDefinition['nodes'][number]
   nodeType?: NodeTypeDto
@@ -1018,8 +992,6 @@ function NodeSettings({
   onChange: (patch: { title?: string; config?: Record<string, unknown> }, key: string) => void
   onDelete: () => void
   onDuplicate: () => void
-  /** Why this step can't be copied; undefined when it can. */
-  duplicateBlockedReason?: string
 }) {
   const Icon = NODE_ICONS[node.type] ?? CircleAlert
   const fieldErrors = (field: string) => issues.filter((i) => i.field === field).map((i) => i.message)
@@ -1130,14 +1102,13 @@ function NodeSettings({
       {!readOnly && (
         <div className="flex flex-col gap-2 px-3.5 py-3.5">
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" onClick={onDuplicate} disabled={duplicateBlockedReason != null} title={duplicateBlockedReason ?? 'Copy this step with its settings (Ctrl+D)'}>
+            <Button size="sm" onClick={onDuplicate} title="Copy this step with its settings (Ctrl+D)">
               <Copy /> Duplicate
             </Button>
             <Button size="sm" variant="ghost" className="text-err" onClick={onDelete}>
               <Trash2 /> Delete step
             </Button>
           </div>
-          {duplicateBlockedReason && <p className="text-[12px] text-ink-3">{duplicateBlockedReason}</p>}
         </div>
       )}
     </div>

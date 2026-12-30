@@ -20,7 +20,7 @@ describe('SuggestForSetting', () => {
   beforeEach(() => {
     localStorage.setItem('verso.suggestMappings', JSON.stringify({ connection: 'model-server', model: 'm-1' }))
     vi.spyOn(aiConnectionsApi, 'listOptions').mockResolvedValue([])
-    vi.spyOn(apiConnectionsApi, 'listOptions').mockResolvedValue([{ key: 'model-server', name: 'Model server', host: 'ai.bank.internal', allowsSending: false, allowsModifying: false }])
+    vi.spyOn(apiConnectionsApi, 'listOptions').mockResolvedValue([{ key: 'model-server', name: 'Model server', host: 'ai.bank.internal', allowsSending: false, allowsModifying: false, allowsReading: false }])
   })
   afterEach(() => {
     localStorage.clear()

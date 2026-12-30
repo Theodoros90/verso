@@ -16,13 +16,15 @@ public sealed class ApiConnection
     public string BaseUrl { get; private set; } = "";
     /// <summary>The path and query of the request "Test connection" sends, starting with "/" (for example <c>/latest?base=EUR</c>).</summary>
     public string TestPath { get; private set; } = "";
-    /// <summary>None, ApiKeyHeader, ApiKeyQuery, Bearer, Basic or OAuthClientCredentials.</summary>
+    /// <summary>None, ApiKeyHeader, ApiKeyQuery, Bearer, Basic, OAuthClientCredentials or OAuthCertificate.</summary>
     public string AuthType { get; private set; } = "None";
     /// <summary>The header or query parameter name (API key), the user name (Basic) or the client id (OAuth).</summary>
     public string AuthName { get; private set; } = "";
     /// <summary>OAuth only: where the access token is requested.</summary>
     public string TokenUrl { get; private set; } = "";
     public string Scope { get; private set; } = "";
+    /// <summary>OAuth with a certificate only (ADR 0096): the id the API gave the uploaded certificate. Not a secret.</summary>
+    public string CertificateId { get; private set; } = "";
     public int TimeoutSeconds { get; private set; }
     public bool IsActive { get; private set; }
     public string? SecretProtected { get; private set; }
@@ -30,6 +32,8 @@ public sealed class ApiConnection
     public bool AllowSending { get; private set; }
     /// <summary>Whether a Deliver via API step may also use PUT, PATCH and DELETE (ADR 0081), on top of <see cref="AllowSending"/>. Off by default; only an administrator changes it.</summary>
     public bool AllowModifying { get; private set; }
+    /// <summary>Whether an ERP connector may read records on a schedule through this connection (ADR 0096). Off by default; only an administrator changes it.</summary>
+    public bool AllowReading { get; private set; }
     public DateTimeOffset CreatedAt { get; private set; }
     public string CreatedBy { get; private set; } = "";
     public DateTimeOffset UpdatedAt { get; private set; }
@@ -37,7 +41,7 @@ public sealed class ApiConnection
 
     public static ApiConnection Create(
         string key, string name, string baseUrl, string testPath, string authType, string authName, string tokenUrl, string scope,
-        int timeoutSeconds, string actor, DateTimeOffset now) => new()
+        int timeoutSeconds, string actor, DateTimeOffset now, string certificateId = "") => new()
     {
         Id = Guid.CreateVersion7(now),
         Key = key,
@@ -48,6 +52,7 @@ public sealed class ApiConnection
         AuthName = authName.Trim(),
         TokenUrl = tokenUrl.Trim(),
         Scope = scope.Trim(),
+        CertificateId = certificateId.Trim(),
         TimeoutSeconds = timeoutSeconds,
         IsActive = true,
         CreatedAt = now,
@@ -58,7 +63,7 @@ public sealed class ApiConnection
 
     public void Update(
         string name, string baseUrl, string testPath, string authType, string authName, string tokenUrl, string scope,
-        int timeoutSeconds, string actor, DateTimeOffset now)
+        int timeoutSeconds, string actor, DateTimeOffset now, string certificateId = "")
     {
         Name = name.Trim();
         BaseUrl = baseUrl.Trim();
@@ -67,6 +72,7 @@ public sealed class ApiConnection
         AuthName = authName.Trim();
         TokenUrl = tokenUrl.Trim();
         Scope = scope.Trim();
+        CertificateId = certificateId.Trim();
         TimeoutSeconds = timeoutSeconds;
         Touch(actor, now);
     }
@@ -87,6 +93,12 @@ public sealed class ApiConnection
     public void SetAllowModifying(bool allow, string actor, DateTimeOffset now)
     {
         AllowModifying = allow;
+        Touch(actor, now);
+    }
+
+    public void SetAllowReading(bool allow, string actor, DateTimeOffset now)
+    {
+        AllowReading = allow;
         Touch(actor, now);
     }
 

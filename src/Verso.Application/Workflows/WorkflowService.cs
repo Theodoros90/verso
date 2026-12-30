@@ -910,6 +910,24 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
             .Where(p => p.Settings is not null)
             .Select(p => new { nodeId = p.Node.Id, connection = p.Settings!.Connection, sql = p.Settings.Sql, keyColumn = p.Settings.KeyColumn, cron = p.Settings.Cron, tz = p.Settings.TimeZone })
             .ToList();
+        // ERP connectors with a connection (ADR 0096): what the Worker will ask the ERP for on its own, and when.
+        var erpPolls = parsed.Nodes
+            .Where(n => n.Type == NodeCatalog.ErpConnector)
+            .Select(n => (Node: n, Settings: Ingestion.ErpInputSettings.Parse(n.Config)))
+            .Where(p => p.Settings is not null)
+            .Select(p => new
+            {
+                nodeId = p.Node.Id,
+                system = p.Settings!.System,
+                connection = p.Settings.Connection,
+                path = p.Settings.Path,
+                filter = p.Settings.Filter,
+                query = p.Settings.Query,
+                keyFields = p.Settings.Keys,
+                cron = p.Settings.Cron,
+                tz = p.Settings.TimeZone,
+            })
+            .ToList();
         // Scheduled triggers that are switched on (ADR 0026): when the Worker will start runs by itself (the starting data's values are not recorded).
         var scheduledRuns = parsed.Nodes
             .Where(n => n.Type == NodeCatalog.ScheduledTrigger)
@@ -921,6 +939,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (scheduledRuns.Count > 0)
         {
             details["scheduledRuns"] = scheduledRuns;
+        }
+
+        if (erpPolls.Count > 0)
+        {
+            details["erpPolls"] = erpPolls;
         }
 
         if (databasePolls.Count > 0)

@@ -10,6 +10,15 @@ namespace Verso.Application.Connections;
 /// </summary>
 public sealed record ApiFetchRequest(string ConnectionKey, string Path, IReadOnlyList<KeyValuePair<string, string>> Query, int MaxResponseBytes, TimeSpan Timeout)
 {
+    /// <summary>
+    /// A read of the ERP connector's schedule (ADR 0096): the connection must have "Allow workflows to read records on a schedule" on, and a list of records
+    /// may be larger than one step's answer.
+    /// </summary>
+    public bool Scheduled { get; init; }
+
+    /// <summary>Keeps an OAuth access token in memory between the requests of one poll, so each record doesn't ask for a new one. Null: one token per request.</summary>
+    public ApiTokenHolder? Token { get; init; }
+
     /// <summary>The path and query carry run-data values: never printed (a record's ToString would otherwise list them).</summary>
     private bool PrintMembers(StringBuilder builder)
     {
@@ -45,6 +54,16 @@ public sealed record ApiFetchResult(string? Code, string? Message, bool Retryabl
     }
 }
 
+/// <summary>The access token of one poll (memory only, never logged: it has no text form).</summary>
+public sealed class ApiTokenHolder
+{
+    private string? _token;
+
+    public string? Get() => _token;
+
+    public void Set(string? token) => _token = token;
+}
+
 /// <summary>Worker side of the Fetch from API step: resolves the connection and sends one GET (Worker only).</summary>
 public interface IApiFetch
 {
@@ -68,7 +87,7 @@ public static class ApiFetchMessages
         "api.client_error" => "The API rejected the request (an HTTP 4xx answer). Check the path and its query values.", // the probe's text names the test path
         "api.unauthorized" or "api.rate_limited" or "api.redirect_not_followed" or "api.server_error" or "api.timeout" or "api.unreachable"
             or "api.certificate_untrusted" or "api.blocked_address" or "api.host_not_allowed" or "api.token_failed" or "api.secret_unreadable"
-            or "api.connection_unavailable" => ApiProbeMessages.For(code),
+            or "api.connection_unavailable" or "api.reading_not_allowed" => ApiProbeMessages.For(code),
         _ => "The API call could not be made.",
     };
 }

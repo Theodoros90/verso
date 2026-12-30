@@ -392,6 +392,50 @@ public sealed class GraphValidatorTests
         Assert.Contains(result.Issues, i => i.NodeId == "trigger" && i.Field == "system");
     }
 
+    private static JsonObject RealErpTrigger(string system = "dynamics-365", string path = "/companies(1)/salesInvoices", string filter = "status eq 'Open'", string query = "", string listPath = "", string keyFields = "id", string cron = "*/15 * * * *") =>
+        new JsonObject
+        {
+            ["id"] = "trigger", ["type"] = "erp-connector", ["title"] = "ERP connector", ["position"] = new JsonObject { ["x"] = 0, ["y"] = 80 },
+            ["config"] = new JsonObject
+            {
+                ["system"] = system, ["connection"] = "erp", ["path"] = path, ["filter"] = filter, ["query"] = query, ["listPath"] = listPath, ["keyFields"] = keyFields, ["cron"] = cron, ["tz"] = "UTC",
+            },
+        };
+
+    /// <summary>ADR 0096: with a connection the step needs a path, key fields and a schedule; the simulated settings are not asked for.</summary>
+    [Theory]
+    [InlineData("dynamics-365", "id")]
+    [InlineData("sap-s4hana", "CompanyCode, AccountingDocument, FiscalYear")]
+    [InlineData("oracle-netsuite", "")] // always the id its list gives
+    [InlineData("other", "header.id")]
+    public void ErpConnector_WithAConnection_IsValid(string system, string keyFields)
+    {
+        var definition = InvoiceStandard(TemplateId);
+        definition["nodes"]![0] = RealErpTrigger(system, keyFields: keyFields);
+
+        Assert.DoesNotContain(Validate(definition).Issues, i => i.NodeId == "trigger");
+    }
+
+    public static TheoryData<string, string> BadErpSettings => new()
+    {
+        { "path", "" }, { "path", "invoices" }, { "path", "/a/../b" }, { "path", "/a?b=1" }, { "path", "/a/{{customer.id}}" },
+        { "filter", "id eq '{{customer.id}}'" }, { "query", "$top = 5" }, { "query", "nothing" },
+        { "keyFields", "" }, { "keyFields", "a b" }, { "keyFields", "a, a" }, { "keyFields", "a,b,c,d,e,f" },
+        { "cron", "" }, { "cron", "0 0 31 2 *" },
+    };
+
+    [Theory]
+    [MemberData(nameof(BadErpSettings))]
+    public void ErpConnector_WithAConnection_SaysWhichSettingIsWrong(string field, string value)
+    {
+        var definition = InvoiceStandard(TemplateId);
+        var trigger = RealErpTrigger();
+        trigger["config"]![field] = value;
+        definition["nodes"]![0] = trigger;
+
+        Assert.Contains(Validate(definition).Issues, i => i.NodeId == "trigger" && i.Field == field && i.Severity == "error");
+    }
+
     [Fact]
     public void FileUpload_CanBeTheTrigger_AndNeedsAcceptedTypesAndKnownOptions()
     {

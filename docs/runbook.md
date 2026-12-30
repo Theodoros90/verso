@@ -324,6 +324,20 @@ A workflow that starts with a **Database query** input that names a Database con
 6. **When a poll fails** (`db.unreachable`, `db.timeout`, `db.login_failed`, `db.server_not_allowed`, `db.password_unreadable`, `db.query_failed`, `db.result_too_large`, `sql.*`, `dbinput.key_column_missing` when the key column is not in the result), it is logged by workflow key and code, audited `DatabasePollFailed` once per outage, and retried. `ingestion.DatabaseWatches.LastCode` holds the last code. Rows whose key is null or not text, a number, a GUID or a date are skipped and audited `DatabaseRowsSkipped` (count and reason only). Each poll that started runs is audited `DatabaseRowsReceived` (count only); the runs are started by `verso.database-input`.
 7. **To stop it**, deactivate the workflow, switch the connection off, or publish a version whose step has no connection.
 
+### B8f2. The ERP connector (new ERP records start runs)
+
+A workflow that starts with an **ERP connector** that names an API connection ([ADR 0096](adr/0096-erp-connector.md)) makes the Worker ask Dynamics 365, SAP S/4HANA, Oracle NetSuite or another system for records at the times of its cron schedule, and start **one run per new record**. It only sends GET requests. **Nothing is verified against a live ERP**: try each system in its test environment first. Example settings: [samples/erp-connector-demo.md](samples/erp-connector-demo.md).
+
+1. **Apply the migration** `ErpConnector` with the API and every Worker stopped, then start the new versions together. The existing grants on the `ingestion` and `connections` schemas cover it.
+2. **Ask the ERP's administrator for a login that can only read** the record types the workflows need. That login is the protection.
+3. **Add the API connection** (B8c), with the ERP's host, and the token host if it differs, in `ApiConnections:AllowedHosts` when that list is used. Press Test connection.
+4. **For NetSuite**, create an RSA key of 3072 or 4096 bits and a certificate (at most two years), upload the certificate in NetSuite (OAuth 2.0 Client Credentials Setup), and choose *OAuth 2.0 with a certificate*: client id, the certificate id NetSuite shows, token URL `https://<account>.suitetalk.api.netsuite.com/services/rest/auth/oauth2/v1/token`, scope `rest_webservices` and the private key in PEM form. Delete the key file afterwards. **Renew before the certificate ends**: polls then fail with `api.token_failed`.
+5. **Switch on Allow workflows to read records on a schedule** for the connection. It is off by default; until then polls fail with `api.reading_not_allowed` and nothing is sent.
+6. **The filter must return records that may still need a run**, for example those of the last 7 days. Records with a run are skipped, but at most 200 are read at a time (1,000 ids from NetSuite). `ingestion.ErpWatches.LastTruncated = 1` means the last poll left some for later; if it stays 1, narrow the filter.
+7. **Worker settings** (section `ErpInput`, both optional): `RetryInterval` (default `00:05:00`, at least one minute) and `Lease` (how long one Worker holds a poll; default `00:10:00`, at least five minutes). Missed times are not caught up.
+8. **When a poll fails** it is logged by workflow key and code, audited `ErpPollFailed` once per outage, and retried. `ingestion.ErpWatches.LastCode` holds the last code: `erpinput.path_not_found` (HTTP 404: check the path), `erpinput.list_not_found` (the answer has no list where the system keeps it: check the system and "Where the list is"), `erpinput.key_fields_missing` (no record has the key fields: check their names), `erpinput.workflow_unavailable`, `erpinput.run_not_started`, `erpinput.poll_failed` (see the Worker's log), or an `api.*` code (C2).
+9. **To stop it**, switch reading off on the connection, or deactivate the workflow.
+
 ### B8g. SFTP connections and the Upload to SFTP step
 
 An administrator can add an SFTP connection in **Configuration, Connections, New connection, authentication SFTP (SSH)** ([ADR 0040](adr/0040-upload-to-sftp.md)). An Upload to SFTP step with the connection puts the run's document in a folder on the server. **Nothing is verified against a live SFTP server** until a test server is available.
@@ -754,3 +768,5 @@ Each archive record keeps `retentionUntil` (7 or 10 years from archiving, or per
 5. Start the Worker and run the smoke test (B6).
 
 **`InputStepWatches`** ([ADR 0095](adr/0095-several-inputs-of-one-kind.md)): stop the API too before applying it, and deploy the API, the SPA and the Worker together. The versions before it can't write the poll state and uploads as this migration keys them, and the workflow list changed its contract. No new grants. Schedules and polls continue where they were.
+
+**`ErpConnector`** ([ADR 0096](adr/0096-erp-connector.md)): stop the API and every Worker before applying it. No new grants.

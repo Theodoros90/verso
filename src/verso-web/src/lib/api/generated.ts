@@ -84,6 +84,8 @@ export interface ApiConnectionDto {
   updatedBy: string
   allowSending: boolean
   allowModifying: boolean
+  certificateId: string
+  allowReading: boolean
 }
 
 export interface ApiConnectionOptionDto {
@@ -92,6 +94,7 @@ export interface ApiConnectionOptionDto {
   host: string
   allowsSending: boolean
   allowsModifying: boolean
+  allowsReading: boolean
 }
 
 export interface ApiConnectionTestDto {
@@ -1095,6 +1098,8 @@ export interface SaveApiConnectionRequest {
   clearSecret: boolean | null
   allowSending?: boolean | null
   allowModifying?: boolean | null
+  certificateId?: string | null
+  allowReading?: boolean | null
 }
 
 export interface SaveDatabaseCommandRequest {

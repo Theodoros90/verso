@@ -109,6 +109,7 @@ builder.Services.AddHostedService<SftpPollingService>(); // SFTP folder input: r
 builder.Services.AddHostedService<FtpsPollingService>(); // FTPS folder input: reads the folders of FTPS folder inputs (ADR 0064)
 builder.Services.AddHostedService<ScheduledTriggerService>(); // Scheduled trigger: starts a run at the times of an enabled trigger's cron (ADR 0026)
 builder.Services.AddHostedService<DatabasePollingService>(); // Database query input: runs the scheduled SELECT of Database query inputs (ADR 0025)
+builder.Services.AddHostedService<ErpPollingService>(); // ERP connector: reads new records on the schedule of ERP connectors with a connection (ADR 0096)
 
 var host = builder.Build();
 if (TesseractOcrReader.SetupProblem(ocrOptions) is { } ocrProblem)

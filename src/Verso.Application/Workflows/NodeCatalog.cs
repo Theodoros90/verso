@@ -20,7 +20,7 @@ public sealed record NodeTypeDto(
     JsonElement Defaults);
 
 /// <summary>
-/// The node catalog is code, not data (plan §4). Types: ftps-folder (real: reads an FTPS server through an FTPS connection, ADR 0064), api-trigger, erp-connector, file-upload, sftp-folder, email-inbox, database-query and scheduled-trigger (simulated), form-submission (real with fields: a form signed-in Operators and Admins fill in, checked by the step, ADR 0043), manual-trigger (real: a Run… button submits the typed value, ADR 0034),
+/// The node catalog is code, not data (plan §4). Types: ftps-folder (real: reads an FTPS server through an FTPS connection, ADR 0064), api-trigger, erp-connector (real with an API connection: starts one run per new record on a schedule, ADR 0096), file-upload, sftp-folder, email-inbox, database-query and scheduled-trigger (simulated), form-submission (real with fields: a form signed-in Operators and Admins fill in, checked by the step, ADR 0043), manual-trigger (real: a Run… button submits the typed value, ADR 0034),
 /// folder-input (real: the Worker reads approved folders, see Ingestion), parse (real: JSON/XML/CSV text in a field of the data), map-fields (real: copies and transforms fields), transform (real: calculates and reshapes values with fixed rules), lookup-enrich (simulated: configures a keyed lookup, nothing is looked up), deduplicate (simulated: the outcome is the one chosen in the step, nothing is stored), merge-data (real: joins the data with a lookup table typed into the step), query-database (real: one SELECT typed into the step, run by the Worker on a Database connection, ADR 0019), run-command (real: runs one shared database command kept in Configuration, reads only, ADR 0052), call-procedure (real: calls one stored procedure by name on a Database connection that allows procedures, reads or changes data, ADR 0039), if-else (real: sends the run down a yes or no path by comparing one field), switch (real: routes the run by a field's value into one of several branches), for-each (real: repeats the steps after it once per item of a list), parallel-branches (real: runs two paths one after the other, ADR 0009), wait-branches (real: the join of the two paths, ADR 0009), wait-event (simulated, or real: pauses the run until an event with the same key is posted to the API, ADR 0036), approval (real: pauses the run until a person approves or declines, ADR 0002), validate, generate-pdf, generate-docx (real, ADR 0003), generate-email (real: an HTML email body built from the step's own text, ADR 0004; never sent), combine-pdfs (real: joins the PDFs the run generated into one, ADR 0005), protect-pdf (real: locks the run's PDF with a password, AES-256, ADR 0056), seal-pdf (real: signs the run's PDF with a certificate of the bank on the Worker server, ADR 0085), send-email (real: SMTP through the relay in the Worker's configuration, ADR 0006), print-queue (real: PDF and job file into a configured spool folder, ADR 0007), ai-extract (real: a model on the bank's model server reads named values from the run's document, Verso checks them, ADR 0027), ai-classify (real: the same model sorts the run's document into one of the author's categories, one output per category, ADR 0028), human-review (real: pauses the run until a person corrects and approves the values under one field, next to the run's document, ADR 0029), ai-draft (real: the model drafts a short text from facts picked from the run data; its output must lead straight to a Human review, ADR 0030), request-signature (simulated, or real: sends one DocuSign envelope through a signature connection and waits for the signers, ADR 0042), return-document (real: the run's document becomes the answer to the system that submitted the run, ADR 0086), assemble-pack (real with mode real: the run's documents in one ZIP or combined PDF, ADR 0035; simulated otherwise), archive.
 /// Adding a type here (with a handler in M7) needs no schema change.
 /// </summary>
@@ -189,12 +189,13 @@ public static class NodeCatalog
         ["mtls"] = "Mutual TLS",
     };
 
-    /// <summary>ERP systems the (simulated) connector names. No ERP integration exists; see the node description.</summary>
+    /// <summary>The systems an ERP connector reads from (ADR 0096); they decide how the list is asked for and read.</summary>
     public static readonly IReadOnlyDictionary<string, string> ErpSystems = new Dictionary<string, string>
     {
         ["dynamics-365"] = "Microsoft Dynamics 365",
         ["sap-s4hana"] = "SAP S/4HANA",
         ["oracle-netsuite"] = "Oracle NetSuite",
+        ["other"] = "Another system with a JSON API",
     };
 
     public static readonly IReadOnlyDictionary<string, string> UploadSizes = new Dictionary<string, string>
@@ -403,6 +404,8 @@ public static class NodeCatalog
         ["nightly"] = "Nightly batch",
     };
 
+    private const string TodayExample = "{{today}}";
+    private const string DatePieceExample = "{{today-7 | M/d/yyyy}}";
     private const string PhonePieceExample = "{{customer.mobile}}";
     private const string NamePieceExample = "{{customer.name}}";
     private const string SignerEmailExample = "{{customer.email}}";
@@ -490,17 +493,38 @@ public static class NodeCatalog
             }.ToJsonString()),
 
         Node(ErpConnector, "ERP connector", "input",
-            "Reads records from SAP, Dynamics or Oracle. Simulated: no ERP is connected, so runs are submitted to POST /api/v1/workflows/{key}/executions.",
+            "Starts one run for each new record of an ERP system (ADR 0096): at the times of the cron schedule the Worker asks Dynamics 365, SAP S/4HANA, Oracle NetSuite or another system with a JSON API for a list of records, with GET requests through an API connection that allows reading, and starts a run with { record: { ... } } for every record whose key has no run yet. Nothing is changed in the ERP. Without a connection the step is simulated and runs are submitted to POST /api/v1/workflows/{key}/executions.",
             [], [new PortDto("out", "Out", true)],
             $$"""
             { "type": "object",
               "properties": {
                 "system": { "type": "string", "title": "System", "enum": {{JsonSerializer.Serialize(ErpSystems.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(ErpSystems.Values)}} },
-                "entity": { "type": "string", "title": "Record type", "minLength": 1, "maxLength": 100 },
-                "mode": { "type": "string", "title": "Start a run", "enum": {{JsonSerializer.Serialize(ErpModes.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(ErpModes.Values)}} } },
-              "required": ["system", "entity", "mode"] }
+                "connection": { "type": "string", "title": "API connection", "maxLength": 64, "pattern": "{{Escape("^$|" + Connections.DatabaseServers.KeyPattern)}}", "x-widget": "api-connection", "x-allow-none": true, "x-requires-reading": true,
+                  "description": "The ERP's address and sign-in, created once in Configuration, Connections (authentication HTTP API). Give it a login that can only read. None keeps the step simulated." },
+                "path": { "type": "string", "title": "Path of the records", "maxLength": 500, "x-widget": "mono", "x-showWhen": { "field": "connection", "filled": true },
+                  "description": "After the connection's base address, starting with /. Dynamics 365: /companies(<id>)/salesInvoices. SAP: /API_BILLING_DOCUMENT_SRV/A_BillingDocument. NetSuite: /services/rest/record/v1/invoice." },
+                "filter": { "type": "string", "title": "Filter", "maxLength": 1000, "x-widget": "multiline", "x-showWhen": [ { "field": "connection", "filled": true }, { "field": "system", "notEquals": "{{Ingestion.ErpInputSettings.Other}}" } ],
+                  "description": "Which records, in the system's own words. Dynamics 365 and SAP (OData): status eq 'Open'. NetSuite: dateCreated ON_OR_AFTER \"{{DatePieceExample}}\". Dates: {{TodayExample}} or a few days before it. Return only records that may still need a run: at most {{Ingestion.ErpPolling.ODataPage}} are read at a time ({{Ingestion.ErpPolling.NetSuitePage}} from NetSuite)." },
+                "query": { "type": "string", "title": "More query values (one per line)", "maxLength": 2000, "x-widget": "multiline", "x-showWhen": { "field": "connection", "filled": true },
+                  "description": "One line per value, as name = value, such as sap-client = 100, $expand = salesInvoiceLines or $orderby = number desc. Dates can be used as in the filter. For another system, put its filter and page size here." },
+                "listPath": { "type": "string", "title": "Where the list is", "maxLength": 200, "x-widget": "mono", "x-showWhen": [ { "field": "connection", "filled": true }, { "field": "system", "equals": "{{Ingestion.ErpInputSettings.Other}}" } ],
+                  "description": "The path of the list in the JSON answer, such as data.invoices. Empty when the answer is the list itself." },
+                "keyFields": { "type": "string", "title": "Key fields", "maxLength": 300, "x-widget": "mono", "x-showWhen": [ { "field": "connection", "filled": true }, { "field": "system", "notEquals": "{{Ingestion.ErpInputSettings.NetSuite}}" } ],
+                  "description": "The field that identifies a record, such as id. Several, separated by commas, when only together they do: CompanyCode, AccountingDocument, FiscalYear. A record whose key already started a run never starts another." },
+                "includeLines": { "type": "boolean", "title": "Include lines and addresses", "x-showWhen": [ { "field": "connection", "filled": true }, { "field": "system", "equals": "{{Ingestion.ErpInputSettings.NetSuite}}" } ],
+                  "description": "Ask NetSuite for the record's sublists and subrecords too (expandSubResources)." },
+                "cron": { "type": "string", "title": "Schedule (cron)", "maxLength": 100, "pattern": "{{Escape("^$|" + CronPattern)}}", "x-widget": "mono", "x-showWhen": { "field": "connection", "filled": true },
+                  "description": "Five fields: minute, hour, day of month, month, day of week. For example */15 7-18 * * 1-5 runs every 15 minutes on weekdays from 07:00 to 18:45." },
+                "tz": { "type": "string", "title": "Time zone", "enum": {{JsonSerializer.Serialize(TimeZones.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(TimeZones.Values)}}, "x-showWhen": { "field": "connection", "filled": true } },
+                "maxRecords": { "type": "integer", "title": "Most runs per scheduled time", "minimum": 1, "maximum": {{Ingestion.ErpInputSettings.DefaultMaxRecords}}, "x-showWhen": { "field": "connection", "filled": true },
+                  "description": "The rest of the new records wait for the next time." },
+                "timeoutSeconds": { "type": "integer", "title": "Time limit per request (seconds)", "minimum": 1, "maximum": 60, "x-showWhen": { "field": "connection", "filled": true } },
+                "entity": { "type": "string", "title": "Record type (simulated)", "maxLength": 100, "x-showWhen": { "field": "connection", "filled": false },
+                  "description": "Descriptive only: nothing is read while no connection is chosen." },
+                "mode": { "type": "string", "title": "Start a run (simulated)", "enum": {{JsonSerializer.Serialize(ErpModes.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(ErpModes.Values)}}, "x-showWhen": { "field": "connection", "filled": false } } },
+              "required": ["system"] }
             """,
-            """{ "system": "dynamics-365", "entity": "Invoices", "mode": "on-post" }"""),
+            """{ "system": "dynamics-365", "connection": "", "path": "", "filter": "", "query": "", "listPath": "", "keyFields": "id", "includeLines": true, "cron": "*/15 * * * *", "tz": "Europe/Nicosia", "maxRecords": 100, "timeoutSeconds": 30, "entity": "Invoices", "mode": "every-15-minutes" }"""),
 
         Node(FileUpload, "File upload", "input",
             "A signed-in operator uploads one file in Verso. Checked, then a run starts with a reference to the file. With ZIP, 7Z or RAR accepted, each file inside an archive starts its own run.",

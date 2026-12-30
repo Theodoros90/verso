@@ -66,6 +66,7 @@ public interface IVersoDbContext
     DbSet<SftpWatch> SftpWatches { get; }
     DbSet<FtpsWatch> FtpsWatches { get; }
     DbSet<DatabaseWatch> DatabaseWatches { get; }
+    DbSet<ErpWatch> ErpWatches { get; }
     DbSet<ScheduleWatch> ScheduleWatches { get; }
     DbSet<DedupKey> DedupKeys { get; }
     DbSet<EventWait> EventWaits { get; }
