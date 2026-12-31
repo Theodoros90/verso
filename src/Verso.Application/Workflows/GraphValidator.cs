@@ -676,12 +676,12 @@ public static class GraphValidator
 
         var (needed, name) = Setting(node.Config, "source") switch
         {
-            Executions.ExtractFieldsStep.SourceUpload => (NodeCatalog.FileUpload, "File upload (or SharePoint folder)"),
+            Executions.ExtractFieldsStep.SourceUpload => (NodeCatalog.FileUpload, "File upload (or SharePoint folder or Azure Blob Storage)"),
             Executions.ExtractFieldsStep.SourceAttachment => (NodeCatalog.EmailInbox, "Email inbox (or Form submission with a file field)"),
             _ => ("", ""),
         };
         // ADR 0070: a form with a file field gives received files too, read by the same number as email attachments.
-        // ADR 0097: a file read from SharePoint is the run's uploaded file.
+        // ADR 0097, ADR 0098: a file read from SharePoint or Azure Blob Storage is the run's uploaded file.
         bool Gives(WorkflowNode input) => input.Type == needed
             || (needed == NodeCatalog.FileUpload && NodeCatalog.GivesUploadedFile(input.Type))
             || (needed == NodeCatalog.EmailInbox && input.Type == NodeCatalog.FormSubmission
@@ -1250,6 +1250,20 @@ public static class GraphValidator
                 if (RemotePollProblem(node, SharePoint.SharePointInputSettings.MinCustomPollMs) is { } sharePointPoll)
                 {
                     yield return sharePointPoll;
+                }
+
+                break;
+
+            case NodeCatalog.AzureBlobFolder:
+                // ADR 0098. The schema reports what is missing; whether the connection exists and lists the container is checked by the Worker.
+                foreach (var (field, message) in AzureBlob.AzureBlobInputSettings.Parse(c).Problems())
+                {
+                    yield return new(Error, "config.invalid", message, NodeId: node.Id, Field: field);
+                }
+
+                if (RemotePollProblem(node, AzureBlob.AzureBlobInputSettings.MinCustomPollMs) is { } azureBlobPoll)
+                {
+                    yield return azureBlobPoll;
                 }
 
                 break;

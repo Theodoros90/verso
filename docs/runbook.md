@@ -410,6 +410,24 @@ An administrator can add a SharePoint connection in **Configuration, Connections
     - **Changing the filter** makes the items it matches at the next check "already there", so they start no runs unless the step runs existing items.
     - **A refused item** is audited `SharePointItemRejected` (it has too much data for a run) and isn't tried again. Choose fewer columns for later items.
 
+### B8g5. Azure Blob connections and the Azure Blob Storage input
+
+An administrator can add an Azure Blob connection in **Configuration, Connections, New connection, authentication Azure Blob Storage**, and an Azure Blob Storage input with it starts one run per new file in a folder of a container ([ADR 0098](adr/0098-azure-blob-storage.md)). Verso only reads. **Nothing is verified against a real storage account: try it in a test account with synthetic files first.** The ADR lists the points to check there.
+
+1. **Stop the API and every Worker, then apply the migration** `AzureBlobConnections` (adds `connections.AzureBlobConnections`, `connections.AzureBlobConnectionTests`, `ingestion.AzureBlobWatches` and `ingestion.AzureBlobItems`, and updates the procedure `workflows.DeleteNeverRunWorkflow`). Re-run `tools/db/least-privilege.sql` on a locked-down server. `Secrets:MasterKey` must be set for the API and the Worker (section B8).
+2. **In Microsoft Entra ID**, register an application for Verso. In the storage account, give it the role **Storage Blob Data Reader on each container** Verso should read, not on the whole account. This role is the real protection: Verso's own container list is only a second check. Account keys and SAS are not supported.
+3. **Create a client secret** and note when it expires: Verso can't know. An expired one stops every check with `azureblob.login_failed`.
+4. **Egress.** The Worker server must reach `login.microsoftonline.com` and `<account>.blob.core.windows.net` over https. If the storage account has a firewall, let the Worker's address in, or use a private endpoint that the Worker can resolve.
+5. **Check:** Configure, Test connection. It signs in and asks each container for one entry. No file is read. `azureblob.access_denied` means a missing role (a new one can take some minutes to work) or the account's firewall.
+6. **Switch "Allow workflows to read" on** only after Test connection worked. Switching it off (`azureblob.reading_not_allowed`), removing a container from the list (`azureblob.container_not_allowed`) or deactivating the connection stops the checks before anything connects.
+7. **Files stay in Azure.** Verso remembers them in `ingestion.AzureBlobItems`. **Never empty that table:** files Verso has already handled would be treated as new, or left out as "already there".
+8. **The first check** leaves the files it finds alone unless the step says otherwise. After publishing, wait for one check (up to the step's interval) before adding a test file.
+9. **Nothing starts?** Azure doesn't say when a folder doesn't exist: it looks empty. Check the folder's name, capitals included. A sender that writes to the same name every time needs "run again" for changed files.
+10. **A refused file** is audited `AzureBlobFileRejected` with the reason and starts no run. A corrected version under the same name is looked at again. An archived file is tried again once someone has brought it back online.
+11. **A failing check** keeps its code and is audited `AzureBlobPollFailed` once per outage. When Azure asks Verso to wait, the next check waits at least that long.
+12. **Settings** (Worker, section `AzureBlobInput`, both optional): `MaxFilesPerPoll` (25) and `Lease` (`00:10:00`). A folder with more than 20,000 entries is refused (`azureblob.folder_too_large`): let an Azure lifecycle rule remove old files.
+13. **Malware:** Verso doesn't scan the files and doesn't read Microsoft Defender's result.
+
 ### B8h. E-signature connections (DocuSign) and the Request e-signature step
 
 An administrator can add a DocuSign connection in **Configuration, Connections, New connection, authentication E-signature (DocuSign)** ([ADR 0042](adr/0042-request-e-signature.md)). A Request e-signature step with the connection sends the run's document to the signers named in its data and waits until they sign. **Nothing is verified against DocuSign** until the bank has a developer account to test with: start with the sandbox (`demo`).
@@ -796,3 +814,5 @@ Each archive record keeps `retentionUntil` (7 or 10 years from archiving, or per
 **`SharePointConnections`** ([ADR 0097](adr/0097-sharepoint-files-and-lists.md)): stop the API and every Worker before applying it, then re-run `tools/db/least-privilege.sql` (new tables).
 
 **`SharePointListInput`** ([ADR 0097](adr/0097-sharepoint-files-and-lists.md)): two empty columns on `ingestion.SharePointWatches`. Stop the API and every Worker before applying it. No new grants.
+
+**`AzureBlobConnections`** ([ADR 0098](adr/0098-azure-blob-storage.md)): stop the API and every Worker before applying it, then re-run `tools/db/least-privilege.sql` (new tables).

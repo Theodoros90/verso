@@ -31,6 +31,7 @@ export const NODE_ICONS: Record<string, LucideIcon> = {
   'sftp-folder': FolderInput,
   'ftps-folder': FolderInput,
   'sharepoint-folder': FolderInput,
+  'azure-blob-folder': FolderInput,
   'sharepoint-list': ListPlus,
   'email-inbox': Inbox,
   'database-query': DatabaseZap,

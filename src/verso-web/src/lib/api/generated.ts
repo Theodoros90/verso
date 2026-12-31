@@ -203,6 +203,47 @@ export interface AuthConfigDto {
   devUsers: DevUserDto[] | null
 }
 
+export interface AzureBlobConnectionDto {
+  id: string
+  key: string
+  name: string
+  tenantId: string
+  clientId: string
+  account: string
+  containers: string[]
+  timeoutSeconds: number
+  isActive: boolean
+  hasClientSecret: boolean
+  allowReading: boolean
+  updatedAt: string
+  updatedBy: string
+}
+
+export interface AzureBlobConnectionOptionDto {
+  key: string
+  name: string
+  allowsReading: boolean
+  containers: string[]
+}
+
+export interface AzureBlobConnectionTestDto {
+  id: string
+  connectionKey: string
+  status: string
+  code: string | null
+  message: string | null
+  containers: AzureBlobContainerResultDto[]
+  requestedAt: string
+  completedAt: string | null
+}
+
+export interface AzureBlobContainerResultDto {
+  container: string
+  ok: boolean
+  code: string | null
+  message: string | null
+}
+
 export interface ConfigurationExportRequest {
   templateIds: string[] | null
   workflowIds: string[] | null
@@ -1100,6 +1141,19 @@ export interface SaveApiConnectionRequest {
   allowModifying?: boolean | null
   certificateId?: string | null
   allowReading?: boolean | null
+}
+
+export interface SaveAzureBlobConnectionRequest {
+  key: string | null
+  name: string | null
+  tenantId: string | null
+  clientId: string | null
+  account: string | null
+  containers: string[] | null
+  timeoutSeconds: number | null
+  clientSecret: string | null
+  clearClientSecret: boolean | null
+  allowReading: boolean | null
 }
 
 export interface SaveDatabaseCommandRequest {

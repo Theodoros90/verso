@@ -397,6 +397,31 @@ public static class DependencyInjection
     }
 
     /// <summary>
+    /// Worker only: Test connection of Azure Blob connections and the Azure Blob input (ADR 0098, section <c>AzureBlobInput</c>), through Azure's REST API
+    /// with <c>HttpClient</c>.
+    /// </summary>
+    public static IServiceCollection AddVersoAzureBlob(this IServiceCollection services, IConfiguration configuration)
+    {
+        var section = configuration.GetSection(Application.AzureBlob.AzureBlobInputOptions.Section);
+        var input = new Application.AzureBlob.AzureBlobInputOptions();
+        if (int.TryParse(section[nameof(input.MaxFilesPerPoll)], CultureInfo.InvariantCulture, out var perPoll) && perPoll > 0)
+        {
+            input.MaxFilesPerPoll = perPoll;
+        }
+
+        if (TimeSpan.TryParse(section[nameof(input.Lease)], CultureInfo.InvariantCulture, out var lease) && lease > TimeSpan.Zero)
+        {
+            input.Lease = lease;
+        }
+
+        services.AddSingleton(input);
+        services.AddSingleton<Application.AzureBlob.IAzureBlobClient>(_ => new AzureBlob.AzureBlobClient());
+        services.AddScoped<Application.AzureBlob.AzureBlobConnectionTestRunner>();
+        services.AddScoped<Application.AzureBlob.AzureBlobFolderPolling>();
+        return services;
+    }
+
+    /// <summary>
     /// Worker only: Test connection of SharePoint connections, the SharePoint folder and list inputs, and the steps that read SharePoint (ADR 0097, section <c>SharePointInput</c>), through
     /// Microsoft Graph with <c>HttpClient</c>.
     /// </summary>

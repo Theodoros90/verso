@@ -79,7 +79,7 @@ public sealed class ReviewDocumentService(IVersoDbContext db, IDocumentStore sto
 
         if (file is not { } found)
         {
-            return AppError.NotFound("review.no_document", "This run has no document to show (it did not start from a File upload, a SharePoint file, an Email inbox attachment or a form with a file).");
+            return AppError.NotFound("review.no_document", "This run has no document to show (it did not start from a File upload, a SharePoint or Azure Blob file, an Email inbox attachment or a form with a file).");
         }
 
         var bytes = await store.ReadAsync(found.Key, ct);

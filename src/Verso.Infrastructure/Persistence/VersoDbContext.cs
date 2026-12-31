@@ -39,6 +39,8 @@ public sealed class VersoDbContext(DbContextOptions<VersoDbContext> options) : D
     public DbSet<Verso.Domain.Connections.FtpsConnectionTest> FtpsConnectionTests => Set<Verso.Domain.Connections.FtpsConnectionTest>();
     public DbSet<Verso.Domain.Connections.SharePointConnection> SharePointConnections => Set<Verso.Domain.Connections.SharePointConnection>();
     public DbSet<Verso.Domain.Connections.SharePointConnectionTest> SharePointConnectionTests => Set<Verso.Domain.Connections.SharePointConnectionTest>();
+    public DbSet<Verso.Domain.Connections.AzureBlobConnection> AzureBlobConnections => Set<Verso.Domain.Connections.AzureBlobConnection>();
+    public DbSet<Verso.Domain.Connections.AzureBlobConnectionTest> AzureBlobConnectionTests => Set<Verso.Domain.Connections.AzureBlobConnectionTest>();
     public DbSet<Verso.Domain.Connections.PrinterConnection> PrinterConnections => Set<Verso.Domain.Connections.PrinterConnection>();
     public DbSet<Verso.Domain.Connections.PrinterConnectionTest> PrinterConnectionTests => Set<Verso.Domain.Connections.PrinterConnectionTest>();
     public DbSet<Verso.Domain.Connections.SignatureConnection> SignatureConnections => Set<Verso.Domain.Connections.SignatureConnection>();
@@ -73,6 +75,8 @@ public sealed class VersoDbContext(DbContextOptions<VersoDbContext> options) : D
     public DbSet<FtpsWatch> FtpsWatches => Set<FtpsWatch>();
     public DbSet<SharePointWatch> SharePointWatches => Set<SharePointWatch>();
     public DbSet<SharePointItem> SharePointItems => Set<SharePointItem>();
+    public DbSet<AzureBlobWatch> AzureBlobWatches => Set<AzureBlobWatch>();
+    public DbSet<AzureBlobItem> AzureBlobItems => Set<AzureBlobItem>();
     public DbSet<DatabaseWatch> DatabaseWatches => Set<DatabaseWatch>();
     public DbSet<ErpWatch> ErpWatches => Set<ErpWatch>();
     public DbSet<ScheduleWatch> ScheduleWatches => Set<ScheduleWatch>();

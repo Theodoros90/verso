@@ -48,6 +48,7 @@ public static class HangfireJobs
         services.AddScoped<Verso.Application.Sftp.ISftpConnectionTestJobs, HangfireSftpConnectionTestJobs>();
         services.AddScoped<Verso.Application.Ftps.IFtpsConnectionTestJobs, HangfireFtpsConnectionTestJobs>();
         services.AddScoped<Verso.Application.SharePoint.ISharePointConnectionTestJobs, HangfireSharePointConnectionTestJobs>();
+        services.AddScoped<Verso.Application.AzureBlob.IAzureBlobConnectionTestJobs, HangfireAzureBlobConnectionTestJobs>();
         services.AddScoped<Verso.Application.Printing.IPrinterConnectionTestJobs, HangfirePrinterConnectionTestJobs>();
         services.AddScoped<Verso.Application.Signatures.ISignatureConnectionTestJobs, HangfireSignatureConnectionTestJobs>();
         return services;
@@ -91,6 +92,8 @@ public static class HangfireJobs
         services.AddScoped<FtpsConnectionTestCleanupJob>();
         services.AddScoped<SharePointConnectionTestJob>();
         services.AddScoped<SharePointConnectionTestCleanupJob>();
+        services.AddScoped<AzureBlobConnectionTestJob>();
+        services.AddScoped<AzureBlobConnectionTestCleanupJob>();
         services.AddScoped<PrinterConnectionTestJob>();
         services.AddScoped<PrinterConnectionTestCleanupJob>();
         services.AddScoped<SignatureConnectionTestJob>();
@@ -115,6 +118,7 @@ public static class HangfireJobs
         recurring.AddOrUpdate<SftpConnectionTestCleanupJob>(SftpConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<FtpsConnectionTestCleanupJob>(FtpsConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<SharePointConnectionTestCleanupJob>(SharePointConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
+        recurring.AddOrUpdate<AzureBlobConnectionTestCleanupJob>(AzureBlobConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<PrinterConnectionTestCleanupJob>(PrinterConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<SignatureConnectionTestCleanupJob>(SignatureConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<ExecutionDispatchJob>(ExecutionDispatchJobId, j => j.RunAsync(CancellationToken.None), Cron.Minutely());
@@ -133,6 +137,7 @@ public static class HangfireJobs
     public const string SftpConnectionTestCleanupJobId = "sftp-connection-test-cleanup";
     public const string FtpsConnectionTestCleanupJobId = "ftps-connection-test-cleanup";
     public const string SharePointConnectionTestCleanupJobId = "sharepoint-connection-test-cleanup";
+    public const string AzureBlobConnectionTestCleanupJobId = "azure-blob-connection-test-cleanup";
     public const string PrinterConnectionTestCleanupJobId = "printer-connection-test-cleanup";
     public const string SignatureConnectionTestCleanupJobId = "signature-connection-test-cleanup";
 
@@ -438,6 +443,25 @@ public sealed class SharePointConnectionTestJob(Verso.Application.SharePoint.Sha
 
 /// <summary>Hourly: deletes SharePoint connection tests older than 24 hours.</summary>
 public sealed class SharePointConnectionTestCleanupJob(Verso.Application.SharePoint.SharePointConnectionTestRunner runner)
+{
+    [AutomaticRetry(Attempts = 0)]
+    public Task RunAsync(CancellationToken cancellationToken) => runner.CleanupAsync(cancellationToken);
+}
+
+internal sealed class HangfireAzureBlobConnectionTestJobs(IBackgroundJobClient client) : Verso.Application.AzureBlob.IAzureBlobConnectionTestJobs
+{
+    public void Enqueue(Guid testId) => client.Enqueue<AzureBlobConnectionTestJob>(j => j.RunAsync(testId, CancellationToken.None));
+}
+
+/// <summary>Hangfire entry point for "Test connection" of an Azure Blob connection (ADR 0098): signs in and lists one entry of each allowed container. Not retried (the user can test again).</summary>
+public sealed class AzureBlobConnectionTestJob(Verso.Application.AzureBlob.AzureBlobConnectionTestRunner runner)
+{
+    [AutomaticRetry(Attempts = 0)]
+    public Task RunAsync(Guid testId, CancellationToken cancellationToken) => runner.RunAsync(testId, cancellationToken);
+}
+
+/// <summary>Hourly: deletes Azure Blob connection tests older than 24 hours.</summary>
+public sealed class AzureBlobConnectionTestCleanupJob(Verso.Application.AzureBlob.AzureBlobConnectionTestRunner runner)
 {
     [AutomaticRetry(Attempts = 0)]
     public Task RunAsync(CancellationToken cancellationToken) => runner.CleanupAsync(cancellationToken);

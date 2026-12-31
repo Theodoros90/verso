@@ -1135,7 +1135,7 @@ public sealed partial class ExecutionEngine(
             or NodeCatalog.ManualTrigger or NodeCatalog.FolderInput => Task.FromResult(new Outcome("out", null)),
         NodeCatalog.FormSubmission => FormSubmissionAsync(run, node, ct),
         NodeCatalog.CreateFormLink => CreateFormLinkAsync(run, node, ct),
-        NodeCatalog.FileUpload or NodeCatalog.SharePointFolder => FileUploadAsync(run, node, ct),
+        NodeCatalog.FileUpload or NodeCatalog.SharePointFolder or NodeCatalog.AzureBlobFolder => FileUploadAsync(run, node, ct),
         NodeCatalog.EmailInbox => EmailInboxAsync(run, node, ct),
         NodeCatalog.LookupEnrich => LookupEnrichAsync(run, node, ct),
         NodeCatalog.Deduplicate => DeduplicateAsync(run, node, ct),

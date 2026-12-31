@@ -77,6 +77,7 @@ GRANT UPDATE, DELETE         ON OBJECT::connections.MailboxConnectionTests  TO v
 GRANT UPDATE, DELETE         ON OBJECT::connections.SftpConnectionTests     TO verso_worker;  -- runs the test and records the result; 24 h cleanup (ADR 0040)
 GRANT UPDATE, DELETE         ON OBJECT::connections.FtpsConnectionTests     TO verso_worker;  -- runs the test and records the result; 24 h cleanup (ADR 0064)
 GRANT UPDATE, DELETE         ON OBJECT::connections.SharePointConnectionTests TO verso_worker;  -- runs the test and records the result; 24 h cleanup (ADR 0097)
+GRANT UPDATE, DELETE         ON OBJECT::connections.AzureBlobConnectionTests TO verso_worker;  -- runs the test and records the result; 24 h cleanup (ADR 0098)
 GRANT UPDATE, DELETE         ON OBJECT::connections.PrinterConnectionTests  TO verso_worker;  -- runs the test and records the result; 24 h cleanup (ADR 0084)
 GRANT UPDATE ON OBJECT::connections.PrinterConnections (Capabilities) TO verso_worker;  -- what the printer offered at the last test, never what an administrator set
 GRANT UPDATE, DELETE         ON OBJECT::connections.SignatureConnectionTests TO verso_worker;  -- runs the test and records the result; 24 h cleanup (ADR 0042)
@@ -128,10 +129,15 @@ DENY UPDATE         ON OBJECT::connections.FtpsConnections         TO verso_work
 DENY DELETE         ON OBJECT::connections.FtpsConnectionTests     TO verso_api;                  -- only the Worker cleans up tests
 DENY INSERT         ON OBJECT::connections.FtpsConnectionTests     TO verso_worker;               -- only the API requests a test
 DENY DELETE         ON OBJECT::connections.SharePointConnections   TO verso_api, verso_worker;  -- connections are deactivated, never deleted (ADR 0097)
+DENY DELETE         ON OBJECT::connections.AzureBlobConnections   TO verso_api, verso_worker;  -- connections are deactivated, never deleted (ADR 0098)
 DENY UPDATE         ON OBJECT::connections.SharePointConnections   TO verso_worker;               -- only the API changes a connection
+DENY UPDATE         ON OBJECT::connections.AzureBlobConnections   TO verso_worker;               -- only the API changes a connection
 DENY DELETE         ON OBJECT::connections.SharePointConnectionTests TO verso_api;                -- only the Worker cleans up tests
+DENY DELETE         ON OBJECT::connections.AzureBlobConnectionTests TO verso_api;                -- only the Worker cleans up tests
 DENY INSERT         ON OBJECT::connections.SharePointConnectionTests TO verso_worker;             -- only the API requests a test
+DENY INSERT         ON OBJECT::connections.AzureBlobConnectionTests TO verso_worker;             -- only the API requests a test
 DENY DELETE         ON OBJECT::ingestion.SharePointItems           TO verso_api, verso_worker;  -- without its row a file would start a second run (ADR 0097)
+DENY DELETE         ON OBJECT::ingestion.AzureBlobItems           TO verso_api, verso_worker;  -- without its row a file would start a second run (ADR 0098)
 DENY DELETE         ON OBJECT::connections.PrinterConnections      TO verso_api, verso_worker;  -- connections are deactivated, never deleted (ADR 0084)
 DENY DELETE         ON OBJECT::connections.PrinterConnectionTests  TO verso_api;                  -- only the Worker cleans up tests
 DENY INSERT         ON OBJECT::connections.PrinterConnectionTests  TO verso_worker;               -- only the API requests a test

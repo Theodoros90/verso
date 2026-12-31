@@ -32,6 +32,7 @@ public static class NodeCatalog
     public const string SftpFolder = "sftp-folder";
     public const string FtpsFolder = "ftps-folder";
     public const string SharePointFolder = "sharepoint-folder";
+    public const string AzureBlobFolder = "azure-blob-folder";
     public const string GetSharePointFile = "get-sharepoint-file";
     public const string SharePointList = "sharepoint-list";
     public const string EmailInbox = "email-inbox";
@@ -96,8 +97,8 @@ public static class NodeCatalog
 
     public const string LatestPublished = "latest-published";
 
-    /// <summary>The inputs that start a run with one staged file, "the uploaded file" to later steps: File upload and SharePoint folder (ADR 0097).</summary>
-    public static bool GivesUploadedFile(string type) => type is FileUpload or SharePointFolder;
+    /// <summary>The inputs that start a run with one staged file, "the uploaded file" to later steps: File upload, SharePoint folder (ADR 0097) and Azure Blob Storage (ADR 0098).</summary>
+    public static bool GivesUploadedFile(string type) => type is FileUpload or SharePointFolder or AzureBlobFolder;
 
     /// <summary>The steps that render a template version into a document (PDF or Word).</summary>
     public static bool IsDocumentStep(string type) => type is GeneratePdf or GenerateDocx;
@@ -355,7 +356,7 @@ public static class NodeCatalog
         [Ingestion.FolderPaths.CustomInterval] = "Custom (milliseconds)",
     };
 
-    /// <summary>How often a SharePoint folder input checks: every check reads the whole folder, so not every minute (ADR 0097).</summary>
+    /// <summary>How often a SharePoint folder or Azure Blob input checks: every check reads the whole folder, so not every minute (ADR 0097, ADR 0098).</summary>
     public static readonly IReadOnlyDictionary<string, string> SharePointPolls = RemotePolls.Where(p => p.Key != "every-minute").ToDictionary(p => p.Key, p => p.Value);
 
     private const string HostPattern = @"^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$";
@@ -634,6 +635,36 @@ public static class NodeCatalog
               "required": ["connection", "site", "library", "accept", "maxSize", "poll"] }
             """,
             """{ "connection": "", "site": "", "library": "Documents", "folder": "", "pattern": "", "accept": "PDF", "maxSize": "25mb", "poll": "every-5-minutes", "existing": "skip", "changed": "ignore" }"""),
+
+        Node(AzureBlobFolder, "Azure Blob Storage", "input",
+            "Starts one run for each new file in a container of Azure Blob Storage, through an Azure Blob connection an administrator created and allowed workflows to read (ADR 0098). The run gets the file as if it had been uploaded: later steps can use it as the uploaded file. Verso only reads: the files stay where they are, and it remembers the ones it has dealt with by their names.",
+            [], [new PortDto("out", "Out", true)],
+            $$"""
+            { "type": "object",
+              "properties": {
+                "connection": { "type": "string", "title": "Azure Blob connection", "minLength": 1, "maxLength": 64, "pattern": "{{Escape(AzureBlob.AzureBlobRules.KeyPattern)}}", "x-widget": "azure-blob-connection",
+                  "description": "Which Azure Blob connection to read through. Connections are created once in Configuration, Connections (authentication Azure Blob Storage)." },
+                "container": { "type": "string", "title": "Container", "minLength": 1, "maxLength": {{AzureBlob.AzureBlobRules.MaxContainerLength}}, "x-widget": "azure-blob-container",
+                  "description": "One of the containers the administrator listed on the connection." },
+                "folder": { "type": "string", "title": "Folder", "maxLength": {{AzureBlob.AzureBlobRules.MaxFolderLength}},
+                  "description": "A folder inside the container, such as inbound/loans. Leave empty for the top of the container. Capitals matter, and Azure doesn't say when a folder is missing: check the spelling." },
+                "subfolders": { "type": "boolean", "title": "Read sub-folders too", "default": false },
+                "pattern": { "type": "string", "title": "File pattern", "maxLength": 100, "x-widget": "mono",
+                  "description": "For example *.pdf, compared with the file's name without its folder. Leave empty for every file." },
+                "accept": { "type": "string", "title": "Accepted file types", "minLength": 1, "maxLength": 200,
+                  "description": "Comma-separated: PDF, XML, CSV, JSON, TXT, DAT, PNG, JPG, TIFF, XLSX. A file of another type, or whose content doesn't match its name, starts no run." },
+                "maxSize": { "type": "string", "title": "Largest file", "enum": {{JsonSerializer.Serialize(UploadSizes.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(UploadSizes.Values)}} },
+                "poll": { "type": "string", "title": "Check for files", "enum": {{JsonSerializer.Serialize(SharePointPolls.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(SharePointPolls.Values)}} },
+                "pollMs": { "type": "integer", "title": "Custom check interval (milliseconds)", "minimum": {{AzureBlob.AzureBlobInputSettings.MinCustomPollMs}}, "maximum": {{Ingestion.FolderPaths.MaxCustomIntervalMs}},
+                  "x-showWhen": { "field": "poll", "equals": "{{Ingestion.FolderPaths.CustomInterval}}" },
+                  "description": "Time between checks, at least 60000 (one minute). Each check lists the whole folder." },
+                "existing": { "type": "string", "title": "Files already in the folder", "enum": ["skip", "{{AzureBlob.AzureBlobInputSettings.ExistingRun}}"], "x-enumLabels": ["Leave them alone", "Start a run for each"], "default": "skip",
+                  "description": "What to do with the files the first check finds, and again when the storage account, container, folder or sub-folder setting is changed." },
+                "changed": { "type": "string", "title": "When a file is replaced later", "enum": ["ignore", "{{AzureBlob.AzureBlobInputSettings.ChangedRunAgain}}"], "x-enumLabels": ["Do nothing", "Start another run"], "default": "ignore",
+                  "description": "Choose Start another run when a sender uses the same name each time, such as daily.csv: otherwise only the first file runs. A file deleted and uploaded again under its old name counts as replaced." } },
+              "required": ["connection", "container", "accept", "maxSize", "poll"] }
+            """,
+            """{ "connection": "", "container": "", "folder": "", "subfolders": false, "pattern": "", "accept": "PDF", "maxSize": "25mb", "poll": "every-5-minutes", "existing": "skip", "changed": "ignore" }"""),
 
         Node(SharePointList, "SharePoint list", "input",
             "Starts one run for each new item of a SharePoint Online list (ADR 0097): at the times of the cron schedule the Worker reads the items that match the filter, through a SharePoint connection an administrator created and allowed workflows to read, and starts a run with { item: { id, createdAt, fields } } for every item it hasn't dealt with. An item runs once, also when it changes later. Verso only reads: nothing in SharePoint changes.",

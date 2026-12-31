@@ -10,13 +10,14 @@ import { databaseConnectionsApi } from '@/lib/api/databaseConnections'
 import { emailRelaysApi } from '@/lib/api/emailRelays'
 import { ftpsConnectionsApi } from '@/lib/api/ftpsConnections'
 import { sharePointConnectionsApi } from '@/lib/api/sharePointConnections'
+import { azureBlobConnectionsApi } from '@/lib/api/azureBlobConnections'
 import { mailboxConnectionsApi } from '@/lib/api/mailboxConnections'
 import { aiConnectionsApi } from '@/lib/api/aiConnections'
 import { printerConnectionsApi } from '@/lib/api/printerConnections'
 import { sftpConnectionsApi } from '@/lib/api/sftpConnections'
 import { signatureConnectionsApi } from '@/lib/api/signatureConnections'
 import { smsConnectionsApi } from '@/lib/api/smsConnections'
-import type { AiConnectionDto, ApiConnectionDto, DatabaseConnectionDto, EmailRelayDto, FtpsConnectionDto, SharePointConnectionDto, MailboxConnectionDto, PrinterConnectionDto, SftpConnectionDto, SignatureConnectionDto, SmsConnectionDto } from '@/lib/api/generated'
+import type { AiConnectionDto, ApiConnectionDto, DatabaseConnectionDto, EmailRelayDto, FtpsConnectionDto, SharePointConnectionDto, AzureBlobConnectionDto, MailboxConnectionDto, PrinterConnectionDto, SftpConnectionDto, SignatureConnectionDto, SmsConnectionDto } from '@/lib/api/generated'
 
 import { newLocalId, useConnections } from '../configuration/stores'
 import { ConnectionDialog, type ConnectionDraft } from './ConnectionDialog'
@@ -25,6 +26,7 @@ import { DatabaseCard, DatabaseEditDialog, useDatabaseConnections } from './Data
 import { RelayCard, RelayEditDialog, useEmailRelays } from './EmailRelayCards'
 import { FtpsCard, FtpsEditDialog, useFtpsConnections } from './FtpsConnectionCards'
 import { SharePointCard, SharePointEditDialog, useSharePointConnections } from './SharePointConnectionCards'
+import { AzureBlobCard, AzureBlobEditDialog, useAzureBlobConnections } from './AzureBlobConnectionCards'
 import { MailboxCard, MailboxEditDialog, useMailboxConnections } from './MailboxConnectionCards'
 import { AiCard, AiEditDialog, useAiConnections } from './AiConnectionCards'
 import { AI_AUTH, AI_GROUP } from './AiFields'
@@ -64,6 +66,8 @@ export function ConnectionsPanel() {
   const [editingFtps, setEditingFtps] = useState<FtpsConnectionDto | null>(null)
   const sharePoints = useSharePointConnections()
   const [editingSharePoint, setEditingSharePoint] = useState<SharePointConnectionDto | null>(null)
+  const azureBlobs = useAzureBlobConnections()
+  const [editingAzureBlob, setEditingAzureBlob] = useState<AzureBlobConnectionDto | null>(null)
   const printers = usePrinterConnections()
   const [editingPrinter, setEditingPrinter] = useState<PrinterConnectionDto | null>(null)
   const ais = useAiConnections()
@@ -172,6 +176,16 @@ export function ConnectionsPanel() {
     }
   }
 
+  const toggleAzureBlob = async (c: AzureBlobConnectionDto, active: boolean) => {
+    try {
+      await (active ? azureBlobConnectionsApi.activate(c.id) : azureBlobConnectionsApi.deactivate(c.id))
+      setNotice({ tone: 'ok', text: `${c.name} turned ${active ? 'on' : 'off'}.` })
+      await azureBlobs.reload()
+    } catch {
+      setNotice({ tone: 'err', text: `Could not change ${c.name}.` })
+    }
+  }
+
   const togglePrinter = async (c: PrinterConnectionDto, active: boolean) => {
     try {
       await (active ? printerConnectionsApi.activate(c.id) : printerConnectionsApi.deactivate(c.id))
@@ -202,7 +216,7 @@ export function ConnectionsPanel() {
     }
   }
 
-  const relayNames = [...relays.map((r) => r.name), ...dbs.connections.map((c) => c.name), ...apis.connections.map((c) => c.name), ...smss.connections.map((c) => c.name), ...mailboxes.connections.map((c) => c.name), ...sftps.connections.map((c) => c.name), ...ftps.connections.map((c) => c.name), ...sharePoints.connections.map((c) => c.name), ...printers.connections.map((c) => c.name), ...ais.connections.map((c) => c.name), ...signatures.connections.map((c) => c.name)]
+  const relayNames = [...relays.map((r) => r.name), ...dbs.connections.map((c) => c.name), ...apis.connections.map((c) => c.name), ...smss.connections.map((c) => c.name), ...mailboxes.connections.map((c) => c.name), ...sftps.connections.map((c) => c.name), ...ftps.connections.map((c) => c.name), ...sharePoints.connections.map((c) => c.name), ...azureBlobs.connections.map((c) => c.name), ...printers.connections.map((c) => c.name), ...ais.connections.map((c) => c.name), ...signatures.connections.map((c) => c.name)]
 
   return (
     <div className="px-5 py-4">
@@ -232,12 +246,13 @@ export function ConnectionsPanel() {
         const groupSftps = group.name === 'Delivery channels' ? sftps.connections : []
         const groupFtps = group.name === 'Data sources' ? ftps.connections : []
         const groupSharePoint = group.name === 'Data sources' ? sharePoints.connections : []
+        const groupAzureBlob = group.name === 'Data sources' ? azureBlobs.connections : []
         const groupPrinters = group.name === 'Delivery channels' ? printers.connections : []
         const groupAis = group.name === 'AI models' ? ais.connections : []
         const groupSignatures = group.name === 'Delivery channels' ? signatures.connections : []
         // Always shown to administrators: otherwise nothing on this page says that AI providers can be added (ADR 0088).
         const emptyAi = group.name === AI_GROUP && administer && !ais.loadError && items.length === 0 && groupAis.length === 0
-        if (!emptyAi && items.length === 0 && groupRelays.length === 0 && groupDbs.length === 0 && groupApis.length === 0 && groupSms.length === 0 && groupMailboxes.length === 0 && groupSftps.length === 0 && groupFtps.length === 0 && groupSharePoint.length === 0 && groupPrinters.length === 0 && groupAis.length === 0 && groupSignatures.length === 0) return null
+        if (!emptyAi && items.length === 0 && groupRelays.length === 0 && groupDbs.length === 0 && groupApis.length === 0 && groupSms.length === 0 && groupMailboxes.length === 0 && groupSftps.length === 0 && groupFtps.length === 0 && groupSharePoint.length === 0 && groupAzureBlob.length === 0 && groupPrinters.length === 0 && groupAis.length === 0 && groupSignatures.length === 0) return null
         return (
           <section key={group.name} aria-labelledby={groupId(group.name)} className="mt-5 first-of-type:mt-0">
             <div className="mb-3 flex items-baseline gap-2.5">
@@ -276,6 +291,9 @@ export function ConnectionsPanel() {
               ))}
               {groupSharePoint.map((c) => (
                 <SharePointCard key={c.id} connection={c} onToggle={(active) => void toggleSharePoint(c, active)} onConfigure={() => setEditingSharePoint(c)} />
+              ))}
+              {groupAzureBlob.map((c) => (
+                <AzureBlobCard key={c.id} connection={c} onToggle={(active) => void toggleAzureBlob(c, active)} onConfigure={() => setEditingAzureBlob(c)} />
               ))}
               {groupApis.map((c) => (
                 <ApiCard key={c.id} connection={c} onToggle={(active) => void toggleApi(c, active)} onConfigure={() => setEditingApi(c)} />
@@ -327,9 +345,9 @@ export function ConnectionsPanel() {
         )
       })}
 
-      {(loadError || dbs.loadError || apis.loadError || smss.loadError || mailboxes.loadError || sftps.loadError || ftps.loadError || sharePoints.loadError || printers.loadError || ais.loadError || signatures.loadError) && <p role="alert" className="mt-4 text-[13px] text-err">Could not load the email, database, API, SMS, mailbox, SFTP, FTPS, SharePoint, printer, AI or e-signature connections.</p>}
+      {(loadError || dbs.loadError || apis.loadError || smss.loadError || mailboxes.loadError || sftps.loadError || ftps.loadError || sharePoints.loadError || azureBlobs.loadError || printers.loadError || ais.loadError || signatures.loadError) && <p role="alert" className="mt-4 text-[13px] text-err">Could not load the email, database, API, SMS, mailbox, SFTP, FTPS, SharePoint, Azure Blob, printer, AI or e-signature connections.</p>}
 
-      <p className="mt-6 text-xs text-ink-3">Prototype: these connections are synthetic, kept in this browser only, and the test is simulated. No external service is contacted and no secret is stored. The exceptions are an email connection (authentication SMTP credentials), a database connection (authentication Database login) an API connection (authentication HTTP API), an SMS connection (authentication SMS (Brevo)), a mailbox connection (authentication Mailbox (Email inbox)), an SFTP connection (authentication SFTP (SSH)), an FTPS connection (authentication FTPS (FTP over TLS)), a SharePoint connection (authentication SharePoint Online), a printer (authentication Printer (IPP)), an AI connection (authentication AI provider) and an e-signature connection (authentication E-signature (DocuSign)): they are real, stored on the server, and their passwords and keys are encrypted and never shown again.</p>
+      <p className="mt-6 text-xs text-ink-3">Prototype: these connections are synthetic, kept in this browser only, and the test is simulated. No external service is contacted and no secret is stored. The exceptions are an email connection (authentication SMTP credentials), a database connection (authentication Database login) an API connection (authentication HTTP API), an SMS connection (authentication SMS (Brevo)), a mailbox connection (authentication Mailbox (Email inbox)), an SFTP connection (authentication SFTP (SSH)), an FTPS connection (authentication FTPS (FTP over TLS)), a SharePoint connection (authentication SharePoint Online), an Azure Blob connection (authentication Azure Blob Storage), a printer (authentication Printer (IPP)), an AI connection (authentication AI provider) and an e-signature connection (authentication E-signature (DocuSign)): they are real, stored on the server, and their passwords and keys are encrypted and never shown again.</p>
 
       {editing && (
         <ConnectionDialog
@@ -362,6 +380,11 @@ export function ConnectionsPanel() {
             setEditing(null)
             setNotice({ tone: 'ok', text: `SharePoint connection “${name}” created.` })
             void sharePoints.reload()
+          }}
+          onAzureBlobCreated={(name) => {
+            setEditing(null)
+            setNotice({ tone: 'ok', text: `Azure Blob connection “${name}” created.` })
+            void azureBlobs.reload()
           }}
           onPrinterCreated={(name) => {
             setEditing(null)
@@ -445,6 +468,19 @@ export function ConnectionsPanel() {
             setEditingSharePoint(null)
             setNotice({ tone: 'ok', text: `Settings saved for ${name}.` })
             await sharePoints.reload()
+          }}
+        />
+      )}
+
+      {editingAzureBlob && (
+        <AzureBlobEditDialog
+          key={editingAzureBlob.id}
+          connection={editingAzureBlob}
+          onClose={() => setEditingAzureBlob(null)}
+          onSaved={async (name) => {
+            setEditingAzureBlob(null)
+            setNotice({ tone: 'ok', text: `Settings saved for ${name}.` })
+            await azureBlobs.reload()
           }}
         />
       )}

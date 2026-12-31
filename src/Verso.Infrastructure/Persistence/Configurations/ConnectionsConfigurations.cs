@@ -349,6 +349,45 @@ internal sealed class SharePointConnectionTestConfiguration : IEntityTypeConfigu
     }
 }
 
+/// <summary>Azure Blob connections (ADR 0098): the client secret only as AES-GCM text.</summary>
+internal sealed class AzureBlobConnectionConfiguration : IEntityTypeConfiguration<AzureBlobConnection>
+{
+    public void Configure(EntityTypeBuilder<AzureBlobConnection> builder)
+    {
+        builder.ToTable("AzureBlobConnections", Schemas.Connections);
+        builder.HasKey(c => c.Id);
+        builder.Property(c => c.Id).ValueGeneratedNever();
+        builder.Property(c => c.Key).HasMaxLength(64).IsRequired().UseCollation("Latin1_General_100_CI_AS");
+        builder.HasIndex(c => c.Key).IsUnique().HasDatabaseName("UX_AzureBlobConnections_Key");
+        builder.Property(c => c.Name).HasMaxLength(100).IsRequired();
+        builder.Property(c => c.TenantId).HasMaxLength(36).IsRequired();
+        builder.Property(c => c.ClientId).HasMaxLength(36).IsRequired();
+        builder.Property(c => c.Account).HasMaxLength(24).IsRequired();
+        builder.Property(c => c.Containers).IsRequired();
+        builder.Ignore(c => c.ContainerList);
+        builder.Property(c => c.AllowReading).HasDefaultValue(false);
+        builder.Property(c => c.SecretProtected).HasMaxLength(4000);
+        builder.Property(c => c.CreatedBy).HasMaxLength(200).IsRequired();
+        builder.Property(c => c.UpdatedBy).HasMaxLength(200).IsRequired();
+    }
+}
+
+internal sealed class AzureBlobConnectionTestConfiguration : IEntityTypeConfiguration<AzureBlobConnectionTest>
+{
+    public void Configure(EntityTypeBuilder<AzureBlobConnectionTest> builder)
+    {
+        builder.ToTable("AzureBlobConnectionTests", Schemas.Connections);
+        builder.HasKey(t => t.Id);
+        builder.Property(t => t.Id).ValueGeneratedNever();
+        builder.Property(t => t.ConnectionKey).HasMaxLength(64).IsRequired();
+        builder.Property(t => t.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(t => t.Code).HasMaxLength(64);
+        builder.Property(t => t.Message).HasMaxLength(AzureBlobConnectionTest.MaxMessageLength);
+        builder.Property(t => t.RequestedBy).HasMaxLength(200).IsRequired();
+        builder.HasIndex(t => t.RequestedAt).HasDatabaseName("IX_AzureBlobConnectionTests_RequestedAt"); // cleanup
+    }
+}
+
 /// <summary>Printer connections (ADR 0084): the password only as AES-GCM text.</summary>
 internal sealed class PrinterConnectionConfiguration : IEntityTypeConfiguration<PrinterConnection>
 {

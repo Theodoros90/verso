@@ -1424,6 +1424,7 @@ public sealed class GraphValidatorTests
                 NodeCatalog.PrintDocument => ["connection"], // the printer (ADR 0084)
                 NodeCatalog.SealPdf => ["seal"], // the key of a seal configured in the Worker (ADR 0085)
                 NodeCatalog.SharePointFolder => ["connection", "site"], // no simulated mode; the site is one the administrator listed (ADR 0097)
+                NodeCatalog.AzureBlobFolder => ["connection", "container"], // no simulated mode; the container is one the administrator listed (ADR 0098)
                 NodeCatalog.SharePointList => ["connection", "site", "list"], // likewise (ADR 0097)
                 NodeCatalog.GetSharePointFile => ["connection", "site", "path"], // likewise, and which file (ADR 0097)
                 NodeCatalog.FtpsFolder or NodeCatalog.UploadFtps => ["connection"], // FTPS folder (ADR 0064) and Upload to FTPS (ADR 0080): no simulated mode, an FTPS connection is required

@@ -529,7 +529,7 @@ public sealed partial class UploadService(
     /// A file of more than 3 bytes per allowed character cannot fit (a UTF-8 character is at most 3 bytes per UTF-16 character),
     /// so its text is never decoded: a 25 MB CSV costs no extra memory here.
     /// </summary>
-    internal static JsonDocument Payload(Upload upload, byte[] content, UploadType type, JsonObject? zip = null, JsonObject? sharePoint = null)
+    internal static JsonDocument Payload(Upload upload, byte[] content, UploadType type, JsonObject? zip = null, (string Key, JsonObject Data)? source = null)
     {
         ArgumentNullException.ThrowIfNull(upload);
         ArgumentNullException.ThrowIfNull(content);
@@ -551,14 +551,14 @@ public sealed partial class UploadService(
                 payload[name] = value?.DeepClone();
             }
 
-            var withText = WithSource(payload, zip, sharePoint).ToJsonString(PayloadJson);
+            var withText = WithSource(payload, zip, source).ToJsonString(PayloadJson);
             if (withText.Length <= ExecutionService.MaxDataChars)
             {
                 return JsonDocument.Parse(withText);
             }
         }
 
-        return JsonDocument.Parse(WithSource(new JsonObject { ["upload"] = reference }, zip, sharePoint).ToJsonString(PayloadJson));
+        return JsonDocument.Parse(WithSource(new JsonObject { ["upload"] = reference }, zip, source).ToJsonString(PayloadJson));
     }
 
     /// <summary>
@@ -591,17 +591,17 @@ public sealed partial class UploadService(
         return new JsonObject { ["content"] = Utf8.GetString(bytes.StartsWith<byte>([0xEF, 0xBB, 0xBF]) ? bytes[3..] : bytes).Trim() };
     }
 
-    /// <summary>Adds <c>zip: { name, entry, number, of }</c> for a file of an uploaded ZIP (ADR 0072), or <c>sharepoint: { … }</c> for a file read from SharePoint (ADR 0097).</summary>
-    private static JsonObject WithSource(JsonObject payload, JsonObject? zip, JsonObject? sharePoint)
+    /// <summary>Adds <c>zip: { name, entry, number, of }</c> for a file of an uploaded ZIP (ADR 0072), or where a file was read from: <c>sharepoint: { … }</c> (ADR 0097), <c>azureBlob: { … }</c> (ADR 0098).</summary>
+    private static JsonObject WithSource(JsonObject payload, JsonObject? zip, (string Key, JsonObject Data)? source)
     {
         if (zip is not null)
         {
             payload[Ingestion.ZipInput.ReservedKey] = zip.DeepClone();
         }
 
-        if (sharePoint is not null)
+        if (source is { } from)
         {
-            payload[SharePoint.SharePointFolderPolling.DataKey] = sharePoint.DeepClone();
+            payload[from.Key] = from.Data.DeepClone();
         }
 
         return payload;

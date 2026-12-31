@@ -378,7 +378,7 @@ public sealed partial class SharePointFolderPolling(
         Result<Submission> submitted;
         try
         {
-            using var payload = UploadService.Payload(upload, content, type, sharePoint: source);
+            using var payload = UploadService.Payload(upload, content, type, source: (DataKey, source));
             submitted = await new ExecutionService(db, jobs, _actor, clock, loggers.CreateLogger<ExecutionService>()).SubmitAsync(
                 step.WorkflowKey, UploadService.KeyPrefix + upload.Id.ToString("N"), upload.Id.ToString("N"), new SubmitExecutionRequest(payload.RootElement), ct,
                 startType: NodeCatalog.SharePointFolder, startNode: step.NodeId);
