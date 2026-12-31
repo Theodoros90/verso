@@ -39,7 +39,7 @@ public sealed class StepException(string code, string message, bool retryable, T
 /// Hangfire's own retry is off for this job); data problems end the run as Rejected.
 /// </summary>
 public sealed partial class ExecutionEngine(
-    IVersoDbContext db, IPdfPrinter printer, IDocxWriter docx, IPdfCombiner combiner, IPdfProtector protector, IPdfPasswords passwords, Sealing.IPdfSeals seals, IEmailSender email, IPrintSpooler spooler, IDatabaseQuery query, IDatabaseWrite write, IApiFetch apiFetch, IApiDelivery apiDelivery, ISoapCall soap, IAiExtract aiExtract, ISmsSend sms, Sftp.ISftpUpload sftp, Ftps.IFtpsUpload ftps, IMetadataFolderWriter metadataFolder, Signatures.ISignatureSend signatures, Printing.IPrintDocuments printing, SharePoint.ISharePointFileFetch sharePoint, IScriptRunner scripts, IDedupKeys dedup, IDocumentStore store, IExecutionJobs jobs, TimeProvider clock, ILogger<ExecutionEngine> logger, Forms.FormLinkSettings? formLinks = null)
+    IVersoDbContext db, IPdfPrinter printer, IDocxWriter docx, IPdfCombiner combiner, IPdfProtector protector, IPdfPasswords passwords, Sealing.IPdfSeals seals, IEmailSender email, IPrintSpooler spooler, IDatabaseQuery query, IDatabaseWrite write, IApiFetch apiFetch, IApiDelivery apiDelivery, ISoapCall soap, IAiExtract aiExtract, ISmsSend sms, Sftp.ISftpUpload sftp, Ftps.IFtpsUpload ftps, IMetadataFolderWriter metadataFolder, Signatures.ISignatureSend signatures, Printing.IPrintDocuments printing, SharePoint.ISharePointFileFetch sharePoint, SharePoint.ISharePointLookup sharePointLookup, IScriptRunner scripts, IDedupKeys dedup, IDocumentStore store, IExecutionJobs jobs, TimeProvider clock, ILogger<ExecutionEngine> logger, Forms.FormLinkSettings? formLinks = null)
 {
     /// <summary>Attempts per step (plan §6.3), within one execution attempt.</summary>
     public const int MaxStepAttempts = 3;
@@ -1131,7 +1131,7 @@ public sealed partial class ExecutionEngine(
     private Task<Outcome> ExecuteRealNodeAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct) => node.Type switch
     {
         // The payload arrived with the submission (for folder-input, the Worker read the file and submitted it).
-        NodeCatalog.ApiTrigger or NodeCatalog.ErpConnector or NodeCatalog.SftpFolder or NodeCatalog.FtpsFolder or NodeCatalog.DatabaseQuery or NodeCatalog.ScheduledTrigger
+        NodeCatalog.ApiTrigger or NodeCatalog.ErpConnector or NodeCatalog.SftpFolder or NodeCatalog.FtpsFolder or NodeCatalog.SharePointList or NodeCatalog.DatabaseQuery or NodeCatalog.ScheduledTrigger
             or NodeCatalog.ManualTrigger or NodeCatalog.FolderInput => Task.FromResult(new Outcome("out", null)),
         NodeCatalog.FormSubmission => FormSubmissionAsync(run, node, ct),
         NodeCatalog.CreateFormLink => CreateFormLinkAsync(run, node, ct),
@@ -2474,8 +2474,7 @@ public sealed partial class ExecutionEngine(
         }
         catch (SharePoint.SharePointException ex)
         {
-            throw new StepException(ex.Code, SharePoint.SharePointMessages.For(ex.Code),
-                retryable: ex.Code is "sharepoint.throttled" or "sharepoint.timeout" or "sharepoint.unreachable" or "sharepoint.unavailable", ex.RetryAfter);
+            throw SharePointFailed(ex);
         }
 
         if (fetched.Refused is { } refused)
@@ -2532,6 +2531,10 @@ public sealed partial class ExecutionEngine(
 
         return WithResult(data, resultName, value, "sharepoint.data_not_object");
     }
+
+    /// <summary>A connection or service problem: retried when it may pass, and not before the time SharePoint asked for.</summary>
+    private static StepException SharePointFailed(SharePoint.SharePointException ex) => new(ex.Code, SharePoint.SharePointMessages.For(ex.Code),
+        retryable: ex.Code is "sharepoint.throttled" or "sharepoint.timeout" or "sharepoint.unreachable" or "sharepoint.unavailable", ex.RetryAfter);
 
     /// <summary>On resume the stored copy is used; SharePoint is not asked again.</summary>
     private async Task RestoreSharePointFileAsync(Run run, Workflows.WorkflowNode node, ExecutionStep step, CancellationToken ct)
@@ -4479,8 +4482,8 @@ public sealed partial class ExecutionEngine(
 
     /// <summary>
     /// Lookup / enrich (ADR 0032). With a source, looks one record up by the key at the 'key' path: in a database table with the SELECT Verso writes
-    /// (<see cref="LookupEnrichStep.BuildSql"/>, the key as @key, at most 2 rows so a key that isn't unique is seen) or through an API connection with one
-    /// GET. One record: stored at the result field, port 'found'. None: port 'missing' when it is connected; otherwise 'If no match' decides: continue with
+    /// (<see cref="LookupEnrichStep.BuildSql"/>, the key as @key, at most 2 rows so a key that isn't unique is seen), through an API connection with one
+    /// GET, or in a SharePoint list (ADR 0097). One record: stored at the result field, port 'found'. None: port 'missing' when it is connected; otherwise 'If no match' decides: continue with
     /// the result field empty ('found'), or 'missing' (the run ends Rejected data.lookup_not_found). A key that is missing or not a single value, two rows,
     /// or a path the data can't fill: port 'failed', nothing sent for the key (unconnected: Rejected data.lookup_invalid). Connection, SQL and HTTP failures
     /// fail or retry the run as Query database and Fetch from API do. The result holds counts, status and the connection key, never a value. Without a
@@ -4521,7 +4524,7 @@ public sealed partial class ExecutionEngine(
     private static LookupRead LookupInvalid(string code, string message, string? field = null) =>
         new(true, false, null, new { issues = new List<object> { new { code, message, field } } });
 
-    /// <summary>Does the lookup of a step with a source (database or api); used by the step and by a resumed run.</summary>
+    /// <summary>Does the lookup of a step with a source (database, api or sharepoint); used by the step and by a resumed run.</summary>
     private async Task<LookupRead> LookupReadAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
     {
         var source = LookupEnrichStep.Source(node.Config);
@@ -4579,6 +4582,11 @@ public sealed partial class ExecutionEngine(
             return new LookupRead(false, true, record, result);
         }
 
+        if (source == LookupEnrichStep.SourceSharePoint)
+        {
+            return await LookupInSharePointAsync(node, keyPath, ApiFetchStep.ScalarText(keyValue), ct);
+        }
+
         var template = QuerySetting(node, "path").Trim(); // trimmed as the publish check trims it
         if (ApiPathTemplate.Validate(template) is { } pathProblem)
         {
@@ -4596,6 +4604,43 @@ public sealed partial class ExecutionEngine(
         var matched = HasAnswer(fetched);
         return new LookupRead(false, matched, matched ? JsonNode.Parse(fetched.Body!.Value.GetRawText()) : null,
             new { source, matched, status = fetched.HttpStatus, durationMs = fetched.DurationMs, responseBytes = fetched.ResponseBytes, connection = apiConnection });
+    }
+
+    /// <summary>The SharePoint source of a lookup (ADR 0097): the item whose match column equals the key; the key itself never reaches a result or message.</summary>
+    private async Task<LookupRead> LookupInSharePointAsync(Workflows.WorkflowNode node, string keyPath, string? key, CancellationToken ct)
+    {
+        var settings = SharePoint.SharePointLookupSettings.Parse(node.Config);
+        if (settings.Problems().Select(p => p.Message).FirstOrDefault() is { } problem)
+        {
+            throw new StepException("lookup.bad_settings", problem, retryable: false); // checked at publish: only a definition changed outside Verso gets here
+        }
+
+        if (key is null || SharePoint.SharePointListRules.Literal(settings.ColumnType, key) is null)
+        {
+            return LookupInvalid("lookup.key_invalid", settings.Number
+                ? $"The lookup key '{keyPath}' isn't a number, and the match column holds numbers."
+                : $"The lookup key '{keyPath}' is empty, longer than {SharePoint.SharePointListRules.MaxValueLength} characters or has characters that can't be searched for.", keyPath);
+        }
+
+        SharePoint.SharePointLookupResult found;
+        try
+        {
+            found = await sharePointLookup.FindAsync(new SharePoint.SharePointLookupRequest(
+                settings.Connection, settings.Site, settings.List, settings.MatchColumn, settings.Number, key, settings.ColumnList), ct);
+        }
+        catch (SharePoint.SharePointException ex)
+        {
+            throw SharePointFailed(ex);
+        }
+
+        var result = new { source = LookupEnrichStep.SourceSharePoint, matched = found.Matches == 1, items = found.Matches, connection = settings.Connection };
+        return found.Matches > 1
+            ? new LookupRead(true, false, null, new
+            {
+                issues = new List<object> { new { code = "lookup.not_unique", message = "More than one list item has this key, so Verso can't tell which record to use.", field = keyPath } },
+                result.source, result.items, result.connection,
+            })
+            : new LookupRead(false, found.Matches == 1, found.Record, result);
     }
 
     /// <summary>Lookup / enrich without a source is simulated: nothing is looked up and the run's data is not changed. The step takes the 'found' path and its result says that nothing was looked up.</summary>

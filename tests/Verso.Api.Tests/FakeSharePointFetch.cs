@@ -7,3 +7,9 @@ internal sealed class FakeSharePointFetch : ISharePointFileFetch
 {
     public Task<SharePointFetchResult> RunAsync(SharePointFileRequest request, CancellationToken ct) => Task.FromResult(new SharePointFetchResult(null));
 }
+
+/// <summary>Stands in for a SharePoint list behind a Lookup / enrich step in tests that have none: nothing matches. SharePointListTests uses the real service.</summary>
+internal sealed class FakeSharePointLookup : ISharePointLookup
+{
+    public Task<SharePointLookupResult> FindAsync(SharePointLookupRequest request, CancellationToken ct) => Task.FromResult(new SharePointLookupResult(0, null));
+}

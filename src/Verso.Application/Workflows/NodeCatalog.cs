@@ -33,6 +33,7 @@ public static class NodeCatalog
     public const string FtpsFolder = "ftps-folder";
     public const string SharePointFolder = "sharepoint-folder";
     public const string GetSharePointFile = "get-sharepoint-file";
+    public const string SharePointList = "sharepoint-list";
     public const string EmailInbox = "email-inbox";
     public const string DatabaseQuery = "database-query";
     public const string FormSubmission = "form-submission";
@@ -323,6 +324,7 @@ public static class NodeCatalog
         [Executions.LookupEnrichStep.SourceNone] = "None (simulated)",
         [Executions.LookupEnrichStep.SourceDatabase] = "Database table",
         [Executions.LookupEnrichStep.SourceApi] = "API",
+        [Executions.LookupEnrichStep.SourceSharePoint] = "SharePoint list",
     };
 
     /// <summary>Who may fill in a Form submission step's form.</summary>
@@ -633,6 +635,38 @@ public static class NodeCatalog
             """,
             """{ "connection": "", "site": "", "library": "Documents", "folder": "", "pattern": "", "accept": "PDF", "maxSize": "25mb", "poll": "every-5-minutes", "existing": "skip", "changed": "ignore" }"""),
 
+        Node(SharePointList, "SharePoint list", "input",
+            "Starts one run for each new item of a SharePoint Online list (ADR 0097): at the times of the cron schedule the Worker reads the items that match the filter, through a SharePoint connection an administrator created and allowed workflows to read, and starts a run with { item: { id, createdAt, fields } } for every item it hasn't dealt with. An item runs once, also when it changes later. Verso only reads: nothing in SharePoint changes.",
+            [], [new PortDto("out", "Out", true)],
+            $$"""
+            { "type": "object",
+              "properties": {
+                "connection": { "type": "string", "title": "SharePoint connection", "minLength": 1, "maxLength": 64, "pattern": "{{Escape(SharePoint.SharePointRules.KeyPattern)}}", "x-widget": "sharepoint-connection",
+                  "description": "Which SharePoint connection to read through. Connections are created once in Configuration, Connections (authentication SharePoint Online)." },
+                "site": { "type": "string", "title": "Site", "minLength": 1, "maxLength": {{SharePoint.SharePointRules.MaxSiteLength}}, "x-widget": "sharepoint-site",
+                  "description": "One of the sites the administrator listed on the connection." },
+                "list": { "type": "string", "title": "List", "minLength": 1, "maxLength": {{SharePoint.SharePointRules.MaxNameLength}},
+                  "description": "The list's name as SharePoint shows it, such as Loan requests." },
+                "columns": { "type": "string", "title": "Columns to bring back", "minLength": 1, "maxLength": {{SharePoint.SharePointListRules.MaxColumnsText}}, "x-widget": "multiline",
+                  "description": "Internal column names, separated by commas or lines, such as Title, Amount, Loan_x0020_Number. The internal name stands at the end of the address (Field=…) of the column's page in the list settings. Up to {{SharePoint.SharePointListRules.MaxColumns}}." },
+                "filter": { "type": "array", "title": "Only items where", "maxItems": {{SharePoint.SharePointListRules.MaxConditions}},
+                  "description": "All conditions must hold. Give the columns an index in SharePoint: without one SharePoint can refuse the filter. Changing the filter later counts as a new list: see Items already in the list.",
+                  "items": { "type": "object", "required": ["column", "comparison", "type", "value"],
+                    "properties": {
+                      "column": { "type": "string", "title": "Column (internal name)", "minLength": 1, "maxLength": {{SharePoint.SharePointListRules.MaxColumnLength}}, "x-widget": "mono" },
+                      "comparison": { "type": "string", "title": "Comparison", "enum": {{JsonSerializer.Serialize(SharePoint.SharePointListRules.Comparisons.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(SharePoint.SharePointListRules.Comparisons.Values)}} },
+                      "type": { "type": "string", "title": "The column holds", "enum": {{JsonSerializer.Serialize(SharePoint.SharePointListRules.ValueTypes.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(SharePoint.SharePointListRules.ValueTypes.Values)}} },
+                      "value": { "type": "string", "title": "Value", "minLength": 1, "maxLength": {{SharePoint.SharePointListRules.MaxValueLength}},
+                        "description": "Such as Approved, 1000 or 2026-12-31." } } } },
+                "existing": { "type": "string", "title": "Items already in the list", "enum": ["skip", "{{SharePoint.SharePointInputSettings.ExistingRun}}"], "x-enumLabels": ["Leave them alone", "Start a run for each"], "default": "skip",
+                  "description": "What to do with the matching items the first check finds, and again when the site, list or filter is changed." },
+                "cron": { "type": "string", "title": "Schedule (cron)", "minLength": 1, "maxLength": 100, "pattern": "{{Escape(CronPattern)}}", "x-widget": "mono",
+                  "description": "Five fields: minute, hour, day of month, month, day of week. For example */15 7-18 * * 1-5 runs every 15 minutes on weekdays from 07:00 to 18:45. At most {{SharePoint.SharePointListPolling.MaxRunsPerPoll}} runs start each time; the rest wait for the next." },
+                "tz": { "type": "string", "title": "Time zone", "enum": {{JsonSerializer.Serialize(TimeZones.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(TimeZones.Values)}} } },
+              "required": ["connection", "site", "list", "columns", "cron", "tz"] }
+            """,
+            """{ "connection": "", "site": "", "list": "", "columns": "Title", "filter": [], "existing": "skip", "cron": "*/15 * * * *", "tz": "Europe/Nicosia" }"""),
+
         Node(EmailInbox, "Email inbox", "input",
             "Starts one run for each new email in a mailbox an administrator connected and allowed workflows to read (ADR 0024): the Worker reads the folder, checks the attachments and starts a run with the sender, subject, text and attachment references, then marks the email processed. Without a mailbox connection the step is simulated and runs are submitted to POST /api/v1/workflows/{key}/executions.",
             [], [new PortDto("out", "Out", true), new PortDto("failed", "Failed", false)],
@@ -870,7 +904,7 @@ public static class NodeCatalog
             """{ "rules": [] }"""),
 
         Node(LookupEnrich, "Lookup / enrich data", "process",
-            "Looks one record up by a key in the data and adds it to the data under the result field: in a database table (Verso writes the SELECT, read-only) or through an API (one GET). With 'None (simulated)' no connection is used and nothing is looked up.",
+            "Looks one record up by a key in the data and adds it to the data under the result field: in a database table (Verso writes the SELECT, read-only), through an API (one GET) or in a SharePoint list (reading only, ADR 0097). With 'None (simulated)' no connection is used and nothing is looked up.",
             [In], [new PortDto("found", "Found", true), new PortDto("missing", "Not found", false), new PortDto("failed", "Failed", false)],
             $$"""
             { "type": "object",
@@ -890,6 +924,17 @@ public static class NodeCatalog
                   "description": "Which API connection to read from (one GET)." },
                 "path": { "type": "string", "title": "Path", "maxLength": {{Executions.ApiPathTemplate.MaxLength}}, "x-widget": "mono", "x-showWhen": { "field": "source", "equals": "{{Executions.LookupEnrichStep.SourceApi}}" },
                   "description": "The path after the connection's base address, with the key from the data, such as /customers/{{PathPieceExample}}. A 404 means not found." },
+                "sharePointConnection": { "type": "string", "title": "SharePoint connection", "maxLength": 64, "pattern": "{{Escape("^$|" + Connections.DatabaseServers.KeyPattern)}}", "x-widget": "sharepoint-connection", "x-showWhen": { "field": "source", "equals": "{{Executions.LookupEnrichStep.SourceSharePoint}}" },
+                  "description": "Which SharePoint connection to read through. Connections are created once in Configuration, Connections (authentication SharePoint Online)." },
+                "site": { "type": "string", "title": "Site", "maxLength": {{SharePoint.SharePointRules.MaxSiteLength}}, "x-widget": "sharepoint-site", "x-connection-field": "sharePointConnection", "x-showWhen": { "field": "source", "equals": "{{Executions.LookupEnrichStep.SourceSharePoint}}" },
+                  "description": "One of the sites the administrator listed on the connection." },
+                "list": { "type": "string", "title": "List", "maxLength": {{SharePoint.SharePointRules.MaxNameLength}}, "x-showWhen": { "field": "source", "equals": "{{Executions.LookupEnrichStep.SourceSharePoint}}" },
+                  "description": "The list's name as SharePoint shows it, such as Customers." },
+                "listColumn": { "type": "string", "title": "Match column", "maxLength": {{SharePoint.SharePointListRules.MaxColumnLength}}, "x-widget": "mono", "x-showWhen": { "field": "source", "equals": "{{Executions.LookupEnrichStep.SourceSharePoint}}" },
+                  "description": "The internal name of the column that must equal the lookup key, such as CustomerNumber. Give the column an index in SharePoint: without one SharePoint can refuse the search." },
+                "listColumnType": { "type": "string", "title": "The match column holds", "enum": ["{{SharePoint.SharePointListRules.TypeText}}", "{{SharePoint.SharePointListRules.TypeNumber}}"], "x-enumLabels": ["Text", "Numbers"], "default": "{{SharePoint.SharePointListRules.TypeText}}", "x-showWhen": { "field": "source", "equals": "{{Executions.LookupEnrichStep.SourceSharePoint}}" } },
+                "listColumns": { "type": "string", "title": "Columns to bring back", "maxLength": {{SharePoint.SharePointListRules.MaxColumnsText}}, "x-widget": "multiline", "x-showWhen": { "field": "source", "equals": "{{Executions.LookupEnrichStep.SourceSharePoint}}" },
+                  "description": "Internal column names, separated by commas or lines, such as Title, Email, Loan_x0020_Number. Up to {{SharePoint.SharePointListRules.MaxColumns}}." },
                 "key": { "type": "string", "title": "Lookup key field", "minLength": 1, "maxLength": 200, "pattern": "{{Escape(DataPathPattern)}}", "x-widget": "data-path" },
                 "destination": { "type": "string", "title": "Result field", "minLength": 1, "maxLength": 200, "pattern": "{{Escape(DataPathPattern)}}", "x-widget": "data-path" },
                 "missing": { "type": "string", "title": "If no match", "enum": {{JsonSerializer.Serialize(LookupMissing.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(LookupMissing.Values)}},

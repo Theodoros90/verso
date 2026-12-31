@@ -92,6 +92,13 @@ describe('fields of AI results and of list items (ADR 0092)', () => {
     expect(sourceFields(def, 'end')).toEqual(['contract.contentType', 'contract.modifiedAt', 'contract.name', 'contract.size'])
   })
 
+  it('adds the columns read from SharePoint lists (ADR 0097)', () => {
+    const lookup = node('l', 'lookup-enrich', { source: 'sharepoint', destination: 'customer.profile', listColumns: 'Title\nE mail, Email' })
+    const def = line(node('t', 'sharepoint-list', { columns: 'Title, Loan_x0020_Number' }), lookup, end)
+    expect(sourceFields(def, 'end')).toEqual(['customer.profile.Email', 'customer.profile.Title', 'item.createdAt', 'item.fields.Loan_x0020_Number', 'item.fields.Title', 'item.id'])
+    expect(sourceFields(line(node('t', 'file-upload'), node('l', 'lookup-enrich', { source: 'none', destination: 'x', listColumns: 'Title' }), end), 'end')).toEqual([])
+  })
+
   it('adds the masked copy of each value Redact data names (ADR 0094)', () => {
     const redact = node('r', 'redact-data', { resultName: 'redacted', values: 'number = extracted.invoiceNumber\nall = extracted\nnot a line\nother = message' })
     const def = line(node('t', 'file-upload'), extract, redact, end)

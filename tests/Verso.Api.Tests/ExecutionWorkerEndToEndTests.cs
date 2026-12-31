@@ -69,6 +69,7 @@ public sealed class ExecutionWorkerFixture : IAsyncLifetime
         builder.Services.AddSingleton<Verso.Application.Signatures.ISignatureSend, FakeSignatureSend>(); // likewise (Request e-signature step, ADR 0042)
         builder.Services.AddSingleton<Verso.Application.Printing.IPrintDocuments, FakePrintDocuments>(); // likewise (Print document step, ADR 0084)
         builder.Services.AddSingleton<Verso.Application.SharePoint.ISharePointFileFetch, FakeSharePointFetch>(); // likewise (Get SharePoint file step, ADR 0097)
+        builder.Services.AddSingleton<Verso.Application.SharePoint.ISharePointLookup, FakeSharePointLookup>();
         builder.Services.AddSingleton<Verso.Application.Executions.IScriptRunner, Verso.Scripting.JintScriptRunner>(); // the engine needs one (Transform data JavaScript rules, ADR 0048)
         builder.Services.AddVersoDocumentStore(builder.Configuration);
         builder.Services.AddVersoJobServer(builder.Configuration);

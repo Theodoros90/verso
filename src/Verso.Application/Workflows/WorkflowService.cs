@@ -535,6 +535,12 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
             {
                 string Text(string name) => n.Config.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()!.Trim() : "";
                 var source = Executions.LookupEnrichStep.Source(n.Config);
+                if (source == Executions.LookupEnrichStep.SourceSharePoint)
+                {
+                    var s = SharePoint.SharePointLookupSettings.Parse(n.Config);
+                    return new { nodeId = n.Id, source, connection = s.Connection, site = s.Site, list = s.List, matchColumn = s.MatchColumn, columns = s.ColumnList };
+                }
+
                 return source == Executions.LookupEnrichStep.SourceDatabase
                     ? (object)new
                     {
@@ -832,7 +838,7 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 : null)
             .OfType<object>()
             .ToList();
-        // SharePoint folder inputs and Get SharePoint file steps (ADR 0097): which folder a workflow reads, through which connection, and what it does with old and changed files.
+        // SharePoint folder and list inputs and Get SharePoint file steps (ADR 0097): what a workflow reads, through which connection, and what it does with old and changed files.
         var sharePointReads = parsed.Nodes.Where(n => n.Type == NodeCatalog.SharePointFolder)
             .Select(n => (Node: n, Settings: SharePoint.SharePointInputSettings.Parse(n.Config)))
             .Select(s => (object)new
@@ -846,6 +852,14 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 {
                     nodeId = s.Node.Id, connection = s.Settings.Connection, site = s.Settings.Site, library = s.Settings.Library, path = s.Settings.Path,
                     accept = s.Settings.Accept, maxSize = s.Settings.MaxSize,
+                }))
+            .Concat(parsed.Nodes.Where(n => n.Type == NodeCatalog.SharePointList)
+                .Select(n => (Node: n, Settings: SharePoint.SharePointListSettings.Parse(n.Config)))
+                .Select(s => (object)new
+                {
+                    nodeId = s.Node.Id, connection = s.Settings.Connection, site = s.Settings.Site, list = s.Settings.List,
+                    columns = SharePoint.SharePointListRules.ParseColumns(s.Settings.Columns).Columns, filter = SharePoint.SharePointListRules.Filter(s.Settings.Conditions),
+                    runExisting = s.Settings.RunExisting, cron = s.Settings.Cron, tz = s.Settings.TimeZone,
                 }))
             .ToList();
         // Inputs that unpack archives (ADR 0072 and addendum 1): Folder / SFTP / FTPS inputs set to unpack, with their formats; File upload and Email inbox steps

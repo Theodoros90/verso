@@ -32,6 +32,24 @@ internal sealed class FakeSharePoint : ISharePointClient
     public Dictionary<string, SharePointException> ReadFails { get; } = [];
     public HashSet<string> MissingSites { get; } = [];
 
+    /// <summary>The items of each list by name, the filters asked for and the ids of the items read one by one.</summary>
+    public Dictionary<string, List<(SharePointListEntry Entry, JsonObject Fields)>> Lists { get; } = [];
+    public List<string> Filters { get; } = [];
+    public List<string> ItemsRead { get; } = [];
+
+    /// <summary>What a lookup answers instead of the items that match.</summary>
+    public IReadOnlyList<JsonObject>? LookupAnswer { get; set; }
+
+    public void AddItem(string list, string id, JsonObject fields, double minutesOld = 60)
+    {
+        if (!Lists.TryGetValue(list, out var items))
+        {
+            Lists[list] = items = [];
+        }
+
+        items.Add((new SharePointListEntry(id, DateTimeOffset.UtcNow.AddMinutes(-minutesOld)), fields));
+    }
+
     /// <summary>Adds a file or replaces the one of that name (same id, new content).</summary>
     public void Add(string library, string name, string content, string version = "1", double minutesOld = 60, bool malware = false) =>
         Add(library, name, Encoding.UTF8.GetBytes(content), version, minutesOld, malware);
@@ -63,6 +81,31 @@ internal sealed class FakeSharePoint : ISharePointClient
             server.Found.Add(path);
             return Task.FromResult(server._files.Where(f => f.Library == library && f.File.Name == path[(path.LastIndexOf('/') + 1)..]).Select(f => f.File).SingleOrDefault());
         }
+
+        public Task<SharePointListRef> FindListAsync(string site, string list, CancellationToken ct) =>
+            server.Lists.ContainsKey(list) ? Task.FromResult(new SharePointListRef(site, list)) : throw new SharePointException("sharepoint.list_not_found");
+
+        public Task<IReadOnlyList<SharePointListEntry>> ListItemsAsync(SharePointListRef list, IReadOnlyList<SharePointCondition> conditions, int maxItems, CancellationToken ct)
+        {
+            server.Filters.Add(SharePointListRules.Filter(conditions));
+            return Task.FromResult<IReadOnlyList<SharePointListEntry>>([.. server.Lists[list.ListId].Select(i => i.Entry)]);
+        }
+
+        public Task<JsonObject?> ReadItemAsync(SharePointListRef list, string itemId, IReadOnlyList<string> columns, CancellationToken ct)
+        {
+            server.ItemsRead.Add(itemId);
+            return server.ReadFails.TryGetValue(itemId, out var ex) ? throw ex
+                : Task.FromResult(server.Lists[list.ListId].Where(i => i.Entry.Id == itemId).Select(i => Pick(i.Fields, columns)).SingleOrDefault());
+        }
+
+        public Task<IReadOnlyList<JsonObject>> FindItemsAsync(SharePointListRef list, string filter, IReadOnlyList<string> columns, CancellationToken ct)
+        {
+            server.Filters.Add(filter);
+            return Task.FromResult(server.LookupAnswer
+                ?? [.. server.Lists[list.ListId].Where(i => i.Fields.Any(f => filter == $"fields/{f.Key} eq '{f.Value}'" || filter == $"fields/{f.Key} eq {f.Value}")).Select(i => Pick(i.Fields, columns))]);
+        }
+
+        private static JsonObject Pick(JsonObject fields, IReadOnlyList<string> columns) => new(columns.Select(c => KeyValuePair.Create(c, fields[c]?.DeepClone())));
 
         public Task<byte[]?> ReadAsync(SharePointFile file, long maxBytes, CancellationToken ct)
         {

@@ -1254,6 +1254,21 @@ public static class GraphValidator
 
                 break;
 
+            case NodeCatalog.SharePointList:
+                // ADR 0097, stage 3. The schema reports what is missing; the connection, site, list and columns are checked by the Worker.
+                var listInput = SharePoint.SharePointListSettings.Parse(c);
+                foreach (var (field, message) in listInput.Problems())
+                {
+                    yield return new(Error, "config.invalid", message, NodeId: node.Id, Field: field);
+                }
+
+                if (listInput.Cron.Length > 0 && CronProblem(node, listInput.Cron, listInput.TimeZone) is { } listSchedule)
+                {
+                    yield return listSchedule;
+                }
+
+                break;
+
             case NodeCatalog.EmailInbox:
                 var mailAccept = c.TryGetProperty("accept", out var mailAcceptElement) && mailAcceptElement.ValueKind == JsonValueKind.String ? mailAcceptElement.GetString()! : "";
                 if (mailAccept.Trim().Length > 0 && Uploads.UploadRules.ValidateAccept(mailAccept) is { } mailAcceptProblem)
@@ -2222,6 +2237,14 @@ public static class GraphValidator
                 else if (Executions.ApiPathTemplate.Validate(path) is { } pathProblem)
                 {
                     yield return Issue("path", pathProblem);
+                }
+
+                break;
+
+            case Executions.LookupEnrichStep.SourceSharePoint:
+                foreach (var (field, message) in SharePoint.SharePointLookupSettings.Parse(c).Problems())
+                {
+                    yield return Issue(field, message);
                 }
 
                 break;

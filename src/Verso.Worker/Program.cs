@@ -108,6 +108,7 @@ builder.Services.AddHostedService<PrintJobPollingService>(); // Print document: 
 builder.Services.AddHostedService<MailboxPollingService>(); // Email inbox: reads the mailboxes of Email inbox steps (ADR 0024)
 builder.Services.AddHostedService<SftpPollingService>(); // SFTP folder input: reads the folders of SFTP folder inputs with a connection (ADR 0044)
 builder.Services.AddHostedService<FtpsPollingService>(); // FTPS folder input: reads the folders of FTPS folder inputs (ADR 0064)
+builder.Services.AddHostedService<SharePointListPollingService>(); // SharePoint list input: reads new items on the schedule of SharePoint list inputs (ADR 0097)
 builder.Services.AddHostedService<SharePointPollingService>(); // SharePoint folder input: reads new files of SharePoint folder inputs (ADR 0097)
 builder.Services.AddHostedService<ScheduledTriggerService>(); // Scheduled trigger: starts a run at the times of an enabled trigger's cron (ADR 0026)
 builder.Services.AddHostedService<DatabasePollingService>(); // Database query input: runs the scheduled SELECT of Database query inputs (ADR 0025)

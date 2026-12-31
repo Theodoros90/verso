@@ -1,7 +1,7 @@
 # ADR 0097: Read documents and list data from SharePoint Online
 
-- Status: **accepted as a design; stages 1 and 2 are implemented** (2026-12-30) and await the owner's acceptance. Stage 3 is not built. Nothing was tried against a real SharePoint tenant.
-- Requested by the product owner on 2026-12-30: "dose the app support SharePoint Retrieve documents and list data?", then "yes" to writing this ADR. The owner approved the reading and stage 1 with the proposed defaults the same day ("yes procced"), then asked for stage 2 ("build stage 2, Get SharePoint file"); see [Decisions](#decisions).
+- Status: **accepted as a design; stages 1 and 2 are implemented** (2026-12-30), and stage 3 too (2026-12-31). All three await the owner's acceptance. Nothing was tried against a real SharePoint tenant.
+- Requested by the product owner on 2026-12-30: "dose the app support SharePoint Retrieve documents and list data?", then "yes" to writing this ADR. The owner approved the reading and stage 1 with the proposed defaults the same day ("yes procced"), then asked for stage 2 ("build stage 2, Get SharePoint file") and stage 3 ("build stage 3, SharePoint list data"); see [Decisions](#decisions).
 - Builds on [ADR 0023](0023-file-upload-step.md) (a file that starts a run), [ADR 0024](0024-email-inbox-step.md) (Microsoft Graph with a fixed host), [ADR 0032](0032-lookup-enrich.md) (look one record up), [ADR 0044](0044-sftp-folder-input.md) (a polled folder), [ADR 0095](0095-several-inputs-of-one-kind.md) (poll state per step) and [ADR 0096](0096-erp-connector.md) (one run per new record).
 - New package: none. New approval, given on 2026-12-30: reading from SharePoint Online with GET requests only.
 
@@ -74,7 +74,7 @@ It starts one run per new list item, on a cron schedule as in ADR 0025.
 
 Lookup / enrich data gets a fourth source, `sharepoint`: connection, site, list, match column, whether that column holds text or a number, and the columns to bring back. Its other rules don't change: no match takes `missing`, two matches take `failed`. The value is escaped and never becomes part of the filter's syntax.
 
-The author should match on an indexed column. Verso doesn't ask SharePoint to filter a large list on a column without an index.
+The author should match on an indexed column. Verso doesn't ask SharePoint to filter a large list on a column without an index (it never sends the header that allows it).
 
 ### 7. Choosing sites, libraries and lists
 
@@ -83,7 +83,7 @@ Authors choose the site from the connection's list and type the library's or lis
 ### 8. What is recorded
 
 - Publish audit `sharePointReads`: connection, site, library or list, folder or path template, columns and filter.
-- `SharePointFilesReceived`, `SharePointItemsReceived` and `SharePointFileRejected` hold counts and reasons only. `SharePointPollFailed` is written once per outage.
+- `SharePointFilesReceived`, `SharePointItemsReceived`, `SharePointFileRejected` and `SharePointItemRejected` hold counts and reasons only. `SharePointPollFailed` is written once per outage.
 - `SharePointFileFetched` holds the run, connection, size and SHA-256.
 - File names, contents, item values and access tokens never go to logs or audit.
 
@@ -177,6 +177,42 @@ Point 4 is built, with no migration, endpoint or package. These details differ f
 - **Checks on the run's document** count the step as one that makes a document only when it accepts PDF. The checks after Protect PDF and Seal PDF assume the earlier document may still be the current one, because the step may find nothing. A workflow that fetches and then locks a second PDF on the same path can therefore be refused; use another path.
 
 Checked with fake HTTP handlers and a fake client only.
+
+## Stage 3 as built
+
+Points 5 and 6 are built, with no new endpoint, table or package. The migration `SharePointListInput` adds two empty columns (`Schedule`, `NextDueAt`) to `ingestion.SharePointWatches`. These details differ from the text above or were left open by it:
+
+**Both**
+
+- **Column names** are SharePoint's internal ones, such as `Loan_x0020_Number`, not the names on the page. An empty column arrives as null. When an answer lacks a column, Verso asks for the list's column names: one that doesn't exist is `sharepoint.column_not_found`, not an empty value.
+- **A person or lookup column** gives only an id, under its name followed by `LookupId`, unless the column itself is named.
+- **A filter SharePoint refuses** is `sharepoint.query_refused`. The usual cause is a column without an index in a large list, or a value of the wrong type.
+
+**The list input**
+
+- **Conditions** compare a column with a typed value: text, a number, or a fixed date or UTC time. All of them must hold. Yes/No columns aren't offered, because Microsoft's pages don't show how their value is written in a filter. Microsoft says only one *indexed* column can be filtered at a time, so one condition is the safe choice for a large list.
+- **Order of reading:** each check asks only for the ids of the matching items. The columns are read one item at a time, just before its run starts.
+- **First check:** it waits for the first scheduled time and records the matching items as already there, unless the step runs existing items. Changing the site, the list or the filter starts again with a new first check; changing the columns or the schedule doesn't.
+- **An item that matches the filter only later** (for example when its status becomes Approved) runs then, once.
+- **Missed times** aren't caught up. The items are found at the next one. After a failed check Verso tries again after 5 minutes, or later when SharePoint asks for that.
+- **An item with too much data for a run** starts none, is audited `SharePointItemRejected` and isn't tried again.
+- **Folders** inside a list, and attachments, are ignored. Verso doesn't refuse the name of a document library: each file would then count as an item, with its columns but not its content. Use the SharePoint folder input for files.
+- **Two steps on the same list** each run every item once (ADR 0095).
+
+**The lookup**
+
+- Verso compares the item SharePoint returns with the key again. An item without that key fails the run with `sharepoint.answer_mismatch`, so another customer's record is never used. SharePoint is taken to ignore capitals and spaces at the end of text.
+- A key that is empty, over 255 characters or, for a number column, not a number takes `failed` without asking SharePoint.
+- A resumed run looks the item up again, as the other sources do (`lookup.restore`).
+
+Read in Microsoft's documentation on 2026-12-31: the filter operators, the `fields/` form, the internal column names and the advice to filter on indexed columns. **Not confirmed there; check in a test tenant:**
+
+- that reading list items works with only `Sites.Selected` and `read`. Lists with content approval may need more;
+- the written form of text and date values in a filter, and several conditions together;
+- whether an empty column is left out of the answer or sent as null (Verso handles both);
+- what SharePoint answers to a filter on a column without an index.
+
+Checked with fake HTTP handlers, a fake client and LocalDB only.
 
 ## Decisions
 

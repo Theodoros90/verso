@@ -1,11 +1,13 @@
 namespace Verso.Domain.Ingestion;
 
 /// <summary>
-/// The poll state of one SharePoint folder input of a workflow (ADR 0097), taken by a conditional update of <see cref="LockedUntil"/>.
+/// The poll state of one SharePoint folder or list input of a workflow (ADR 0097), taken by a conditional update of <see cref="LockedUntil"/>.
 /// Never holds a site, a file name or a secret.
 /// </summary>
 public sealed class SharePointWatch
 {
+    public const int MaxScheduleLength = 200;
+
     private SharePointWatch() { } // EF Core
 
     public Guid WorkflowId { get; private set; }
@@ -13,10 +15,14 @@ public sealed class SharePointWatch
     public string WorkflowKey { get; private set; } = "";
     public string ConnectionKey { get; private set; } = "";
     /// <summary>
-    /// A fingerprint of the folder whose existing files were dealt with (site, library and folder); null before the first successful check. A step
+    /// A fingerprint of the folder (site, library and folder) or list (site, list and filter) whose existing entries were dealt with; null before the first successful check. A step
     /// pointed at another folder deals with that folder's existing files anew.
     /// </summary>
     public string? SourceKey { get; private set; }
+    /// <summary>A list input's <c>&lt;cron&gt; | &lt;time zone&gt;</c> as last seen; null for a folder.</summary>
+    public string? Schedule { get; private set; }
+    /// <summary>When a list input's next check is due; null for a folder, which is checked by its interval.</summary>
+    public DateTimeOffset? NextDueAt { get; private set; }
     public DateTimeOffset? LastPollAt { get; private set; }
     public DateTimeOffset? LockedUntil { get; private set; }
     /// <summary>SharePoint asked Verso to wait until then (Retry-After); null otherwise.</summary>
@@ -30,6 +36,14 @@ public sealed class SharePointWatch
         new() { WorkflowId = workflowId, NodeId = nodeId, WorkflowKey = workflowKey, ConnectionKey = connectionKey };
 
     public void Follow(string sourceKey) => SourceKey = sourceKey;
+
+    /// <summary>Sets a list input's next check.</summary>
+    public void Plan(string schedule, DateTimeOffset? nextDueAt)
+    {
+        ArgumentNullException.ThrowIfNull(schedule);
+        Schedule = schedule.Length > MaxScheduleLength ? schedule[..MaxScheduleLength] : schedule;
+        NextDueAt = nextDueAt;
+    }
 
     public void Succeed(string connectionKey, int started, DateTimeOffset now)
     {
@@ -57,7 +71,7 @@ public sealed class SharePointWatch
     }
 }
 
-/// <summary>What a SharePoint folder input did about a file.</summary>
+/// <summary>What a SharePoint input did about a file or list item.</summary>
 public enum SharePointItemState
 {
     /// <summary>It was there when the step first looked; no run.</summary>
@@ -67,7 +81,7 @@ public enum SharePointItemState
 }
 
 /// <summary>
-/// One file a SharePoint folder input has dealt with (ADR 0097). Files stay in SharePoint, so this row, saved together with the run, is what keeps a file
+/// One file or list item a SharePoint input has dealt with (ADR 0097). Files and items stay in SharePoint, so this row, saved together with the run, is what keeps a file
 /// from starting a second one. Fingerprints only: never a name, a site or an id of SharePoint.
 /// </summary>
 public sealed class SharePointItem
@@ -76,7 +90,7 @@ public sealed class SharePointItem
 
     public Guid WorkflowId { get; private set; }
     public string NodeId { get; private set; } = "";
-    /// <summary>SHA-256 (lowercase hex) of the library's and the file's id.</summary>
+    /// <summary>SHA-256 (lowercase hex) of the library's and the file's id, or the list's and the item's.</summary>
     public string ItemKey { get; private set; } = "";
     /// <summary>SHA-256 (lowercase hex) of the content's version mark; changes when the content does.</summary>
     public string Version { get; private set; } = "";

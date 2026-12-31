@@ -502,6 +502,9 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
         var workflowKey = await new ExecutionTestKit(grants.BaseFactory, client).PublishInvoiceWorkflowAsync(trigger: SharePointTests.Trigger(key, library, existing: "run"));
         var server = new FakeSharePoint();
         server.Add(library, "a.csv", "number,total\nINV-1,10\n");
+        var list = $"LP list {Guid.NewGuid():N}";
+        var listWorkflow = await new ExecutionTestKit(grants.BaseFactory, client).PublishInvoiceWorkflowAsync(trigger: SharePointListTests.Trigger(key, list, existing: "run"));
+        server.AddItem(list, "1", new System.Text.Json.Nodes.JsonObject { ["Title"] = "a", ["Amount"] = 1 });
         var protector = grants.BaseFactory.Services.GetRequiredService<ISecretProtector>();
         await using var db = grants.WorkerDb();
         await new Verso.Application.SharePoint.SharePointConnectionTestRunner(db, protector, server, TimeProvider.System).RunAsync(testId, CancellationToken.None);   // Worker: run the test
@@ -509,6 +512,12 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
         await new Verso.Application.SharePoint.SharePointFolderPolling(db, protector, server, new Verso.Application.SharePoint.SharePointInputOptions(),            // Worker: poll, stage, submit, remember
             new RecordingExecutionJobs(), TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance).RunOnceAsync(CancellationToken.None);
         Assert.Equal(1, await db.Executions.CountAsync(e => e.WorkflowKey == workflowKey));
+        var lists = new Verso.Application.SharePoint.SharePointListPolling(db, protector, server, new Verso.Application.SharePoint.SharePointInputOptions(),        // Worker: plan, then poll the list
+            new RecordingExecutionJobs(), TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance);
+        await lists.RunOnceAsync(CancellationToken.None);
+        await db.SharePointWatches.Where(w => w.WorkflowKey == listWorkflow).ExecuteUpdateAsync(s => s.SetProperty(w => w.NextDueAt, DateTimeOffset.UtcNow));
+        await lists.RunOnceAsync(CancellationToken.None);
+        Assert.Equal(1, await db.Executions.CountAsync(e => e.WorkflowKey == listWorkflow));
         Assert.True(await new Verso.Application.SharePoint.SharePointConnectionTestRunner(db, protector, server, new ShiftedClock(TimeSpan.FromDays(2))).CleanupAsync(CancellationToken.None) >= 1);
     }
 
@@ -1008,7 +1017,7 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
     private async Task RunAsWorkerAsync(Guid executionId)
     {
         await using var db = grants.WorkerDb();
-        await new ExecutionEngine(db, new FakePdfPrinter(), new FakeDocxWriter(), new FakePdfCombiner(), new FakePdfProtector(), new FakePdfPasswords(), new FakePdfSeals(), new FakeEmailSender(), new FakePrintSpooler(), new FakeDatabaseQuery(), new FakeDatabaseWrite(), new FakeApiFetch(), new FakeApiDelivery(), new FakeSoapCall(), new FakeAiExtract(), new FakeSmsSend(), new FakeSftpUpload(), new FakeFtpsUpload(), new FakeMetadataFolderWriter(), new FakeSignatureSend(), new FakePrintDocuments(), new FakeSharePointFetch(), new Verso.Scripting.JintScriptRunner(), new Verso.Infrastructure.Ingestion.DedupKeyStore(db), _store, new RecordingExecutionJobs(), TimeProvider.System, NullLogger<ExecutionEngine>.Instance)
+        await new ExecutionEngine(db, new FakePdfPrinter(), new FakeDocxWriter(), new FakePdfCombiner(), new FakePdfProtector(), new FakePdfPasswords(), new FakePdfSeals(), new FakeEmailSender(), new FakePrintSpooler(), new FakeDatabaseQuery(), new FakeDatabaseWrite(), new FakeApiFetch(), new FakeApiDelivery(), new FakeSoapCall(), new FakeAiExtract(), new FakeSmsSend(), new FakeSftpUpload(), new FakeFtpsUpload(), new FakeMetadataFolderWriter(), new FakeSignatureSend(), new FakePrintDocuments(), new FakeSharePointFetch(), new FakeSharePointLookup(), new Verso.Scripting.JintScriptRunner(), new Verso.Infrastructure.Ingestion.DedupKeyStore(db), _store, new RecordingExecutionJobs(), TimeProvider.System, NullLogger<ExecutionEngine>.Instance)
             .RunAsync(executionId, CancellationToken.None);
     }
 }

@@ -157,6 +157,75 @@ public sealed class GraphSharePointClientTests
         Assert.Equal("sharepoint.unreachable", await CodeAsync(r => r.Method == HttpMethod.Get ? throw new HttpRequestException("host detail") : null, ReadAsync));
     }
 
+    private const string Lists = """{ "value": [ { "id": "other", "displayName": "Tasks" }, { "id": "list-1", "displayName": "Loan requests" } ] }""";
+
+    /// <summary>Answers for the site's lists and, by the part of the address after the list, for its items and columns.</summary>
+    private static Script ListScript(Func<string, HttpResponseMessage?> answer) => new(r =>
+    {
+        var url = r.RequestUri!.AbsoluteUri;
+        return url.Contains("/lists?", StringComparison.Ordinal) ? Json(Lists)
+            : url.IndexOf("/lists/list-1/", StringComparison.Ordinal) is var at and > 0 ? answer(Uri.UnescapeDataString(url[(at + "/lists/list-1/".Length)..])) : null;
+    });
+
+    [Fact]
+    public async Task List_items_are_filtered_and_read_page_by_page_without_folders()
+    {
+        var script = ListScript(rest => rest.Contains("page=2", StringComparison.Ordinal)
+            ? Json("""{ "value": [ { "id": "3", "createdDateTime": "2026-12-02T10:00:00Z", "contentType": { "id": "0x0100AA" } } ] }""")
+            : Json("""
+                { "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites/x/lists/list-1/items?page=2",
+                  "value": [ { "id": "1", "createdDateTime": "2026-12-01T10:00:00Z", "contentType": { "id": "0x0120001" } }, { "id": "2", "createdDateTime": "2026-12-01T11:00:00Z" } ] }
+                """));
+        using var client = new GraphSharePointClient(script);
+        await using var session = await client.OpenAsync(Settings, CancellationToken.None);
+        var list = await session.FindListAsync(Site, "loan REQUESTS", CancellationToken.None);
+
+        var items = await session.ListItemsAsync(list, [new("Status", "eq", "text", "O'Neil & Co"), new("Amount", "ge", "number", "1000")], 3, CancellationToken.None);
+
+        Assert.Equal(["2", "3"], items.Select(i => i.Id));
+        var asked = script.Sent.Single(s => s.Url.AbsoluteUri.Contains("$filter=", StringComparison.Ordinal)).Url.AbsoluteUri;
+        Assert.Contains("/lists/list-1/items?$select=id,createdDateTime,contentType&$expand=fields($select=Status,Amount)&$filter=", asked, StringComparison.Ordinal);
+        Assert.Contains("%26%20Co", asked, StringComparison.Ordinal); // a value can't add a query parameter
+        Assert.Contains("$filter=fields/Status eq 'O''Neil & Co' and fields/Amount ge 1000&$top=", Uri.UnescapeDataString(asked), StringComparison.Ordinal);
+        Assert.All(script.Sent.Skip(1), s => Assert.Equal((HttpMethod.Get, "graph.microsoft.com"), (s.Method, s.Url.Host)));
+        Assert.Equal("sharepoint.list_too_large", (await Assert.ThrowsAsync<SharePointException>(() => session.ListItemsAsync(list, [], 2, CancellationToken.None))).Code);
+        Assert.Equal("sharepoint.list_not_found", (await Assert.ThrowsAsync<SharePointException>(() => session.FindListAsync(Site, "Nope", CancellationToken.None))).Code);
+    }
+
+    [Fact]
+    public async Task An_item_gives_the_chosen_columns_and_an_unknown_one_is_an_error_not_an_empty_value()
+    {
+        var script = ListScript(rest => rest.StartsWith("columns", StringComparison.Ordinal) ? Json("""{ "value": [ { "name": "Title" }, { "name": "Note" }, { "name": "Customer" } ] }""")
+            : rest.StartsWith("items/7", StringComparison.Ordinal) ? Json("""{ "id": "7", "fields": { "@odata.etag": "x", "id": "7", "Title": "L-7", "Amount": 12.50, "Secret": "s" } }""")
+            : null);
+        using var client = new GraphSharePointClient(script);
+        await using var session = await client.OpenAsync(Settings, CancellationToken.None);
+        var list = new SharePointListRef("site", "list-1");
+
+        Assert.Equal("""{"Title":"L-7","Amount":12.50}""", (await session.ReadItemAsync(list, "7", ["Title", "Amount"], CancellationToken.None))!.ToJsonString());
+        Assert.Equal(2, script.Sent.Count); // the column names are asked for only when one is missing
+        Assert.Equal("""{"Note":null,"CustomerLookupId":null}""", (await session.ReadItemAsync(list, "7", ["Note", "CustomerLookupId"], CancellationToken.None))!.ToJsonString());
+        Assert.Equal("sharepoint.column_not_found", (await Assert.ThrowsAsync<SharePointException>(() => session.ReadItemAsync(list, "7", ["Titel"], CancellationToken.None))).Code);
+        Assert.Null(await session.ReadItemAsync(list, "8", ["Title"], CancellationToken.None)); // deleted since it was listed
+    }
+
+    [Fact]
+    public async Task A_search_follows_empty_pages_stops_after_two_items_and_a_refused_filter_has_its_own_code()
+    {
+        var script = ListScript(rest => rest.Contains("page=2", StringComparison.Ordinal)
+            ? Json("""{ "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites/x/lists/list-1/items?page=3", "value": [ { "id": "1", "fields": { "Title": "a" } }, { "id": "2", "fields": { "Title": "a" } }, { "id": "3", "fields": { "Title": "a" } } ] }""")
+            : rest.Contains("page=3", StringComparison.Ordinal) ? throw new InvalidOperationException("two were enough")
+            : Json("""{ "@odata.nextLink": "https://graph.microsoft.com/v1.0/sites/x/lists/list-1/items?page=2", "value": [] }"""));
+        using var client = new GraphSharePointClient(script);
+        await using var session = await client.OpenAsync(Settings, CancellationToken.None);
+        Assert.Equal(2, (await session.FindItemsAsync(new SharePointListRef("site", "list-1"), "fields/Title eq 'a'", ["Title"], CancellationToken.None)).Count);
+
+        using var refusing = new GraphSharePointClient(ListScript(_ => new HttpResponseMessage(HttpStatusCode.BadRequest)));
+        await using var refused = await refusing.OpenAsync(Settings, CancellationToken.None);
+        Assert.Equal("sharepoint.query_refused",
+            (await Assert.ThrowsAsync<SharePointException>(() => refused.FindItemsAsync(new SharePointListRef("site", "list-1"), "x", ["Title"], CancellationToken.None))).Code);
+    }
+
     [Fact]
     public async Task A_site_is_described_with_libraries_and_lists_counted_apart()
     {

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Verso.Application.Mailboxes;
 using Verso.Application.Sftp;
@@ -54,7 +55,7 @@ public sealed class SharePointException(string code, TimeSpan? retryAfter = null
 
 /// <summary>
 /// Reads SharePoint Online through Microsoft Graph with GET requests only (Worker only). It does NOT check the connection's switch or its site list: only
-/// <see cref="SharePointConnectionTestRunner"/>, <see cref="SharePointFolderPolling"/> and <see cref="SharePointFileFetch"/> call it. Failures are <see cref="SharePointException"/>.
+/// <see cref="SharePointConnectionTestRunner"/>, <see cref="SharePointFolderPolling"/>, <see cref="SharePointListPolling"/>, <see cref="SharePointFileFetch"/> and <see cref="SharePointLookup"/> call it. Failures are <see cref="SharePointException"/>.
 /// </summary>
 public interface ISharePointClient
 {
@@ -78,6 +79,24 @@ public interface ISharePointSession : IAsyncDisposable
 
     /// <summary>The file's bytes, or null when it is larger than <paramref name="maxBytes"/>. A file that is gone is <c>sharepoint.file_not_found</c>.</summary>
     Task<byte[]?> ReadAsync(SharePointFile file, long maxBytes, CancellationToken ct);
+
+    /// <summary>The list with this name (as SharePoint shows it, ignoring capitals).</summary>
+    Task<SharePointListRef> FindListAsync(string site, string list, CancellationToken ct);
+
+    /// <summary>
+    /// Every item that meets all the conditions, without values and without folders, read page by page. More than <paramref name="maxItems"/> is
+    /// <c>sharepoint.list_too_large</c>, never a part of the list.
+    /// </summary>
+    Task<IReadOnlyList<SharePointListEntry>> ListItemsAsync(SharePointListRef list, IReadOnlyList<SharePointCondition> conditions, int maxItems, CancellationToken ct);
+
+    /// <summary>
+    /// The item's values in these columns, an empty one as null; null when the item is gone. A column the list doesn't have is
+    /// <c>sharepoint.column_not_found</c>.
+    /// </summary>
+    Task<JsonObject?> ReadItemAsync(SharePointListRef list, string itemId, IReadOnlyList<string> columns, CancellationToken ct);
+
+    /// <summary>The values of the items a filter written by <see cref="SharePointListRules.Filter"/> matches: it stops looking after the second.</summary>
+    Task<IReadOnlyList<JsonObject>> FindItemsAsync(SharePointListRef list, string filter, IReadOnlyList<string> columns, CancellationToken ct);
 }
 
 /// <summary>Verso's own wording for each code. Microsoft's messages can name sites, files or people, so they are never passed on.</summary>
@@ -96,6 +115,12 @@ public static class SharePointMessages
         "sharepoint.folder_not_found" => "The library has no folder with this path.",
         "sharepoint.folder_too_large" => "The folder holds too many files and folders to check. Use a smaller folder.",
         "sharepoint.file_not_found" => "The file is no longer there.",
+        "sharepoint.list_not_found" => "The site has no list with this name.",
+        "sharepoint.list_too_large" => "Too many items match the filter to check. Narrow the filter.",
+        "sharepoint.column_not_found" => "The list has no column with one of the names given. Use the internal names, which can differ from the ones SharePoint shows.",
+        "sharepoint.query_refused" => "SharePoint refused the request for list items. A column in the filter may not exist, may hold another kind of value, or may have no index: SharePoint can refuse to filter on a column without one.",
+        "sharepoint.answer_mismatch" => "SharePoint returned an item that doesn't have the key asked for, so Verso did not use it. Match on a plain text or number column.",
+        "sharepoint.bad_settings" => "The step's settings can't be used.",
         "sharepoint.redirect_refused" => "SharePoint sent the download to an address Verso does not follow.",
         "sharepoint.throttled" => "SharePoint asked Verso to wait before asking again.",
         "sharepoint.timeout" => "Microsoft did not answer in time.",
@@ -103,7 +128,7 @@ public static class SharePointMessages
         "sharepoint.unavailable" => "Microsoft Graph answered with an error.",
         "sharepoint.protocol_error" => "Microsoft's answer was not understood.",
         "sharepoint.workflow_unavailable" => "The workflow is switched off or has no published version.",
-        "sharepoint.run_not_started" => "A run could not be started for a file.",
+        "sharepoint.run_not_started" => "A run could not be started for a file or list item.",
         "sharepoint.test_not_queued" => "The test could not be queued. Is the job storage reachable?",
         "sharepoint.test_failed" => "The test could not be run.",
         "sharepoint.sites_failed" => "The sign-in worked, but not every site could be read.",

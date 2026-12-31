@@ -27,7 +27,7 @@ function useOptions() {
 }
 
 /**
- * The SharePoint connection of a SharePoint folder input or Get SharePoint file step (ADR 0097). There is no simulated choice. A saved key that is not in the list (switched off) stays
+ * The SharePoint connection of a step that reads SharePoint (ADR 0097). There is no simulated choice. A saved key that is not in the list (switched off) stays
  * selected and is marked, so an old workflow doesn't silently change.
  */
 export function SharePointConnectionSelect({ value, onChange, ...rest }: SelectProps) {
@@ -53,7 +53,7 @@ export function SharePointConnectionSelect({ value, onChange, ...rest }: SelectP
       {failed && <p id={messageId} role="alert" className="text-xs text-err">The connections could not be loaded.</p>}
       {readingOff && (
         <p id={messageId} role="alert" className="text-xs text-err">
-          Reading is switched off for this connection. An administrator can switch it on in Configuration, Connections; until then the folder is not read.
+          Reading is switched off for this connection. An administrator can switch it on in Configuration, Connections; until then nothing is read.
         </p>
       )}
     </div>

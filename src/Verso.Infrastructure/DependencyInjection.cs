@@ -397,7 +397,7 @@ public static class DependencyInjection
     }
 
     /// <summary>
-    /// Worker only: Test connection of SharePoint connections and the SharePoint folder input (ADR 0097, section <c>SharePointInput</c>), through
+    /// Worker only: Test connection of SharePoint connections, the SharePoint folder and list inputs, and the steps that read SharePoint (ADR 0097, section <c>SharePointInput</c>), through
     /// Microsoft Graph with <c>HttpClient</c>.
     /// </summary>
     public static IServiceCollection AddVersoSharePoint(this IServiceCollection services, IConfiguration configuration)
@@ -418,6 +418,8 @@ public static class DependencyInjection
         services.AddSingleton<Application.SharePoint.ISharePointClient>(_ => new SharePoint.GraphSharePointClient());
         services.AddScoped<Application.SharePoint.SharePointConnectionTestRunner>();
         services.AddScoped<Application.SharePoint.SharePointFolderPolling>();
+        services.AddScoped<Application.SharePoint.SharePointListPolling>();
+        services.AddScoped<Application.SharePoint.ISharePointLookup, Application.SharePoint.SharePointLookup>(); // Lookup / enrich data, source SharePoint list
         services.AddScoped<Application.SharePoint.ISharePointFileFetch, Application.SharePoint.SharePointFileFetch>(); // Get SharePoint file step
         return services;
     }

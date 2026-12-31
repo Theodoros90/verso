@@ -344,6 +344,7 @@ internal sealed class SharePointWatchConfiguration : IEntityTypeConfiguration<Sh
         builder.Property(w => w.NodeId).HasMaxLength(64);
         builder.Property(w => w.ConnectionKey).HasMaxLength(64).IsRequired();
         builder.Property(w => w.SourceKey).HasMaxLength(64).IsFixedLength().IsUnicode(false);
+        builder.Property(w => w.Schedule).HasMaxLength(SharePointWatch.MaxScheduleLength);
         builder.Property(w => w.LastCode).HasMaxLength(64);
     }
 }

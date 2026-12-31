@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Verso.Application.SharePoint;
 using Verso.Infrastructure.Connections;
 
@@ -20,6 +21,9 @@ internal sealed class GraphSharePointClient : ISharePointClient, IDisposable
     private const string FileFields = "id,name,size,file,folder,cTag,eTag,lastModifiedDateTime,malware";
     private const int PageSize = 200;
     private const int MaxPages = 200;
+
+    /// <summary>The start of the content type id of every folder in a list.</summary>
+    private const string FolderContentType = "0x0120";
 
     /// <summary>The pause when Microsoft says to wait but not how long.</summary>
     private static readonly TimeSpan DefaultPause = TimeSpan.FromMinutes(1);
@@ -65,6 +69,9 @@ internal sealed class GraphSharePointClient : ISharePointClient, IDisposable
 
     private sealed class Session(GraphSharePointClient owner, TimeSpan timeout, string token) : ISharePointSession
     {
+        /// <summary>The column names of a list, read only when an answer leaves one out.</summary>
+        private readonly Dictionary<SharePointListRef, HashSet<string>> _columns = [];
+
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
         public async Task<(string Name, int Libraries, int Lists)> DescribeSiteAsync(string site, CancellationToken ct)
@@ -133,6 +140,103 @@ internal sealed class GraphSharePointClient : ISharePointClient, IDisposable
             }, ct);
         }
 
+        public async Task<SharePointListRef> FindListAsync(string site, string list, CancellationToken ct)
+        {
+            var (siteId, _) = await FindSiteAsync(site, ct);
+            var lists = await PagesAsync($"{Graph}/sites/{Escape(siteId)}/lists?$select=id,displayName&$top={PageSize}", "sharepoint.site_not_found", int.MaxValue, ct);
+            return lists.Where(l => string.Equals(Text(l, "displayName"), list, StringComparison.OrdinalIgnoreCase)).Select(l => Text(l, "id")).FirstOrDefault(l => l is { Length: > 0 }) is { } id
+                ? new SharePointListRef(siteId, id)
+                : throw new SharePointException("sharepoint.list_not_found");
+        }
+
+        public async Task<IReadOnlyList<SharePointListEntry>> ListItemsAsync(SharePointListRef list, IReadOnlyList<SharePointCondition> conditions, int maxItems, CancellationToken ct)
+        {
+            // The filter's columns are asked for too, as in Microsoft's example of a filter on fields.
+            var filter = conditions.Count == 0 ? ""
+                : $"&$expand={Fields(conditions.Select(c => c.Column).Distinct(StringComparer.Ordinal))}&$filter={Escape(SharePointListRules.Filter(conditions))}";
+            var items = await PagesAsync($"{Items(list)}?$select=id,createdDateTime,contentType{filter}&$top={PageSize}", "sharepoint.list_not_found", maxItems, ct,
+                tooLarge: "sharepoint.list_too_large");
+            return [.. items.Where(i => !IsFolder(i)).Select(i =>
+                Text(i, "id") is { Length: > 0 } id
+                && DateTimeOffset.TryParse(Text(i, "createdDateTime"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var created)
+                    ? new SharePointListEntry(id, created)
+                    : throw new SharePointException("sharepoint.protocol_error"))];
+        }
+
+        public async Task<JsonObject?> ReadItemAsync(SharePointListRef list, string itemId, IReadOnlyList<string> columns, CancellationToken ct)
+        {
+            try
+            {
+                using var answer = await GetAsync(new Uri($"{Items(list)}/{Escape(itemId)}?$select=id&$expand={Fields(columns)}"), "sharepoint.item_not_found", ct);
+                return await PickAsync(list, answer.RootElement, columns, ct);
+            }
+            catch (SharePointException ex) when (ex.Code == "sharepoint.item_not_found")
+            {
+                return null;
+            }
+        }
+
+        public async Task<IReadOnlyList<JsonObject>> FindItemsAsync(SharePointListRef list, string filter, IReadOnlyList<string> columns, CancellationToken ct)
+        {
+            var items = await PagesAsync($"{Items(list)}?$select=id,contentType&$expand={Fields(columns)}&$filter={Escape(filter)}&$top={PageSize}",
+                "sharepoint.list_not_found", int.MaxValue, ct, enough: i => !IsFolder(i));
+            var found = new List<JsonObject>();
+            foreach (var item in items.Where(i => !IsFolder(i)).Take(2))
+            {
+                found.Add(await PickAsync(list, item, columns, ct));
+            }
+
+            return found;
+        }
+
+        private static string Items(SharePointListRef list) => $"{Graph}/sites/{Escape(list.SiteId)}/lists/{Escape(list.ListId)}/items";
+
+        /// <summary>Column names are letters, digits and _ only, so they need no encoding.</summary>
+        private static string Fields(IEnumerable<string> columns) => $"fields($select={string.Join(',', columns)})";
+
+        private static bool IsFolder(JsonElement item) =>
+            item.TryGetProperty("contentType", out var type) && Text(type, "id")?.StartsWith(FolderContentType, StringComparison.OrdinalIgnoreCase) == true;
+
+        /// <summary>The values of these columns only. One the answer leaves out is empty, unless the list has no such column.</summary>
+        private async Task<JsonObject> PickAsync(SharePointListRef list, JsonElement item, IReadOnlyList<string> columns, CancellationToken ct)
+        {
+            if (!item.TryGetProperty("fields", out var fields) || fields.ValueKind != JsonValueKind.Object)
+            {
+                throw new SharePointException("sharepoint.protocol_error");
+            }
+
+            var values = new JsonObject();
+            foreach (var column in columns)
+            {
+                if (fields.TryGetProperty(column, out var value))
+                {
+                    values[column] = value.ValueKind == JsonValueKind.Null ? null : JsonNode.Parse(value.GetRawText());
+                    continue;
+                }
+
+                var names = await ColumnsAsync(list, ct);
+                if (!names.Contains(column) && !(column.EndsWith("LookupId", StringComparison.Ordinal) && names.Contains(column[..^"LookupId".Length])))
+                {
+                    throw new SharePointException("sharepoint.column_not_found");
+                }
+
+                values[column] = null;
+            }
+
+            return values;
+        }
+
+        private async Task<HashSet<string>> ColumnsAsync(SharePointListRef list, CancellationToken ct)
+        {
+            if (!_columns.TryGetValue(list, out var names))
+            {
+                var columns = await PagesAsync($"{Graph}/sites/{Escape(list.SiteId)}/lists/{Escape(list.ListId)}/columns?$select=name&$top={PageSize}", "sharepoint.list_not_found", int.MaxValue, ct);
+                _columns[list] = names = [.. columns.Select(c => Text(c, "name")).OfType<string>()];
+            }
+
+            return names;
+        }
+
         private async Task<string> FindLibraryAsync(string site, string library, CancellationToken ct)
         {
             var (siteId, _) = await FindSiteAsync(site, ct);
@@ -152,8 +256,9 @@ internal sealed class GraphSharePointClient : ISharePointClient, IDisposable
                 : throw new SharePointException("sharepoint.protocol_error");
         }
 
-        /// <summary>Every entry of a list, following next-page addresses on Graph only.</summary>
-        private async Task<List<JsonElement>> PagesAsync(string url, string notFound, int maxEntries, CancellationToken ct)
+        /// <summary>Every entry of a list, following next-page addresses on Graph only; with <paramref name="enough"/>, until two entries meet it.</summary>
+        private async Task<List<JsonElement>> PagesAsync(
+            string url, string notFound, int maxEntries, CancellationToken ct, string tooLarge = "sharepoint.folder_too_large", Func<JsonElement, bool>? enough = null)
         {
             var entries = new List<JsonElement>();
             var next = new Uri(url);
@@ -168,7 +273,12 @@ internal sealed class GraphSharePointClient : ISharePointClient, IDisposable
                 entries.AddRange(value.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Object).Select(e => e.Clone()));
                 if (entries.Count > maxEntries)
                 {
-                    throw new SharePointException("sharepoint.folder_too_large");
+                    throw new SharePointException(tooLarge);
+                }
+
+                if (enough is not null && entries.Where(enough).Skip(1).Any())
+                {
+                    return entries;
                 }
 
                 if (Text(answer.RootElement, "@odata.nextLink") is not { Length: > 0 } link)
@@ -179,7 +289,7 @@ internal sealed class GraphSharePointClient : ISharePointClient, IDisposable
                 next = Uri.TryCreate(link, UriKind.Absolute, out var uri) && IsHttps(uri) && uri.Host == GraphHost ? uri : throw new SharePointException("sharepoint.protocol_error");
             }
 
-            throw new SharePointException("sharepoint.folder_too_large");
+            throw new SharePointException(tooLarge);
         }
 
         private Task<JsonDocument> GetAsync(Uri url, string notFound, CancellationToken ct) => WithLimitAsync(timeout, async limited =>
@@ -243,6 +353,7 @@ internal sealed class GraphSharePointClient : ISharePointClient, IDisposable
             {
                 401 or 403 => "sharepoint.access_denied",
                 404 or 410 => notFound,
+                400 when notFound is "sharepoint.list_not_found" or "sharepoint.item_not_found" => "sharepoint.query_refused", // the columns and filter an author chose
                 _ => "sharepoint.unavailable",
             });
         }

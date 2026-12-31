@@ -10,6 +10,7 @@
  *  - Extract fields and Run AI prompt: add the fields named in their settings, under the result name (ADR 0092).
  *  - Get SharePoint file: adds the file's name, size, type and time under the result name (ADR 0097).
  *  - Redact data: adds the masked copy of each value it names, under the result name (ADR 0094).
+ *  - SharePoint list: the item's id, time and chosen columns; Lookup / enrich in a SharePoint list: its chosen columns under the result field (ADR 0097).
  *  - Merge data: adds the fields of the lookup table's records (under "Write matches into" when set), unless it enriches a list.
  *  - For each: steps inside its loop also have the current item. Mode "each": the item's fields as <item name>.<field> (the item
  *    itself when it is a plain value). Mode "split": the item becomes the record, so its fields replace everything else.
@@ -53,6 +54,14 @@ function declaredPaths(lines: string, resultName: string): string[] {
   })
 }
 
+/** Column names separated by commas or lines, as the server reads them. */
+function columnNames(value: unknown): string[] {
+  return text(value)
+    .split(/[,\n\r]/)
+    .map((c) => c.trim())
+    .filter((c) => /^[A-Za-z_]\w*$/.test(c))
+}
+
 function lookupPaths(config: Record<string, unknown>): string[] {
   if (text(config.source)) return [] // each entry of a list is enriched: those paths aren't addressable
   let rows: unknown
@@ -85,6 +94,15 @@ function apply(node: DefNode, incoming: Set<string>): Set<string> {
     case 'get-sharepoint-file': {
       const name = text(c.resultName)
       if (name) for (const f of ['name', 'size', 'contentType', 'modifiedAt']) out.add(`${name}.${f}`)
+      break
+    }
+    case 'sharepoint-list':
+      out.add('item.id').add('item.createdAt')
+      for (const column of columnNames(c.columns)) out.add(`item.fields.${column}`)
+      break
+    case 'lookup-enrich': {
+      const destination = text(c.destination)
+      if (c.source === 'sharepoint' && destination) for (const column of columnNames(c.listColumns)) out.add(`${destination}.${column}`)
       break
     }
     case 'redact-data': {

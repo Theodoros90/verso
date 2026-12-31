@@ -14,13 +14,14 @@ public static partial class LookupEnrichStep
     public const string SourceNone = "none";
     public const string SourceDatabase = "database";
     public const string SourceApi = "api";
+    public const string SourceSharePoint = "sharepoint";
     public const int MaxColumns = 50;
     public const int MaxColumnsText = 4000;
 
-    /// <summary>Where the step looks up: none (simulated, also for a step saved before ADR 0032), database or api.</summary>
+    /// <summary>Where the step looks up: none (simulated, also for a step saved before ADR 0032), database, api or sharepoint (ADR 0097).</summary>
     public static string Source(JsonElement config) =>
         config.ValueKind == JsonValueKind.Object && config.TryGetProperty("source", out var v) && v.ValueKind == JsonValueKind.String
-            && v.GetString() is SourceDatabase or SourceApi ? v.GetString()! : SourceNone;
+            && v.GetString() is SourceDatabase or SourceApi or SourceSharePoint ? v.GetString()! : SourceNone;
 
     /// <summary>Null when <paramref name="table"/> is a name or schema.name, each part letters, digits and _ (not starting with a digit, at most 128).</summary>
     public static string? ValidateTable(string table)

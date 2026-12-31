@@ -56,6 +56,8 @@ export interface FieldSchema {
   'x-local-only'?: boolean
   /** An SFTP connection the step reads files through (SFTP folder input, ADR 0044), or an API connection it reads records through (ERP connector, ADR 0096): its reading switch must be on. */
   'x-requires-reading'?: boolean
+  /** The setting that holds the SharePoint connection of a `sharepoint-site` field, when it isn't `connection` (Lookup / enrich, ADR 0097). */
+  'x-connection-field'?: string
   /** An FTPS connection the step uploads through (Upload to FTPS, ADR 0080): its uploads switch must be on. Without it, the step reads. */
   'x-requires-uploads'?: boolean
   'x-widget'?: 'multiline' | 'template' | 'template-version' | 'data-path' | 'pattern' | 'json' | 'endpoint-path' | 'mono' | 'folder-path' | 'legacy' | 'conditions' | 'branches' | 'retention' | 'email-relay' | 'database-connection' | 'api-connection' | 'ai-connection' | 'ai-model' | 'sms-connection' | 'mailbox-connection' | 'sftp-connection' | 'ftps-connection' | 'sharepoint-connection' | 'sharepoint-site' | 'printer-connection' | 'printer-tray' | 'signature-connection' | 'sql' | 'script' | 'database-command' | 'command-parameters' | 'excel-template'
@@ -452,7 +454,8 @@ function StringInput({
     return <SharePointConnectionSelect {...common} value={value} onChange={(v) => onChange(v, path)} />
   }
   if (field['x-widget'] === 'sharepoint-site') {
-    return <SharePointSiteSelect {...common} connection={typeof parent.connection === 'string' ? parent.connection : ''} value={value} onChange={(v) => onChange(v, path)} />
+    const connection = parent[field['x-connection-field'] ?? 'connection']
+    return <SharePointSiteSelect {...common} connection={typeof connection === 'string' ? connection : ''} value={value} onChange={(v) => onChange(v, path)} />
   }
 
   if (field['x-widget'] === 'printer-connection') {
