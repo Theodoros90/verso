@@ -1,6 +1,6 @@
 # ADR 0097: Read documents and list data from SharePoint Online
 
-- Status: **accepted as a design; stages 1 and 2 are implemented** (2026-12-30), and stage 3 too (2026-12-31). All three await the owner's acceptance. Nothing was tried against a real SharePoint tenant.
+- Status: **accepted as a design; stages 1 and 2 are implemented** (2026-12-30), and stage 3 too (2026-12-31). **The owner accepted all three on 2026-12-31.** Nothing was tried against a real SharePoint tenant.
 - Requested by the product owner on 2026-12-30: "dose the app support SharePoint Retrieve documents and list data?", then "yes" to writing this ADR. The owner approved the reading and stage 1 with the proposed defaults the same day ("yes procced"), then asked for stage 2 ("build stage 2, Get SharePoint file") and stage 3 ("build stage 3, SharePoint list data"); see [Decisions](#decisions).
 - Builds on [ADR 0023](0023-file-upload-step.md) (a file that starts a run), [ADR 0024](0024-email-inbox-step.md) (Microsoft Graph with a fixed host), [ADR 0032](0032-lookup-enrich.md) (look one record up), [ADR 0044](0044-sftp-folder-input.md) (a polled folder), [ADR 0095](0095-several-inputs-of-one-kind.md) (poll state per step) and [ADR 0096](0096-erp-connector.md) (one run per new record).
 - New package: none. New approval, given on 2026-12-30: reading from SharePoint Online with GET requests only.
@@ -128,7 +128,7 @@ Read in Microsoft's documentation on 2026-12-30:
 - 429 and 503 come with `Retry-After`;
 - Graph accepts a client secret for application sign-in in general.
 
-**Not confirmed there. Check these in a test tenant before stage 1 is accepted:**
+**Not confirmed there. Check these in a test tenant before production use (the owner accepted the stages on 2026-12-31 with these points still open):**
 
 - that finding a site by its address, listing its libraries, downloading and reading list items all work with only `Sites.Selected` and `read`. The pages for the site, folder and list calls don't name that permission;
 - that downloads from SharePoint always redirect to `*.sharepoint.com`. The documentation's example shows a OneDrive host. If others are used, the rule in point 2 needs a fixed list;
