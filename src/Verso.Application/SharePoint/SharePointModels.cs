@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Verso.Application.Mailboxes;
 using Verso.Application.Sftp;
+using Verso.Application.Uploads;
 
 namespace Verso.Application.SharePoint;
 
@@ -53,7 +54,7 @@ public sealed class SharePointException(string code, TimeSpan? retryAfter = null
 
 /// <summary>
 /// Reads SharePoint Online through Microsoft Graph with GET requests only (Worker only). It does NOT check the connection's switch or its site list: only
-/// <see cref="SharePointConnectionTestRunner"/> and <see cref="SharePointFolderPolling"/> call it. Failures are <see cref="SharePointException"/>.
+/// <see cref="SharePointConnectionTestRunner"/>, <see cref="SharePointFolderPolling"/> and <see cref="SharePointFileFetch"/> call it. Failures are <see cref="SharePointException"/>.
 /// </summary>
 public interface ISharePointClient
 {
@@ -71,6 +72,9 @@ public interface ISharePointSession : IAsyncDisposable
     /// <c>sharepoint.folder_too_large</c>, never a part of the list.
     /// </summary>
     Task<IReadOnlyList<SharePointFile>> ListFolderAsync(string site, string library, string folder, int maxEntries, CancellationToken ct);
+
+    /// <summary>The file at this path inside the library, or null when there is none (or the path is a folder).</summary>
+    Task<SharePointFile?> FindFileAsync(string site, string library, string path, CancellationToken ct);
 
     /// <summary>The file's bytes, or null when it is larger than <paramref name="maxBytes"/>. A file that is gone is <c>sharepoint.file_not_found</c>.</summary>
     Task<byte[]?> ReadAsync(SharePointFile file, long maxBytes, CancellationToken ct);
@@ -158,12 +162,45 @@ public static partial class SharePointRules
     /// <summary>A folder path inside the library without a leading slash; empty is the top. No empty, <c>.</c> or <c>..</c> parts.</summary>
     public static bool IsValidFolder(string folder) => folder.Length == 0 || (folder.Length <= MaxFolderLength && folder.Split('/').All(IsName));
 
+    /// <summary>A path to a file inside the library: folders and a name, none empty, <c>.</c> or <c>..</c>.</summary>
+    public static bool IsValidPath(string path) => path.Length > 0 && IsValidFolder(path);
+
+    /// <summary>The problems of the site, library and accepted types a step reads from, as (setting, message). Empty ones are the schema's to report.</summary>
+    internal static IEnumerable<(string Field, string Message)> SourceProblems(string site, string library, string accept)
+    {
+        if (site.Length > 0 && NormaliseSite(site) is null)
+        {
+            yield return ("site", "Choose one of the connection's sites, such as https://bank.sharepoint.com/sites/Loans.");
+        }
+
+        if (library.Length > 0 && !IsValidLibrary(library))
+        {
+            yield return ("library", "Enter the library's name as SharePoint shows it, such as Documents: a name, not a path or an address.");
+        }
+
+        if (accept.Length > 0)
+        {
+            var types = UploadRules.ParseAccept(accept);
+            if (UploadRules.ValidateAccept(accept) is { } problem)
+            {
+                yield return ("accept", problem);
+            }
+            else if (UploadRules.InsideZip(types).Count != types.Count)
+            {
+                yield return ("accept", "ZIP, 7Z and RAR files can't be read from SharePoint. List the other types only.");
+            }
+        }
+    }
+
     /// <summary>A file name pattern with <c>*</c> and <c>?</c>.</summary>
     public static bool IsValidPattern(string pattern) =>
         pattern.Length <= 100 && !pattern.Any(c => char.IsControl(c) || (NotInNames.Contains(c, StringComparison.Ordinal) && c is not ('*' or '?')));
 
     private static bool IsName(string name) =>
-        name.Trim().Length > 0 && name is not ("." or "..") && !name.Any(c => char.IsControl(c) || NotInNames.Contains(c, StringComparison.Ordinal));
+        name.Trim().Length > 0 && name is not ("." or "..") && IsNameText(name);
+
+    /// <summary>Whether the text holds only characters SharePoint allows in names (a slash is not one).</summary>
+    internal static bool IsNameText(string text) => !text.Any(c => char.IsControl(c) || NotInNames.Contains(c, StringComparison.Ordinal));
 
     [GeneratedRegex(@"^https://(?<tenant>[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)\.sharepoint\.com(?<path>(?:/(?:sites|teams)(?:/[A-Za-z0-9._~-]+)+)?)$",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]

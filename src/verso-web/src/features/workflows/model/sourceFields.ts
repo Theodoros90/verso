@@ -8,6 +8,7 @@
  *  - Map fields: adds each row's destination.
  *  - Transform: adds each rule's target; Remove deletes it (and what is under it).
  *  - Extract fields and Run AI prompt: add the fields named in their settings, under the result name (ADR 0092).
+ *  - Get SharePoint file: adds the file's name, size, type and time under the result name (ADR 0097).
  *  - Redact data: adds the masked copy of each value it names, under the result name (ADR 0094).
  *  - Merge data: adds the fields of the lookup table's records (under "Write matches into" when set), unless it enriches a list.
  *  - For each: steps inside its loop also have the current item. Mode "each": the item's fields as <item name>.<field> (the item
@@ -81,6 +82,11 @@ function apply(node: DefNode, incoming: Set<string>): Set<string> {
     case 'ai-prompt':
       for (const p of declaredPaths(text(c.answer), text(c.resultName))) out.add(p)
       break
+    case 'get-sharepoint-file': {
+      const name = text(c.resultName)
+      if (name) for (const f of ['name', 'size', 'contentType', 'modifiedAt']) out.add(`${name}.${f}`)
+      break
+    }
     case 'redact-data': {
       // The masked copy (ADR 0094): each value, and what is known under it, below the result name.
       const name = text(c.resultName)

@@ -27,7 +27,7 @@ function useOptions() {
 }
 
 /**
- * The SharePoint connection of a SharePoint folder input (ADR 0097). There is no simulated choice. A saved key that is not in the list (switched off) stays
+ * The SharePoint connection of a SharePoint folder input or Get SharePoint file step (ADR 0097). There is no simulated choice. A saved key that is not in the list (switched off) stays
  * selected and is marked, so an old workflow doesn't silently change.
  */
 export function SharePointConnectionSelect({ value, onChange, ...rest }: SelectProps) {

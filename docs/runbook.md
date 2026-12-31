@@ -403,6 +403,7 @@ An administrator can add a SharePoint connection in **Configuration, Connections
 9. **A refused file** is audited `SharePointFileRejected` with the reason and starts no run. Put a corrected version in its place: it is looked at again after 10 minutes without changes.
 10. **A failing check** keeps its code and is audited `SharePointPollFailed` once per outage. When SharePoint asks Verso to wait, the next check waits at least that long.
 11. **Settings** (Worker, section `SharePointInput`, both optional): `MaxFilesPerPoll` (25) and `Lease` (`00:10:00`). A folder with more than 5,000 files and folders is refused (`sharepoint.folder_too_large`).
+12. **Get SharePoint file** (a step during a run) uses the same connections and switch, and needs nothing more: no migration, no setting. Each fetched file is copied into the document store. A run that fails with `sharepoint.library_not_found` or `sharepoint.site_not_found` has a mistake in the step or a missing grant; a missing file isn't a failure, it takes "Not found".
 
 ### B8h. E-signature connections (DocuSign) and the Request e-signature step
 

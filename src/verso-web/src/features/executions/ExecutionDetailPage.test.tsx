@@ -229,6 +229,22 @@ describe('Execution detail', () => {
     expect(screen.queryByRole('button', { name: /Retry/ })).not.toBeInTheDocument()
   })
 
+  it('names the file a Get SharePoint file step fetched', async () => {
+    stubApi(
+      execution('Succeeded', [
+        step('get', 'get-sharepoint-file', 'Succeeded', {
+          title: 'Get contract',
+          outputPort: 'found',
+          result: { fileName: 'contract.pdf', contentType: 'application/pdf', size: 2048, sha256: 'b'.repeat(64) } as never,
+        }),
+      ]),
+      [],
+    )
+    open()
+
+    expect((await screen.findByText(/File from SharePoint:/)).textContent).toBe('File from SharePoint: contract.pdf (2.0 KB)')
+  })
+
   it('names the uploaded file and its size on a File upload step, and nothing else of the result', async () => {
     stubApi(
       execution('Succeeded', [

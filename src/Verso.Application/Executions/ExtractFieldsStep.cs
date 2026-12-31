@@ -81,11 +81,16 @@ public static partial class ExtractFieldsStep
     public const string SourceUpload = "upload";
     public const string SourceAttachment = "attachment";
 
+    /// <summary>The file a Get SharePoint file step fetched (ADR 0097), named by that step's result name in <c>sharePointFile</c>.</summary>
+    public const string SourceSharePoint = "sharepoint";
+    public const string SharePointFileSetting = "sharePointFile";
+
     /// <summary>Where the document comes from: stored keys and labels.</summary>
     public static readonly IReadOnlyDictionary<string, string> Sources = new Dictionary<string, string>
     {
         [SourceUpload] = "The uploaded file",
         [SourceAttachment] = "An email attachment or form file",
+        [SourceSharePoint] = "File from SharePoint",
     };
 
     public const string ReadingText = "text";

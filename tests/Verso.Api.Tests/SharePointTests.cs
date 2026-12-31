@@ -25,15 +25,20 @@ internal sealed class FakeSharePoint : ISharePointClient
     private readonly List<(string Library, SharePointFile File, byte[] Content)> _files = [];
     public List<SharePointSettings> Opened { get; } = [];
     public List<string> Read { get; } = [];
+
+    /// <summary>The paths asked for one by one (Get SharePoint file); a file is found by its name in any folder.</summary>
+    public List<string> Found { get; } = [];
     public SharePointException? OpenFails { get; set; }
     public Dictionary<string, SharePointException> ReadFails { get; } = [];
     public HashSet<string> MissingSites { get; } = [];
 
     /// <summary>Adds a file or replaces the one of that name (same id, new content).</summary>
-    public void Add(string library, string name, string content, string version = "1", double minutesOld = 60, bool malware = false)
+    public void Add(string library, string name, string content, string version = "1", double minutesOld = 60, bool malware = false) =>
+        Add(library, name, Encoding.UTF8.GetBytes(content), version, minutesOld, malware);
+
+    public void Add(string library, string name, byte[] bytes, string version = "1", double minutesOld = 60, bool malware = false)
     {
         _files.RemoveAll(f => f.Library == library && f.File.Name == name);
-        var bytes = Encoding.UTF8.GetBytes(content);
         _files.Add((library, new SharePointFile("drive-" + library, "id-" + name, name, bytes.Length, version, DateTimeOffset.UtcNow.AddMinutes(-minutesOld), malware), bytes));
     }
 
@@ -52,6 +57,12 @@ internal sealed class FakeSharePoint : ISharePointClient
 
         public Task<IReadOnlyList<SharePointFile>> ListFolderAsync(string site, string library, string folder, int maxEntries, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<SharePointFile>>([.. server._files.Where(f => f.Library == library).Select(f => f.File)]);
+
+        public Task<SharePointFile?> FindFileAsync(string site, string library, string path, CancellationToken ct)
+        {
+            server.Found.Add(path);
+            return Task.FromResult(server._files.Where(f => f.Library == library && f.File.Name == path[(path.LastIndexOf('/') + 1)..]).Select(f => f.File).SingleOrDefault());
+        }
 
         public Task<byte[]?> ReadAsync(SharePointFile file, long maxBytes, CancellationToken ct)
         {

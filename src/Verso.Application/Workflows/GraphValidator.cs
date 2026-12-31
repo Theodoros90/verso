@@ -358,6 +358,11 @@ public static class GraphValidator
                 issues.Add(new(Error, "config.invalid", sourceProblem, NodeId: node.Id, Field: "source"));
             }
 
+            if (type.Type is NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiPrompt && SharePointSourceProblem(definition, node) is { } fileProblem)
+            {
+                issues.Add(new(Error, "config.invalid", fileProblem, NodeId: node.Id, Field: Executions.ExtractFieldsStep.SharePointFileSetting));
+            }
+
             if (type.Type == NodeCatalog.AiExtract && PictureReviewProblem(definition, node) is { } pictureProblem)
             {
                 issues.Add(new(Error, "extract.review_required", pictureProblem, NodeId: node.Id, Port: "needs-review"));
@@ -695,6 +700,29 @@ public static class GraphValidator
     }
 
     /// <summary>
+    /// An AI step that reads "File from SharePoint" (ADR 0097) names the result of a Get SharePoint file step whose 'Found' output leads to it. Null when it does.
+    /// </summary>
+    private static string? SharePointSourceProblem(ParsedDefinition definition, WorkflowNode node)
+    {
+        if (Setting(node.Config, "source") != Executions.ExtractFieldsStep.SourceSharePoint)
+        {
+            return null;
+        }
+
+        var name = Setting(node.Config, Executions.ExtractFieldsStep.SharePointFileSetting);
+        if (name.Length == 0)
+        {
+            return "Enter the result name of the Get SharePoint file step whose file this step reads.";
+        }
+
+        var known = definition.Edges.Where(e => definition.Nodes.Any(n => n.Id == e.Source) && definition.Nodes.Any(n => n.Id == e.Target)).ToList();
+        return definition.Nodes.Any(n => n.Type == NodeCatalog.GetSharePointFile && Setting(n.Config, "resultName") == name
+                && LoopAnalysis.Reach(n.Id, known.Where(e => e.Source != n.Id || e.SourcePort == SharePoint.SharePointFileSettings.Found).ToList(), _ => false).Contains(node.Id))
+            ? null
+            : $"No Get SharePoint file step with the result name '{name}' leads to this step through its 'Found' output.";
+    }
+
+    /// <summary>
     /// Draft text (ADR 0030): generated text must be read by a person before anything uses it, so its 'Drafted' output must lead straight to a Human review
     /// whose field is the draft's result name. Null when it does, or when 'Drafted' is not connected yet (reported as an unconnected required output).
     /// </summary>
@@ -931,6 +959,8 @@ public static class GraphValidator
         (NodeCatalog.CreateFormLink, "failed") => "A carried value the data doesn't have will end the run as Rejected.",
         (NodeCatalog.EmailInbox, "failed") => "An email without an accepted attachment (when one is required) will end its run as Rejected.",
         (NodeCatalog.SendSms, "failed") => "Data that can't make a valid message (a missing value, an invalid number or a country that isn't allowed) will end the run as Rejected.",
+        (NodeCatalog.GetSharePointFile, "failed") => "A path the data can't make, or a file of the wrong type or size, will end the run as Rejected.",
+        (NodeCatalog.GetSharePointFile, "not-found") => "When there is no file at the path, the run ends here.",
         (NodeCatalog.FetchApi, "not-found") => "A request that finds nothing (HTTP 404, an empty answer or a JSON null) ends the run here.",
         (NodeCatalog.QueryDatabase, "not-found") => "A query that finds no row ends the run here.",
         (NodeCatalog.RunCommand, "failed") => "Data that can't run the command (for example a missing value for a parameter) will end the run as Rejected.",
@@ -1434,6 +1464,20 @@ public static class GraphValidator
                 if (Executions.ApiFetchStep.ParseQuery(fetchQuery).Problem is { } queryProblem)
                 {
                     yield return new(Error, "config.invalid", queryProblem, NodeId: node.Id, Field: "query");
+                }
+
+                break;
+
+            case NodeCatalog.GetSharePointFile:
+                // ADR 0097. Whether the connection exists, allows reading and lists the site is checked by the Worker.
+                if (Setting(c, "resultName") == "iteration")
+                {
+                    yield return new(Error, "config.invalid", "'iteration' is reserved for For each loops; choose another result name.", NodeId: node.Id, Field: "resultName");
+                }
+
+                foreach (var (field, message) in SharePoint.SharePointFileSettings.Parse(c).Problems())
+                {
+                    yield return new(Error, "config.invalid", message, NodeId: node.Id, Field: field);
                 }
 
                 break;
@@ -2066,7 +2110,8 @@ public static class GraphValidator
                 NodeId: join.Id);
         }
 
-        if (a.Any(n => NodeCatalog.ProducesDocument(n.Type)) && b.Any(n => NodeCatalog.ProducesDocument(n.Type)))
+        static bool Document(WorkflowNode n) => NodeCatalog.ProducesDocument(n.Type) || EmailFileRules.FetchesPdf(n);
+        if (a.Any(Document) && b.Any(Document))
         {
             yield return new(Warning, "join.two_documents",
                 "Both paths generate a document. Only Branch B's document continues after the join; archive or send Branch A's on its own path.",
@@ -2090,7 +2135,7 @@ public static class GraphValidator
 
         var paths = node.Type switch
         {
-            NodeCatalog.QueryDatabase or NodeCatalog.RunCommand or NodeCatalog.FetchApi or NodeCatalog.CallSoap or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiDraft or NodeCatalog.AiPrompt or NodeCatalog.AiCheck or NodeCatalog.RedactData => [Setting(c, "resultName")],
+            NodeCatalog.QueryDatabase or NodeCatalog.RunCommand or NodeCatalog.FetchApi or NodeCatalog.GetSharePointFile or NodeCatalog.CallSoap or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiDraft or NodeCatalog.AiPrompt or NodeCatalog.AiCheck or NodeCatalog.RedactData => [Setting(c, "resultName")],
             NodeCatalog.WaitEvent when Executions.WaitEventStep.Mode(c) == Executions.WaitEventStep.ModeReal =>
                 [Setting(c, "resultName") is { Length: > 0 } r ? r : Executions.WaitEventStep.DefaultResultName],
             NodeCatalog.LookupEnrich when Executions.LookupEnrichStep.Source(c) != Executions.LookupEnrichStep.SourceNone => [Setting(c, "destination")],

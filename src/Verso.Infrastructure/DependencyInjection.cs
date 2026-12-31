@@ -418,6 +418,7 @@ public static class DependencyInjection
         services.AddSingleton<Application.SharePoint.ISharePointClient>(_ => new SharePoint.GraphSharePointClient());
         services.AddScoped<Application.SharePoint.SharePointConnectionTestRunner>();
         services.AddScoped<Application.SharePoint.SharePointFolderPolling>();
+        services.AddScoped<Application.SharePoint.ISharePointFileFetch, Application.SharePoint.SharePointFileFetch>(); // Get SharePoint file step
         return services;
     }
 

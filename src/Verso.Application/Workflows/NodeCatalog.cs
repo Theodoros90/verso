@@ -32,6 +32,7 @@ public static class NodeCatalog
     public const string SftpFolder = "sftp-folder";
     public const string FtpsFolder = "ftps-folder";
     public const string SharePointFolder = "sharepoint-folder";
+    public const string GetSharePointFile = "get-sharepoint-file";
     public const string EmailInbox = "email-inbox";
     public const string DatabaseQuery = "database-query";
     public const string FormSubmission = "form-submission";
@@ -1038,6 +1039,33 @@ public static class NodeCatalog
             """,
             """{ "connection": "", "path": "/v1/latest", "query": "base = invoice.currency", "resultName": "api", "maxResponseKB": 64, "timeoutSeconds": 15 }"""),
 
+        Node(GetSharePointFile, "Get SharePoint file", "process",
+            "Fetches one file from a SharePoint Online document library during the run, through a SharePoint connection an administrator created and allowed workflows to read (ADR 0097). A PDF becomes the run's document, so later steps can combine, protect, send or archive it; a text file's content is added to the data. Verso only reads: nothing in SharePoint changes.",
+            [In],
+            [
+                new PortDto(SharePoint.SharePointFileSettings.Found, "Found", true), new PortDto(SharePoint.SharePointFileSettings.NotFound, "Not found", false),
+                new PortDto(SharePoint.SharePointFileSettings.Failed, "Failed", false),
+            ],
+            $$"""
+            { "type": "object",
+              "properties": {
+                "connection": { "type": "string", "title": "SharePoint connection", "minLength": 1, "maxLength": 64, "pattern": "{{Escape(SharePoint.SharePointRules.KeyPattern)}}", "x-widget": "sharepoint-connection",
+                  "description": "Which SharePoint connection to read through. Connections are created once in Configuration, Connections (authentication SharePoint Online)." },
+                "site": { "type": "string", "title": "Site", "minLength": 1, "maxLength": {{SharePoint.SharePointRules.MaxSiteLength}}, "x-widget": "sharepoint-site",
+                  "description": "One of the sites the administrator listed on the connection." },
+                "library": { "type": "string", "title": "Document library", "minLength": 1, "maxLength": {{SharePoint.SharePointRules.MaxNameLength}},
+                  "description": "The library's name as SharePoint shows it, such as Documents." },
+                "path": { "type": "string", "title": "File path", "minLength": 1, "maxLength": {{SharePoint.SharePointPathTemplate.MaxLength}}, "x-widget": "mono",
+                  "description": "The folders and the file name inside the library, such as Contracts/{{PathPieceExample}}.pdf. Put run data in with {{PathPieceExample}}; a value can't add a folder." },
+                "accept": { "type": "string", "title": "Accepted file types", "minLength": 1, "maxLength": 200,
+                  "description": "Comma-separated: PDF, XML, CSV, JSON, TXT, DAT, PNG, JPG, TIFF, XLSX. A file of another type, or whose content doesn't match its name, takes Failed." },
+                "maxSize": { "type": "string", "title": "Largest file", "enum": {{JsonSerializer.Serialize(UploadSizes.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(UploadSizes.Values)}} },
+                "resultName": { "type": "string", "title": "Result name", "minLength": 1, "maxLength": 30, "pattern": "{{Escape(Executions.DatabaseQueryStep.ResultNamePattern)}}", "x-widget": "mono",
+                  "description": "The field of the data the file's name, size, type and time are stored in, such as contract. A text file's content is there too, for a Parse step: contract.content." } },
+              "required": ["connection", "site", "library", "path", "accept", "maxSize", "resultName"] }
+            """,
+            """{ "connection": "", "site": "", "library": "Documents", "path": "", "accept": "PDF", "maxSize": "25mb", "resultName": "file" }"""),
+
         Node(CallSoap, "Call SOAP service", "process",
             "Calls one operation of a SOAP service with one request, through an API connection an administrator created and allowed workflows to send through (ADR 0082). You type the XML inside the SOAP body; Verso writes the envelope. The answer is added to the data under the result name. A SOAP fault leaves by its own output. A call that changes data is never retried automatically and never repeated on resume.",
             [In], [new PortDto(Executions.CallSoapStep.Done, "Done", true), new PortDto(Executions.CallSoapStep.Fault, "Fault", false), new PortDto(Executions.CallSoapStep.Failed, "Failed", false)],
@@ -1769,9 +1797,11 @@ public static class NodeCatalog
                 "model": { "type": "string", "title": "Model", "minLength": 1, "maxLength": 100, "pattern": "{{Escape(Executions.ExtractFieldsStep.ModelPattern)}}", "x-widget": "ai-model",
                   "description": "One of the connection's approved models." },
                 "source": { "type": "string", "title": "Document", "enum": {{JsonSerializer.Serialize(Executions.ExtractFieldsStep.Sources.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.ExtractFieldsStep.Sources.Values)}},
-                  "description": "The uploaded file needs a File upload trigger; an email attachment needs an Email inbox trigger. PDF (scanned pages are read through OCR), PNG, JPG or TIFF image (OCR; every page of a TIFF), TXT, CSV, XML or JSON." },
+                  "description": "The uploaded file needs a File upload trigger; an email attachment needs an Email inbox trigger. A file from SharePoint needs a Get SharePoint file step before this one. PDF (scanned pages are read through OCR), PNG, JPG or TIFF image (OCR; every page of a TIFF), TXT, CSV, XML or JSON." },
                 "attachment": { "type": "integer", "title": "Which attachment", "minimum": 1, "maximum": {{Executions.ExtractFieldsStep.MaxAttachment}}, "x-showWhen": { "field": "source", "equals": "attachment" },
                   "description": "1 is the email's first accepted attachment." },
+                "{{Executions.ExtractFieldsStep.SharePointFileSetting}}": { "type": "string", "title": "SharePoint file", "maxLength": 30, "pattern": "{{Escape("^$|" + Executions.DatabaseQueryStep.ResultNamePattern)}}", "x-widget": "mono", "x-showWhen": { "field": "source", "equals": "{{Executions.ExtractFieldsStep.SourceSharePoint}}" },
+                  "description": "The result name of the Get SharePoint file step before this one, such as contract." },
                 "fields": { "type": "string", "title": "Fields (one per line)", "minLength": 1, "maxLength": {{Executions.ExtractFieldsStep.MaxFieldsText}}, "x-widget": "multiline",
                   "description": "One line per field, as name: type, adding required when the run can't go on without it, such as invoiceNumber: text required. Types: text, number, date. Up to {{Executions.ExtractFieldsStep.MaxFields}}. For a table's rows, a list: lines: list(description: text required, amount: number) (up to {{Executions.ExtractFieldsStep.MaxColumns}} columns, {{Executions.ExtractFieldsStep.MaxListRows}} rows kept)." },
                 "reading": { "type": "string", "title": "Scanned pages", "enum": {{JsonSerializer.Serialize(Executions.ExtractFieldsStep.Readings.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.ExtractFieldsStep.Readings.Values)}}, "default": "text",
@@ -1795,9 +1825,11 @@ public static class NodeCatalog
                 "model": { "type": "string", "title": "Model", "minLength": 1, "maxLength": 100, "pattern": "{{Escape(Executions.ExtractFieldsStep.ModelPattern)}}", "x-widget": "ai-model",
                   "description": "One of the connection's approved models." },
                 "source": { "type": "string", "title": "Document", "enum": {{JsonSerializer.Serialize(Executions.ExtractFieldsStep.Sources.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.ExtractFieldsStep.Sources.Values)}},
-                  "description": "The uploaded file needs a File upload trigger; an email attachment needs an Email inbox trigger. PDF (scanned pages are read through OCR), PNG, JPG or TIFF image (OCR; every page of a TIFF), TXT, CSV, XML or JSON." },
+                  "description": "The uploaded file needs a File upload trigger; an email attachment needs an Email inbox trigger. A file from SharePoint needs a Get SharePoint file step before this one. PDF (scanned pages are read through OCR), PNG, JPG or TIFF image (OCR; every page of a TIFF), TXT, CSV, XML or JSON." },
                 "attachment": { "type": "integer", "title": "Which attachment", "minimum": 1, "maximum": {{Executions.ExtractFieldsStep.MaxAttachment}}, "x-showWhen": { "field": "source", "equals": "attachment" },
                   "description": "1 is the email's first accepted attachment." },
+                "{{Executions.ExtractFieldsStep.SharePointFileSetting}}": { "type": "string", "title": "SharePoint file", "maxLength": 30, "pattern": "{{Escape("^$|" + Executions.DatabaseQueryStep.ResultNamePattern)}}", "x-widget": "mono", "x-showWhen": { "field": "source", "equals": "{{Executions.ExtractFieldsStep.SourceSharePoint}}" },
+                  "description": "The result name of the Get SharePoint file step before this one, such as contract." },
                 "categories": { "type": "string", "title": "Categories (one per line)", "minLength": 1, "maxLength": {{Executions.ClassifyDocumentStep.MaxCategoriesText}}, "x-widget": "multiline",
                   "description": "One line per category, as name: what it looks like, such as invoice: a supplier invoice asking for payment. Names are lower-case letters, digits and -; each becomes an output. {{Executions.ClassifyDocumentStep.MinCategories}} to {{Executions.ClassifyDocumentStep.MaxCategories}}." },
                 "resultName": { "type": "string", "title": "Result name", "minLength": 1, "maxLength": 30, "pattern": "{{Escape(Executions.DatabaseQueryStep.ResultNamePattern)}}", "x-widget": "mono",
@@ -1821,7 +1853,7 @@ public static class NodeCatalog
                 "instructions": { "type": "string", "title": "Instructions for the reviewer (optional)", "maxLength": {{Executions.HumanReview.MaxInstructionsLength}}, "x-widget": "multiline",
                   "description": "Shown above the values, such as: compare the total with the PDF." },
                 "attachment": { "type": "integer", "title": "Which email attachment to show", "minimum": 1, "maximum": {{Executions.ExtractFieldsStep.MaxAttachment}},
-                  "description": "Only for a workflow that starts with an Email inbox step: 1 is the email's first accepted attachment. A File upload workflow shows the uploaded file." } },
+                  "description": "Only for a workflow that starts with an Email inbox step: 1 is the email's first accepted attachment. A File upload workflow shows the uploaded file. Values read from a file a Get SharePoint file step fetched are always shown with that file." } },
               "required": ["field", "reviewer", "escalateAfter"] }
             """,
             $$"""{ "field": "extracted", "reviewer": "{{Executions.Approval.DefaultApprover}}", "escalateAfter": "{{Executions.Approval.DefaultEscalation}}", "instructions": "", "attachment": 1 }"""),
@@ -1864,9 +1896,11 @@ public static class NodeCatalog
                 "prompt": { "type": "string", "title": "Prompt", "minLength": 1, "maxLength": {{Executions.AiPromptStep.MaxPromptLength}}, "x-widget": "multiline",
                   "description": "What the model should do. Name the data it needs as {{"{{customer.name}}"}} or a whole list as {{"{{transactions}}"}} (up to {{Executions.AiPromptStep.MaxPieces}} fields). Only the fields you name are sent, as they are." },
                 "source": { "type": "string", "title": "Document", "enum": {{JsonSerializer.Serialize(Executions.AiPromptStep.Sources.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.AiPromptStep.Sources.Values)}},
-                  "description": "Also send the document's text. The uploaded file needs a File upload trigger; an email attachment needs an Email inbox trigger. A scanned document always goes to Needs review." },
+                  "description": "Also send the document's text. The uploaded file needs a File upload trigger; an email attachment needs an Email inbox trigger. A file from SharePoint needs a Get SharePoint file step before this one. A scanned document always goes to Needs review." },
                 "attachment": { "type": "integer", "title": "Which attachment", "minimum": 1, "maximum": {{Executions.ExtractFieldsStep.MaxAttachment}}, "x-showWhen": { "field": "source", "equals": "attachment" },
                   "description": "1 is the email's first accepted attachment." },
+                "{{Executions.ExtractFieldsStep.SharePointFileSetting}}": { "type": "string", "title": "SharePoint file", "maxLength": 30, "pattern": "{{Escape("^$|" + Executions.DatabaseQueryStep.ResultNamePattern)}}", "x-widget": "mono", "x-showWhen": { "field": "source", "equals": "{{Executions.ExtractFieldsStep.SourceSharePoint}}" },
+                  "description": "The result name of the Get SharePoint file step before this one, such as contract." },
                 "answer": { "type": "string", "title": "Answer fields (one per line)", "minLength": 1, "maxLength": {{Executions.ExtractFieldsStep.MaxFieldsText}}, "x-widget": "multiline",
                   "description": "One line per field, as name: type, adding required when the run can't go on without it. Types: text, number, date, yes-no, choice(low, medium, high), list(name: text, amount: number). Up to {{Executions.ExtractFieldsStep.MaxFields}}." },
                 "review": { "type": "string", "title": "Review of the answer", "enum": {{JsonSerializer.Serialize(Executions.AiPromptStep.Reviews.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.AiPromptStep.Reviews.Values)}},

@@ -85,6 +85,26 @@ public sealed class GraphSharePointClientTests
     }
 
     [Fact]
+    public async Task One_file_is_found_by_its_path_and_a_folder_or_nothing_is_not_a_file()
+    {
+        var script = new Script(r => r.RequestUri!.AbsoluteUri.Contains("/root:/", StringComparison.Ordinal)
+            ? r.RequestUri.AbsoluteUri.Contains("%23", StringComparison.Ordinal)
+                ? Json("""{ "id": "9", "name": "L #7.pdf", "size": 4, "file": {}, "cTag": "c9", "lastModifiedDateTime": "2026-12-01T10:00:00Z" }""")
+                : r.RequestUri.AbsoluteUri.Contains("folder", StringComparison.Ordinal) ? Json("""{ "id": "8", "name": "folder", "folder": {}, "lastModifiedDateTime": "2026-12-01T10:00:00Z" }""") : null
+            : null);
+        using var client = new GraphSharePointClient(script);
+        await using var session = await client.OpenAsync(Settings, CancellationToken.None);
+
+        var file = await session.FindFileAsync(Site, "documents", "In & out/L #7.pdf", CancellationToken.None);
+        Assert.Equal(("drive!1", "9", 4L), (file!.DriveId, file.Id, file.Size));
+        Assert.Contains("/drives/drive%211/root:/In%20%26%20out/L%20%237.pdf?$select=", script.Sent[^1].Url.AbsoluteUri, StringComparison.Ordinal);
+        Assert.Null(await session.FindFileAsync(Site, "documents", "folder", CancellationToken.None));
+        Assert.Null(await session.FindFileAsync(Site, "documents", "gone.pdf", CancellationToken.None));
+        Assert.Equal("sharepoint.library_not_found", await CodeAsync(_ => null, s => s.FindFileAsync(Site, "Nope", "a.pdf", CancellationToken.None)));
+        Assert.All(script.Sent.Skip(1), s => Assert.Equal(HttpMethod.Get, s.Method));
+    }
+
+    [Fact]
     public async Task A_download_follows_one_redirect_without_the_token()
     {
         var script = new Script(r => r.RequestUri!.AbsoluteUri.EndsWith("/items/item%201/content", StringComparison.Ordinal) ? Redirect(Download)

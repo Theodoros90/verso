@@ -41,7 +41,7 @@ public sealed partial class UploadService(
     }
 
     /// <summary>The payload keeps the text as it is (no <c><</c> for every <c>&lt;</c>), so an XML file is not inflated past the data limit.</summary>
-    private static readonly JsonSerializerOptions PayloadJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    internal static readonly JsonSerializerOptions PayloadJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     private static readonly UTF8Encoding Utf8 = new(false, false);
 
@@ -543,37 +543,15 @@ public sealed partial class UploadService(
             ["sha256"] = upload.Sha256,
         };
 
-        if (type.Extension == Ingestion.ExcelWorkbook.Extension && Ingestion.ExcelWorkbook.ToCsv(content).Csv is { } csv)
+        if (ContentFields(content, type) is { } text)
         {
-            // ADR 0063: the first sheet as CSV text, for a Parse step, when it fits the data limit (as for a CSV file).
-            var withSheet = WithSource(new JsonObject { ["upload"] = reference.DeepClone(), ["content"] = csv }, zip, sharePoint).ToJsonString(PayloadJson);
-            if (withSheet.Length <= ExecutionService.MaxDataChars)
+            var payload = new JsonObject { ["upload"] = reference.DeepClone() };
+            foreach (var (name, value) in text)
             {
-                return JsonDocument.Parse(withSheet);
-            }
-        }
-        else if (Ingestion.FlatTextFile.IsFlatName(type.Extension) && content.LongLength <= 3L * ExecutionService.MaxDataChars)
-        {
-            // ADR 0069: a .txt / .dat file untrimmed, as text when it is UTF-8, else as base64, with a marker saying which.
-            if (Ingestion.FlatTextFile.Fields(content) is { } fields)
-            {
-                fields["upload"] = reference.DeepClone();
-                var withFlat = WithSource(fields, zip, sharePoint).ToJsonString(PayloadJson);
-                if (withFlat.Length <= ExecutionService.MaxDataChars)
-                {
-                    return JsonDocument.Parse(withFlat);
-                }
-            }
-        }
-        else if (type.IsText && content.LongLength <= 3L * ExecutionService.MaxDataChars)
-        {
-            var bytes = content.AsSpan();
-            if (bytes.StartsWith<byte>([0xEF, 0xBB, 0xBF]))
-            {
-                bytes = bytes[3..];
+                payload[name] = value?.DeepClone();
             }
 
-            var withText = WithSource(new JsonObject { ["upload"] = reference.DeepClone(), ["content"] = Utf8.GetString(bytes).Trim() }, zip, sharePoint).ToJsonString(PayloadJson);
+            var withText = WithSource(payload, zip, sharePoint).ToJsonString(PayloadJson);
             if (withText.Length <= ExecutionService.MaxDataChars)
             {
                 return JsonDocument.Parse(withText);
@@ -581,6 +559,36 @@ public sealed partial class UploadService(
         }
 
         return JsonDocument.Parse(WithSource(new JsonObject { ["upload"] = reference }, zip, sharePoint).ToJsonString(PayloadJson));
+    }
+
+    /// <summary>
+    /// The text of a file for a Parse step: <c>content</c>, for a .txt / .dat file (ADR 0069) also <c>contentEncoding</c>. XML, CSV and JSON are UTF-8 without
+    /// byte-order mark, trimmed; an Excel workbook gives its first sheet as CSV text (ADR 0063). Null for other files and for one too long for the data limit.
+    /// </summary>
+    internal static JsonObject? ContentFields(byte[] content, UploadType type)
+    {
+        if (type.Extension == Ingestion.ExcelWorkbook.Extension)
+        {
+            return Ingestion.ExcelWorkbook.ToCsv(content).Csv is { } csv ? new JsonObject { ["content"] = csv } : null;
+        }
+
+        if (content.LongLength > 3L * ExecutionService.MaxDataChars)
+        {
+            return null;
+        }
+
+        if (Ingestion.FlatTextFile.IsFlatName(type.Extension))
+        {
+            return Ingestion.FlatTextFile.Fields(content);
+        }
+
+        if (!type.IsText)
+        {
+            return null;
+        }
+
+        var bytes = content.AsSpan();
+        return new JsonObject { ["content"] = Utf8.GetString(bytes.StartsWith<byte>([0xEF, 0xBB, 0xBF]) ? bytes[3..] : bytes).Trim() };
     }
 
     /// <summary>Adds <c>zip: { name, entry, number, of }</c> for a file of an uploaded ZIP (ADR 0072), or <c>sharepoint: { … }</c> for a file read from SharePoint (ADR 0097).</summary>

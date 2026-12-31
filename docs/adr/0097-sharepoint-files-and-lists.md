@@ -1,7 +1,7 @@
 # ADR 0097: Read documents and list data from SharePoint Online
 
-- Status: **accepted as a design; stage 1 is implemented** (2026-12-30) and awaits the owner's acceptance. Stages 2 and 3 are not built. Nothing was tried against a real SharePoint tenant.
-- Requested by the product owner on 2026-12-30: "dose the app support SharePoint Retrieve documents and list data?", then "yes" to writing this ADR. The owner approved the reading and stage 1 with the proposed defaults the same day ("yes procced"); see [Decisions](#decisions).
+- Status: **accepted as a design; stages 1 and 2 are implemented** (2026-12-30) and await the owner's acceptance. Stage 3 is not built. Nothing was tried against a real SharePoint tenant.
+- Requested by the product owner on 2026-12-30: "dose the app support SharePoint Retrieve documents and list data?", then "yes" to writing this ADR. The owner approved the reading and stage 1 with the proposed defaults the same day ("yes procced"), then asked for stage 2 ("build stage 2, Get SharePoint file"); see [Decisions](#decisions).
 - Builds on [ADR 0023](0023-file-upload-step.md) (a file that starts a run), [ADR 0024](0024-email-inbox-step.md) (Microsoft Graph with a fixed host), [ADR 0032](0032-lookup-enrich.md) (look one record up), [ADR 0044](0044-sftp-folder-input.md) (a polled folder), [ADR 0095](0095-several-inputs-of-one-kind.md) (poll state per step) and [ADR 0096](0096-erp-connector.md) (one run per new record).
 - New package: none. New approval, given on 2026-12-30: reading from SharePoint Online with GET requests only.
 
@@ -160,6 +160,23 @@ Points 1 to 3 are built. These details differ from the text above or were left o
 - **Worker settings:** section `SharePointInput` with `MaxFilesPerPoll` (25) and `Lease` (10 minutes).
 
 Checked on 2026-12-30 with fake HTTP handlers, a fake client and LocalDB; the unit, API, PDF, browser and frontend test suites passed. The points under "Not confirmed there" are still open, and so is the exact form of SharePoint's malware mark on a file.
+
+## Stage 2 as built
+
+Point 4 is built, with no migration, endpoint or package. These details differ from the text above or were left open by it:
+
+- **The path** is typed as SharePoint shows it, spaces and Greek letters included. A value fills part of one name: a value with `/` or another character SharePoint refuses in names takes `failed`, so data can't add a folder. The finished path is at most 400 characters. The issue names the data path, never the value.
+- **"Not found"** is a missing file, a missing folder on the way to it, or a path that is a folder. Unconnected, the run ends there as Succeeded, as for Fetch from API. A missing site or library is a mistake in the settings and fails the run.
+- **Files Microsoft marks as malware** take `failed` (`file.malware`). They and files of the wrong type or size aren't downloaded. ZIP, 7Z and RAR can't be chosen.
+- **`content`** follows the rules of File upload: the first sheet of an `.xlsx` as CSV, and `contentEncoding` for `.txt` / `.dat`. A Parse step reads it from `<result name>.content` and finds `contentEncoding` next to it. The text is left out when the data would grow over its limit.
+- **Waiting:** a retry waits at least as long as SharePoint asked, at most 24 hours. Three attempts, as for every step.
+- **The step result** keeps the file name, type, size, SHA-256, time and connection. The run page shows the name and size.
+- **Resuming:** when the stored copy is gone or changed, the run fails with `sharepoint.restore` instead of fetching a file that may be different.
+- **AI steps** name the file by the step's result name (`sharePointFile`). Publishing checks that such a step leads to the AI step through its "Found" output. The latest file fetched under that name is read, for the current item of a loop or from before the loop.
+- **Human review (added):** when the reviewed values were read from a fetched file, the reviewer sees that file. Without this they would have compared the values with the file that started the run.
+- **Checks on the run's document** count the step as one that makes a document only when it accepts PDF. The checks after Protect PDF and Seal PDF assume the earlier document may still be the current one, because the step may find nothing. A workflow that fetches and then locks a second PDF on the same path can therefore be refused; use another path.
+
+Checked with fake HTTP handlers and a fake client only.
 
 ## Decisions
 

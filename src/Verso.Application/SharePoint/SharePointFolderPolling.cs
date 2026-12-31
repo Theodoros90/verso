@@ -41,14 +41,9 @@ public sealed record SharePointInputSettings(
     /// <summary>The design-time problems of the step, as (setting, message); none when it can poll. Empty required settings are the schema's to report.</summary>
     public IEnumerable<(string Field, string Message)> Problems()
     {
-        if (Site.Length > 0 && SharePointRules.NormaliseSite(Site) is null)
+        foreach (var problem in SharePointRules.SourceProblems(Site, Library, Accept))
         {
-            yield return ("site", "Choose one of the connection's sites, such as https://bank.sharepoint.com/sites/Loans.");
-        }
-
-        if (Library.Length > 0 && !SharePointRules.IsValidLibrary(Library))
-        {
-            yield return ("library", "Enter the library's name as SharePoint shows it, such as Documents: a name, not a path or an address.");
+            yield return problem;
         }
 
         if (!SharePointRules.IsValidFolder(Folder))
@@ -59,18 +54,6 @@ public sealed record SharePointInputSettings(
         if (!SharePointRules.IsValidPattern(Pattern))
         {
             yield return ("pattern", "A file pattern such as *.pdf, with the wildcards * and ?.");
-        }
-
-        if (Accept.Length > 0)
-        {
-            if (UploadRules.ValidateAccept(Accept) is { } problem)
-            {
-                yield return ("accept", problem);
-            }
-            else if (UploadRules.InsideZip(Types).Count != Types.Count)
-            {
-                yield return ("accept", "ZIP, 7Z and RAR files can't be read from SharePoint. List the other types only.");
-            }
         }
     }
 
@@ -390,7 +373,7 @@ public sealed partial class SharePointFolderPolling(
             ["library"] = settings.Library,
             ["folder"] = settings.Folder,
             ["name"] = file.Name,
-            ["modifiedAt"] = file.Modified.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
+            ["modifiedAt"] = SharePointFileFetch.Time(file.Modified),
         };
         Result<Submission> submitted;
         try

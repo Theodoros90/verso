@@ -17,6 +17,7 @@ internal sealed class GraphSharePointClient : ISharePointClient, IDisposable
     private const string GraphHost = "graph.microsoft.com";
     private const string Graph = "https://" + GraphHost + "/v1.0";
     private const int MaxJsonBytes = 4 * 1024 * 1024;
+    private const string FileFields = "id,name,size,file,folder,cTag,eTag,lastModifiedDateTime,malware";
     private const int PageSize = 200;
     private const int MaxPages = 200;
 
@@ -78,16 +79,28 @@ internal sealed class GraphSharePointClient : ISharePointClient, IDisposable
 
         public async Task<IReadOnlyList<SharePointFile>> ListFolderAsync(string site, string library, string folder, int maxEntries, CancellationToken ct)
         {
-            var (siteId, _) = await FindSiteAsync(site, ct);
-            var drives = await PagesAsync($"{Graph}/sites/{Escape(siteId)}/drives?$select=id,name&$top={PageSize}", "sharepoint.site_not_found", int.MaxValue, ct);
-            var driveId = drives.Where(d => string.Equals(Text(d, "name"), library, StringComparison.OrdinalIgnoreCase)).Select(d => Text(d, "id")).FirstOrDefault(d => d is { Length: > 0 })
-                          ?? throw new SharePointException("sharepoint.library_not_found");
-
+            var driveId = await FindLibraryAsync(site, library, ct);
             var at = folder.Length == 0 ? "root" : $"root:/{string.Join('/', folder.Split('/').Select(Escape))}:";
             var entries = await PagesAsync(
-                $"{Graph}/drives/{Escape(driveId)}/{at}/children?$select=id,name,size,file,folder,cTag,eTag,lastModifiedDateTime,malware&$top={PageSize}",
+                $"{Graph}/drives/{Escape(driveId)}/{at}/children?$select={FileFields}&$top={PageSize}",
                 "sharepoint.folder_not_found", maxEntries, ct);
             return [.. entries.Where(e => e.TryGetProperty("file", out _)).Select(e => ToFile(driveId, e))];
+        }
+
+        public async Task<SharePointFile?> FindFileAsync(string site, string library, string path, CancellationToken ct)
+        {
+            ArgumentNullException.ThrowIfNull(path);
+            var driveId = await FindLibraryAsync(site, library, ct);
+            try
+            {
+                using var answer = await GetAsync(
+                    new Uri($"{Graph}/drives/{Escape(driveId)}/root:/{string.Join('/', path.Split('/').Select(Escape))}?$select={FileFields}"), "sharepoint.file_not_found", ct);
+                return answer.RootElement.TryGetProperty("file", out _) ? ToFile(driveId, answer.RootElement) : null;
+            }
+            catch (SharePointException ex) when (ex.Code == "sharepoint.file_not_found")
+            {
+                return null;
+            }
         }
 
         public async Task<byte[]?> ReadAsync(SharePointFile file, long maxBytes, CancellationToken ct)
@@ -118,6 +131,14 @@ internal sealed class GraphSharePointClient : ISharePointClient, IDisposable
                 ThrowIfFailed(download, "sharepoint.file_not_found");
                 return await ReadBytesAsync(download, maxBytes, limited);
             }, ct);
+        }
+
+        private async Task<string> FindLibraryAsync(string site, string library, CancellationToken ct)
+        {
+            var (siteId, _) = await FindSiteAsync(site, ct);
+            var drives = await PagesAsync($"{Graph}/sites/{Escape(siteId)}/drives?$select=id,name&$top={PageSize}", "sharepoint.site_not_found", int.MaxValue, ct);
+            return drives.Where(d => string.Equals(Text(d, "name"), library, StringComparison.OrdinalIgnoreCase)).Select(d => Text(d, "id")).FirstOrDefault(d => d is { Length: > 0 })
+                   ?? throw new SharePointException("sharepoint.library_not_found");
         }
 
         private async Task<(string Id, string Name)> FindSiteAsync(string site, CancellationToken ct)
