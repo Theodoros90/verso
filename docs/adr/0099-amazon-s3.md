@@ -1,6 +1,6 @@
 # ADR 0099: Read files from Amazon S3
 
-- Status: **approved** (2026-12-31). Stages 1 and 2 are built and await acceptance (see [Stage 1 as built](#stage-1-as-built) and [Stage 2 as built](#stage-2-as-built)).
+- Status: **approved** (2026-12-31). Stages 1 and 2 are built and were accepted on 2027-01-02 (see [Stage 1 as built](#stage-1-as-built) and [Stage 2 as built](#stage-2-as-built)).
 - Requested by the product owner on 2026-12-31: "dose the app support Amazon S3 Retrieve files from AWS?", then "yes, write the ADR for Amazon S3", then "yes, build stage 1 with the proposed defaults", then "build stage 2, Get S3 file" (2027-01-02).
 - Builds on [ADR 0098](0098-azure-blob-storage.md) (Azure Blob Storage), whose rules apply wherever this ADR doesn't say otherwise, and on [ADR 0088](0088-more-cloud-ai-providers.md) (AWS request signing).
 - New package: none. New approval, given on 2026-12-31: reading from Amazon S3 with GET requests only.
