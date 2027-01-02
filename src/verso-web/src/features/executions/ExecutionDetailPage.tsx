@@ -626,9 +626,9 @@ function Step({ step: s, executionId, onChanged }: { step: ExecutionStepDto; exe
             Returned to the submitting system once the run succeeds: <span className="font-medium text-ink">{result.fileName}</span>
           </p>
         )}
-        {s.type === 'file-upload' && result?.fileName && (
+        {(s.type === 'file-upload' || s.type === 'sharepoint-folder' || s.type === 'azure-blob-folder' || s.type === 's3-folder' || s.type === 'get-sharepoint-file' || s.type === 'get-azure-blob-file' || s.type === 'get-s3-file') && result?.fileName && (
           <p className="mt-1 text-xs text-ink-2">
-            Uploaded file: <span className="font-medium text-ink">{result.fileName}</span>
+            {s.type === 'file-upload' ? 'Uploaded file' : s.type === 'azure-blob-folder' || s.type === 'get-azure-blob-file' ? 'File from Azure Blob Storage' : s.type === 's3-folder' || s.type === 'get-s3-file' ? 'File from Amazon S3' : 'File from SharePoint'}: <span className="font-medium text-ink">{result.fileName}</span>
             {typeof result.size === 'number' && <> ({formatBytes(result.size)})</>}
           </p>
         )}

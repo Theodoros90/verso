@@ -100,7 +100,9 @@ public static partial class RecordParser
         }
 
         // ADR 0069: a .txt / .dat file from one of Verso's inputs says how its content was sent: as text (it was valid UTF-8) or as base64.
-        var sentAs = source == DefaultSource && DataPath.TryResolve(data, Ingestion.FlatTextFile.EncodingField, out var marker) && marker.ValueKind == JsonValueKind.String
+        // The marker stands next to the content: also under the result name of a step that fetches a file (ADR 0097, ADR 0098).
+        var beside = source == DefaultSource ? "" : source.EndsWith("." + DefaultSource, StringComparison.Ordinal) ? source[..^DefaultSource.Length] : null;
+        var sentAs = beside is not null && DataPath.TryResolve(data, beside + Ingestion.FlatTextFile.EncodingField, out var marker) && marker.ValueKind == JsonValueKind.String
             ? marker.GetString()
             : null;
         if (sentAs == Ingestion.FlatTextFile.Base64 && encoding == "utf-8")

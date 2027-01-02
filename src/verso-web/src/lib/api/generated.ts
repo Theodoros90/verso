@@ -203,6 +203,47 @@ export interface AuthConfigDto {
   devUsers: DevUserDto[] | null
 }
 
+export interface AzureBlobConnectionDto {
+  id: string
+  key: string
+  name: string
+  tenantId: string
+  clientId: string
+  account: string
+  containers: string[]
+  timeoutSeconds: number
+  isActive: boolean
+  hasClientSecret: boolean
+  allowReading: boolean
+  updatedAt: string
+  updatedBy: string
+}
+
+export interface AzureBlobConnectionOptionDto {
+  key: string
+  name: string
+  allowsReading: boolean
+  containers: string[]
+}
+
+export interface AzureBlobConnectionTestDto {
+  id: string
+  connectionKey: string
+  status: string
+  code: string | null
+  message: string | null
+  containers: AzureBlobContainerResultDto[]
+  requestedAt: string
+  completedAt: string | null
+}
+
+export interface AzureBlobContainerResultDto {
+  container: string
+  ok: boolean
+  code: string | null
+  message: string | null
+}
+
 export interface ConfigurationExportRequest {
   templateIds: string[] | null
   workflowIds: string[] | null
@@ -1060,6 +1101,46 @@ export interface RequestTemplateTextRequest {
   fields: TemplateTextFieldDto[] | null
 }
 
+export interface S3BucketResultDto {
+  bucket: string
+  ok: boolean
+  code: string | null
+  message: string | null
+}
+
+export interface S3ConnectionDto {
+  id: string
+  key: string
+  name: string
+  accessKeyId: string
+  region: string
+  buckets: string[]
+  timeoutSeconds: number
+  isActive: boolean
+  hasSecretAccessKey: boolean
+  allowReading: boolean
+  updatedAt: string
+  updatedBy: string
+}
+
+export interface S3ConnectionOptionDto {
+  key: string
+  name: string
+  allowsReading: boolean
+  buckets: string[]
+}
+
+export interface S3ConnectionTestDto {
+  id: string
+  connectionKey: string
+  status: string
+  code: string | null
+  message: string | null
+  buckets: S3BucketResultDto[]
+  requestedAt: string
+  completedAt: string | null
+}
+
 export interface SaveAiConnectionRequest {
   key: string | null
   name: string | null
@@ -1100,6 +1181,19 @@ export interface SaveApiConnectionRequest {
   allowModifying?: boolean | null
   certificateId?: string | null
   allowReading?: boolean | null
+}
+
+export interface SaveAzureBlobConnectionRequest {
+  key: string | null
+  name: string | null
+  tenantId: string | null
+  clientId: string | null
+  account: string | null
+  containers: string[] | null
+  timeoutSeconds: number | null
+  clientSecret: string | null
+  clearClientSecret: boolean | null
+  allowReading: boolean | null
 }
 
 export interface SaveDatabaseCommandRequest {
@@ -1214,6 +1308,18 @@ export interface SavePrinterConnectionRequest {
   allowPrinting: boolean | null
 }
 
+export interface SaveS3ConnectionRequest {
+  key: string | null
+  name: string | null
+  accessKeyId: string | null
+  region: string | null
+  buckets: string[] | null
+  timeoutSeconds: number | null
+  secretAccessKey: string | null
+  clearSecretAccessKey: boolean | null
+  allowReading: boolean | null
+}
+
 export interface SaveSftpConnectionRequest {
   key: string | null
   name: string | null
@@ -1229,6 +1335,18 @@ export interface SaveSftpConnectionRequest {
   clearPassphrase: boolean | null
   allowUploads: boolean | null
   allowReading?: boolean | null
+}
+
+export interface SaveSharePointConnectionRequest {
+  key: string | null
+  name: string | null
+  tenantId: string | null
+  clientId: string | null
+  sites: string[] | null
+  timeoutSeconds: number | null
+  clientSecret: string | null
+  clearClientSecret: boolean | null
+  allowReading: boolean | null
 }
 
 export interface SaveSignatureConnectionRequest {
@@ -1336,6 +1454,49 @@ export interface SftpConnectionTestDto {
   entryCount: number | null
   requestedAt: string
   completedAt: string | null
+}
+
+export interface SharePointConnectionDto {
+  id: string
+  key: string
+  name: string
+  tenantId: string
+  clientId: string
+  sites: string[]
+  timeoutSeconds: number
+  isActive: boolean
+  hasClientSecret: boolean
+  allowReading: boolean
+  updatedAt: string
+  updatedBy: string
+}
+
+export interface SharePointConnectionOptionDto {
+  key: string
+  name: string
+  allowsReading: boolean
+  sites: string[]
+}
+
+export interface SharePointConnectionTestDto {
+  id: string
+  connectionKey: string
+  status: string
+  code: string | null
+  message: string | null
+  sites: SharePointSiteResultDto[]
+  requestedAt: string
+  completedAt: string | null
+}
+
+export interface SharePointSiteResultDto {
+  site: string
+  ok: boolean
+  code: string | null
+  message: string | null
+  name: string | null
+  libraries: number | null
+  lists: number | null
 }
 
 export interface SharedImageDto {

@@ -388,6 +388,75 @@ An administrator can add an FTPS connection in **Configuration, Connections, New
 5. **`ftps.data_connection_refused`:** Verso signed in but the connection for the file was refused. Check that the passive ports are open; some servers also require TLS session reuse.
 6. **`ftps.outcome_unknown`:** the rename was sent but not clearly answered. The run is never retried automatically. Look in the partner's folder: if the file is there with the right size, it was delivered. If only a `.verso-….old` file is there, it is the previous version: rename it back, or retry the run, which puts the new file in place. Then remove leftover `.verso-` files.
 
+### B8g4. SharePoint connections, files and lists
+
+An administrator can add a SharePoint connection in **Configuration, Connections, New connection, authentication SharePoint Online**, and a SharePoint folder input with it starts one run per new file in a library folder ([ADR 0097](adr/0097-sharepoint-files-and-lists.md)). Verso only reads. **Nothing is verified against a real SharePoint tenant: try it in a test tenant with synthetic files first.**
+
+1. **Stop the API and every Worker, then apply the migration** `SharePointConnections` (adds `connections.SharePointConnections`, `connections.SharePointConnectionTests`, `ingestion.SharePointWatches` and `ingestion.SharePointItems`, and updates the procedure `workflows.DeleteNeverRunWorkflow`). Re-run `tools/db/least-privilege.sql` on a locked-down server. `Secrets:MasterKey` must be set for the API and the Worker (section B8).
+2. **In Microsoft Entra ID**, register an application for Verso with the Microsoft Graph *application* permission `Sites.Selected`, and give it admin consent. Then grant it the `read` role on each site Verso should read. This grant is the real protection. With `Sites.Read.All` the application could read every site, and only Verso's own site list would limit it.
+3. **Create a client secret** and note when it expires: Verso can't know. An expired one stops every check with `sharepoint.login_failed`.
+4. **Egress.** The Worker server must reach `login.microsoftonline.com`, `graph.microsoft.com` and the tenant's `*.sharepoint.com` host over https.
+5. **Check:** Configure, Test connection. It signs in and shows the number of libraries and lists of each site, or why a site can't be read. No file is read.
+6. **Switch "Allow workflows to read" on** only after Test connection worked. Switching it off (`sharepoint.reading_not_allowed`), removing a site from the list (`sharepoint.site_not_allowed`) or deactivating the connection stops the checks before anything connects.
+7. **Files stay in SharePoint.** Verso remembers them in `ingestion.SharePointItems`. **Never empty that table:** files Verso has already handled would be treated as new, or left out as "already there".
+8. **The first check** leaves the files it finds alone unless the step says otherwise. After publishing, wait for one check (up to the step's interval) before adding a test file.
+9. **A refused file** is audited `SharePointFileRejected` with the reason and starts no run. Put a corrected version in its place: it is looked at again after 10 minutes without changes.
+10. **A failing check** keeps its code and is audited `SharePointPollFailed` once per outage. When SharePoint asks Verso to wait, the next check waits at least that long.
+11. **Settings** (Worker, section `SharePointInput`, both optional): `MaxFilesPerPoll` (25) and `Lease` (`00:10:00`). A folder with more than 5,000 files and folders is refused (`sharepoint.folder_too_large`).
+12. **Get SharePoint file** (a step during a run) uses the same connections and switch, and needs nothing more: no migration, no setting. Each fetched file is copied into the document store. A run that fails with `sharepoint.library_not_found` or `sharepoint.site_not_found` has a mistake in the step or a missing grant; a missing file isn't a failure, it takes "Not found".
+13. **SharePoint list** (an input) and **Lookup / enrich data** with the source SharePoint list use the same connections and switch. The input needs the migration `SharePointListInput`.
+    - **Column names** are SharePoint's internal ones. To find one, open the list's settings and choose the column: the name is at the end of the page address, after `Field=`.
+    - **Large lists:** filter and match on a column with an index. `sharepoint.query_refused` usually means a column without one, or a value of the wrong type. More than 5,000 matching items is `sharepoint.list_too_large`: narrow the filter.
+    - **Changing the filter** makes the items it matches at the next check "already there", so they start no runs unless the step runs existing items.
+    - **A refused item** is audited `SharePointItemRejected` (it has too much data for a run) and isn't tried again. Choose fewer columns for later items.
+
+### B8g5. Azure Blob connections, the Azure Blob Storage input and Get Azure Blob file
+
+An administrator can add an Azure Blob connection in **Configuration, Connections, New connection, authentication Azure Blob Storage**, and an Azure Blob Storage input with it starts one run per new file in a folder of a container ([ADR 0098](adr/0098-azure-blob-storage.md)). Verso only reads. **Nothing is verified against a real storage account: try it in a test account with synthetic files first.** The ADR lists the points to check there.
+
+1. **Stop the API and every Worker, then apply the migration** `AzureBlobConnections` (adds `connections.AzureBlobConnections`, `connections.AzureBlobConnectionTests`, `ingestion.AzureBlobWatches` and `ingestion.AzureBlobItems`, and updates the procedure `workflows.DeleteNeverRunWorkflow`). Re-run `tools/db/least-privilege.sql` on a locked-down server. `Secrets:MasterKey` must be set for the API and the Worker (section B8).
+2. **In Microsoft Entra ID**, register an application for Verso. In the storage account, give it the role **Storage Blob Data Reader on each container** Verso should read, not on the whole account. This role is the real protection: Verso's own container list is only a second check. Account keys and SAS are not supported.
+3. **Create a client secret** and note when it expires: Verso can't know. An expired one stops every check with `azureblob.login_failed`.
+4. **Egress.** The Worker server must reach `login.microsoftonline.com` and `<account>.blob.core.windows.net` over https. If the storage account has a firewall, let the Worker's address in, or use a private endpoint that the Worker can resolve.
+5. **Check:** Configure, Test connection. It signs in and asks each container for one entry. No file is read. `azureblob.access_denied` means a missing role (a new one can take some minutes to work) or the account's firewall.
+6. **Switch "Allow workflows to read" on** only after Test connection worked. Switching it off (`azureblob.reading_not_allowed`), removing a container from the list (`azureblob.container_not_allowed`) or deactivating the connection stops the checks before anything connects.
+7. **Files stay in Azure.** Verso remembers them in `ingestion.AzureBlobItems`. **Never empty that table:** files Verso has already handled would be treated as new, or left out as "already there".
+8. **The first check** leaves the files it finds alone unless the step says otherwise. After publishing, wait for one check (up to the step's interval) before adding a test file.
+9. **Nothing starts?** Azure doesn't say when a folder doesn't exist: it looks empty. Check the folder's name, capitals included. A sender that writes to the same name every time needs "run again" for changed files.
+10. **A refused file** is audited `AzureBlobFileRejected` with the reason and starts no run. A corrected version under the same name is looked at again. An archived file is tried again once someone has brought it back online.
+11. **`azureblob.access_denied` or `azureblob.file_unreadable` while other files run** means Azure refuses single files, for example one encrypted with a key of its own. Verso keeps trying them, after the files it hasn't tried yet. A failing check keeps its code and is audited `AzureBlobPollFailed` once per outage. When Azure asks Verso to wait, the next check waits at least that long.
+12. **Settings** (Worker, section `AzureBlobInput`, both optional): `MaxFilesPerPoll` (25) and `Lease` (`00:10:00`). A folder with more than 20,000 entries is refused (`azureblob.folder_too_large`): let an Azure lifecycle rule remove old files.
+13. **Malware:** Verso doesn't scan the files and doesn't read Microsoft Defender's result.
+14. **Get Azure Blob file** (a step during a run) uses the same connections and switch, and needs nothing more: no migration, no setting. Each fetched file is copied into the document store. A run that fails with `azureblob.container_not_found` or `azureblob.access_denied` has a mistake in the settings or a missing role; a missing file isn't a failure, it takes "Not found". Check the capitals in the path when a file that exists isn't found.
+
+### B8g6. Amazon S3 connections, the Amazon S3 input and Get S3 file
+
+An administrator can add an Amazon S3 connection in **Configuration, Connections, New connection, authentication Amazon S3**, and an Amazon S3 input with it starts one run per new file in a folder of a bucket ([ADR 0099](adr/0099-amazon-s3.md)). Verso only reads. **Nothing is verified against real AWS: try it in a test account with synthetic files first.** The ADR lists the points to check there.
+
+1. **Stop the API and every Worker, then apply the migration** `S3Connections` (adds `connections.S3Connections`, `connections.S3ConnectionTests`, `ingestion.S3Watches` and `ingestion.S3Items`, and updates the procedure `workflows.DeleteNeverRunWorkflow`). Re-run `tools/db/least-privilege.sql` on a locked-down server. `Secrets:MasterKey` must be set for the API and the Worker (section B8).
+2. **In AWS, create an IAM user only for this**, not the one used for Bedrock, with this policy for each bucket. It is the real protection: Verso's own bucket list is only a second check.
+
+   ```json
+   { "Version": "2012-10-17", "Statement": [
+     { "Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::<bucket>" },
+     { "Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::<bucket>/*" } ] }
+   ```
+
+   Files encrypted with the bank's own KMS key also need permission on that key (AWS names `kms:Decrypt` and `kms:GenerateDataKey`).
+3. **Create an access key** (`AKIA…`) for that user. It never expires by itself: plan to replace it regularly. A user can have two keys, so create the new one, save it in Verso, run Test connection, then delete the old one.
+4. **Egress.** The Worker server must reach `<bucket>.s3.<region>.amazonaws.com` over https for every bucket. Its clock must be right, or AWS refuses every request (`s3.clock_wrong`).
+5. **Check:** Configure, Test connection. It asks each bucket for one entry. No file is read, so it can't show a missing `s3:GetObject`. `s3.wrong_region` means the bucket is in another region: make a second connection for it.
+6. **Switch "Allow workflows to read" on** only after Test connection worked. Switching it off (`s3.reading_not_allowed`), removing a bucket from the list (`s3.bucket_not_allowed`) or deactivating the connection stops the checks before anything connects.
+7. **Files stay in S3.** Verso remembers them in `ingestion.S3Items`. **Never empty that table:** files Verso has already handled would be treated as new, or left out as "already there".
+8. **The first check** leaves the files it finds alone unless the step says otherwise. After publishing, wait for one check (up to the step's interval) before adding a test file.
+9. **Nothing starts?** AWS doesn't say when a folder doesn't exist: it looks empty. Check the folder's name, capitals included. A sender that writes to the same name every time needs "Start another run" for replaced files.
+10. **A refused file** is audited `S3FileRejected` with the reason and starts no run. A corrected version under the same name is looked at again. An archived file is tried again once someone has restored it.
+11. **`s3.access_denied` while other files run** means AWS refuses single files: a bucket policy, a KMS key, or a malware rule (point 14). Verso keeps trying them, after the files it hasn't tried yet.
+12. **A failing check** keeps its code and is audited `S3PollFailed` once per outage. When AWS asks Verso to wait, the next check waits at least that long.
+13. **Settings** (Worker, section `S3Input`, both optional): `MaxFilesPerPoll` (25) and `Lease` (`00:10:00`). A folder with more than 20,000 entries is refused (`s3.folder_too_large`): let an S3 lifecycle rule remove old files. AWS charges for every listing and download.
+14. **Malware:** Verso doesn't scan the files. With GuardDuty Malware Protection for S3, a bucket policy can refuse downloads until a file is tagged `NO_THREATS_FOUND`; Verso then waits for it by itself. Infected files stay "access denied" until someone removes them.
+15. **Get S3 file** (a step during a run) uses the same connections and switch, and needs nothing more: no migration, no setting. Each fetched file is copied into the document store. A missing file takes "Not found"; check the capitals in the path when a file that exists isn't found. A run that fails with `s3.bucket_not_found` or `s3.access_denied` has a mistake in the settings or the IAM policy, or AWS refuses that one file (point 11): retry the run once it is allowed.
+
 ### B8h. E-signature connections (DocuSign) and the Request e-signature step
 
 An administrator can add a DocuSign connection in **Configuration, Connections, New connection, authentication E-signature (DocuSign)** ([ADR 0042](adr/0042-request-e-signature.md)). A Request e-signature step with the connection sends the run's document to the signers named in its data and waits until they sign. **Nothing is verified against DocuSign** until the bank has a developer account to test with: start with the sandbox (`demo`).
@@ -770,3 +839,11 @@ Each archive record keeps `retentionUntil` (7 or 10 years from archiving, or per
 **`InputStepWatches`** ([ADR 0095](adr/0095-several-inputs-of-one-kind.md)): stop the API too before applying it, and deploy the API, the SPA and the Worker together. The versions before it can't write the poll state and uploads as this migration keys them, and the workflow list changed its contract. No new grants. Schedules and polls continue where they were.
 
 **`ErpConnector`** ([ADR 0096](adr/0096-erp-connector.md)): stop the API and every Worker before applying it. No new grants.
+
+**`SharePointConnections`** ([ADR 0097](adr/0097-sharepoint-files-and-lists.md)): stop the API and every Worker before applying it, then re-run `tools/db/least-privilege.sql` (new tables).
+
+**`SharePointListInput`** ([ADR 0097](adr/0097-sharepoint-files-and-lists.md)): two empty columns on `ingestion.SharePointWatches`. Stop the API and every Worker before applying it. No new grants.
+
+**`AzureBlobConnections`** ([ADR 0098](adr/0098-azure-blob-storage.md)): stop the API and every Worker before applying it, then re-run `tools/db/least-privilege.sql` (new tables).
+
+**`S3Connections`** ([ADR 0099](adr/0099-amazon-s3.md)): stop the API and every Worker before applying it, then re-run `tools/db/least-privilege.sql` (new tables).

@@ -51,7 +51,7 @@ public sealed class ExtractFieldsNodeTests
         var properties = type.ConfigSchema.GetProperty("properties");
         Assert.Equal("ai-connection", properties.GetProperty("connection").GetProperty("x-widget").GetString());
         Assert.Equal("ai-model", properties.GetProperty("model").GetProperty("x-widget").GetString());
-        Assert.Equal(["upload", "attachment"], properties.GetProperty("source").GetProperty("enum").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(["upload", "attachment", "sharepoint", "azure-blob", "s3"], properties.GetProperty("source").GetProperty("enum").EnumerateArray().Select(e => e.GetString()));
         Assert.Equal("attachment", properties.GetProperty("attachment").GetProperty("x-showWhen").GetProperty("equals").GetString());
         Assert.Equal(120, properties.GetProperty("timeoutSeconds").GetProperty("maximum").GetInt32());
         Assert.Equal(["connection", "model", "source", "fields", "resultName"], type.ConfigSchema.GetProperty("required").EnumerateArray().Select(r => r.GetString()));

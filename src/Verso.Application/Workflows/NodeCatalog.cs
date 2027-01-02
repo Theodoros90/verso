@@ -31,6 +31,13 @@ public static class NodeCatalog
     public const string FileUpload = "file-upload";
     public const string SftpFolder = "sftp-folder";
     public const string FtpsFolder = "ftps-folder";
+    public const string SharePointFolder = "sharepoint-folder";
+    public const string AzureBlobFolder = "azure-blob-folder";
+    public const string S3Folder = "s3-folder";
+    public const string GetSharePointFile = "get-sharepoint-file";
+    public const string GetAzureBlobFile = "get-azure-blob-file";
+    public const string GetS3File = "get-s3-file";
+    public const string SharePointList = "sharepoint-list";
     public const string EmailInbox = "email-inbox";
     public const string DatabaseQuery = "database-query";
     public const string FormSubmission = "form-submission";
@@ -92,6 +99,12 @@ public static class NodeCatalog
     public const string Archive = "archive";
 
     public const string LatestPublished = "latest-published";
+
+    /// <summary>The inputs that start a run with one staged file, "the uploaded file" to later steps: File upload, SharePoint folder (ADR 0097), Azure Blob Storage (ADR 0098) and Amazon S3 (ADR 0099).</summary>
+    public static bool GivesUploadedFile(string type) => type is FileUpload or SharePointFolder or AzureBlobFolder or S3Folder;
+
+    /// <summary>The steps that fetch one file during a run and keep a copy: Get SharePoint file (ADR 0097), Get Azure Blob file (ADR 0098) and Get S3 file (ADR 0099).</summary>
+    public static bool FetchesFile(string type) => type is GetSharePointFile or GetAzureBlobFile or GetS3File;
 
     /// <summary>The steps that render a template version into a document (PDF or Word).</summary>
     public static bool IsDocumentStep(string type) => type is GeneratePdf or GenerateDocx;
@@ -318,6 +331,7 @@ public static class NodeCatalog
         [Executions.LookupEnrichStep.SourceNone] = "None (simulated)",
         [Executions.LookupEnrichStep.SourceDatabase] = "Database table",
         [Executions.LookupEnrichStep.SourceApi] = "API",
+        [Executions.LookupEnrichStep.SourceSharePoint] = "SharePoint list",
     };
 
     /// <summary>Who may fill in a Form submission step's form.</summary>
@@ -347,6 +361,9 @@ public static class NodeCatalog
         ["hourly"] = "Hourly",
         [Ingestion.FolderPaths.CustomInterval] = "Custom (milliseconds)",
     };
+
+    /// <summary>How often a SharePoint folder, Azure Blob or Amazon S3 input checks: every check reads the whole folder, so not every minute (ADR 0097, ADR 0098, ADR 0099).</summary>
+    public static readonly IReadOnlyDictionary<string, string> SharePointPolls = RemotePolls.Where(p => p.Key != "every-minute").ToDictionary(p => p.Key, p => p.Value);
 
     private const string HostPattern = @"^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$";
 
@@ -594,6 +611,129 @@ public static class NodeCatalog
             """,
             """{ "connection": "", "folder": "/inbound", "pattern": "*.xml", "poll": "every-5-minutes", "processedFolder": "/inbound/processed", "failedFolder": "/inbound/failed" }"""),
 
+        Node(SharePointFolder, "SharePoint folder", "input",
+            "Starts one run for each new file in a folder of a SharePoint Online document library, through a SharePoint connection an administrator created and allowed workflows to read (ADR 0097). The run gets the file as if it had been uploaded: later steps can use it as the uploaded file. Verso only reads: the files stay where they are, and it remembers the ones it has dealt with.",
+            [], [new PortDto("out", "Out", true)],
+            $$"""
+            { "type": "object",
+              "properties": {
+                "connection": { "type": "string", "title": "SharePoint connection", "minLength": 1, "maxLength": 64, "pattern": "{{Escape(SharePoint.SharePointRules.KeyPattern)}}", "x-widget": "sharepoint-connection",
+                  "description": "Which SharePoint connection to read through. Connections are created once in Configuration, Connections (authentication SharePoint Online)." },
+                "site": { "type": "string", "title": "Site", "minLength": 1, "maxLength": {{SharePoint.SharePointRules.MaxSiteLength}}, "x-widget": "sharepoint-site",
+                  "description": "One of the sites the administrator listed on the connection." },
+                "library": { "type": "string", "title": "Document library", "minLength": 1, "maxLength": {{SharePoint.SharePointRules.MaxNameLength}},
+                  "description": "The library's name as SharePoint shows it, such as Documents." },
+                "folder": { "type": "string", "title": "Folder", "maxLength": {{SharePoint.SharePointRules.MaxFolderLength}},
+                  "description": "A folder inside the library, such as Inbound/Loans. Leave empty for the top of the library. Sub-folders are not read." },
+                "pattern": { "type": "string", "title": "File pattern", "maxLength": 100, "x-widget": "mono",
+                  "description": "For example *.pdf. Leave empty for every file." },
+                "accept": { "type": "string", "title": "Accepted file types", "minLength": 1, "maxLength": 200,
+                  "description": "Comma-separated: PDF, XML, CSV, JSON, TXT, DAT, PNG, JPG, TIFF, XLSX. A file of another type, or whose content doesn't match its name, starts no run." },
+                "maxSize": { "type": "string", "title": "Largest file", "enum": {{JsonSerializer.Serialize(UploadSizes.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(UploadSizes.Values)}} },
+                "poll": { "type": "string", "title": "Check for files", "enum": {{JsonSerializer.Serialize(SharePointPolls.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(SharePointPolls.Values)}} },
+                "pollMs": { "type": "integer", "title": "Custom check interval (milliseconds)", "minimum": {{SharePoint.SharePointInputSettings.MinCustomPollMs}}, "maximum": {{Ingestion.FolderPaths.MaxCustomIntervalMs}},
+                  "x-showWhen": { "field": "poll", "equals": "{{Ingestion.FolderPaths.CustomInterval}}" },
+                  "description": "Time between checks, at least 60000 (one minute). Each check reads the whole folder." },
+                "existing": { "type": "string", "title": "Files already in the folder", "enum": ["skip", "{{SharePoint.SharePointInputSettings.ExistingRun}}"], "x-enumLabels": ["Leave them alone", "Start a run for each"], "default": "skip",
+                  "description": "What to do with the files the first check finds, and again when the site, library or folder is changed." },
+                "changed": { "type": "string", "title": "When a file changes later", "enum": ["ignore", "{{SharePoint.SharePointInputSettings.ChangedRunAgain}}"], "x-enumLabels": ["Do nothing", "Start another run"], "default": "ignore",
+                  "description": "Another run starts only after the file has been left unchanged for 10 minutes, because Office saves often while someone edits." } },
+              "required": ["connection", "site", "library", "accept", "maxSize", "poll"] }
+            """,
+            """{ "connection": "", "site": "", "library": "Documents", "folder": "", "pattern": "", "accept": "PDF", "maxSize": "25mb", "poll": "every-5-minutes", "existing": "skip", "changed": "ignore" }"""),
+
+        Node(AzureBlobFolder, "Azure Blob Storage", "input",
+            "Starts one run for each new file in a container of Azure Blob Storage, through an Azure Blob connection an administrator created and allowed workflows to read (ADR 0098). The run gets the file as if it had been uploaded: later steps can use it as the uploaded file. Verso only reads: the files stay where they are, and it remembers the ones it has dealt with by their names.",
+            [], [new PortDto("out", "Out", true)],
+            $$"""
+            { "type": "object",
+              "properties": {
+                "connection": { "type": "string", "title": "Azure Blob connection", "minLength": 1, "maxLength": 64, "pattern": "{{Escape(AzureBlob.AzureBlobRules.KeyPattern)}}", "x-widget": "azure-blob-connection",
+                  "description": "Which Azure Blob connection to read through. Connections are created once in Configuration, Connections (authentication Azure Blob Storage)." },
+                "container": { "type": "string", "title": "Container", "minLength": 1, "maxLength": {{AzureBlob.AzureBlobRules.MaxContainerLength}}, "x-widget": "azure-blob-container",
+                  "description": "One of the containers the administrator listed on the connection." },
+                "folder": { "type": "string", "title": "Folder", "maxLength": {{AzureBlob.AzureBlobRules.MaxFolderLength}},
+                  "description": "A folder inside the container, such as inbound/loans. Leave empty for the top of the container. Capitals matter, and Azure doesn't say when a folder is missing: check the spelling." },
+                "subfolders": { "type": "boolean", "title": "Read sub-folders too", "default": false },
+                "pattern": { "type": "string", "title": "File pattern", "maxLength": 100, "x-widget": "mono",
+                  "description": "For example *.pdf, compared with the file's name without its folder. Leave empty for every file." },
+                "accept": { "type": "string", "title": "Accepted file types", "minLength": 1, "maxLength": 200,
+                  "description": "Comma-separated: PDF, XML, CSV, JSON, TXT, DAT, PNG, JPG, TIFF, XLSX. A file of another type, or whose content doesn't match its name, starts no run." },
+                "maxSize": { "type": "string", "title": "Largest file", "enum": {{JsonSerializer.Serialize(UploadSizes.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(UploadSizes.Values)}} },
+                "poll": { "type": "string", "title": "Check for files", "enum": {{JsonSerializer.Serialize(SharePointPolls.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(SharePointPolls.Values)}} },
+                "pollMs": { "type": "integer", "title": "Custom check interval (milliseconds)", "minimum": {{AzureBlob.AzureBlobInputSettings.MinCustomPollMs}}, "maximum": {{Ingestion.FolderPaths.MaxCustomIntervalMs}},
+                  "x-showWhen": { "field": "poll", "equals": "{{Ingestion.FolderPaths.CustomInterval}}" },
+                  "description": "Time between checks, at least 60000 (one minute). Each check lists the whole folder." },
+                "existing": { "type": "string", "title": "Files already in the folder", "enum": ["skip", "{{AzureBlob.AzureBlobInputSettings.ExistingRun}}"], "x-enumLabels": ["Leave them alone", "Start a run for each"], "default": "skip",
+                  "description": "What to do with the files the first check finds, and again when the storage account, container, folder or sub-folder setting is changed." },
+                "changed": { "type": "string", "title": "When a file is replaced later", "enum": ["ignore", "{{AzureBlob.AzureBlobInputSettings.ChangedRunAgain}}"], "x-enumLabels": ["Do nothing", "Start another run"], "default": "ignore",
+                  "description": "Choose Start another run when a sender uses the same name each time, such as daily.csv: otherwise only the first file runs. A file deleted and uploaded again under its old name counts as replaced." } },
+              "required": ["connection", "container", "accept", "maxSize", "poll"] }
+            """,
+            """{ "connection": "", "container": "", "folder": "", "subfolders": false, "pattern": "", "accept": "PDF", "maxSize": "25mb", "poll": "every-5-minutes", "existing": "skip", "changed": "ignore" }"""),
+
+        Node(S3Folder, "Amazon S3", "input",
+            "Starts one run for each new file in a bucket of Amazon S3, through an Amazon S3 connection an administrator created and allowed workflows to read (ADR 0099). The run gets the file as if it had been uploaded: later steps can use it as the uploaded file. Verso only reads: the files stay where they are, and it remembers the ones it has dealt with by their names.",
+            [], [new PortDto("out", "Out", true)],
+            $$"""
+            { "type": "object",
+              "properties": {
+                "connection": { "type": "string", "title": "Amazon S3 connection", "minLength": 1, "maxLength": 64, "pattern": "{{Escape(S3.S3Rules.KeyPattern)}}", "x-widget": "s3-connection",
+                  "description": "Which Amazon S3 connection to read through. Connections are created once in Configuration, Connections (authentication Amazon S3)." },
+                "bucket": { "type": "string", "title": "Bucket", "minLength": 1, "maxLength": {{S3.S3Rules.MaxBucketLength}}, "x-widget": "s3-bucket",
+                  "description": "One of the buckets the administrator listed on the connection." },
+                "folder": { "type": "string", "title": "Folder", "maxLength": {{S3.S3Rules.MaxFolderLength}},
+                  "description": "A folder inside the bucket, such as inbound/loans. Leave empty for the top of the bucket. Capitals matter, and AWS doesn't say when a folder is missing: check the spelling." },
+                "subfolders": { "type": "boolean", "title": "Read sub-folders too", "default": false },
+                "pattern": { "type": "string", "title": "File pattern", "maxLength": 100, "x-widget": "mono",
+                  "description": "For example *.pdf, compared with the file's name without its folder. Leave empty for every file." },
+                "accept": { "type": "string", "title": "Accepted file types", "minLength": 1, "maxLength": 200,
+                  "description": "Comma-separated: PDF, XML, CSV, JSON, TXT, DAT, PNG, JPG, TIFF, XLSX. A file of another type, or whose content doesn't match its name, starts no run." },
+                "maxSize": { "type": "string", "title": "Largest file", "enum": {{JsonSerializer.Serialize(UploadSizes.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(UploadSizes.Values)}} },
+                "poll": { "type": "string", "title": "Check for files", "enum": {{JsonSerializer.Serialize(SharePointPolls.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(SharePointPolls.Values)}} },
+                "pollMs": { "type": "integer", "title": "Custom check interval (milliseconds)", "minimum": {{S3.S3InputSettings.MinCustomPollMs}}, "maximum": {{Ingestion.FolderPaths.MaxCustomIntervalMs}},
+                  "x-showWhen": { "field": "poll", "equals": "{{Ingestion.FolderPaths.CustomInterval}}" },
+                  "description": "Time between checks, at least 60000 (one minute). Each check lists the whole folder." },
+                "existing": { "type": "string", "title": "Files already in the folder", "enum": ["skip", "{{S3.S3InputSettings.ExistingRun}}"], "x-enumLabels": ["Leave them alone", "Start a run for each"], "default": "skip",
+                  "description": "What to do with the files the first check finds, and again when the bucket, folder or sub-folder setting is changed." },
+                "changed": { "type": "string", "title": "When a file is replaced later", "enum": ["ignore", "{{S3.S3InputSettings.ChangedRunAgain}}"], "x-enumLabels": ["Do nothing", "Start another run"], "default": "ignore",
+                  "description": "Choose Start another run when a sender uses the same name each time, such as daily.csv: otherwise only the first file runs. A file deleted and uploaded again under its old name counts as replaced. The same file uploaded again can count as replaced too, when it was sent in several parts or is encrypted with a KMS key." } },
+              "required": ["connection", "bucket", "accept", "maxSize", "poll"] }
+            """,
+            """{ "connection": "", "bucket": "", "folder": "", "subfolders": false, "pattern": "", "accept": "PDF", "maxSize": "25mb", "poll": "every-5-minutes", "existing": "skip", "changed": "ignore" }"""),
+
+        Node(SharePointList, "SharePoint list", "input",
+            "Starts one run for each new item of a SharePoint Online list (ADR 0097): at the times of the cron schedule the Worker reads the items that match the filter, through a SharePoint connection an administrator created and allowed workflows to read, and starts a run with { item: { id, createdAt, fields } } for every item it hasn't dealt with. An item runs once, also when it changes later. Verso only reads: nothing in SharePoint changes.",
+            [], [new PortDto("out", "Out", true)],
+            $$"""
+            { "type": "object",
+              "properties": {
+                "connection": { "type": "string", "title": "SharePoint connection", "minLength": 1, "maxLength": 64, "pattern": "{{Escape(SharePoint.SharePointRules.KeyPattern)}}", "x-widget": "sharepoint-connection",
+                  "description": "Which SharePoint connection to read through. Connections are created once in Configuration, Connections (authentication SharePoint Online)." },
+                "site": { "type": "string", "title": "Site", "minLength": 1, "maxLength": {{SharePoint.SharePointRules.MaxSiteLength}}, "x-widget": "sharepoint-site",
+                  "description": "One of the sites the administrator listed on the connection." },
+                "list": { "type": "string", "title": "List", "minLength": 1, "maxLength": {{SharePoint.SharePointRules.MaxNameLength}},
+                  "description": "The list's name as SharePoint shows it, such as Loan requests." },
+                "columns": { "type": "string", "title": "Columns to bring back", "minLength": 1, "maxLength": {{SharePoint.SharePointListRules.MaxColumnsText}}, "x-widget": "multiline",
+                  "description": "Internal column names, separated by commas or lines, such as Title, Amount, Loan_x0020_Number. The internal name stands at the end of the address (Field=…) of the column's page in the list settings. Up to {{SharePoint.SharePointListRules.MaxColumns}}." },
+                "filter": { "type": "array", "title": "Only items where", "maxItems": {{SharePoint.SharePointListRules.MaxConditions}},
+                  "description": "All conditions must hold. Give the columns an index in SharePoint: without one SharePoint can refuse the filter. Changing the filter later counts as a new list: see Items already in the list.",
+                  "items": { "type": "object", "required": ["column", "comparison", "type", "value"],
+                    "properties": {
+                      "column": { "type": "string", "title": "Column (internal name)", "minLength": 1, "maxLength": {{SharePoint.SharePointListRules.MaxColumnLength}}, "x-widget": "mono" },
+                      "comparison": { "type": "string", "title": "Comparison", "enum": {{JsonSerializer.Serialize(SharePoint.SharePointListRules.Comparisons.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(SharePoint.SharePointListRules.Comparisons.Values)}} },
+                      "type": { "type": "string", "title": "The column holds", "enum": {{JsonSerializer.Serialize(SharePoint.SharePointListRules.ValueTypes.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(SharePoint.SharePointListRules.ValueTypes.Values)}} },
+                      "value": { "type": "string", "title": "Value", "minLength": 1, "maxLength": {{SharePoint.SharePointListRules.MaxValueLength}},
+                        "description": "Such as Approved, 1000 or 2026-12-31." } } } },
+                "existing": { "type": "string", "title": "Items already in the list", "enum": ["skip", "{{SharePoint.SharePointInputSettings.ExistingRun}}"], "x-enumLabels": ["Leave them alone", "Start a run for each"], "default": "skip",
+                  "description": "What to do with the matching items the first check finds, and again when the site, list or filter is changed." },
+                "cron": { "type": "string", "title": "Schedule (cron)", "minLength": 1, "maxLength": 100, "pattern": "{{Escape(CronPattern)}}", "x-widget": "mono",
+                  "description": "Five fields: minute, hour, day of month, month, day of week. For example */15 7-18 * * 1-5 runs every 15 minutes on weekdays from 07:00 to 18:45. At most {{SharePoint.SharePointListPolling.MaxRunsPerPoll}} runs start each time; the rest wait for the next." },
+                "tz": { "type": "string", "title": "Time zone", "enum": {{JsonSerializer.Serialize(TimeZones.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(TimeZones.Values)}} } },
+              "required": ["connection", "site", "list", "columns", "cron", "tz"] }
+            """,
+            """{ "connection": "", "site": "", "list": "", "columns": "Title", "filter": [], "existing": "skip", "cron": "*/15 * * * *", "tz": "Europe/Nicosia" }"""),
+
         Node(EmailInbox, "Email inbox", "input",
             "Starts one run for each new email in a mailbox an administrator connected and allowed workflows to read (ADR 0024): the Worker reads the folder, checks the attachments and starts a run with the sender, subject, text and attachment references, then marks the email processed. Without a mailbox connection the step is simulated and runs are submitted to POST /api/v1/workflows/{key}/executions.",
             [], [new PortDto("out", "Out", true), new PortDto("failed", "Failed", false)],
@@ -831,7 +971,7 @@ public static class NodeCatalog
             """{ "rules": [] }"""),
 
         Node(LookupEnrich, "Lookup / enrich data", "process",
-            "Looks one record up by a key in the data and adds it to the data under the result field: in a database table (Verso writes the SELECT, read-only) or through an API (one GET). With 'None (simulated)' no connection is used and nothing is looked up.",
+            "Looks one record up by a key in the data and adds it to the data under the result field: in a database table (Verso writes the SELECT, read-only), through an API (one GET) or in a SharePoint list (reading only, ADR 0097). With 'None (simulated)' no connection is used and nothing is looked up.",
             [In], [new PortDto("found", "Found", true), new PortDto("missing", "Not found", false), new PortDto("failed", "Failed", false)],
             $$"""
             { "type": "object",
@@ -851,6 +991,17 @@ public static class NodeCatalog
                   "description": "Which API connection to read from (one GET)." },
                 "path": { "type": "string", "title": "Path", "maxLength": {{Executions.ApiPathTemplate.MaxLength}}, "x-widget": "mono", "x-showWhen": { "field": "source", "equals": "{{Executions.LookupEnrichStep.SourceApi}}" },
                   "description": "The path after the connection's base address, with the key from the data, such as /customers/{{PathPieceExample}}. A 404 means not found." },
+                "sharePointConnection": { "type": "string", "title": "SharePoint connection", "maxLength": 64, "pattern": "{{Escape("^$|" + Connections.DatabaseServers.KeyPattern)}}", "x-widget": "sharepoint-connection", "x-showWhen": { "field": "source", "equals": "{{Executions.LookupEnrichStep.SourceSharePoint}}" },
+                  "description": "Which SharePoint connection to read through. Connections are created once in Configuration, Connections (authentication SharePoint Online)." },
+                "site": { "type": "string", "title": "Site", "maxLength": {{SharePoint.SharePointRules.MaxSiteLength}}, "x-widget": "sharepoint-site", "x-connection-field": "sharePointConnection", "x-showWhen": { "field": "source", "equals": "{{Executions.LookupEnrichStep.SourceSharePoint}}" },
+                  "description": "One of the sites the administrator listed on the connection." },
+                "list": { "type": "string", "title": "List", "maxLength": {{SharePoint.SharePointRules.MaxNameLength}}, "x-showWhen": { "field": "source", "equals": "{{Executions.LookupEnrichStep.SourceSharePoint}}" },
+                  "description": "The list's name as SharePoint shows it, such as Customers." },
+                "listColumn": { "type": "string", "title": "Match column", "maxLength": {{SharePoint.SharePointListRules.MaxColumnLength}}, "x-widget": "mono", "x-showWhen": { "field": "source", "equals": "{{Executions.LookupEnrichStep.SourceSharePoint}}" },
+                  "description": "The internal name of the column that must equal the lookup key, such as CustomerNumber. Give the column an index in SharePoint: without one SharePoint can refuse the search." },
+                "listColumnType": { "type": "string", "title": "The match column holds", "enum": ["{{SharePoint.SharePointListRules.TypeText}}", "{{SharePoint.SharePointListRules.TypeNumber}}"], "x-enumLabels": ["Text", "Numbers"], "default": "{{SharePoint.SharePointListRules.TypeText}}", "x-showWhen": { "field": "source", "equals": "{{Executions.LookupEnrichStep.SourceSharePoint}}" } },
+                "listColumns": { "type": "string", "title": "Columns to bring back", "maxLength": {{SharePoint.SharePointListRules.MaxColumnsText}}, "x-widget": "multiline", "x-showWhen": { "field": "source", "equals": "{{Executions.LookupEnrichStep.SourceSharePoint}}" },
+                  "description": "Internal column names, separated by commas or lines, such as Title, Email, Loan_x0020_Number. Up to {{SharePoint.SharePointListRules.MaxColumns}}." },
                 "key": { "type": "string", "title": "Lookup key field", "minLength": 1, "maxLength": 200, "pattern": "{{Escape(DataPathPattern)}}", "x-widget": "data-path" },
                 "destination": { "type": "string", "title": "Result field", "minLength": 1, "maxLength": 200, "pattern": "{{Escape(DataPathPattern)}}", "x-widget": "data-path" },
                 "missing": { "type": "string", "title": "If no match", "enum": {{JsonSerializer.Serialize(LookupMissing.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(LookupMissing.Values)}},
@@ -999,6 +1150,83 @@ public static class NodeCatalog
               "required": ["connection", "path", "resultName"] }
             """,
             """{ "connection": "", "path": "/v1/latest", "query": "base = invoice.currency", "resultName": "api", "maxResponseKB": 64, "timeoutSeconds": 15 }"""),
+
+        Node(GetSharePointFile, "Get SharePoint file", "process",
+            "Fetches one file from a SharePoint Online document library during the run, through a SharePoint connection an administrator created and allowed workflows to read (ADR 0097). A PDF becomes the run's document, so later steps can combine, protect, send or archive it; a text file's content is added to the data. Verso only reads: nothing in SharePoint changes.",
+            [In],
+            [
+                new PortDto(Executions.FetchFileStep.Found, "Found", true), new PortDto(Executions.FetchFileStep.NotFound, "Not found", false),
+                new PortDto(Executions.FetchFileStep.Failed, "Failed", false),
+            ],
+            $$"""
+            { "type": "object",
+              "properties": {
+                "connection": { "type": "string", "title": "SharePoint connection", "minLength": 1, "maxLength": 64, "pattern": "{{Escape(SharePoint.SharePointRules.KeyPattern)}}", "x-widget": "sharepoint-connection",
+                  "description": "Which SharePoint connection to read through. Connections are created once in Configuration, Connections (authentication SharePoint Online)." },
+                "site": { "type": "string", "title": "Site", "minLength": 1, "maxLength": {{SharePoint.SharePointRules.MaxSiteLength}}, "x-widget": "sharepoint-site",
+                  "description": "One of the sites the administrator listed on the connection." },
+                "library": { "type": "string", "title": "Document library", "minLength": 1, "maxLength": {{SharePoint.SharePointRules.MaxNameLength}},
+                  "description": "The library's name as SharePoint shows it, such as Documents." },
+                "path": { "type": "string", "title": "File path", "minLength": 1, "maxLength": {{Executions.FilePathTemplate.MaxLength}}, "x-widget": "mono",
+                  "description": "The folders and the file name inside the library, such as Contracts/{{PathPieceExample}}.pdf. Put run data in with {{PathPieceExample}}; a value can't add a folder." },
+                "accept": { "type": "string", "title": "Accepted file types", "minLength": 1, "maxLength": 200,
+                  "description": "Comma-separated: PDF, XML, CSV, JSON, TXT, DAT, PNG, JPG, TIFF, XLSX. A file of another type, or whose content doesn't match its name, takes Failed." },
+                "maxSize": { "type": "string", "title": "Largest file", "enum": {{JsonSerializer.Serialize(UploadSizes.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(UploadSizes.Values)}} },
+                "resultName": { "type": "string", "title": "Result name", "minLength": 1, "maxLength": 30, "pattern": "{{Escape(Executions.DatabaseQueryStep.ResultNamePattern)}}", "x-widget": "mono",
+                  "description": "The field of the data the file's name, size, type and time are stored in, such as contract. A text file's content is there too, for a Parse step: contract.content." } },
+              "required": ["connection", "site", "library", "path", "accept", "maxSize", "resultName"] }
+            """,
+            """{ "connection": "", "site": "", "library": "Documents", "path": "", "accept": "PDF", "maxSize": "25mb", "resultName": "file" }"""),
+
+        Node(GetAzureBlobFile, "Get Azure Blob file", "process",
+            "Fetches one file from a container of Azure Blob Storage during the run, through an Azure Blob connection an administrator created and allowed workflows to read (ADR 0098). A PDF becomes the run's document, so later steps can combine, protect, send or archive it; a text file's content is added to the data. Verso only reads: nothing in Azure changes.",
+            [In],
+            [
+                new PortDto(Executions.FetchFileStep.Found, "Found", true), new PortDto(Executions.FetchFileStep.NotFound, "Not found", false),
+                new PortDto(Executions.FetchFileStep.Failed, "Failed", false),
+            ],
+            $$"""
+            { "type": "object",
+              "properties": {
+                "connection": { "type": "string", "title": "Azure Blob connection", "minLength": 1, "maxLength": 64, "pattern": "{{Escape(AzureBlob.AzureBlobRules.KeyPattern)}}", "x-widget": "azure-blob-connection",
+                  "description": "Which Azure Blob connection to read through. Connections are created once in Configuration, Connections (authentication Azure Blob Storage)." },
+                "container": { "type": "string", "title": "Container", "minLength": 1, "maxLength": {{AzureBlob.AzureBlobRules.MaxContainerLength}}, "x-widget": "azure-blob-container",
+                  "description": "One of the containers the administrator listed on the connection." },
+                "path": { "type": "string", "title": "File path", "minLength": 1, "maxLength": {{Executions.FilePathTemplate.MaxLength}}, "x-widget": "mono",
+                  "description": "The folders and the file name inside the container, such as contracts/{{PathPieceExample}}.pdf. Capitals matter. Put run data in with {{PathPieceExample}}; a value can't add a folder." },
+                "accept": { "type": "string", "title": "Accepted file types", "minLength": 1, "maxLength": 200,
+                  "description": "Comma-separated: PDF, XML, CSV, JSON, TXT, DAT, PNG, JPG, TIFF, XLSX. A file of another type, or whose content doesn't match its name, takes Failed." },
+                "maxSize": { "type": "string", "title": "Largest file", "enum": {{JsonSerializer.Serialize(UploadSizes.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(UploadSizes.Values)}} },
+                "resultName": { "type": "string", "title": "Result name", "minLength": 1, "maxLength": 30, "pattern": "{{Escape(Executions.DatabaseQueryStep.ResultNamePattern)}}", "x-widget": "mono",
+                  "description": "The field of the data the file's name, size, type and time are stored in, such as contract. A text file's content is there too, for a Parse step: contract.content." } },
+              "required": ["connection", "container", "path", "accept", "maxSize", "resultName"] }
+            """,
+            """{ "connection": "", "container": "", "path": "", "accept": "PDF", "maxSize": "25mb", "resultName": "file" }"""),
+
+        Node(GetS3File, "Get S3 file", "process",
+            "Fetches one file from a bucket of Amazon S3 during the run, through an Amazon S3 connection an administrator created and allowed workflows to read (ADR 0099). A PDF becomes the run's document, so later steps can combine, protect, send or archive it; a text file's content is added to the data. Verso only reads: nothing in AWS changes.",
+            [In],
+            [
+                new PortDto(Executions.FetchFileStep.Found, "Found", true), new PortDto(Executions.FetchFileStep.NotFound, "Not found", false),
+                new PortDto(Executions.FetchFileStep.Failed, "Failed", false),
+            ],
+            $$"""
+            { "type": "object",
+              "properties": {
+                "connection": { "type": "string", "title": "Amazon S3 connection", "minLength": 1, "maxLength": 64, "pattern": "{{Escape(S3.S3Rules.KeyPattern)}}", "x-widget": "s3-connection",
+                  "description": "Which Amazon S3 connection to read through. Connections are created once in Configuration, Connections (authentication Amazon S3)." },
+                "bucket": { "type": "string", "title": "Bucket", "minLength": 1, "maxLength": {{S3.S3Rules.MaxBucketLength}}, "x-widget": "s3-bucket",
+                  "description": "One of the buckets the administrator listed on the connection." },
+                "path": { "type": "string", "title": "File path", "minLength": 1, "maxLength": {{Executions.FilePathTemplate.MaxLength}}, "x-widget": "mono",
+                  "description": "The folders and the file name inside the bucket, such as contracts/{{PathPieceExample}}.pdf. Capitals matter. Put run data in with {{PathPieceExample}}; a value can't add a folder." },
+                "accept": { "type": "string", "title": "Accepted file types", "minLength": 1, "maxLength": 200,
+                  "description": "Comma-separated: PDF, XML, CSV, JSON, TXT, DAT, PNG, JPG, TIFF, XLSX. A file of another type, or whose content doesn't match its name, takes Failed." },
+                "maxSize": { "type": "string", "title": "Largest file", "enum": {{JsonSerializer.Serialize(UploadSizes.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(UploadSizes.Values)}} },
+                "resultName": { "type": "string", "title": "Result name", "minLength": 1, "maxLength": 30, "pattern": "{{Escape(Executions.DatabaseQueryStep.ResultNamePattern)}}", "x-widget": "mono",
+                  "description": "The field of the data the file's name, size, type and time are stored in, such as contract. A text file's content is there too, for a Parse step: contract.content." } },
+              "required": ["connection", "bucket", "path", "accept", "maxSize", "resultName"] }
+            """,
+            """{ "connection": "", "bucket": "", "path": "", "accept": "PDF", "maxSize": "25mb", "resultName": "file" }"""),
 
         Node(CallSoap, "Call SOAP service", "process",
             "Calls one operation of a SOAP service with one request, through an API connection an administrator created and allowed workflows to send through (ADR 0082). You type the XML inside the SOAP body; Verso writes the envelope. The answer is added to the data under the result name. A SOAP fault leaves by its own output. A call that changes data is never retried automatically and never repeated on resume.",
@@ -1731,9 +1959,15 @@ public static class NodeCatalog
                 "model": { "type": "string", "title": "Model", "minLength": 1, "maxLength": 100, "pattern": "{{Escape(Executions.ExtractFieldsStep.ModelPattern)}}", "x-widget": "ai-model",
                   "description": "One of the connection's approved models." },
                 "source": { "type": "string", "title": "Document", "enum": {{JsonSerializer.Serialize(Executions.ExtractFieldsStep.Sources.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.ExtractFieldsStep.Sources.Values)}},
-                  "description": "The uploaded file needs a File upload trigger; an email attachment needs an Email inbox trigger. PDF (scanned pages are read through OCR), PNG, JPG or TIFF image (OCR; every page of a TIFF), TXT, CSV, XML or JSON." },
+                  "description": "The uploaded file needs a File upload trigger; an email attachment needs an Email inbox trigger. A file from SharePoint, Azure Blob or Amazon S3 needs a Get SharePoint file, Get Azure Blob file or Get S3 file step before this one. PDF (scanned pages are read through OCR), PNG, JPG or TIFF image (OCR; every page of a TIFF), TXT, CSV, XML or JSON." },
                 "attachment": { "type": "integer", "title": "Which attachment", "minimum": 1, "maximum": {{Executions.ExtractFieldsStep.MaxAttachment}}, "x-showWhen": { "field": "source", "equals": "attachment" },
                   "description": "1 is the email's first accepted attachment." },
+                "{{Executions.ExtractFieldsStep.SharePointFileSetting}}": { "type": "string", "title": "SharePoint file", "maxLength": 30, "pattern": "{{Escape("^$|" + Executions.DatabaseQueryStep.ResultNamePattern)}}", "x-widget": "mono", "x-showWhen": { "field": "source", "equals": "{{Executions.ExtractFieldsStep.SourceSharePoint}}" },
+                  "description": "The result name of the Get SharePoint file step before this one, such as contract." },
+                "{{Executions.ExtractFieldsStep.AzureBlobFileSetting}}": { "type": "string", "title": "Azure Blob file", "maxLength": 30, "pattern": "{{Escape("^$|" + Executions.DatabaseQueryStep.ResultNamePattern)}}", "x-widget": "mono", "x-showWhen": { "field": "source", "equals": "{{Executions.ExtractFieldsStep.SourceAzureBlob}}" },
+                  "description": "The result name of the Get Azure Blob file step before this one, such as contract." },
+                "{{Executions.ExtractFieldsStep.S3FileSetting}}": { "type": "string", "title": "Amazon S3 file", "maxLength": 30, "pattern": "{{Escape("^$|" + Executions.DatabaseQueryStep.ResultNamePattern)}}", "x-widget": "mono", "x-showWhen": { "field": "source", "equals": "{{Executions.ExtractFieldsStep.SourceS3}}" },
+                  "description": "The result name of the Get S3 file step before this one, such as contract." },
                 "fields": { "type": "string", "title": "Fields (one per line)", "minLength": 1, "maxLength": {{Executions.ExtractFieldsStep.MaxFieldsText}}, "x-widget": "multiline",
                   "description": "One line per field, as name: type, adding required when the run can't go on without it, such as invoiceNumber: text required. Types: text, number, date. Up to {{Executions.ExtractFieldsStep.MaxFields}}. For a table's rows, a list: lines: list(description: text required, amount: number) (up to {{Executions.ExtractFieldsStep.MaxColumns}} columns, {{Executions.ExtractFieldsStep.MaxListRows}} rows kept)." },
                 "reading": { "type": "string", "title": "Scanned pages", "enum": {{JsonSerializer.Serialize(Executions.ExtractFieldsStep.Readings.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.ExtractFieldsStep.Readings.Values)}}, "default": "text",
@@ -1757,9 +1991,15 @@ public static class NodeCatalog
                 "model": { "type": "string", "title": "Model", "minLength": 1, "maxLength": 100, "pattern": "{{Escape(Executions.ExtractFieldsStep.ModelPattern)}}", "x-widget": "ai-model",
                   "description": "One of the connection's approved models." },
                 "source": { "type": "string", "title": "Document", "enum": {{JsonSerializer.Serialize(Executions.ExtractFieldsStep.Sources.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.ExtractFieldsStep.Sources.Values)}},
-                  "description": "The uploaded file needs a File upload trigger; an email attachment needs an Email inbox trigger. PDF (scanned pages are read through OCR), PNG, JPG or TIFF image (OCR; every page of a TIFF), TXT, CSV, XML or JSON." },
+                  "description": "The uploaded file needs a File upload trigger; an email attachment needs an Email inbox trigger. A file from SharePoint, Azure Blob or Amazon S3 needs a Get SharePoint file, Get Azure Blob file or Get S3 file step before this one. PDF (scanned pages are read through OCR), PNG, JPG or TIFF image (OCR; every page of a TIFF), TXT, CSV, XML or JSON." },
                 "attachment": { "type": "integer", "title": "Which attachment", "minimum": 1, "maximum": {{Executions.ExtractFieldsStep.MaxAttachment}}, "x-showWhen": { "field": "source", "equals": "attachment" },
                   "description": "1 is the email's first accepted attachment." },
+                "{{Executions.ExtractFieldsStep.SharePointFileSetting}}": { "type": "string", "title": "SharePoint file", "maxLength": 30, "pattern": "{{Escape("^$|" + Executions.DatabaseQueryStep.ResultNamePattern)}}", "x-widget": "mono", "x-showWhen": { "field": "source", "equals": "{{Executions.ExtractFieldsStep.SourceSharePoint}}" },
+                  "description": "The result name of the Get SharePoint file step before this one, such as contract." },
+                "{{Executions.ExtractFieldsStep.AzureBlobFileSetting}}": { "type": "string", "title": "Azure Blob file", "maxLength": 30, "pattern": "{{Escape("^$|" + Executions.DatabaseQueryStep.ResultNamePattern)}}", "x-widget": "mono", "x-showWhen": { "field": "source", "equals": "{{Executions.ExtractFieldsStep.SourceAzureBlob}}" },
+                  "description": "The result name of the Get Azure Blob file step before this one, such as contract." },
+                "{{Executions.ExtractFieldsStep.S3FileSetting}}": { "type": "string", "title": "Amazon S3 file", "maxLength": 30, "pattern": "{{Escape("^$|" + Executions.DatabaseQueryStep.ResultNamePattern)}}", "x-widget": "mono", "x-showWhen": { "field": "source", "equals": "{{Executions.ExtractFieldsStep.SourceS3}}" },
+                  "description": "The result name of the Get S3 file step before this one, such as contract." },
                 "categories": { "type": "string", "title": "Categories (one per line)", "minLength": 1, "maxLength": {{Executions.ClassifyDocumentStep.MaxCategoriesText}}, "x-widget": "multiline",
                   "description": "One line per category, as name: what it looks like, such as invoice: a supplier invoice asking for payment. Names are lower-case letters, digits and -; each becomes an output. {{Executions.ClassifyDocumentStep.MinCategories}} to {{Executions.ClassifyDocumentStep.MaxCategories}}." },
                 "resultName": { "type": "string", "title": "Result name", "minLength": 1, "maxLength": 30, "pattern": "{{Escape(Executions.DatabaseQueryStep.ResultNamePattern)}}", "x-widget": "mono",
@@ -1783,7 +2023,7 @@ public static class NodeCatalog
                 "instructions": { "type": "string", "title": "Instructions for the reviewer (optional)", "maxLength": {{Executions.HumanReview.MaxInstructionsLength}}, "x-widget": "multiline",
                   "description": "Shown above the values, such as: compare the total with the PDF." },
                 "attachment": { "type": "integer", "title": "Which email attachment to show", "minimum": 1, "maximum": {{Executions.ExtractFieldsStep.MaxAttachment}},
-                  "description": "Only for a workflow that starts with an Email inbox step: 1 is the email's first accepted attachment. A File upload workflow shows the uploaded file." } },
+                  "description": "Only for a workflow that starts with an Email inbox step: 1 is the email's first accepted attachment. A File upload workflow shows the uploaded file. Values read from a file a Get SharePoint file step fetched are always shown with that file." } },
               "required": ["field", "reviewer", "escalateAfter"] }
             """,
             $$"""{ "field": "extracted", "reviewer": "{{Executions.Approval.DefaultApprover}}", "escalateAfter": "{{Executions.Approval.DefaultEscalation}}", "instructions": "", "attachment": 1 }"""),
@@ -1826,9 +2066,15 @@ public static class NodeCatalog
                 "prompt": { "type": "string", "title": "Prompt", "minLength": 1, "maxLength": {{Executions.AiPromptStep.MaxPromptLength}}, "x-widget": "multiline",
                   "description": "What the model should do. Name the data it needs as {{"{{customer.name}}"}} or a whole list as {{"{{transactions}}"}} (up to {{Executions.AiPromptStep.MaxPieces}} fields). Only the fields you name are sent, as they are." },
                 "source": { "type": "string", "title": "Document", "enum": {{JsonSerializer.Serialize(Executions.AiPromptStep.Sources.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.AiPromptStep.Sources.Values)}},
-                  "description": "Also send the document's text. The uploaded file needs a File upload trigger; an email attachment needs an Email inbox trigger. A scanned document always goes to Needs review." },
+                  "description": "Also send the document's text. The uploaded file needs a File upload trigger; an email attachment needs an Email inbox trigger. A file from SharePoint, Azure Blob or Amazon S3 needs a Get SharePoint file, Get Azure Blob file or Get S3 file step before this one. A scanned document always goes to Needs review." },
                 "attachment": { "type": "integer", "title": "Which attachment", "minimum": 1, "maximum": {{Executions.ExtractFieldsStep.MaxAttachment}}, "x-showWhen": { "field": "source", "equals": "attachment" },
                   "description": "1 is the email's first accepted attachment." },
+                "{{Executions.ExtractFieldsStep.SharePointFileSetting}}": { "type": "string", "title": "SharePoint file", "maxLength": 30, "pattern": "{{Escape("^$|" + Executions.DatabaseQueryStep.ResultNamePattern)}}", "x-widget": "mono", "x-showWhen": { "field": "source", "equals": "{{Executions.ExtractFieldsStep.SourceSharePoint}}" },
+                  "description": "The result name of the Get SharePoint file step before this one, such as contract." },
+                "{{Executions.ExtractFieldsStep.AzureBlobFileSetting}}": { "type": "string", "title": "Azure Blob file", "maxLength": 30, "pattern": "{{Escape("^$|" + Executions.DatabaseQueryStep.ResultNamePattern)}}", "x-widget": "mono", "x-showWhen": { "field": "source", "equals": "{{Executions.ExtractFieldsStep.SourceAzureBlob}}" },
+                  "description": "The result name of the Get Azure Blob file step before this one, such as contract." },
+                "{{Executions.ExtractFieldsStep.S3FileSetting}}": { "type": "string", "title": "Amazon S3 file", "maxLength": 30, "pattern": "{{Escape("^$|" + Executions.DatabaseQueryStep.ResultNamePattern)}}", "x-widget": "mono", "x-showWhen": { "field": "source", "equals": "{{Executions.ExtractFieldsStep.SourceS3}}" },
+                  "description": "The result name of the Get S3 file step before this one, such as contract." },
                 "answer": { "type": "string", "title": "Answer fields (one per line)", "minLength": 1, "maxLength": {{Executions.ExtractFieldsStep.MaxFieldsText}}, "x-widget": "multiline",
                   "description": "One line per field, as name: type, adding required when the run can't go on without it. Types: text, number, date, yes-no, choice(low, medium, high), list(name: text, amount: number). Up to {{Executions.ExtractFieldsStep.MaxFields}}." },
                 "review": { "type": "string", "title": "Review of the answer", "enum": {{JsonSerializer.Serialize(Executions.AiPromptStep.Reviews.Keys)}}, "x-enumLabels": {{JsonSerializer.Serialize(Executions.AiPromptStep.Reviews.Values)}},

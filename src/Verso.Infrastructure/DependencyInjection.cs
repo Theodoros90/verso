@@ -397,6 +397,85 @@ public static class DependencyInjection
     }
 
     /// <summary>
+    /// Worker only: Test connection of Azure Blob connections, the Azure Blob input and the Get Azure Blob file step (ADR 0098, section <c>AzureBlobInput</c>), through Azure's REST API
+    /// with <c>HttpClient</c>.
+    /// </summary>
+    public static IServiceCollection AddVersoAzureBlob(this IServiceCollection services, IConfiguration configuration)
+    {
+        var section = configuration.GetSection(Application.AzureBlob.AzureBlobInputOptions.Section);
+        var input = new Application.AzureBlob.AzureBlobInputOptions();
+        if (int.TryParse(section[nameof(input.MaxFilesPerPoll)], CultureInfo.InvariantCulture, out var perPoll) && perPoll > 0)
+        {
+            input.MaxFilesPerPoll = perPoll;
+        }
+
+        if (TimeSpan.TryParse(section[nameof(input.Lease)], CultureInfo.InvariantCulture, out var lease) && lease > TimeSpan.Zero)
+        {
+            input.Lease = lease;
+        }
+
+        services.AddSingleton(input);
+        services.AddSingleton<Application.AzureBlob.IAzureBlobClient>(_ => new AzureBlob.AzureBlobClient());
+        services.AddScoped<Application.AzureBlob.AzureBlobConnectionTestRunner>();
+        services.AddScoped<Application.AzureBlob.AzureBlobFolderPolling>();
+        services.AddScoped<Application.AzureBlob.IAzureBlobFileFetch, Application.AzureBlob.AzureBlobFileFetch>(); // Get Azure Blob file step
+        return services;
+    }
+
+    /// <summary>
+    /// Worker only: Test connection of Amazon S3 connections, the Amazon S3 input and the Get S3 file step (ADR 0099, section <c>S3Input</c>), through S3's REST API with <c>HttpClient</c>.
+    /// </summary>
+    public static IServiceCollection AddVersoS3(this IServiceCollection services, IConfiguration configuration)
+    {
+        var section = configuration.GetSection(Application.S3.S3InputOptions.Section);
+        var input = new Application.S3.S3InputOptions();
+        if (int.TryParse(section[nameof(input.MaxFilesPerPoll)], CultureInfo.InvariantCulture, out var perPoll) && perPoll > 0)
+        {
+            input.MaxFilesPerPoll = perPoll;
+        }
+
+        if (TimeSpan.TryParse(section[nameof(input.Lease)], CultureInfo.InvariantCulture, out var lease) && lease > TimeSpan.Zero)
+        {
+            input.Lease = lease;
+        }
+
+        services.AddSingleton(input);
+        services.AddSingleton<Application.S3.IS3Client>(_ => new S3.S3Client());
+        services.AddScoped<Application.S3.S3ConnectionTestRunner>();
+        services.AddScoped<Application.S3.S3FolderPolling>();
+        services.AddScoped<Application.S3.IS3FileFetch, Application.S3.S3FileFetch>(); // Get S3 file step
+        return services;
+    }
+
+    /// <summary>
+    /// Worker only: Test connection of SharePoint connections, the SharePoint folder and list inputs, and the steps that read SharePoint (ADR 0097, section <c>SharePointInput</c>), through
+    /// Microsoft Graph with <c>HttpClient</c>.
+    /// </summary>
+    public static IServiceCollection AddVersoSharePoint(this IServiceCollection services, IConfiguration configuration)
+    {
+        var section = configuration.GetSection(Application.SharePoint.SharePointInputOptions.Section);
+        var input = new Application.SharePoint.SharePointInputOptions();
+        if (int.TryParse(section[nameof(input.MaxFilesPerPoll)], CultureInfo.InvariantCulture, out var perPoll) && perPoll > 0)
+        {
+            input.MaxFilesPerPoll = perPoll;
+        }
+
+        if (TimeSpan.TryParse(section[nameof(input.Lease)], CultureInfo.InvariantCulture, out var lease) && lease > TimeSpan.Zero)
+        {
+            input.Lease = lease;
+        }
+
+        services.AddSingleton(input);
+        services.AddSingleton<Application.SharePoint.ISharePointClient>(_ => new SharePoint.GraphSharePointClient());
+        services.AddScoped<Application.SharePoint.SharePointConnectionTestRunner>();
+        services.AddScoped<Application.SharePoint.SharePointFolderPolling>();
+        services.AddScoped<Application.SharePoint.SharePointListPolling>();
+        services.AddScoped<Application.SharePoint.ISharePointLookup, Application.SharePoint.SharePointLookup>(); // Lookup / enrich data, source SharePoint list
+        services.AddScoped<Application.SharePoint.ISharePointFileFetch, Application.SharePoint.SharePointFileFetch>(); // Get SharePoint file step
+        return services;
+    }
+
+    /// <summary>
     /// Worker only: the optional <c>PrinterConnections:AllowedServers</c> limit, Test connection, the Print document step and the follow-up of its jobs (ADR 0084).
     /// </summary>
     public static IServiceCollection AddVersoPrinters(this IServiceCollection services, IConfiguration configuration)

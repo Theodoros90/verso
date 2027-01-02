@@ -58,6 +58,9 @@ public sealed partial class ExecutionService(IVersoDbContext db, IExecutionJobs 
         public const string FtpsFileUploaded = "FtpsFileUploaded";
         /// <summary>A Seal PDF step sealed a document (by the Worker, ADR 0085): <c>{ executionId, nodeId, iteration, documentId, sourceDocumentId, seal, thumbprint, level, timestampedAt, sha256 }</c>.</summary>
         public const string DocumentSealed = "DocumentSealed";
+        public const string SharePointFileFetched = "SharePointFileFetched";
+        public const string AzureBlobFileFetched = "AzureBlobFileFetched";
+        public const string S3FileFetched = "S3FileFetched";
         /// <summary>A printer accepted the job of a Print document step (by the Worker, ADR 0084): <c>{ executionId, nodeId, iteration, connection, jobName, printerJobId, copies, sizeBytes }</c>; never the document's name.</summary>
         public const string PrintJobSent = "PrintJobSent";
         /// <summary>A print job a run waited for ended, or the wait ran out (ADR 0084): <c>{ executionId, nodeId, iteration, connection, printerJobId, state, code }</c>.</summary>

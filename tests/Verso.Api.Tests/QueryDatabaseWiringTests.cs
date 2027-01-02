@@ -45,6 +45,9 @@ public sealed class QueryDatabaseWiringTests
         services.AddVersoFtpsConnections(configuration); // Upload to FTPS (ADR 0080)
         services.AddVersoFtpsClient();
         services.AddVersoPrinters(configuration); // Print document (ADR 0084)
+        services.AddVersoSharePoint(configuration); // Get SharePoint file (ADR 0097)
+        services.AddVersoAzureBlob(configuration); // Get Azure Blob file (ADR 0098)
+        services.AddVersoS3(configuration); // Get S3 file (ADR 0099)
         services.AddVersoScripting(); // Transform data JavaScript rules (ADR 0048)
         services.AddVersoSignatureConnections(configuration); // Request e-signature (ADR 0042)
         services.AddSingleton<IPdfPrinter, FakePdfPrinter>();
@@ -402,6 +405,9 @@ public sealed class QueryDatabaseWiringTests
         services.AddVersoFtpsConnections(configuration); // Upload to FTPS (ADR 0080)
         services.AddVersoFtpsClient();
         services.AddVersoPrinters(configuration); // Print document (ADR 0084)
+        services.AddVersoSharePoint(configuration); // Get SharePoint file (ADR 0097)
+        services.AddVersoAzureBlob(configuration); // Get Azure Blob file (ADR 0098)
+        services.AddVersoS3(configuration); // Get S3 file (ADR 0099)
         services.AddVersoScripting(); // Transform data JavaScript rules (ADR 0048)
         services.AddVersoSignatureConnections(configuration); // Request e-signature (ADR 0042)
         services.AddSingleton<IPdfPrinter, FakePdfPrinter>();

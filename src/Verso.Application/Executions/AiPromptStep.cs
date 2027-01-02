@@ -36,6 +36,9 @@ public static partial class AiPromptStep
         [SourceNone] = "No document",
         [ExtractFieldsStep.SourceUpload] = ExtractFieldsStep.Sources[ExtractFieldsStep.SourceUpload],
         [ExtractFieldsStep.SourceAttachment] = ExtractFieldsStep.Sources[ExtractFieldsStep.SourceAttachment],
+        [ExtractFieldsStep.SourceSharePoint] = ExtractFieldsStep.Sources[ExtractFieldsStep.SourceSharePoint],
+        [ExtractFieldsStep.SourceAzureBlob] = ExtractFieldsStep.Sources[ExtractFieldsStep.SourceAzureBlob],
+        [ExtractFieldsStep.SourceS3] = ExtractFieldsStep.Sources[ExtractFieldsStep.SourceS3],
     };
 
     public const string ReviewAlways = "always";

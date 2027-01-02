@@ -47,6 +47,16 @@ describe('SchemaForm x-showWhen filled on a list', () => {
   })
 })
 
+describe('SchemaForm x-connection-field (Lookup / enrich in a SharePoint list, ADR 0097)', () => {
+  it('offers the sites of the connection the named setting holds', async () => {
+    const site = 'https://bank.sharepoint.com/sites/Loans'
+    vi.stubGlobal('fetch', vi.fn(async () => json([{ key: 'bank', name: 'Bank', allowsReading: true, sites: [site] }])))
+    const siteSchema: FieldSchema = { type: 'object', properties: { site: { type: 'string', title: 'Site', 'x-widget': 'sharepoint-site', 'x-connection-field': 'sharePointConnection' } }, required: [] }
+    render(<SchemaForm schema={siteSchema} value={{ sharePointConnection: 'bank', site: '' }} onChange={() => {}} ctx={ctx} />)
+    expect(await screen.findByRole('option', { name: site })).toBeInTheDocument()
+  })
+})
+
 describe('SchemaForm x-showWhen with several rules (ERP connector, ADR 0096)', () => {
   const erpSchema: FieldSchema = {
     type: 'object',

@@ -1,5 +1,5 @@
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
-import { Archive, Check, CircleCheck, CircleDashed, CircleX, Hourglass, LoaderCircle, TriangleAlert, ArrowLeftRight, CalendarClock, Circle, CloudDownload, Clock, EyeOff, CopyCheck, Database, DatabaseZap, ClipboardList, FileBraces, FileLock, FileCode, FileCode2, Files, FilePenLine, Folders, FolderOutput, FileSignature, FileText, LayoutTemplate, Link, FolderInput, FolderSync, GitBranch, GitFork, GitMerge, Inbox, Merge, Mail, MessageSquareText, MousePointerClick, PencilLine, PenLine, Printer, Repeat, Reply, ScanEye, ScanText, Send, Server, Shuffle, ShieldCheck, Search, SearchCheck, Sparkles, Split, SquareFunction, SquareTerminal, Stamp, TableProperties, Tags, Upload, UserCheck, Webhook, Sheet, FileSpreadsheet, Table, type LucideIcon } from 'lucide-react'
+import { Archive, Check, CircleCheck, CircleDashed, CircleX, Hourglass, LoaderCircle, TriangleAlert, ArrowLeftRight, CalendarClock, Circle, CloudDownload, Clock, EyeOff, CopyCheck, Database, DatabaseZap, ClipboardList, FileBraces, FileDown, FileLock, FileCode, FileCode2, Files, FilePenLine, Folders, FolderOutput, FileSignature, FileText, LayoutTemplate, Link, ListPlus, FolderInput, FolderSync, GitBranch, GitFork, GitMerge, Inbox, Merge, Mail, MessageSquareText, MousePointerClick, PencilLine, PenLine, Printer, Repeat, Reply, ScanEye, ScanText, Send, Server, Shuffle, ShieldCheck, Search, SearchCheck, Sparkles, Split, SquareFunction, SquareTerminal, Stamp, TableProperties, Tags, Upload, UserCheck, Webhook, Sheet, FileSpreadsheet, Table, type LucideIcon } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 import type { NodeTypeDto, WorkflowIssueDto } from '@/lib/api/generated'
@@ -30,6 +30,10 @@ export const NODE_ICONS: Record<string, LucideIcon> = {
   'file-upload': Upload,
   'sftp-folder': FolderInput,
   'ftps-folder': FolderInput,
+  'sharepoint-folder': FolderInput,
+  'azure-blob-folder': FolderInput,
+  's3-folder': FolderInput,
+  'sharepoint-list': ListPlus,
   'email-inbox': Inbox,
   'database-query': DatabaseZap,
   'query-database': TableProperties,
@@ -37,6 +41,9 @@ export const NODE_ICONS: Record<string, LucideIcon> = {
   'call-procedure': SquareFunction,
   'run-command': SquareTerminal,
   'fetch-api': CloudDownload,
+  'get-sharepoint-file': FileDown,
+  'get-azure-blob-file': FileDown,
+  'get-s3-file': FileDown,
   'call-soap': FileCode2,
   'send-sms': MessageSquareText,
   'form-submission': ClipboardList,
@@ -221,6 +228,12 @@ export function NodeCard({ data, selected }: NodeProps<VersoFlowNode>) {
       )}
       {node.type === 'fetch-api' && (
         <div className="truncate px-2.5 pb-1.5 font-mono text-[11px] text-ink-3">{fetchSummary(node.config)}</div>
+      )}
+      {(node.type === 'get-sharepoint-file' || node.type === 'get-azure-blob-file' || node.type === 'get-s3-file') && (
+        <div className="truncate px-2.5 pb-1.5 font-mono text-[11px] text-ink-3">file: {typeof node.config.path === 'string' && node.config.path.trim() ? node.config.path.trim() : '(no path)'}</div>
+      )}
+      {node.type === 'sharepoint-list' && (
+        <div className="truncate px-2.5 pb-1.5 font-mono text-[11px] text-ink-3">list: {typeof node.config.list === 'string' && node.config.list.trim() ? node.config.list.trim() : '(no list)'}</div>
       )}
       {node.type === 'call-soap' && (
         <div className="flex items-center gap-1.5 px-2.5 pb-1.5">

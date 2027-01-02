@@ -535,6 +535,12 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
             {
                 string Text(string name) => n.Config.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()!.Trim() : "";
                 var source = Executions.LookupEnrichStep.Source(n.Config);
+                if (source == Executions.LookupEnrichStep.SourceSharePoint)
+                {
+                    var s = SharePoint.SharePointLookupSettings.Parse(n.Config);
+                    return new { nodeId = n.Id, source, connection = s.Connection, site = s.Site, list = s.List, matchColumn = s.MatchColumn, columns = s.ColumnList };
+                }
+
                 return source == Executions.LookupEnrichStep.SourceDatabase
                     ? (object)new
                     {
@@ -832,6 +838,60 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 : null)
             .OfType<object>()
             .ToList();
+        // SharePoint folder and list inputs and Get SharePoint file steps (ADR 0097): what a workflow reads, through which connection, and what it does with old and changed files.
+        var sharePointReads = parsed.Nodes.Where(n => n.Type == NodeCatalog.SharePointFolder)
+            .Select(n => (Node: n, Settings: SharePoint.SharePointInputSettings.Parse(n.Config)))
+            .Select(s => (object)new
+            {
+                nodeId = s.Node.Id, connection = s.Settings.Connection, site = s.Settings.Site, library = s.Settings.Library, folder = s.Settings.Folder,
+                pattern = s.Settings.Pattern, accept = s.Settings.Accept, runExisting = s.Settings.RunExisting, runChanged = s.Settings.RunChanged,
+            })
+            .Concat(parsed.Nodes.Where(n => n.Type == NodeCatalog.GetSharePointFile) // the files its Get SharePoint file steps fetch: the path template, never a value
+                .Select(n => (Node: n, Settings: SharePoint.SharePointFileSettings.Parse(n.Config)))
+                .Select(s => (object)new
+                {
+                    nodeId = s.Node.Id, connection = s.Settings.Connection, site = s.Settings.Site, library = s.Settings.Library, path = s.Settings.Path,
+                    accept = s.Settings.Accept, maxSize = s.Settings.MaxSize,
+                }))
+            .Concat(parsed.Nodes.Where(n => n.Type == NodeCatalog.SharePointList)
+                .Select(n => (Node: n, Settings: SharePoint.SharePointListSettings.Parse(n.Config)))
+                .Select(s => (object)new
+                {
+                    nodeId = s.Node.Id, connection = s.Settings.Connection, site = s.Settings.Site, list = s.Settings.List,
+                    columns = SharePoint.SharePointListRules.ParseColumns(s.Settings.Columns).Columns, filter = SharePoint.SharePointListRules.Filter(s.Settings.Conditions),
+                    runExisting = s.Settings.RunExisting, cron = s.Settings.Cron, tz = s.Settings.TimeZone,
+                }))
+            .ToList();
+        // Azure Blob inputs and Get Azure Blob file steps (ADR 0098): which folder a workflow reads, through which connection, and what it does with old and replaced files.
+        var azureBlobReads = parsed.Nodes.Where(n => n.Type == NodeCatalog.AzureBlobFolder)
+            .Select(n => (Node: n, Settings: AzureBlob.AzureBlobInputSettings.Parse(n.Config)))
+            .Select(s => (object)new
+            {
+                nodeId = s.Node.Id, connection = s.Settings.Connection, container = s.Settings.Container, folder = s.Settings.Folder, subfolders = s.Settings.Subfolders,
+                pattern = s.Settings.Pattern, accept = s.Settings.Accept, runExisting = s.Settings.RunExisting, runChanged = s.Settings.RunChanged,
+            })
+            .Concat(parsed.Nodes.Where(n => n.Type == NodeCatalog.GetAzureBlobFile) // the path template, never a value
+                .Select(n => (Node: n, Settings: AzureBlob.AzureBlobFileSettings.Parse(n.Config)))
+                .Select(s => (object)new
+                {
+                    nodeId = s.Node.Id, connection = s.Settings.Connection, container = s.Settings.Container, path = s.Settings.Path, accept = s.Settings.Accept, maxSize = s.Settings.MaxSize,
+                }))
+            .ToList();
+        // Amazon S3 inputs and Get S3 file steps (ADR 0099): which folder a workflow reads, through which connection, and what it does with old and replaced files.
+        var s3Reads = parsed.Nodes.Where(n => n.Type == NodeCatalog.S3Folder)
+            .Select(n => (Node: n, Settings: S3.S3InputSettings.Parse(n.Config)))
+            .Select(s => (object)new
+            {
+                nodeId = s.Node.Id, connection = s.Settings.Connection, bucket = s.Settings.Container, folder = s.Settings.Folder, subfolders = s.Settings.Subfolders,
+                pattern = s.Settings.Pattern, accept = s.Settings.Accept, runExisting = s.Settings.RunExisting, runChanged = s.Settings.RunChanged,
+            })
+            .Concat(parsed.Nodes.Where(n => n.Type == NodeCatalog.GetS3File) // the path template, never a value
+                .Select(n => (Node: n, Settings: S3.S3FileSettings.Parse(n.Config)))
+                .Select(s => (object)new
+                {
+                    nodeId = s.Node.Id, connection = s.Settings.Connection, bucket = s.Settings.Bucket, path = s.Settings.Path, accept = s.Settings.Accept, maxSize = s.Settings.MaxSize,
+                }))
+            .ToList();
         // Inputs that unpack archives (ADR 0072 and addendum 1): Folder / SFTP / FTPS inputs set to unpack, with their formats; File upload and Email inbox steps
         // that accept ZIP, 7Z or RAR, with the archive types they accept.
         var zipInputs = parsed.Nodes
@@ -1105,6 +1165,21 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (sftpReads.Count > 0)
         {
             details["sftpReads"] = sftpReads;
+        }
+
+        if (sharePointReads.Count > 0)
+        {
+            details["sharePointReads"] = sharePointReads;
+        }
+
+        if (azureBlobReads.Count > 0)
+        {
+            details["azureBlobReads"] = azureBlobReads;
+        }
+
+        if (s3Reads.Count > 0)
+        {
+            details["s3Reads"] = s3Reads;
         }
 
         if (ftpsReads.Count > 0)

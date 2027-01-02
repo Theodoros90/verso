@@ -332,6 +332,103 @@ internal sealed class FtpsWatchConfiguration : IEntityTypeConfiguration<FtpsWatc
     }
 }
 
+internal sealed class SharePointWatchConfiguration : IEntityTypeConfiguration<SharePointWatch>
+{
+    public void Configure(EntityTypeBuilder<SharePointWatch> builder)
+    {
+        // ADR 0097. The workflow id references another schema by value, no foreign key (plan section 3).
+        builder.ToTable("SharePointWatches", Schemas.Ingestion);
+        builder.HasKey(w => new { w.WorkflowId, w.NodeId }); // one row per input step (ADR 0095)
+        builder.Property(w => w.WorkflowId).ValueGeneratedNever();
+        builder.Property(w => w.WorkflowKey).HasMaxLength(100).IsRequired();
+        builder.Property(w => w.NodeId).HasMaxLength(64);
+        builder.Property(w => w.ConnectionKey).HasMaxLength(64).IsRequired();
+        builder.Property(w => w.SourceKey).HasMaxLength(64).IsFixedLength().IsUnicode(false);
+        builder.Property(w => w.Schedule).HasMaxLength(SharePointWatch.MaxScheduleLength);
+        builder.Property(w => w.LastCode).HasMaxLength(64);
+    }
+}
+
+internal sealed class SharePointItemConfiguration : IEntityTypeConfiguration<SharePointItem>
+{
+    public void Configure(EntityTypeBuilder<SharePointItem> builder)
+    {
+        // ADR 0097. The key makes a second run of one file impossible: the row is saved with the run. The version is a concurrency token, so two Workers
+        // can't both start a run for the same change.
+        builder.ToTable("SharePointItems", Schemas.Ingestion);
+        builder.HasKey(i => new { i.WorkflowId, i.NodeId, i.ItemKey });
+        builder.Property(i => i.WorkflowId).ValueGeneratedNever();
+        builder.Property(i => i.NodeId).HasMaxLength(64);
+        builder.Property(i => i.ItemKey).HasMaxLength(64).IsFixedLength().IsUnicode(false);
+        builder.Property(i => i.Version).HasMaxLength(64).IsFixedLength().IsUnicode(false).IsConcurrencyToken().IsRequired();
+        builder.Property(i => i.State).HasConversion<string>().HasMaxLength(16).IsUnicode(false).IsRequired();
+    }
+}
+
+internal sealed class AzureBlobWatchConfiguration : IEntityTypeConfiguration<AzureBlobWatch>
+{
+    public void Configure(EntityTypeBuilder<AzureBlobWatch> builder)
+    {
+        // ADR 0098. The workflow id references another schema by value, no foreign key (plan section 3).
+        builder.ToTable("AzureBlobWatches", Schemas.Ingestion);
+        builder.HasKey(w => new { w.WorkflowId, w.NodeId }); // one row per input step (ADR 0095)
+        builder.Property(w => w.WorkflowId).ValueGeneratedNever();
+        builder.Property(w => w.WorkflowKey).HasMaxLength(100).IsRequired();
+        builder.Property(w => w.NodeId).HasMaxLength(64);
+        builder.Property(w => w.ConnectionKey).HasMaxLength(64).IsRequired();
+        builder.Property(w => w.SourceKey).HasMaxLength(64).IsFixedLength().IsUnicode(false);
+        builder.Property(w => w.LastCode).HasMaxLength(64);
+    }
+}
+
+internal sealed class AzureBlobItemConfiguration : IEntityTypeConfiguration<AzureBlobItem>
+{
+    public void Configure(EntityTypeBuilder<AzureBlobItem> builder)
+    {
+        // ADR 0098. The key makes a second run of one file impossible: the row is saved with the run. The version is a concurrency token, so two Workers
+        // can't both start a run for the same change.
+        builder.ToTable("AzureBlobItems", Schemas.Ingestion);
+        builder.HasKey(i => new { i.WorkflowId, i.NodeId, i.ItemKey });
+        builder.Property(i => i.WorkflowId).ValueGeneratedNever();
+        builder.Property(i => i.NodeId).HasMaxLength(64);
+        builder.Property(i => i.ItemKey).HasMaxLength(64).IsFixedLength().IsUnicode(false);
+        builder.Property(i => i.Version).HasMaxLength(64).IsFixedLength().IsUnicode(false).IsConcurrencyToken().IsRequired();
+        builder.Property(i => i.State).HasConversion<string>().HasMaxLength(16).IsUnicode(false).IsRequired();
+    }
+}
+
+internal sealed class S3WatchConfiguration : IEntityTypeConfiguration<S3Watch>
+{
+    public void Configure(EntityTypeBuilder<S3Watch> builder)
+    {
+        // ADR 0099. The workflow id references another schema by value, no foreign key (plan section 3).
+        builder.ToTable("S3Watches", Schemas.Ingestion);
+        builder.HasKey(w => new { w.WorkflowId, w.NodeId }); // one row per input step (ADR 0095)
+        builder.Property(w => w.WorkflowId).ValueGeneratedNever();
+        builder.Property(w => w.WorkflowKey).HasMaxLength(100).IsRequired();
+        builder.Property(w => w.NodeId).HasMaxLength(64);
+        builder.Property(w => w.ConnectionKey).HasMaxLength(64).IsRequired();
+        builder.Property(w => w.SourceKey).HasMaxLength(64).IsFixedLength().IsUnicode(false);
+        builder.Property(w => w.LastCode).HasMaxLength(64);
+    }
+}
+
+internal sealed class S3ItemConfiguration : IEntityTypeConfiguration<S3Item>
+{
+    public void Configure(EntityTypeBuilder<S3Item> builder)
+    {
+        // ADR 0099. The key makes a second run of one file impossible: the row is saved with the run. The version is a concurrency token, so two Workers
+        // can't both start a run for the same change.
+        builder.ToTable("S3Items", Schemas.Ingestion);
+        builder.HasKey(i => new { i.WorkflowId, i.NodeId, i.ItemKey });
+        builder.Property(i => i.WorkflowId).ValueGeneratedNever();
+        builder.Property(i => i.NodeId).HasMaxLength(64);
+        builder.Property(i => i.ItemKey).HasMaxLength(64).IsFixedLength().IsUnicode(false);
+        builder.Property(i => i.Version).HasMaxLength(64).IsFixedLength().IsUnicode(false).IsConcurrencyToken().IsRequired();
+        builder.Property(i => i.State).HasConversion<string>().HasMaxLength(16).IsUnicode(false).IsRequired();
+    }
+}
+
 internal sealed class FormRequestConfiguration : IEntityTypeConfiguration<FormRequest>
 {
     public void Configure(EntityTypeBuilder<FormRequest> builder)

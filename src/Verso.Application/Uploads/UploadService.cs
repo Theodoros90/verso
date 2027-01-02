@@ -41,7 +41,7 @@ public sealed partial class UploadService(
     }
 
     /// <summary>The payload keeps the text as it is (no <c><</c> for every <c>&lt;</c>), so an XML file is not inflated past the data limit.</summary>
-    private static readonly JsonSerializerOptions PayloadJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    internal static readonly JsonSerializerOptions PayloadJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     private static readonly UTF8Encoding Utf8 = new(false, false);
 
@@ -529,7 +529,7 @@ public sealed partial class UploadService(
     /// A file of more than 3 bytes per allowed character cannot fit (a UTF-8 character is at most 3 bytes per UTF-16 character),
     /// so its text is never decoded: a 25 MB CSV costs no extra memory here.
     /// </summary>
-    internal static JsonDocument Payload(Upload upload, byte[] content, UploadType type, JsonObject? zip = null)
+    internal static JsonDocument Payload(Upload upload, byte[] content, UploadType type, JsonObject? zip = null, (string Key, JsonObject Data)? source = null)
     {
         ArgumentNullException.ThrowIfNull(upload);
         ArgumentNullException.ThrowIfNull(content);
@@ -543,52 +543,65 @@ public sealed partial class UploadService(
             ["sha256"] = upload.Sha256,
         };
 
-        if (type.Extension == Ingestion.ExcelWorkbook.Extension && Ingestion.ExcelWorkbook.ToCsv(content).Csv is { } csv)
+        if (ContentFields(content, type) is { } text)
         {
-            // ADR 0063: the first sheet as CSV text, for a Parse step, when it fits the data limit (as for a CSV file).
-            var withSheet = WithZip(new JsonObject { ["upload"] = reference.DeepClone(), ["content"] = csv }, zip).ToJsonString(PayloadJson);
-            if (withSheet.Length <= ExecutionService.MaxDataChars)
+            var payload = new JsonObject { ["upload"] = reference.DeepClone() };
+            foreach (var (name, value) in text)
             {
-                return JsonDocument.Parse(withSheet);
-            }
-        }
-        else if (Ingestion.FlatTextFile.IsFlatName(type.Extension) && content.LongLength <= 3L * ExecutionService.MaxDataChars)
-        {
-            // ADR 0069: a .txt / .dat file untrimmed, as text when it is UTF-8, else as base64, with a marker saying which.
-            if (Ingestion.FlatTextFile.Fields(content) is { } fields)
-            {
-                fields["upload"] = reference.DeepClone();
-                var withFlat = WithZip(fields, zip).ToJsonString(PayloadJson);
-                if (withFlat.Length <= ExecutionService.MaxDataChars)
-                {
-                    return JsonDocument.Parse(withFlat);
-                }
-            }
-        }
-        else if (type.IsText && content.LongLength <= 3L * ExecutionService.MaxDataChars)
-        {
-            var bytes = content.AsSpan();
-            if (bytes.StartsWith<byte>([0xEF, 0xBB, 0xBF]))
-            {
-                bytes = bytes[3..];
+                payload[name] = value?.DeepClone();
             }
 
-            var withText = WithZip(new JsonObject { ["upload"] = reference.DeepClone(), ["content"] = Utf8.GetString(bytes).Trim() }, zip).ToJsonString(PayloadJson);
+            var withText = WithSource(payload, zip, source).ToJsonString(PayloadJson);
             if (withText.Length <= ExecutionService.MaxDataChars)
             {
                 return JsonDocument.Parse(withText);
             }
         }
 
-        return JsonDocument.Parse(WithZip(new JsonObject { ["upload"] = reference }, zip).ToJsonString(PayloadJson));
+        return JsonDocument.Parse(WithSource(new JsonObject { ["upload"] = reference }, zip, source).ToJsonString(PayloadJson));
     }
 
-    /// <summary>Adds <c>zip: { name, entry, number, of }</c> for a file of an uploaded ZIP (ADR 0072).</summary>
-    private static JsonObject WithZip(JsonObject payload, JsonObject? zip)
+    /// <summary>
+    /// The text of a file for a Parse step: <c>content</c>, for a .txt / .dat file (ADR 0069) also <c>contentEncoding</c>. XML, CSV and JSON are UTF-8 without
+    /// byte-order mark, trimmed; an Excel workbook gives its first sheet as CSV text (ADR 0063). Null for other files and for one too long for the data limit.
+    /// </summary>
+    internal static JsonObject? ContentFields(byte[] content, UploadType type)
+    {
+        if (type.Extension == Ingestion.ExcelWorkbook.Extension)
+        {
+            return Ingestion.ExcelWorkbook.ToCsv(content).Csv is { } csv ? new JsonObject { ["content"] = csv } : null;
+        }
+
+        if (content.LongLength > 3L * ExecutionService.MaxDataChars)
+        {
+            return null;
+        }
+
+        if (Ingestion.FlatTextFile.IsFlatName(type.Extension))
+        {
+            return Ingestion.FlatTextFile.Fields(content);
+        }
+
+        if (!type.IsText)
+        {
+            return null;
+        }
+
+        var bytes = content.AsSpan();
+        return new JsonObject { ["content"] = Utf8.GetString(bytes.StartsWith<byte>([0xEF, 0xBB, 0xBF]) ? bytes[3..] : bytes).Trim() };
+    }
+
+    /// <summary>Adds <c>zip: { name, entry, number, of }</c> for a file of an uploaded ZIP (ADR 0072), or where a file was read from: <c>sharepoint: { … }</c> (ADR 0097), <c>azureBlob: { … }</c> (ADR 0098), <c>s3: { … }</c> (ADR 0099).</summary>
+    private static JsonObject WithSource(JsonObject payload, JsonObject? zip, (string Key, JsonObject Data)? source)
     {
         if (zip is not null)
         {
             payload[Ingestion.ZipInput.ReservedKey] = zip.DeepClone();
+        }
+
+        if (source is { } from)
+        {
+            payload[from.Key] = from.Data.DeepClone();
         }
 
         return payload;

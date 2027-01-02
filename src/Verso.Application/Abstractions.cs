@@ -31,6 +31,12 @@ public interface IVersoDbContext
     DbSet<Verso.Domain.Connections.SftpConnectionTest> SftpConnectionTests { get; }
     DbSet<Verso.Domain.Connections.FtpsConnection> FtpsConnections { get; }
     DbSet<Verso.Domain.Connections.FtpsConnectionTest> FtpsConnectionTests { get; }
+    DbSet<Verso.Domain.Connections.SharePointConnection> SharePointConnections { get; }
+    DbSet<Verso.Domain.Connections.SharePointConnectionTest> SharePointConnectionTests { get; }
+    DbSet<Verso.Domain.Connections.AzureBlobConnection> AzureBlobConnections { get; }
+    DbSet<Verso.Domain.Connections.AzureBlobConnectionTest> AzureBlobConnectionTests { get; }
+    DbSet<Verso.Domain.Connections.S3Connection> S3Connections { get; }
+    DbSet<Verso.Domain.Connections.S3ConnectionTest> S3ConnectionTests { get; }
     DbSet<Verso.Domain.Connections.PrinterConnection> PrinterConnections { get; }
     DbSet<Verso.Domain.Connections.PrinterConnectionTest> PrinterConnectionTests { get; }
     DbSet<Verso.Domain.Connections.SignatureConnection> SignatureConnections { get; }
@@ -65,6 +71,12 @@ public interface IVersoDbContext
     DbSet<MailboxWatch> MailboxWatches { get; }
     DbSet<SftpWatch> SftpWatches { get; }
     DbSet<FtpsWatch> FtpsWatches { get; }
+    DbSet<SharePointWatch> SharePointWatches { get; }
+    DbSet<SharePointItem> SharePointItems { get; }
+    DbSet<AzureBlobWatch> AzureBlobWatches { get; }
+    DbSet<AzureBlobItem> AzureBlobItems { get; }
+    DbSet<S3Watch> S3Watches { get; }
+    DbSet<S3Item> S3Items { get; }
     DbSet<DatabaseWatch> DatabaseWatches { get; }
     DbSet<ErpWatch> ErpWatches { get; }
     DbSet<ScheduleWatch> ScheduleWatches { get; }

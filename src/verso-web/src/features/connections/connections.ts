@@ -11,7 +11,7 @@ export const CONNECTION_GROUPS = [
 export type ConnectionGroup = (typeof CONNECTION_GROUPS)[number]['name']
 export type ConnectionHealth = 'ok' | 'warn' | 'err'
 
-export const AUTH_METHODS = ['OAuth 2.0 client credentials', 'API key', 'Bearer token', 'Mutual TLS', 'Managed identity', 'SSH key', 'SMTP credentials', 'Database login', 'HTTP API', 'SMS (Brevo)', 'Mailbox (Email inbox)', 'SFTP (SSH)', 'FTPS (FTP over TLS)', 'Printer (IPP)', 'E-signature (DocuSign)', 'AI provider', 'Certificate'] as const
+export const AUTH_METHODS = ['OAuth 2.0 client credentials', 'API key', 'Bearer token', 'Mutual TLS', 'Managed identity', 'SSH key', 'SMTP credentials', 'Database login', 'HTTP API', 'SMS (Brevo)', 'Mailbox (Email inbox)', 'SFTP (SSH)', 'FTPS (FTP over TLS)', 'SharePoint Online', 'Azure Blob Storage', 'Amazon S3', 'Printer (IPP)', 'E-signature (DocuSign)', 'AI provider', 'Certificate'] as const
 
 
 export interface Connection {

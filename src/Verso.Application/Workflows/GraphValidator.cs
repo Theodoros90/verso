@@ -358,6 +358,11 @@ public static class GraphValidator
                 issues.Add(new(Error, "config.invalid", sourceProblem, NodeId: node.Id, Field: "source"));
             }
 
+            if (type.Type is NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiPrompt && FetchedSourceProblem(definition, node) is { } fileProblem)
+            {
+                issues.Add(new(Error, "config.invalid", fileProblem.Message, NodeId: node.Id, Field: fileProblem.Field));
+            }
+
             if (type.Type == NodeCatalog.AiExtract && PictureReviewProblem(definition, node) is { } pictureProblem)
             {
                 issues.Add(new(Error, "extract.review_required", pictureProblem, NodeId: node.Id, Port: "needs-review"));
@@ -671,12 +676,14 @@ public static class GraphValidator
 
         var (needed, name) = Setting(node.Config, "source") switch
         {
-            Executions.ExtractFieldsStep.SourceUpload => (NodeCatalog.FileUpload, "File upload"),
+            Executions.ExtractFieldsStep.SourceUpload => (NodeCatalog.FileUpload, "File upload (or SharePoint folder, Azure Blob Storage or Amazon S3)"),
             Executions.ExtractFieldsStep.SourceAttachment => (NodeCatalog.EmailInbox, "Email inbox (or Form submission with a file field)"),
             _ => ("", ""),
         };
         // ADR 0070: a form with a file field gives received files too, read by the same number as email attachments.
+        // ADR 0097, ADR 0098, ADR 0099: a file read from SharePoint, Azure Blob Storage or Amazon S3 is the run's uploaded file.
         bool Gives(WorkflowNode input) => input.Type == needed
+            || (needed == NodeCatalog.FileUpload && NodeCatalog.GivesUploadedFile(input.Type))
             || (needed == NodeCatalog.EmailInbox && input.Type == NodeCatalog.FormSubmission
                 && Executions.FormSubmissionStep.Fields(input.Config).Any(f => f.Type == Executions.FormSubmissionStep.File));
         if (needed.Length == 0 || leading.All(Gives))
@@ -690,6 +697,30 @@ public static class GraphValidator
         return inputs.Count == 1
             ? $"{what} needs a workflow that starts with a{(needed == NodeCatalog.EmailInbox ? "n" : "")} {name} step. {instead}, or change the trigger."
             : $"{what} comes only from a{(needed == NodeCatalog.EmailInbox ? "n" : "")} {name} input, but runs from {string.Join(", ", other)} also reach this step. Give each input its own path, or {instead.ToLowerInvariant()}.";
+    }
+
+    /// <summary>
+    /// An AI step that reads a file fetched during the run (ADR 0097, ADR 0098, ADR 0099) names the result of a step of that kind whose 'Found' output leads to it. Null
+    /// when it does, or when it reads something else.
+    /// </summary>
+    private static (string Field, string Message)? FetchedSourceProblem(ParsedDefinition definition, WorkflowNode node)
+    {
+        if (Executions.ExtractFieldsStep.FetchedBy(Setting(node.Config, "source")) is not { } by)
+        {
+            return null;
+        }
+
+        var name = Setting(node.Config, by.Setting);
+        if (name.Length == 0)
+        {
+            return (by.Setting, $"Enter the result name of the {by.StepName} step whose file this step reads.");
+        }
+
+        var known = definition.Edges.Where(e => definition.Nodes.Any(n => n.Id == e.Source) && definition.Nodes.Any(n => n.Id == e.Target)).ToList();
+        return definition.Nodes.Any(n => n.Type == by.NodeType && Setting(n.Config, "resultName") == name
+                && LoopAnalysis.Reach(n.Id, known.Where(e => e.Source != n.Id || e.SourcePort == Executions.FetchFileStep.Found).ToList(), _ => false).Contains(node.Id))
+            ? null
+            : (by.Setting, $"No {by.StepName} step with the result name '{name}' leads to this step through its 'Found' output.");
     }
 
     /// <summary>
@@ -929,6 +960,8 @@ public static class GraphValidator
         (NodeCatalog.CreateFormLink, "failed") => "A carried value the data doesn't have will end the run as Rejected.",
         (NodeCatalog.EmailInbox, "failed") => "An email without an accepted attachment (when one is required) will end its run as Rejected.",
         (NodeCatalog.SendSms, "failed") => "Data that can't make a valid message (a missing value, an invalid number or a country that isn't allowed) will end the run as Rejected.",
+        (NodeCatalog.GetSharePointFile or NodeCatalog.GetAzureBlobFile or NodeCatalog.GetS3File, "failed") => "A path the data can't make, or a file of the wrong type or size, will end the run as Rejected.",
+        (NodeCatalog.GetSharePointFile or NodeCatalog.GetAzureBlobFile or NodeCatalog.GetS3File, "not-found") => "When there is no file at the path, the run ends here.",
         (NodeCatalog.FetchApi, "not-found") => "A request that finds nothing (HTTP 404, an empty answer or a JSON null) ends the run here.",
         (NodeCatalog.QueryDatabase, "not-found") => "A query that finds no row ends the run here.",
         (NodeCatalog.RunCommand, "failed") => "Data that can't run the command (for example a missing value for a parameter) will end the run as Rejected.",
@@ -1208,6 +1241,63 @@ public static class GraphValidator
 
                 break;
 
+            case NodeCatalog.SharePointFolder:
+                // ADR 0097. The schema reports what is missing; whether the connection exists and lists the site is checked by the Worker.
+                foreach (var (field, message) in SharePoint.SharePointInputSettings.Parse(c).Problems())
+                {
+                    yield return new(Error, "config.invalid", message, NodeId: node.Id, Field: field);
+                }
+
+                if (RemotePollProblem(node, SharePoint.SharePointInputSettings.MinCustomPollMs) is { } sharePointPoll)
+                {
+                    yield return sharePointPoll;
+                }
+
+                break;
+
+            case NodeCatalog.AzureBlobFolder:
+                // ADR 0098. The schema reports what is missing; whether the connection exists and lists the container is checked by the Worker.
+                foreach (var (field, message) in AzureBlob.AzureBlobInputSettings.Parse(c).Problems())
+                {
+                    yield return new(Error, "config.invalid", message, NodeId: node.Id, Field: field);
+                }
+
+                if (RemotePollProblem(node, AzureBlob.AzureBlobInputSettings.MinCustomPollMs) is { } azureBlobPoll)
+                {
+                    yield return azureBlobPoll;
+                }
+
+                break;
+
+            case NodeCatalog.S3Folder:
+                // ADR 0099. The schema reports what is missing; whether the connection exists and lists the bucket is checked by the Worker.
+                foreach (var (field, message) in S3.S3InputSettings.Parse(c).Problems())
+                {
+                    yield return new(Error, "config.invalid", message, NodeId: node.Id, Field: field);
+                }
+
+                if (RemotePollProblem(node, S3.S3InputSettings.MinCustomPollMs) is { } s3Poll)
+                {
+                    yield return s3Poll;
+                }
+
+                break;
+
+            case NodeCatalog.SharePointList:
+                // ADR 0097, stage 3. The schema reports what is missing; the connection, site, list and columns are checked by the Worker.
+                var listInput = SharePoint.SharePointListSettings.Parse(c);
+                foreach (var (field, message) in listInput.Problems())
+                {
+                    yield return new(Error, "config.invalid", message, NodeId: node.Id, Field: field);
+                }
+
+                if (listInput.Cron.Length > 0 && CronProblem(node, listInput.Cron, listInput.TimeZone) is { } listSchedule)
+                {
+                    yield return listSchedule;
+                }
+
+                break;
+
             case NodeCatalog.EmailInbox:
                 var mailAccept = c.TryGetProperty("accept", out var mailAcceptElement) && mailAcceptElement.ValueKind == JsonValueKind.String ? mailAcceptElement.GetString()! : "";
                 if (mailAccept.Trim().Length > 0 && Uploads.UploadRules.ValidateAccept(mailAccept) is { } mailAcceptProblem)
@@ -1418,6 +1508,25 @@ public static class GraphValidator
                 if (Executions.ApiFetchStep.ParseQuery(fetchQuery).Problem is { } queryProblem)
                 {
                     yield return new(Error, "config.invalid", queryProblem, NodeId: node.Id, Field: "query");
+                }
+
+                break;
+
+            case NodeCatalog.GetSharePointFile or NodeCatalog.GetAzureBlobFile or NodeCatalog.GetS3File:
+                // ADR 0097, ADR 0098, ADR 0099. Whether the connection exists, allows reading and lists the site, container or bucket is checked by the Worker.
+                if (Setting(c, "resultName") == "iteration")
+                {
+                    yield return new(Error, "config.invalid", "'iteration' is reserved for For each loops; choose another result name.", NodeId: node.Id, Field: "resultName");
+                }
+
+                foreach (var (field, message) in node.Type switch
+                {
+                    NodeCatalog.GetAzureBlobFile => AzureBlob.AzureBlobFileSettings.Parse(c).Problems(),
+                    NodeCatalog.GetS3File => S3.S3FileSettings.Parse(c).Problems(),
+                    _ => SharePoint.SharePointFileSettings.Parse(c).Problems(),
+                })
+                {
+                    yield return new(Error, "config.invalid", message, NodeId: node.Id, Field: field);
                 }
 
                 break;
@@ -1917,11 +2026,11 @@ public static class GraphValidator
     /// The connection key shape and the ranges are checked by the schema; whether the connection exists is not checked here (like the Query database step).
     /// </summary>
     /// <summary>An SFTP or FTPS folder input set to a custom check interval needs its milliseconds, as the Folder input does.</summary>
-    private static WorkflowIssueDto? RemotePollProblem(WorkflowNode node) =>
+    private static WorkflowIssueDto? RemotePollProblem(WorkflowNode node, int minimum = Sftp.SftpInputSettings.MinCustomPollMs) =>
         node.Config.ValueKind == JsonValueKind.Object
         && node.Config.TryGetProperty("poll", out var poll) && poll.ValueKind == JsonValueKind.String && poll.GetString() == Ingestion.FolderPaths.CustomInterval
         && !(node.Config.TryGetProperty("pollMs", out var ms) && ms.ValueKind == JsonValueKind.Number)
-            ? new(Error, "config.required", $"Type the check interval in milliseconds ({Sftp.SftpInputSettings.MinCustomPollMs} to {Ingestion.FolderPaths.MaxCustomIntervalMs}).", NodeId: node.Id, Field: "pollMs")
+            ? new(Error, "config.required", $"Type the check interval in milliseconds ({minimum} to {Ingestion.FolderPaths.MaxCustomIntervalMs}).", NodeId: node.Id, Field: "pollMs")
             : null;
 
     private static IEnumerable<WorkflowIssueDto> DatabaseInputRules(WorkflowNode node)
@@ -2050,7 +2159,8 @@ public static class GraphValidator
                 NodeId: join.Id);
         }
 
-        if (a.Any(n => NodeCatalog.ProducesDocument(n.Type)) && b.Any(n => NodeCatalog.ProducesDocument(n.Type)))
+        static bool Document(WorkflowNode n) => NodeCatalog.ProducesDocument(n.Type) || EmailFileRules.FetchesPdf(n);
+        if (a.Any(Document) && b.Any(Document))
         {
             yield return new(Warning, "join.two_documents",
                 "Both paths generate a document. Only Branch B's document continues after the join; archive or send Branch A's on its own path.",
@@ -2074,7 +2184,7 @@ public static class GraphValidator
 
         var paths = node.Type switch
         {
-            NodeCatalog.QueryDatabase or NodeCatalog.RunCommand or NodeCatalog.FetchApi or NodeCatalog.CallSoap or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiDraft or NodeCatalog.AiPrompt or NodeCatalog.AiCheck or NodeCatalog.RedactData => [Setting(c, "resultName")],
+            NodeCatalog.QueryDatabase or NodeCatalog.RunCommand or NodeCatalog.FetchApi or NodeCatalog.GetSharePointFile or NodeCatalog.GetAzureBlobFile or NodeCatalog.GetS3File or NodeCatalog.CallSoap or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiDraft or NodeCatalog.AiPrompt or NodeCatalog.AiCheck or NodeCatalog.RedactData => [Setting(c, "resultName")],
             NodeCatalog.WaitEvent when Executions.WaitEventStep.Mode(c) == Executions.WaitEventStep.ModeReal =>
                 [Setting(c, "resultName") is { Length: > 0 } r ? r : Executions.WaitEventStep.DefaultResultName],
             NodeCatalog.LookupEnrich when Executions.LookupEnrichStep.Source(c) != Executions.LookupEnrichStep.SourceNone => [Setting(c, "destination")],
@@ -2161,6 +2271,14 @@ public static class GraphValidator
                 else if (Executions.ApiPathTemplate.Validate(path) is { } pathProblem)
                 {
                     yield return Issue("path", pathProblem);
+                }
+
+                break;
+
+            case Executions.LookupEnrichStep.SourceSharePoint:
+                foreach (var (field, message) in SharePoint.SharePointLookupSettings.Parse(c).Problems())
+                {
+                    yield return Issue(field, message);
                 }
 
                 break;

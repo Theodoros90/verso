@@ -229,6 +229,27 @@ describe('Execution detail', () => {
     expect(screen.queryByRole('button', { name: /Retry/ })).not.toBeInTheDocument()
   })
 
+  it.each([
+    ['get-sharepoint-file', 'SharePoint'],
+    ['get-azure-blob-file', 'Azure Blob Storage'],
+    ['s3-folder', 'Amazon S3'],
+    ['get-s3-file', 'Amazon S3'],
+  ])('names the file a %s step brought in', async (type, from) => {
+    stubApi(
+      execution('Succeeded', [
+        step('get', type, 'Succeeded', {
+          title: 'Get contract',
+          outputPort: 'found',
+          result: { fileName: 'contract.pdf', contentType: 'application/pdf', size: 2048, sha256: 'b'.repeat(64) } as never,
+        }),
+      ]),
+      [],
+    )
+    open()
+
+    expect((await screen.findByText(new RegExp(`File from ${from}:`))).textContent).toBe(`File from ${from}: contract.pdf (2.0 KB)`)
+  })
+
   it('names the uploaded file and its size on a File upload step, and nothing else of the result', async () => {
     stubApi(
       execution('Succeeded', [
