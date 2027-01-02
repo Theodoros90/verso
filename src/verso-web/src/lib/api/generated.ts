@@ -1101,6 +1101,46 @@ export interface RequestTemplateTextRequest {
   fields: TemplateTextFieldDto[] | null
 }
 
+export interface S3BucketResultDto {
+  bucket: string
+  ok: boolean
+  code: string | null
+  message: string | null
+}
+
+export interface S3ConnectionDto {
+  id: string
+  key: string
+  name: string
+  accessKeyId: string
+  region: string
+  buckets: string[]
+  timeoutSeconds: number
+  isActive: boolean
+  hasSecretAccessKey: boolean
+  allowReading: boolean
+  updatedAt: string
+  updatedBy: string
+}
+
+export interface S3ConnectionOptionDto {
+  key: string
+  name: string
+  allowsReading: boolean
+  buckets: string[]
+}
+
+export interface S3ConnectionTestDto {
+  id: string
+  connectionKey: string
+  status: string
+  code: string | null
+  message: string | null
+  buckets: S3BucketResultDto[]
+  requestedAt: string
+  completedAt: string | null
+}
+
 export interface SaveAiConnectionRequest {
   key: string | null
   name: string | null
@@ -1266,6 +1306,18 @@ export interface SavePrinterConnectionRequest {
   password: string | null
   clearPassword: boolean | null
   allowPrinting: boolean | null
+}
+
+export interface SaveS3ConnectionRequest {
+  key: string | null
+  name: string | null
+  accessKeyId: string | null
+  region: string | null
+  buckets: string[] | null
+  timeoutSeconds: number | null
+  secretAccessKey: string | null
+  clearSecretAccessKey: boolean | null
+  allowReading: boolean | null
 }
 
 export interface SaveSftpConnectionRequest {

@@ -134,6 +134,8 @@ public static partial class AiProviders
 
     public static bool IsAwsAccessKeyId(string value) => AwsAccessKeyId().IsMatch(value);
 
+    public static bool IsAwsRegion(string value) => AwsRegion().IsMatch(value);
+
     /// <summary>The root the request's path is added to. For the providers without a typed address the host comes from the location only.</summary>
     public static string BaseUrl(string provider, string address) => provider switch
     {

@@ -85,12 +85,31 @@ public static partial class ExtractFieldsStep
     public const string SourceSharePoint = "sharepoint";
     public const string SharePointFileSetting = "sharePointFile";
 
+    /// <summary>The file a Get Azure Blob file step fetched (ADR 0098), named by that step's result name in <c>azureBlobFile</c>.</summary>
+    public const string SourceAzureBlob = "azure-blob";
+    public const string AzureBlobFileSetting = "azureBlobFile";
+
+    /// <summary>The file a Get S3 file step fetched (ADR 0099), named by that step's result name in <c>s3File</c>.</summary>
+    public const string SourceS3 = "s3";
+    public const string S3FileSetting = "s3File";
+
+    /// <summary>For a source that is a file fetched earlier in the run: the step that fetches it, that step's name, and the setting that names its result. Null for the other sources.</summary>
+    internal static (string NodeType, string StepName, string Setting)? FetchedBy(string source) => source switch
+    {
+        SourceSharePoint => (Workflows.NodeCatalog.GetSharePointFile, "Get SharePoint file", SharePointFileSetting),
+        SourceAzureBlob => (Workflows.NodeCatalog.GetAzureBlobFile, "Get Azure Blob file", AzureBlobFileSetting),
+        SourceS3 => (Workflows.NodeCatalog.GetS3File, "Get S3 file", S3FileSetting),
+        _ => null,
+    };
+
     /// <summary>Where the document comes from: stored keys and labels.</summary>
     public static readonly IReadOnlyDictionary<string, string> Sources = new Dictionary<string, string>
     {
         [SourceUpload] = "The uploaded file",
         [SourceAttachment] = "An email attachment or form file",
         [SourceSharePoint] = "File from SharePoint",
+        [SourceAzureBlob] = "File from Azure Blob",
+        [SourceS3] = "File from Amazon S3",
     };
 
     public const string ReadingText = "text";

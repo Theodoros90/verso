@@ -373,7 +373,7 @@ public sealed partial class SharePointFolderPolling(
             ["library"] = settings.Library,
             ["folder"] = settings.Folder,
             ["name"] = file.Name,
-            ["modifiedAt"] = SharePointFileFetch.Time(file.Modified),
+            ["modifiedAt"] = FetchFileStep.Time(file.Modified),
         };
         Result<Submission> submitted;
         try

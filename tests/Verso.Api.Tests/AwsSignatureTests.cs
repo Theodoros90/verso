@@ -42,4 +42,39 @@ public sealed class AwsSignatureTests
         Assert.Equal(expected, Assert.Single(request.Headers.GetValues("Authorization")));
         Assert.Equal(Date, Assert.Single(request.Headers.GetValues("X-Amz-Date")));
     }
+
+    [Theory]
+    [InlineData("test.txt", "bytes=0-9", "f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41")] // S3's own examples: GET Object, not signed by Verso with a range
+    [InlineData("?max-keys=2&prefix=J", null, "34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7")] // GET Bucket (List Objects)
+    public void The_S3_examples_give_the_published_signatures(string address, string? range, string signature)
+    {
+        var date = "20130524T000000Z";
+        var empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        const string id = "AKIAIOSFODNN7EXAMPLE";
+        const string secret = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
+        if (range is not null)
+        {
+            Assert.EndsWith("Signature=" + signature, AwsSignature.Authorization(
+                "GET", "/" + address, "", [("host", "examplebucket.s3.amazonaws.com"), ("range", range), ("x-amz-content-sha256", empty), ("x-amz-date", date)], "", id, secret, "us-east-1", "s3", date), StringComparison.Ordinal);
+            return;
+        }
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://examplebucket.s3.amazonaws.com/" + address);
+        AwsSignature.SignS3Get(request, id, secret, "us-east-1", new DateTimeOffset(2013, 5, 24, 0, 0, 0, TimeSpan.Zero));
+        Assert.EndsWith("SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=" + signature, Assert.Single(request.Headers.GetValues("Authorization")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_S3_path_is_signed_as_it_is_sent_and_every_AWS_header_is_signed()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://loans.s3.eu-central-1.amazonaws.com/a%20b%2B.pdf");
+        request.Headers.Add("x-amz-checksum-mode", "ENABLED");
+        AwsSignature.SignS3Get(request, Id, Secret, "eu-central-1", new DateTimeOffset(2015, 8, 30, 12, 36, 0, TimeSpan.Zero));
+
+        var expected = AwsSignature.Authorization(
+            "GET", "/a%20b%2B.pdf", "",
+            [("host", "loans.s3.eu-central-1.amazonaws.com"), ("x-amz-checksum-mode", "ENABLED"), ("x-amz-content-sha256", Assert.Single(request.Headers.GetValues("x-amz-content-sha256"))), ("x-amz-date", Date)],
+            "", Id, Secret, "eu-central-1", "s3", Date);
+        Assert.Equal(expected, Assert.Single(request.Headers.GetValues("Authorization")));
+    }
 }

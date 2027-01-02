@@ -133,13 +133,19 @@ internal static class EmailFileRules
     }
 
     /// <summary>
-    /// A step after which the path has another current document. Not a Get SharePoint file step (ADR 0097): only a PDF it finds becomes the document, so the
+    /// A step after which the path has another current document. Not a step that fetches a file (ADR 0097, ADR 0098): only a PDF it finds becomes the document, so the
     /// earlier one may still be there.
     /// </summary>
     internal static bool MakesDocument(WorkflowNode node) => node.Type == NodeCatalog.GenerateEmail || (MakesOtherDocument(node) && !FetchesPdf(node));
 
-    /// <summary>A Get SharePoint file step that may find a PDF, which becomes the run's document.</summary>
-    internal static bool FetchesPdf(WorkflowNode node) => node.Type == NodeCatalog.GetSharePointFile && SharePoint.SharePointFileSettings.Parse(node.Config).MayBePdf;
+    /// <summary>A step that fetches a file and may find a PDF, which becomes the run's document.</summary>
+    internal static bool FetchesPdf(WorkflowNode node) => node.Type switch
+    {
+        NodeCatalog.GetSharePointFile => SharePoint.SharePointFileSettings.Parse(node.Config).MayBePdf,
+        NodeCatalog.GetAzureBlobFile => AzureBlob.AzureBlobFileSettings.Parse(node.Config).MayBePdf,
+        NodeCatalog.GetS3File => S3.S3FileSettings.Parse(node.Config).MayBePdf,
+        _ => false,
+    };
 
     /// <summary>A step that makes a document other than an HTML email: a Generate, Combine or Protect step, a real pack, a real signature (the signed PDF), or a fetched PDF.</summary>
     private static bool MakesOtherDocument(WorkflowNode node) =>

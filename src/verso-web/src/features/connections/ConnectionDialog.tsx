@@ -11,6 +11,7 @@ import { emailRelaysApi } from '@/lib/api/emailRelays'
 import { ftpsConnectionsApi } from '@/lib/api/ftpsConnections'
 import { sharePointConnectionsApi } from '@/lib/api/sharePointConnections'
 import { azureBlobConnectionsApi } from '@/lib/api/azureBlobConnections'
+import { s3ConnectionsApi } from '@/lib/api/s3Connections'
 import { mailboxConnectionsApi } from '@/lib/api/mailboxConnections'
 import { aiConnectionsApi } from '@/lib/api/aiConnections'
 import { printerConnectionsApi } from '@/lib/api/printerConnections'
@@ -24,6 +25,7 @@ import { API_AUTH, apiBody, apiErrorsOf, ApiFields, blankApi, validateApi, type 
 import { blankFtps, FTPS_AUTH, FtpsFields, ftpsBody, ftpsErrorsOf, validateFtps, type FtpsErrors } from './FtpsFields'
 import { blankSharePoint, SHAREPOINT_AUTH, sharePointBody, sharePointErrorsOf, SharePointFields, validateSharePoint, type SharePointErrors } from './SharePointFields'
 import { blankAzureBlob, AZURE_BLOB_AUTH, azureBlobBody, azureBlobErrorsOf, AzureBlobFields, validateAzureBlob, type AzureBlobErrors } from './AzureBlobFields'
+import { blankS3, S3_AUTH, s3Body, s3ErrorsOf, S3Fields, validateS3, type S3Errors } from './S3Fields'
 import { blankDb, dbBody, dbErrorsOf, DbFields, SQL_AUTH, validateDb, type DbErrors } from './DbFields'
 import { blankRelay, relayBody, relayErrorsOf, RelayFields, SMTP_AUTH, validateRelay, type RelayErrors } from './RelayFields'
 import { blankMailbox, MAILBOX_AUTH, MailboxFields, mailboxBody, mailboxErrorsOf, validateMailbox, type MailboxErrors } from './MailboxFields'
@@ -65,6 +67,7 @@ export function ConnectionDialog({
   onFtpsCreated,
   onSharePointCreated,
   onAzureBlobCreated,
+  onS3Created,
   onPrinterCreated,
   onAiCreated,
   onSignatureCreated,
@@ -94,6 +97,8 @@ export function ConnectionDialog({
   onSharePointCreated: (name: string) => void
   /** A real Azure Blob connection was created from this dialog. */
   onAzureBlobCreated: (name: string) => void
+  /** A real Amazon S3 connection was created from this dialog. */
+  onS3Created: (name: string) => void
   /** A real printer connection was created from this dialog. */
   onPrinterCreated: (name: string) => void
   /** A real AI connection was created from this dialog. */
@@ -122,7 +127,9 @@ export function ConnectionDialog({
   const [sharePoint, setSharePoint] = useState(blankSharePoint)
   const [sharePointErrors, setSharePointErrors] = useState<SharePointErrors>({})
   const [azureBlob, setAzureBlob] = useState(blankAzureBlob)
+  const [s3, setS3] = useState(blankS3)
   const [azureBlobErrors, setAzureBlobErrors] = useState<AzureBlobErrors>({})
+  const [s3Errors, setS3Errors] = useState<S3Errors>({})
   const [printer, setPrinter] = useState(blankPrinter)
   const [printerErrors, setPrinterErrors] = useState<PrinterErrors>({})
   const [ai, setAi] = useState(blankAi)
@@ -145,10 +152,11 @@ export function ConnectionDialog({
   const isFtps = isNew && draft.auth === FTPS_AUTH
   const isSharePoint = isNew && draft.auth === SHAREPOINT_AUTH
   const isAzureBlob = isNew && draft.auth === AZURE_BLOB_AUTH
+  const isS3 = isNew && draft.auth === S3_AUTH
   const isPrinter = isNew && draft.auth === PRINTER_AUTH
   const isAi = isNew && draft.auth === AI_AUTH
   const isSignature = isNew && draft.auth === SIGNATURE_AUTH
-  const isReal = isRelay || isDb || isApi || isSms || isMailbox || isSftp || isFtps || isSharePoint || isAzureBlob || isPrinter || isAi || isSignature
+  const isReal = isRelay || isDb || isApi || isSms || isMailbox || isSftp || isFtps || isSharePoint || isAzureBlob || isS3 || isPrinter || isAi || isSignature
 
   const set = (patch: Partial<Draft>) => {
     setDraft((d) => ({ ...d, ...patch }))
@@ -322,6 +330,23 @@ export function ConnectionDialog({
     }
   }
 
+  const saveS3 = async () => {
+    const local = validateS3(s3, draft.name, false)
+    if (errors.name && draft.name.trim()) local.name = errors.name
+    setS3Errors(local)
+    if (Object.keys(local).length > 0) return
+    setSaving(true)
+    try {
+      await s3ConnectionsApi.create(s3Body(s3, draft.name))
+      setS3((f) => ({ ...f, secretAccessKey: '' })) // the typed secret does not stay in memory longer than needed
+      onS3Created(draft.name.trim())
+    } catch (e) {
+      setS3Errors(s3ErrorsOf(e, 'Could not create the Amazon S3 connection.'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const savePrinter = async () => {
     const local = validatePrinter(printer, draft.name, false)
     if (errors.name && draft.name.trim()) local.name = errors.name
@@ -402,6 +427,10 @@ export function ConnectionDialog({
       void saveAzureBlob()
       return
     }
+    if (isS3) {
+      void saveS3()
+      return
+    }
     if (isMailbox) {
       void saveMailbox()
       return
@@ -451,8 +480,8 @@ export function ConnectionDialog({
       }
     >
       <form className="flex flex-col gap-3.5" onSubmit={(e) => { e.preventDefault(); save() }} noValidate>
-        <Field label="Name" htmlFor="cn-name" error={isRelay ? relayErrors.name : isDb ? dbErrors.name : isApi ? apiErrors.name : isSms ? smsErrors.name : isMailbox ? mailboxErrors.name : isSftp ? sftpErrors.name : isFtps ? ftpsErrors.name : isSharePoint ? sharePointErrors.name : isAzureBlob ? azureBlobErrors.name : isPrinter ? printerErrors.name : isAi ? aiErrors.name : isSignature ? signatureErrors.name : submitted ? errors.name : undefined}>
-          <Input id="cn-name" value={draft.name} onChange={(e) => set({ name: e.target.value })} aria-invalid={isRelay ? !!relayErrors.name : isDb ? !!dbErrors.name : isApi ? !!apiErrors.name : isSms ? !!smsErrors.name : isMailbox ? !!mailboxErrors.name : isSftp ? !!sftpErrors.name : isFtps ? !!ftpsErrors.name : isSharePoint ? !!sharePointErrors.name : isAzureBlob ? !!azureBlobErrors.name : isPrinter ? !!printerErrors.name : isAi ? !!aiErrors.name : isSignature ? !!signatureErrors.name : submitted && !!errors.name} placeholder="e.g. Finance API" autoFocus />
+        <Field label="Name" htmlFor="cn-name" error={isRelay ? relayErrors.name : isDb ? dbErrors.name : isApi ? apiErrors.name : isSms ? smsErrors.name : isMailbox ? mailboxErrors.name : isSftp ? sftpErrors.name : isFtps ? ftpsErrors.name : isSharePoint ? sharePointErrors.name : isAzureBlob ? azureBlobErrors.name : isS3 ? s3Errors.name : isPrinter ? printerErrors.name : isAi ? aiErrors.name : isSignature ? signatureErrors.name : submitted ? errors.name : undefined}>
+          <Input id="cn-name" value={draft.name} onChange={(e) => set({ name: e.target.value })} aria-invalid={isRelay ? !!relayErrors.name : isDb ? !!dbErrors.name : isApi ? !!apiErrors.name : isSms ? !!smsErrors.name : isMailbox ? !!mailboxErrors.name : isSftp ? !!sftpErrors.name : isFtps ? !!ftpsErrors.name : isSharePoint ? !!sharePointErrors.name : isAzureBlob ? !!azureBlobErrors.name : isS3 ? !!s3Errors.name : isPrinter ? !!printerErrors.name : isAi ? !!aiErrors.name : isSignature ? !!signatureErrors.name : submitted && !!errors.name} placeholder="e.g. Finance API" autoFocus />
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Group" htmlFor="cn-group">
@@ -462,7 +491,7 @@ export function ConnectionDialog({
               ))}
             </Select>
           </Field>
-          <Field label="Authentication" htmlFor="cn-auth" hint={isNew && !isReal ? 'Choose SMTP credentials for a real email connection, Database login for a real database (SQL Server, PostgreSQL, MySQL / MariaDB, Oracle), HTTP API for a real web API, SMS (Brevo) for a real SMS connection, Mailbox (Email inbox) to read a real mailbox, SFTP (SSH) to upload files to a real SFTP server, FTPS (FTP over TLS) to read files from or upload them to a real FTPS server, SharePoint Online to read files from real sites, Azure Blob Storage to read files from real containers, Printer (IPP) to print on a real network printer, AI provider for a real model server or cloud AI provider, or E-signature (DocuSign) to send documents for signature.' : undefined}>
+          <Field label="Authentication" htmlFor="cn-auth" hint={isNew && !isReal ? 'Choose SMTP credentials for a real email connection, Database login for a real database (SQL Server, PostgreSQL, MySQL / MariaDB, Oracle), HTTP API for a real web API, SMS (Brevo) for a real SMS connection, Mailbox (Email inbox) to read a real mailbox, SFTP (SSH) to upload files to a real SFTP server, FTPS (FTP over TLS) to read files from or upload them to a real FTPS server, SharePoint Online to read files from real sites, Azure Blob Storage to read files from real containers, Amazon S3 to read files from real buckets, Printer (IPP) to print on a real network printer, AI provider for a real model server or cloud AI provider, or E-signature (DocuSign) to send documents for signature.' : undefined}>
             <Select id="cn-auth" value={draft.auth} onChange={(e) => set({ auth: e.target.value, ...(e.target.value === SMTP_AUTH || e.target.value === SMS_AUTH || e.target.value === SFTP_AUTH || e.target.value === PRINTER_AUTH || e.target.value === SIGNATURE_AUTH ? { group: 'Delivery channels' as const } : {}), ...(e.target.value === SQL_AUTH || e.target.value === API_AUTH || e.target.value === MAILBOX_AUTH || e.target.value === FTPS_AUTH || e.target.value === SHAREPOINT_AUTH || e.target.value === AZURE_BLOB_AUTH ? { group: 'Data sources' as const } : {}), ...(e.target.value === AI_AUTH ? { group: AI_GROUP } : {}) })}>
               {[...new Set([...AUTH_METHODS, draft.auth])].map((a) => (
                 <option key={a}>{a}</option>
@@ -499,6 +528,12 @@ export function ConnectionDialog({
             {!administer && <p role="alert" className="text-[13px] text-err">Only administrators can create Azure Blob connections.</p>}
             <AzureBlobFields form={azureBlob} errors={azureBlobErrors} existing={null} onChange={(patch) => { setAzureBlob((f) => ({ ...f, ...patch })); setAzureBlobErrors({}) }} />
             <p className="text-xs text-ink-3">After you create it, open Configure and use Test connection. It signs in and checks each container; no file is read.</p>
+          </>
+        ) : isS3 ? (
+          <>
+            {!administer && <p role="alert" className="text-[13px] text-err">Only administrators can create Amazon S3 connections.</p>}
+            <S3Fields form={s3} errors={s3Errors} existing={null} onChange={(patch) => { setS3((f) => ({ ...f, ...patch })); setS3Errors({}) }} />
+            <p className="text-xs text-ink-3">After you create it, open Configure and use Test connection. It checks each bucket; no file is read.</p>
           </>
         ) : isAi ? (
           <>

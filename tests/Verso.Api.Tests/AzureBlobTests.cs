@@ -25,14 +25,19 @@ internal sealed class FakeAzureBlob : IAzureBlobClient
     private readonly List<(string Folder, AzureBlobFile File, byte[] Content)> _files = [];
     public List<AzureBlobSettings> Opened { get; } = [];
     public List<string> Read { get; } = [];
+
+    /// <summary>The whole names asked for one by one (Get Azure Blob file).</summary>
+    public List<string> Found { get; } = [];
     public AzureBlobException? OpenFails { get; set; }
     public Dictionary<string, AzureBlobException> ReadFails { get; } = [];
     public HashSet<string> MissingContainers { get; } = [];
 
     /// <summary>Adds a file or replaces the one of that name.</summary>
-    public void Add(string folder, string name, string content, string version = "1", double minutesOld = 60, bool archived = false, bool block = true)
+    public void Add(string folder, string name, string content, string version = "1", double minutesOld = 60, bool archived = false, bool block = true) =>
+        Add(folder, name, Encoding.UTF8.GetBytes(content), version, minutesOld, archived, block);
+
+    public void Add(string folder, string name, byte[] bytes, string version = "1", double minutesOld = 60, bool archived = false, bool block = true)
     {
-        var bytes = Encoding.UTF8.GetBytes(content);
         _files.RemoveAll(f => f.File.Name == $"{folder}/{name}");
         _files.Add((folder, new AzureBlobFile($"{folder}/{name}", bytes.Length, "etag-" + version, version, DateTimeOffset.UtcNow.AddMinutes(-minutesOld), block, archived), bytes));
     }
@@ -52,6 +57,12 @@ internal sealed class FakeAzureBlob : IAzureBlobClient
 
         public Task<IReadOnlyList<AzureBlobFile>> ListAsync(string container, string folder, bool subfolders, int maxEntries, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<AzureBlobFile>>([.. server._files.Where(f => f.Folder == folder || (subfolders && f.Folder.StartsWith(folder + "/", StringComparison.Ordinal))).Select(f => f.File)]);
+
+        public Task<AzureBlobFile?> FindAsync(string container, string name, CancellationToken ct)
+        {
+            server.Found.Add(name);
+            return Task.FromResult(server._files.Select(f => f.File).SingleOrDefault(f => f.Name == name));
+        }
 
         public Task<byte[]?> ReadAsync(string container, AzureBlobFile file, long maxBytes, CancellationToken ct)
         {
@@ -399,11 +410,11 @@ public sealed class AzureBlobTests(MigratedDatabaseFixture fixture) : IDisposabl
             var id = await db.Workflows.Where(w => w.Key == workflowKey).Select(w => w.Id).SingleAsync();
             return await db.AzureBlobItems.AsNoTracking().SingleAsync(i => i.WorkflowId == id);
         });
-        Assert.Equal(AzureBlobItemState.Started, item.State);
+        Assert.Equal(CloudFileState.Started, item.State);
 
         await using var scope = fixture.Factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<VersoDbContext>();
-        db.AzureBlobItems.Add(AzureBlobItem.Record(item.WorkflowId, item.NodeId, item.ItemKey, item.Version, AzureBlobItemState.Started, DateTimeOffset.UtcNow));
+        db.AzureBlobItems.Add(AzureBlobItem.Record(item.WorkflowId, item.NodeId, item.ItemKey, item.Version, CloudFileState.Started, DateTimeOffset.UtcNow));
         await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync()); // the row is saved with the run, so the second run can't be saved either
     }
 

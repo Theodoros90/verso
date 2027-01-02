@@ -191,6 +191,7 @@ app.MapSftpConnectionEndpoints();
 app.MapFtpsConnectionEndpoints();
 app.MapSharePointConnectionEndpoints();
 app.MapAzureBlobConnectionEndpoints();
+app.MapS3ConnectionEndpoints();
 app.MapPrinterConnectionEndpoints();
 app.MapSignatureConnectionEndpoints();
 app.MapApiConnectionEndpoints();

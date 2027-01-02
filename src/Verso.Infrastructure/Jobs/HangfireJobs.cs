@@ -49,6 +49,7 @@ public static class HangfireJobs
         services.AddScoped<Verso.Application.Ftps.IFtpsConnectionTestJobs, HangfireFtpsConnectionTestJobs>();
         services.AddScoped<Verso.Application.SharePoint.ISharePointConnectionTestJobs, HangfireSharePointConnectionTestJobs>();
         services.AddScoped<Verso.Application.AzureBlob.IAzureBlobConnectionTestJobs, HangfireAzureBlobConnectionTestJobs>();
+        services.AddScoped<Verso.Application.S3.IS3ConnectionTestJobs, HangfireS3ConnectionTestJobs>();
         services.AddScoped<Verso.Application.Printing.IPrinterConnectionTestJobs, HangfirePrinterConnectionTestJobs>();
         services.AddScoped<Verso.Application.Signatures.ISignatureConnectionTestJobs, HangfireSignatureConnectionTestJobs>();
         return services;
@@ -94,6 +95,8 @@ public static class HangfireJobs
         services.AddScoped<SharePointConnectionTestCleanupJob>();
         services.AddScoped<AzureBlobConnectionTestJob>();
         services.AddScoped<AzureBlobConnectionTestCleanupJob>();
+        services.AddScoped<S3ConnectionTestJob>();
+        services.AddScoped<S3ConnectionTestCleanupJob>();
         services.AddScoped<PrinterConnectionTestJob>();
         services.AddScoped<PrinterConnectionTestCleanupJob>();
         services.AddScoped<SignatureConnectionTestJob>();
@@ -119,6 +122,7 @@ public static class HangfireJobs
         recurring.AddOrUpdate<FtpsConnectionTestCleanupJob>(FtpsConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<SharePointConnectionTestCleanupJob>(SharePointConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<AzureBlobConnectionTestCleanupJob>(AzureBlobConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
+        recurring.AddOrUpdate<S3ConnectionTestCleanupJob>(S3ConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<PrinterConnectionTestCleanupJob>(PrinterConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<SignatureConnectionTestCleanupJob>(SignatureConnectionTestCleanupJobId, j => j.RunAsync(CancellationToken.None), Cron.Hourly());
         recurring.AddOrUpdate<ExecutionDispatchJob>(ExecutionDispatchJobId, j => j.RunAsync(CancellationToken.None), Cron.Minutely());
@@ -138,6 +142,7 @@ public static class HangfireJobs
     public const string FtpsConnectionTestCleanupJobId = "ftps-connection-test-cleanup";
     public const string SharePointConnectionTestCleanupJobId = "sharepoint-connection-test-cleanup";
     public const string AzureBlobConnectionTestCleanupJobId = "azure-blob-connection-test-cleanup";
+    public const string S3ConnectionTestCleanupJobId = "s3-connection-test-cleanup";
     public const string PrinterConnectionTestCleanupJobId = "printer-connection-test-cleanup";
     public const string SignatureConnectionTestCleanupJobId = "signature-connection-test-cleanup";
 
@@ -462,6 +467,25 @@ public sealed class AzureBlobConnectionTestJob(Verso.Application.AzureBlob.Azure
 
 /// <summary>Hourly: deletes Azure Blob connection tests older than 24 hours.</summary>
 public sealed class AzureBlobConnectionTestCleanupJob(Verso.Application.AzureBlob.AzureBlobConnectionTestRunner runner)
+{
+    [AutomaticRetry(Attempts = 0)]
+    public Task RunAsync(CancellationToken cancellationToken) => runner.CleanupAsync(cancellationToken);
+}
+
+internal sealed class HangfireS3ConnectionTestJobs(IBackgroundJobClient client) : Verso.Application.S3.IS3ConnectionTestJobs
+{
+    public void Enqueue(Guid testId) => client.Enqueue<S3ConnectionTestJob>(j => j.RunAsync(testId, CancellationToken.None));
+}
+
+/// <summary>Hangfire entry point for "Test connection" of an Amazon S3 connection (ADR 0099): lists one entry of each allowed bucket. Not retried (the user can test again).</summary>
+public sealed class S3ConnectionTestJob(Verso.Application.S3.S3ConnectionTestRunner runner)
+{
+    [AutomaticRetry(Attempts = 0)]
+    public Task RunAsync(Guid testId, CancellationToken cancellationToken) => runner.RunAsync(testId, cancellationToken);
+}
+
+/// <summary>Hourly: deletes Amazon S3 connection tests older than 24 hours.</summary>
+public sealed class S3ConnectionTestCleanupJob(Verso.Application.S3.S3ConnectionTestRunner runner)
 {
     [AutomaticRetry(Attempts = 0)]
     public Task RunAsync(CancellationToken cancellationToken) => runner.CleanupAsync(cancellationToken);

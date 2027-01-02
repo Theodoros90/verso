@@ -34,12 +34,12 @@ public sealed class ReviewDocumentService(IVersoDbContext db, IDocumentStore sto
         // The trigger is the run's first step; its id and type say where the Worker staged the file (ADR 0023 / 0024).
         var trigger = execution.Steps.Where(s => NodeCatalog.GivesUploadedFile(s.NodeType) || s.NodeType is NodeCatalog.EmailInbox or NodeCatalog.FormSubmission).OrderBy(s => s.Sequence).FirstOrDefault();
         (string Key, string Sha256, string Extension, string FileName)? file = null;
-        if (request?[SharePointStoredFile.ReviewKey] is JsonObject fetched)
+        if (request?[FetchedStoredFile.ReviewKey] is JsonObject fetched)
         {
-            // ADR 0097: the values under review were read from a file a Get SharePoint file step fetched.
+            // ADR 0097, ADR 0098: the values under review were read from a file a step fetched during the run.
             var (fetchedBy, item) = (fetched["nodeId"]?.GetValue<string>(), fetched["iteration"]?.GetValue<int>() ?? 0);
-            if (execution.Steps.SingleOrDefault(s => s.NodeId == fetchedBy && s.Iteration == item && s.NodeType == NodeCatalog.GetSharePointFile) is { } source
-                && SharePointStoredFile.Read(source) is { } stored)
+            if (execution.Steps.SingleOrDefault(s => s.NodeId == fetchedBy && s.Iteration == item && NodeCatalog.FetchesFile(s.NodeType)) is { } source
+                && FetchedStoredFile.Read(source) is { } stored)
             {
                 file = (stored.Key(execution.Id), stored.Sha256, stored.Extension, stored.FileName);
             }
@@ -79,7 +79,7 @@ public sealed class ReviewDocumentService(IVersoDbContext db, IDocumentStore sto
 
         if (file is not { } found)
         {
-            return AppError.NotFound("review.no_document", "This run has no document to show (it did not start from a File upload, a SharePoint or Azure Blob file, an Email inbox attachment or a form with a file).");
+            return AppError.NotFound("review.no_document", "This run has no document to show (it did not start from a File upload, a SharePoint, Azure Blob or Amazon S3 file, an Email inbox attachment or a form with a file).");
         }
 
         var bytes = await store.ReadAsync(found.Key, ct);

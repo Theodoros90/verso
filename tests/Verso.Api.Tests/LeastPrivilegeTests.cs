@@ -513,6 +513,33 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
     }
 
     [Fact]
+    public async Task S3ConnectionTestAndPoll_RunUnderTheApiAndWorkerRoles()
+    {
+        using var client = grants.Api.CreateClient();
+        var key = $"lps3-{Guid.NewGuid():N}"[..20];
+        using var created = await client.PostAsJsonAsync(new Uri("/api/v1/s3-connections", UriKind.Relative),                   // API: create, encrypted secret
+            new { key, name = "LP Amazon S3", accessKeyId = "AKIAIOSFODNN7EXAMPLE", region = "eu-central-1", buckets = new[] { FakeS3.Bucket }, secretAccessKey = "lp-s3-secret", allowReading = true });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = (await ExecutionTestKit.ReadAsync(created)).GetProperty("id").GetGuid();
+        using var test = await client.PostAsync(new Uri($"/api/v1/s3-connections/{id}/tests", UriKind.Relative), null);        // API: request a test
+        Assert.Equal(HttpStatusCode.Accepted, test.StatusCode);
+        var testId = (await ExecutionTestKit.ReadAsync(test)).GetProperty("id").GetGuid();
+
+        var folder = $"lp-{Guid.NewGuid():N}";
+        var workflowKey = await new ExecutionTestKit(grants.BaseFactory, client).PublishInvoiceWorkflowAsync(trigger: S3Tests.Trigger(key, folder, existing: "run"));
+        var server = new FakeS3();
+        server.Add(folder, "a.csv", "number,total\nINV-1,10\n");
+        var protector = grants.BaseFactory.Services.GetRequiredService<ISecretProtector>();
+        await using var db = grants.WorkerDb();
+        await new Verso.Application.S3.S3ConnectionTestRunner(db, protector, server, TimeProvider.System).RunAsync(testId, CancellationToken.None);     // Worker: run the test
+        Assert.Equal("Succeeded", (await ExecutionTestKit.ReadAsync(await client.GetAsync(new Uri($"/api/v1/s3-connections/tests/{testId}", UriKind.Relative)))).GetProperty("status").GetString());
+        await new Verso.Application.S3.S3FolderPolling(db, protector, server, new Verso.Application.S3.S3InputOptions(),                 // Worker: poll, stage, submit, remember
+            new RecordingExecutionJobs(), TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance).RunOnceAsync(CancellationToken.None);
+        Assert.Equal(1, await db.Executions.CountAsync(e => e.WorkflowKey == workflowKey));
+        Assert.True(await new Verso.Application.S3.S3ConnectionTestRunner(db, protector, server, new ShiftedClock(TimeSpan.FromDays(2))).CleanupAsync(CancellationToken.None) >= 1);
+    }
+
+    [Fact]
     public async Task SharePointConnectionTestAndPoll_RunUnderTheApiAndWorkerRoles()
     {
         using var client = grants.Api.CreateClient();
@@ -990,6 +1017,12 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
     [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[AzureBlobConnectionTests]")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "INSERT INTO [connections].[AzureBlobConnectionTests] ([Id], [ConnectionId], [ConnectionKey], [Status], [RequestedBy], [RequestedAt]) VALUES (NEWID(), NEWID(), N'x', N'Queued', N'x', SYSDATETIMEOFFSET())")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "DELETE FROM [ingestion].[AzureBlobItems]")]
+    [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[S3Connections]")]
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "DELETE FROM [connections].[S3Connections]")]
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "UPDATE [connections].[S3Connections] SET [AllowReading] = 1")]
+    [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[S3ConnectionTests]")]
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "INSERT INTO [connections].[S3ConnectionTests] ([Id], [ConnectionId], [ConnectionKey], [Status], [RequestedBy], [RequestedAt]) VALUES (NEWID(), NEWID(), N'x', N'Queued', N'x', SYSDATETIMEOFFSET())")]
+    [InlineData(LeastPrivilegeFixture.WorkerUser, "DELETE FROM [ingestion].[S3Items]")]
     [InlineData(LeastPrivilegeFixture.ApiUser, "DELETE FROM [connections].[AiConnections]")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "DELETE FROM [connections].[AiConnections]")]
     [InlineData(LeastPrivilegeFixture.WorkerUser, "UPDATE [connections].[AiConnections] SET [AllowAssistant] = 1")]
@@ -1050,7 +1083,7 @@ public sealed class LeastPrivilegeTests(LeastPrivilegeFixture grants) : IClassFi
     private async Task RunAsWorkerAsync(Guid executionId)
     {
         await using var db = grants.WorkerDb();
-        await new ExecutionEngine(db, new FakePdfPrinter(), new FakeDocxWriter(), new FakePdfCombiner(), new FakePdfProtector(), new FakePdfPasswords(), new FakePdfSeals(), new FakeEmailSender(), new FakePrintSpooler(), new FakeDatabaseQuery(), new FakeDatabaseWrite(), new FakeApiFetch(), new FakeApiDelivery(), new FakeSoapCall(), new FakeAiExtract(), new FakeSmsSend(), new FakeSftpUpload(), new FakeFtpsUpload(), new FakeMetadataFolderWriter(), new FakeSignatureSend(), new FakePrintDocuments(), new FakeSharePointFetch(), new FakeSharePointLookup(), new Verso.Scripting.JintScriptRunner(), new Verso.Infrastructure.Ingestion.DedupKeyStore(db), _store, new RecordingExecutionJobs(), TimeProvider.System, NullLogger<ExecutionEngine>.Instance)
+        await new ExecutionEngine(db, new FakePdfPrinter(), new FakeDocxWriter(), new FakePdfCombiner(), new FakePdfProtector(), new FakePdfPasswords(), new FakePdfSeals(), new FakeEmailSender(), new FakePrintSpooler(), new FakeDatabaseQuery(), new FakeDatabaseWrite(), new FakeApiFetch(), new FakeApiDelivery(), new FakeSoapCall(), new FakeAiExtract(), new FakeSmsSend(), new FakeSftpUpload(), new FakeFtpsUpload(), new FakeMetadataFolderWriter(), new FakeSignatureSend(), new FakePrintDocuments(), new FakeSharePointFetch(), new FakeSharePointLookup(), new FakeAzureBlobFetch(), new FakeS3Fetch(), new Verso.Scripting.JintScriptRunner(), new Verso.Infrastructure.Ingestion.DedupKeyStore(db), _store, new RecordingExecutionJobs(), TimeProvider.System, NullLogger<ExecutionEngine>.Instance)
             .RunAsync(executionId, CancellationToken.None);
     }
 }

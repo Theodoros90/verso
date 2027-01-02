@@ -39,7 +39,7 @@ public sealed class StepException(string code, string message, bool retryable, T
 /// Hangfire's own retry is off for this job); data problems end the run as Rejected.
 /// </summary>
 public sealed partial class ExecutionEngine(
-    IVersoDbContext db, IPdfPrinter printer, IDocxWriter docx, IPdfCombiner combiner, IPdfProtector protector, IPdfPasswords passwords, Sealing.IPdfSeals seals, IEmailSender email, IPrintSpooler spooler, IDatabaseQuery query, IDatabaseWrite write, IApiFetch apiFetch, IApiDelivery apiDelivery, ISoapCall soap, IAiExtract aiExtract, ISmsSend sms, Sftp.ISftpUpload sftp, Ftps.IFtpsUpload ftps, IMetadataFolderWriter metadataFolder, Signatures.ISignatureSend signatures, Printing.IPrintDocuments printing, SharePoint.ISharePointFileFetch sharePoint, SharePoint.ISharePointLookup sharePointLookup, IScriptRunner scripts, IDedupKeys dedup, IDocumentStore store, IExecutionJobs jobs, TimeProvider clock, ILogger<ExecutionEngine> logger, Forms.FormLinkSettings? formLinks = null)
+    IVersoDbContext db, IPdfPrinter printer, IDocxWriter docx, IPdfCombiner combiner, IPdfProtector protector, IPdfPasswords passwords, Sealing.IPdfSeals seals, IEmailSender email, IPrintSpooler spooler, IDatabaseQuery query, IDatabaseWrite write, IApiFetch apiFetch, IApiDelivery apiDelivery, ISoapCall soap, IAiExtract aiExtract, ISmsSend sms, Sftp.ISftpUpload sftp, Ftps.IFtpsUpload ftps, IMetadataFolderWriter metadataFolder, Signatures.ISignatureSend signatures, Printing.IPrintDocuments printing, SharePoint.ISharePointFileFetch sharePoint, SharePoint.ISharePointLookup sharePointLookup, AzureBlob.IAzureBlobFileFetch azureBlob, S3.IS3FileFetch s3, IScriptRunner scripts, IDedupKeys dedup, IDocumentStore store, IExecutionJobs jobs, TimeProvider clock, ILogger<ExecutionEngine> logger, Forms.FormLinkSettings? formLinks = null)
 {
     /// <summary>Attempts per step (plan §6.3), within one execution attempt.</summary>
     public const int MaxStepAttempts = 3;
@@ -404,7 +404,7 @@ public sealed partial class ExecutionEngine(
             {
                 await RestoreAsync(run, node, step, shutdown);
             }
-            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.RunCommand or NodeCatalog.CallProcedure or NodeCatalog.FetchApi or NodeCatalog.GetSharePointFile or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiPrompt or NodeCatalog.AiCheck or NodeCatalog.RedactData or NodeCatalog.WaitBranches or NodeCatalog.DeliverApi or NodeCatalog.CallSoap or NodeCatalog.RequestSignature or NodeCatalog.ProtectPdf)
+            catch (StepException ex) when (node.Type is NodeCatalog.QueryDatabase or NodeCatalog.RunCommand or NodeCatalog.CallProcedure or NodeCatalog.FetchApi or NodeCatalog.GetSharePointFile or NodeCatalog.GetAzureBlobFile or NodeCatalog.GetS3File or NodeCatalog.LookupEnrich or NodeCatalog.Deduplicate or NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiPrompt or NodeCatalog.AiCheck or NodeCatalog.RedactData or NodeCatalog.WaitBranches or NodeCatalog.DeliverApi or NodeCatalog.CallSoap or NodeCatalog.RequestSignature or NodeCatalog.ProtectPdf)
             {
                 // A query read again (or an API fetched again) on resume can fail for reasons outside the run (the database is down, the row is gone). The step stays Succeeded
                 // (it did succeed); the run fails technically, so an operator retry resumes here and reads again.
@@ -510,13 +510,13 @@ public sealed partial class ExecutionEngine(
         return FromStepBefore(run, review, n => n.Type == NodeCatalog.AiExtract && QuerySetting(n, "resultName") == field, "fromPicture");
     }
 
-    /// <summary>The latest step that fetched a file from SharePoint under this result name (ADR 0097), for this item or before the loop; null when none did.</summary>
-    private static ExecutionStep? FetchedFile(Run run, string resultName, int before = int.MaxValue) =>
-        LatestStep(run, n => n.Type == NodeCatalog.GetSharePointFile && SharePoint.SharePointFileSettings.Parse(n.Config).ResultName == resultName,
-            s => s.OutputPort == SharePoint.SharePointFileSettings.Found && s.Sequence < before);
+    /// <summary>The latest step of this type that fetched a file under this result name (ADR 0097, ADR 0098), for this item or before the loop; null when none did.</summary>
+    private static ExecutionStep? FetchedFile(Run run, string nodeType, string resultName, int before = int.MaxValue) =>
+        LatestStep(run, n => n.Type == nodeType && QuerySetting(n, "resultName").Trim() == resultName,
+            s => s.OutputPort == FetchFileStep.Found && s.Sequence < before);
 
     /// <summary>The step that fetched the file the values under <paramref name="field"/> were read from; null when they came from something else.</summary>
-    private static ExecutionStep? ReviewedSharePointFile(Run run, string field)
+    private static ExecutionStep? ReviewedFetchedFile(Run run, string field)
     {
         var reader = LatestStep(run, n => n.Type is NodeCatalog.AiExtract or NodeCatalog.AiClassify or NodeCatalog.AiPrompt && QuerySetting(n, "resultName") == field, _ => true);
         if (reader is null)
@@ -525,8 +525,8 @@ public sealed partial class ExecutionEngine(
         }
 
         var node = run.Plan.Node(reader.NodeId);
-        return QuerySetting(node, "source") == ExtractFieldsStep.SourceSharePoint
-            ? FetchedFile(run, QuerySetting(node, ExtractFieldsStep.SharePointFileSetting), reader.Sequence)
+        return ExtractFieldsStep.FetchedBy(QuerySetting(node, "source")) is { } by
+            ? FetchedFile(run, by.NodeType, QuerySetting(node, by.Setting), reader.Sequence)
             : null;
     }
 
@@ -587,8 +587,8 @@ public sealed partial class ExecutionEngine(
         var escalation = Text("escalateAfter", Approval.DefaultEscalation);
         var instructions = Text("instructions", "").Trim();
         var dueAt = Approval.Escalations.TryGetValue(escalation, out var e) ? now + e.After : (DateTimeOffset?)null;
-        var sharePointFile = ReviewedSharePointFile(run, field);
-        var document = sharePointFile is not null || NodeCatalog.GivesUploadedFile(run.Start.Type) || run.Start.Type == NodeCatalog.EmailInbox
+        var fetchedFile = ReviewedFetchedFile(run, field);
+        var document = fetchedFile is not null || NodeCatalog.GivesUploadedFile(run.Start.Type) || run.Start.Type == NodeCatalog.EmailInbox
             || (run.Start.Type == NodeCatalog.FormSubmission && FormSubmissionStep.Fields(run.Start.Config).Any(f => f.Type == FormSubmissionStep.File));
         var request = new JsonObject
         {
@@ -596,10 +596,10 @@ public sealed partial class ExecutionEngine(
             ["instructions"] = instructions.Length > HumanReview.MaxInstructionsLength ? instructions[..HumanReview.MaxInstructionsLength] : instructions,
             ["attachment"] = Math.Clamp(QueryNumber(node, "attachment", 1), 1, ExtractFieldsStep.MaxAttachment), ["document"] = document, ["values"] = values,
         };
-        if (sharePointFile is not null)
+        if (fetchedFile is not null)
         {
-            // ADR 0097: the values were read from this file, so the reviewer sees it and not the file the run started with.
-            request[SharePointStoredFile.ReviewKey] = new JsonObject { ["nodeId"] = sharePointFile.NodeId, ["iteration"] = sharePointFile.Iteration };
+            // ADR 0097, ADR 0098: the values were read from this file, so the reviewer sees it and not the file the run started with.
+            request[FetchedStoredFile.ReviewKey] = new JsonObject { ["nodeId"] = fetchedFile.NodeId, ["iteration"] = fetchedFile.Iteration };
         }
 
         if (FromPicture(run, node, field) is { Count: > 0 } fromPicture)
@@ -883,7 +883,7 @@ public sealed partial class ExecutionEngine(
     private static bool Rejects(Workflows.WorkflowNode node, string? port) => RealWaitRejects(node, port) || (node.Type, port) is
         (NodeCatalog.Validate, "invalid") or (NodeCatalog.ParseContent, "failed") or (NodeCatalog.MapFields, "failed")
         or (NodeCatalog.TransformData, "failed") or (NodeCatalog.MergeData, "failed") or (NodeCatalog.GeneratePdf or NodeCatalog.GenerateDocx or NodeCatalog.GenerateEmail or NodeCatalog.CombinePdfs or NodeCatalog.SendEmail, "failed")
-        or (NodeCatalog.QueryDatabase, "failed") or (NodeCatalog.RunCommand, RunCommandStep.Failed) or (NodeCatalog.WriteDatabase, "failed") or (NodeCatalog.CallProcedure, StoredProcedureStep.Failed) or (NodeCatalog.FetchApi, "failed") or (NodeCatalog.GetSharePointFile, SharePoint.SharePointFileSettings.Failed) or (NodeCatalog.SendSms, "failed") or (NodeCatalog.EmailInbox, "failed")
+        or (NodeCatalog.QueryDatabase, "failed") or (NodeCatalog.RunCommand, RunCommandStep.Failed) or (NodeCatalog.WriteDatabase, "failed") or (NodeCatalog.CallProcedure, StoredProcedureStep.Failed) or (NodeCatalog.FetchApi, "failed") or (NodeCatalog.GetSharePointFile or NodeCatalog.GetAzureBlobFile or NodeCatalog.GetS3File, FetchFileStep.Failed) or (NodeCatalog.SendSms, "failed") or (NodeCatalog.EmailInbox, "failed")
         or (NodeCatalog.UploadSftp or NodeCatalog.UploadFtps, UploadSftpStep.Failed)
         or (NodeCatalog.WriteMetadata, MetadataFileStep.Failed)
         or (NodeCatalog.FolderOutput, FolderOutputStep.Failed)
@@ -1135,7 +1135,7 @@ public sealed partial class ExecutionEngine(
             or NodeCatalog.ManualTrigger or NodeCatalog.FolderInput => Task.FromResult(new Outcome("out", null)),
         NodeCatalog.FormSubmission => FormSubmissionAsync(run, node, ct),
         NodeCatalog.CreateFormLink => CreateFormLinkAsync(run, node, ct),
-        NodeCatalog.FileUpload or NodeCatalog.SharePointFolder or NodeCatalog.AzureBlobFolder => FileUploadAsync(run, node, ct),
+        NodeCatalog.FileUpload or NodeCatalog.SharePointFolder or NodeCatalog.AzureBlobFolder or NodeCatalog.S3Folder => FileUploadAsync(run, node, ct),
         NodeCatalog.EmailInbox => EmailInboxAsync(run, node, ct),
         NodeCatalog.LookupEnrich => LookupEnrichAsync(run, node, ct),
         NodeCatalog.Deduplicate => DeduplicateAsync(run, node, ct),
@@ -1170,6 +1170,8 @@ public sealed partial class ExecutionEngine(
         NodeCatalog.SendSms => SendSmsAsync(run, node, ct),
         NodeCatalog.FetchApi => FetchApiAsync(run, node, ct),
         NodeCatalog.GetSharePointFile => GetSharePointFileAsync(run, node, ct),
+        NodeCatalog.GetAzureBlobFile => GetAzureBlobFileAsync(run, node, ct),
+        NodeCatalog.GetS3File => GetS3FileAsync(run, node, ct),
         NodeCatalog.CallSoap => CallSoapAsync(run, node, ct),
         NodeCatalog.AiExtract => ExtractFieldsAsync(run, node, ct),
         NodeCatalog.AiClassify => ClassifyDocumentAsync(run, node, ct),
@@ -2463,10 +2465,10 @@ public sealed partial class ExecutionEngine(
         var (path, issues) = SharePoint.SharePointPathTemplate.Resolve(settings.Path, run.Data);
         if (path is null)
         {
-            return new Outcome(SharePoint.SharePointFileSettings.Failed, new { connection = settings.Connection, issues });
+            return new Outcome(FetchFileStep.Failed, new { connection = settings.Connection, issues });
         }
 
-        SharePoint.SharePointFetchResult fetched;
+        FileFetchResult fetched;
         try
         {
             fetched = await sharePoint.RunAsync(new SharePoint.SharePointFileRequest(
@@ -2477,22 +2479,85 @@ public sealed partial class ExecutionEngine(
             throw SharePointFailed(ex);
         }
 
+        return await KeepFetchedFileAsync(run, node, fetched, settings.Connection, settings.ResultName, ExecutionService.Actions.SharePointFileFetched, ct);
+    }
+
+    /// <summary>
+    /// Get Azure Blob file (ADR 0098, stage 2): as Get SharePoint file, from a container of Azure Blob Storage. An archived file and one that isn't a block
+    /// blob take 'failed' too.
+    /// </summary>
+    private Task<Outcome> GetAzureBlobFileAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        var settings = AzureBlob.AzureBlobFileSettings.Parse(node.Config);
+        return GetCloudFileAsync(run, node, settings.Problems(), AzureBlob.AzureBlobFileSettings.PathTemplate, settings.Path, settings.Connection, settings.ResultName,
+            path => azureBlob.RunAsync(new AzureBlob.AzureBlobFileRequest(
+                settings.Connection, settings.Container, path, settings.Types, Uploads.UploadRules.MaxBytes(settings.MaxSize, Uploads.UploadRules.DefaultCeilingBytes)), ct),
+            AzureBlob.AzureBlobMessages.For, ExecutionService.Actions.AzureBlobFileFetched, ct);
+    }
+
+    /// <summary>Get S3 file (ADR 0099, stage 2): as Get SharePoint file, from a bucket of Amazon S3. An archived file takes 'failed' too.</summary>
+    private Task<Outcome> GetS3FileAsync(Run run, Workflows.WorkflowNode node, CancellationToken ct)
+    {
+        var settings = S3.S3FileSettings.Parse(node.Config);
+        return GetCloudFileAsync(run, node, settings.Problems(), S3.S3FileSettings.PathTemplate, settings.Path, settings.Connection, settings.ResultName,
+            path => s3.RunAsync(new S3.S3FileRequest(
+                settings.Connection, settings.Bucket, path, settings.Types, Uploads.UploadRules.MaxBytes(settings.MaxSize, Uploads.UploadRules.DefaultCeilingBytes)), ct),
+            S3.S3Messages.For, ExecutionService.Actions.S3FileFetched, ct);
+    }
+
+    /// <summary>What Get Azure Blob file and Get S3 file share. A file replaced or damaged while it was read is asked for again.</summary>
+    private async Task<Outcome> GetCloudFileAsync(
+        Run run, Workflows.WorkflowNode node, IEnumerable<(string Field, string Message)> problems, FilePathTemplate template, string pathText, string connection, string resultName,
+        Func<string, Task<FileFetchResult>> fetch, Func<string, string> message, string auditAction, CancellationToken ct)
+    {
+        var prefix = template.CodePrefix;
+        if (problems.Select(p => p.Message).FirstOrDefault() is { } problem)
+        {
+            throw new StepException(prefix + ".bad_settings", problem, retryable: false); // checked at publish: only a definition changed outside Verso gets here
+        }
+
+        EnsureRecord(run.Data, prefix + ".data_not_object");
+        var (path, issues) = template.Resolve(pathText, run.Data);
+        if (path is null)
+        {
+            return new Outcome(FetchFileStep.Failed, new { connection, issues });
+        }
+
+        FileFetchResult fetched;
+        try
+        {
+            fetched = await fetch(path);
+        }
+        catch (CloudFiles.CloudStorageException ex)
+        {
+            throw new StepException(ex.Code, message(ex.Code),
+                retryable: ex.Code[(ex.Code.IndexOf('.', StringComparison.Ordinal) + 1)..] is "throttled" or "timeout" or "unreachable" or "unavailable" or "file_changed" or "content_mismatch",
+                ex.RetryAfter);
+        }
+
+        return await KeepFetchedFileAsync(run, node, fetched, connection, resultName, auditAction, ct);
+    }
+
+    /// <summary>What a fetch gave, as the step's outcome: a file is stored, put in the data and, when it is a PDF, made the run's document.</summary>
+    private async Task<Outcome> KeepFetchedFileAsync(
+        Run run, Workflows.WorkflowNode node, FileFetchResult fetched, string connection, string resultName, string auditAction, CancellationToken ct)
+    {
         if (fetched.Refused is { } refused)
         {
-            return new Outcome(SharePoint.SharePointFileSettings.Failed, new { connection = settings.Connection, issues = new[] { new { code = refused.Code, message = refused.Message } } });
+            return new Outcome(FetchFileStep.Failed, new { connection, issues = new[] { new { code = refused.Code, message = refused.Message } } });
         }
 
         if (fetched.File is not { } file)
         {
-            return new Outcome(SharePoint.SharePointFileSettings.NotFound, new { connection = settings.Connection });
+            return new Outcome(FetchFileStep.NotFound, new { connection });
         }
 
         var execution = run.Execution;
         var key = DocumentKeys.Staging(execution.Id, node.Id, run.Iteration, file.Type.Extension);
         await store.WriteAsync(key, file.Content, ct);
-        var stored = new SharePointStoredFile(node.Id, run.Iteration, file.Name, file.Type.Extension, file.Type.ContentType, file.Content.LongLength,
-            DocumentKeys.Sha256Hex(file.Content), SharePoint.SharePointFileFetch.Time(file.Modified));
-        run.Data = WithSharePointFile(run.Data, settings.ResultName, stored, Uploads.UploadService.ContentFields(file.Content, file.Type));
+        var stored = new FetchedStoredFile(node.Id, run.Iteration, file.Name, file.Type.Extension, file.Type.ContentType, file.Content.LongLength,
+            DocumentKeys.Sha256Hex(file.Content), FetchFileStep.Time(file.Modified));
+        run.Data = WithFetchedFile(run.Data, resultName, stored, Uploads.UploadService.ContentFields(file.Content, file.Type));
         if (stored.ContentType == Document.PdfContentType)
         {
             var document = Document.Generate(
@@ -2504,16 +2569,16 @@ public sealed partial class ExecutionEngine(
 
         // Saved with the step's success (the same SaveChanges in RunStepAsync).
         db.AuditEntries.Add(AuditEntry.Record(
-            ExecutionService.Actions.SharePointFileFetched, ExecutionService.EntityType, execution.Id.ToString(), ActorId, ActorName, clock.GetUtcNow(),
-            JsonSerializer.Serialize(new { executionId = execution.Id, nodeId = node.Id, iteration = run.Iteration, connection = settings.Connection, size = stored.Size, sha256 = stored.Sha256 }),
+            auditAction, ExecutionService.EntityType, execution.Id.ToString(), ActorId, ActorName, clock.GetUtcNow(),
+            JsonSerializer.Serialize(new { executionId = execution.Id, nodeId = node.Id, iteration = run.Iteration, connection, size = stored.Size, sha256 = stored.Sha256 }),
             execution.CorrelationId));
-        return new Outcome(SharePoint.SharePointFileSettings.Found, stored.Result(settings.Connection));
+        return new Outcome(FetchFileStep.Found, stored.Result(connection));
     }
 
     /// <summary>The fetched file in the data under the result name; its text is left out when the data would grow over the limit.</summary>
-    private static JsonElement WithSharePointFile(JsonElement data, string resultName, SharePointStoredFile file, JsonObject? content)
+    private static JsonElement WithFetchedFile(JsonElement data, string resultName, FetchedStoredFile file, JsonObject? content)
     {
-        var value = SharePoint.SharePointFileFetch.Reference(file.FileName, file.Size, file.ContentType, file.ModifiedAt);
+        var value = FetchFileStep.Reference(file.FileName, file.Size, file.ContentType, file.ModifiedAt);
         if (content is not null)
         {
             var full = (JsonObject)value.DeepClone();
@@ -2522,24 +2587,24 @@ public sealed partial class ExecutionEngine(
                 full[name] = text?.DeepClone();
             }
 
-            var withText = WithResult(data, resultName, full, "sharepoint.data_not_object");
+            var withText = WithResult(data, resultName, full, "fetch.data_not_object");
             if (JsonSerializer.Serialize(withText, Uploads.UploadService.PayloadJson).Length <= ExecutionService.MaxDataChars) // measured as for an uploaded file
             {
                 return withText;
             }
         }
 
-        return WithResult(data, resultName, value, "sharepoint.data_not_object");
+        return WithResult(data, resultName, value, "fetch.data_not_object");
     }
 
     /// <summary>A connection or service problem: retried when it may pass, and not before the time SharePoint asked for.</summary>
     private static StepException SharePointFailed(SharePoint.SharePointException ex) => new(ex.Code, SharePoint.SharePointMessages.For(ex.Code),
         retryable: ex.Code is "sharepoint.throttled" or "sharepoint.timeout" or "sharepoint.unreachable" or "sharepoint.unavailable", ex.RetryAfter);
 
-    /// <summary>On resume the stored copy is used; SharePoint is not asked again.</summary>
-    private async Task RestoreSharePointFileAsync(Run run, Workflows.WorkflowNode node, ExecutionStep step, CancellationToken ct)
+    /// <summary>On resume the stored copy is used; the storage is not asked again.</summary>
+    private async Task RestoreFetchedFileAsync(Run run, Workflows.WorkflowNode node, ExecutionStep step, CancellationToken ct)
     {
-        var file = SharePointStoredFile.Read(step) ?? throw Lost();
+        var file = FetchedStoredFile.Read(step) ?? throw Lost();
         var type = Uploads.UploadRules.Types.Values.FirstOrDefault(t => t.Extension == file.Extension) ?? throw Lost();
         JsonObject? content = null;
         if (type.IsText || type.Extension == Ingestion.ExcelWorkbook.Extension)
@@ -2553,13 +2618,13 @@ public sealed partial class ExecutionEngine(
             content = Uploads.UploadService.ContentFields(bytes, type);
         }
 
-        run.Data = WithSharePointFile(run.Data, SharePoint.SharePointFileSettings.Parse(node.Config).ResultName, file, content);
+        run.Data = WithFetchedFile(run.Data, QuerySetting(node, "resultName").Trim(), file, content);
         if (file.ContentType == Document.PdfContentType)
         {
             run.Document = await FindDocumentAsync(run.Execution.Id, node.Id, run.Iteration, ct) ?? throw Lost();
         }
 
-        StepException Lost() => new("sharepoint.restore", $"Step '{node.Title}' fetched its file before, but the stored copy can't be used any more.", retryable: false);
+        StepException Lost() => new(FetchFileStep.CodePrefix(node.Type) + ".restore", $"Step '{node.Title}' fetched its file before, but the stored copy can't be used any more.", retryable: false);
     }
 
     /// <summary>The step result: the HTTP status, counts and the connection key only (the API returns step results to every reader of the execution).</summary>
@@ -2880,7 +2945,7 @@ public sealed partial class ExecutionEngine(
         }
 
         DocumentText? document = null;
-        if (QuerySetting(node, "source") is ExtractFieldsStep.SourceUpload or ExtractFieldsStep.SourceAttachment or ExtractFieldsStep.SourceSharePoint)
+        if (QuerySetting(node, "source") is ExtractFieldsStep.SourceUpload or ExtractFieldsStep.SourceAttachment or ExtractFieldsStep.SourceSharePoint or ExtractFieldsStep.SourceAzureBlob or ExtractFieldsStep.SourceS3)
         {
             var source = await ExtractSourceAsync(run, node, ct);
             if (source.Issue is { } missing)
@@ -3171,13 +3236,13 @@ public sealed partial class ExecutionEngine(
         var execution = run.Execution;
         var trigger = run.Start;
         string key, sha256, extension;
-        if (QuerySetting(node, "source") == ExtractFieldsStep.SourceSharePoint)
+        if (ExtractFieldsStep.FetchedBy(QuerySetting(node, "source")) is { } by)
         {
-            // ADR 0097: the file a Get SharePoint file step stored earlier in this run.
-            var name = QuerySetting(node, ExtractFieldsStep.SharePointFileSetting);
-            if (FetchedFile(run, name) is not { } fetched || SharePointStoredFile.Read(fetched) is not { } file)
+            // ADR 0097, ADR 0098: the file a step fetched and stored earlier in this run.
+            var name = QuerySetting(node, by.Setting);
+            if (FetchedFile(run, by.NodeType, name) is not { } fetched || FetchedStoredFile.Read(fetched) is not { } file)
             {
-                return NoSource($"No Get SharePoint file step with the result name '{name}' has fetched a file.");
+                return NoSource($"No {by.StepName} step with the result name '{name}' has fetched a file.");
             }
 
             (key, sha256, extension) = (file.Key(execution.Id), file.Sha256, file.Extension);
@@ -5244,11 +5309,11 @@ public sealed partial class ExecutionEngine(
                 await RestoreProtectPdfAsync(run, node, step, ct);
             }
         }
-        else if (node.Type == NodeCatalog.GetSharePointFile)
+        else if (NodeCatalog.FetchesFile(node.Type))
         {
-            if (step.OutputPort == SharePoint.SharePointFileSettings.Found)
+            if (step.OutputPort == FetchFileStep.Found)
             {
-                await RestoreSharePointFileAsync(run, node, step, ct);
+                await RestoreFetchedFileAsync(run, node, step, ct);
             }
         }
         else if (NodeCatalog.ProducesDocument(node.Type))
@@ -5717,8 +5782,8 @@ public sealed partial class ExecutionEngine(
                 execution.Reject("data.fetch_invalid", $"The data can't make a valid request in step '{last.Title}' (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
-            case (NodeCatalog.GetSharePointFile, SharePoint.SharePointFileSettings.Failed):
-                execution.Reject("data.sharepoint_invalid", $"Step '{last.Title}' can't use the path or the file (see its issues).", now);
+            case (NodeCatalog.GetSharePointFile or NodeCatalog.GetAzureBlobFile or NodeCatalog.GetS3File, FetchFileStep.Failed):
+                execution.Reject($"data.{FetchFileStep.CodePrefix(last.Type)}_invalid", $"Step '{last.Title}' can't use the path or the file (see its issues).", now);
                 Event(execution, ExecutionEventTypes.Rejected, now, last.Id, new { code = execution.FailureCode });
                 break;
             case (NodeCatalog.AiExtract, "failed"):

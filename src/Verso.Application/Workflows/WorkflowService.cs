@@ -862,7 +862,7 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                     runExisting = s.Settings.RunExisting, cron = s.Settings.Cron, tz = s.Settings.TimeZone,
                 }))
             .ToList();
-        // Azure Blob inputs (ADR 0098): which folder a workflow reads, through which connection, and what it does with old and replaced files.
+        // Azure Blob inputs and Get Azure Blob file steps (ADR 0098): which folder a workflow reads, through which connection, and what it does with old and replaced files.
         var azureBlobReads = parsed.Nodes.Where(n => n.Type == NodeCatalog.AzureBlobFolder)
             .Select(n => (Node: n, Settings: AzureBlob.AzureBlobInputSettings.Parse(n.Config)))
             .Select(s => (object)new
@@ -870,6 +870,27 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
                 nodeId = s.Node.Id, connection = s.Settings.Connection, container = s.Settings.Container, folder = s.Settings.Folder, subfolders = s.Settings.Subfolders,
                 pattern = s.Settings.Pattern, accept = s.Settings.Accept, runExisting = s.Settings.RunExisting, runChanged = s.Settings.RunChanged,
             })
+            .Concat(parsed.Nodes.Where(n => n.Type == NodeCatalog.GetAzureBlobFile) // the path template, never a value
+                .Select(n => (Node: n, Settings: AzureBlob.AzureBlobFileSettings.Parse(n.Config)))
+                .Select(s => (object)new
+                {
+                    nodeId = s.Node.Id, connection = s.Settings.Connection, container = s.Settings.Container, path = s.Settings.Path, accept = s.Settings.Accept, maxSize = s.Settings.MaxSize,
+                }))
+            .ToList();
+        // Amazon S3 inputs and Get S3 file steps (ADR 0099): which folder a workflow reads, through which connection, and what it does with old and replaced files.
+        var s3Reads = parsed.Nodes.Where(n => n.Type == NodeCatalog.S3Folder)
+            .Select(n => (Node: n, Settings: S3.S3InputSettings.Parse(n.Config)))
+            .Select(s => (object)new
+            {
+                nodeId = s.Node.Id, connection = s.Settings.Connection, bucket = s.Settings.Container, folder = s.Settings.Folder, subfolders = s.Settings.Subfolders,
+                pattern = s.Settings.Pattern, accept = s.Settings.Accept, runExisting = s.Settings.RunExisting, runChanged = s.Settings.RunChanged,
+            })
+            .Concat(parsed.Nodes.Where(n => n.Type == NodeCatalog.GetS3File) // the path template, never a value
+                .Select(n => (Node: n, Settings: S3.S3FileSettings.Parse(n.Config)))
+                .Select(s => (object)new
+                {
+                    nodeId = s.Node.Id, connection = s.Settings.Connection, bucket = s.Settings.Bucket, path = s.Settings.Path, accept = s.Settings.Accept, maxSize = s.Settings.MaxSize,
+                }))
             .ToList();
         // Inputs that unpack archives (ADR 0072 and addendum 1): Folder / SFTP / FTPS inputs set to unpack, with their formats; File upload and Email inbox steps
         // that accept ZIP, 7Z or RAR, with the archive types they accept.
@@ -1154,6 +1175,11 @@ public sealed partial class WorkflowService(IVersoDbContext db, ICurrentUser use
         if (azureBlobReads.Count > 0)
         {
             details["azureBlobReads"] = azureBlobReads;
+        }
+
+        if (s3Reads.Count > 0)
+        {
+            details["s3Reads"] = s3Reads;
         }
 
         if (ftpsReads.Count > 0)

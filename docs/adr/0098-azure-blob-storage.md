@@ -1,7 +1,7 @@
 # ADR 0098: Read files from Azure Blob Storage
 
-- Status: **approved** (2026-12-31). Stage 1 is built and was accepted the same day (see [Stage 1 as built](#stage-1-as-built)). Stage 2 is not built.
-- Requested by the product owner on 2026-12-31: "dose the app support Azure Blob Storage Retrieve files from Azure?", then "yes, write the ADR for Azure Blob Storage", then "yes proceed" to reading from Azure Blob Storage with the defaults below and building stage 1.
+- Status: **approved** (2026-12-31). Stage 1 is built and was accepted the same day (see [Stage 1 as built](#stage-1-as-built)). Stage 2 is built and was accepted the same day (see [Stage 2 as built](#stage-2-as-built)).
+- Requested by the product owner on 2026-12-31: "dose the app support Azure Blob Storage Retrieve files from Azure?", then "yes, write the ADR for Azure Blob Storage", then "yes proceed" to reading from Azure Blob Storage with the defaults below and building stage 1, then "build stage 2, Get Azure Blob file".
 - Builds on [ADR 0017](0017-api-connections.md) (network rules), [ADR 0023](0023-file-upload-step.md) (a file that starts a run), [ADR 0095](0095-several-inputs-of-one-kind.md) (poll state per step) and [ADR 0097](0097-sharepoint-files-and-lists.md) (files that stay where they are), whose rules apply wherever this ADR doesn't say otherwise.
 - New package: none. New approval, given on 2026-12-31: reading from Azure Blob Storage with GET requests only.
 
@@ -160,6 +160,19 @@ Points 1 to 3, 5 and 6 were built on 2026-12-31 as decided, with these details:
 - **Test connection results** are kept for 24 hours in `connections.AzureBlobConnectionTests`, a table the stages above don't name.
 
 Migration `AzureBlobConnections`; it must be applied with the API and every Worker stopped. No package.
+
+## Stage 2 as built
+
+Point 4 was built on 2026-12-31 with no migration, endpoint or package. What isn't mentioned here works as in ADR 0097, "Stage 2 as built". The two steps share the code for the path, the stored copy, resuming, the AI steps and the review.
+
+- **Finding the file:** Verso asks for a listing of the names that start with the path and takes only the one that is exactly the same. The listing gives the kind, tier, size and checksum, so a refused file is never downloaded.
+- **The path** is the file's whole name, at most 400 characters. A value can't hold `/`, `\` or a control character. Azure allows other characters that SharePoint refuses, such as `?` and `*`.
+- **"Not found"** is a missing file or folder, a path that is a folder, or different capitals. A missing container fails the run.
+- **A file replaced or damaged while it was read** is asked for again as a retry.
+- **A file archived between the listing and the download** takes `failed`, like one archived before.
+- **AI steps** get the source "File from Azure Blob" (`azure-blob`), with the step's result name in `azureBlobFile`.
+
+Checked with fake HTTP handlers and a fake client only. **To check in a test account as well:** that the listing puts the exact name before longer names that start with it, also with a hierarchical namespace. If it doesn't, an existing file could take "Not found".
 
 ## Decisions
 

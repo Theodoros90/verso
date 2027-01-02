@@ -32,6 +32,7 @@ export const NODE_ICONS: Record<string, LucideIcon> = {
   'ftps-folder': FolderInput,
   'sharepoint-folder': FolderInput,
   'azure-blob-folder': FolderInput,
+  's3-folder': FolderInput,
   'sharepoint-list': ListPlus,
   'email-inbox': Inbox,
   'database-query': DatabaseZap,
@@ -41,6 +42,8 @@ export const NODE_ICONS: Record<string, LucideIcon> = {
   'run-command': SquareTerminal,
   'fetch-api': CloudDownload,
   'get-sharepoint-file': FileDown,
+  'get-azure-blob-file': FileDown,
+  'get-s3-file': FileDown,
   'call-soap': FileCode2,
   'send-sms': MessageSquareText,
   'form-submission': ClipboardList,
@@ -226,7 +229,7 @@ export function NodeCard({ data, selected }: NodeProps<VersoFlowNode>) {
       {node.type === 'fetch-api' && (
         <div className="truncate px-2.5 pb-1.5 font-mono text-[11px] text-ink-3">{fetchSummary(node.config)}</div>
       )}
-      {node.type === 'get-sharepoint-file' && (
+      {(node.type === 'get-sharepoint-file' || node.type === 'get-azure-blob-file' || node.type === 'get-s3-file') && (
         <div className="truncate px-2.5 pb-1.5 font-mono text-[11px] text-ink-3">file: {typeof node.config.path === 'string' && node.config.path.trim() ? node.config.path.trim() : '(no path)'}</div>
       )}
       {node.type === 'sharepoint-list' && (

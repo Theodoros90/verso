@@ -87,8 +87,8 @@ describe('fields of AI results and of list items (ADR 0092)', () => {
     expect(listItemFields(line(node('t', 'file-upload'), extract, end), 'end', 'extracted.lines')).toEqual(['amount', 'description'])
   })
 
-  it('adds what Get SharePoint file stores under its result name (ADR 0097)', () => {
-    const def = line(node('t', 'file-upload'), node('g', 'get-sharepoint-file', { resultName: 'contract' }), end)
+  it.each(['get-sharepoint-file', 'get-azure-blob-file', 'get-s3-file'])('adds what %s stores under its result name (ADR 0097, ADR 0098, ADR 0099)', (type) => {
+    const def = line(node('t', 'file-upload'), node('g', type, { resultName: 'contract' }), end)
     expect(sourceFields(def, 'end')).toEqual(['contract.contentType', 'contract.modifiedAt', 'contract.name', 'contract.size'])
   })
 

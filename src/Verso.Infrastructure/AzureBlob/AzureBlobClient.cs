@@ -24,6 +24,7 @@ internal sealed class AzureBlobClient : IAzureBlobClient, IDisposable
     private const int MaxListingBytes = 32 * 1024 * 1024;
     private const int PageSize = 5000;
     private const int MaxPages = 500;
+    private const int FindSize = 5;
 
     /// <summary>The pause when Azure says to wait but not how long.</summary>
     private static readonly TimeSpan DefaultPause = TimeSpan.FromMinutes(1);
@@ -109,6 +110,26 @@ internal sealed class AzureBlobClient : IAzureBlobClient, IDisposable
             }
 
             throw new AzureBlobException("azureblob.folder_too_large");
+        }
+
+        public async Task<AzureBlobFile?> FindAsync(string container, string name, CancellationToken ct)
+        {
+            // Names that start with this one come in order, the name itself first: the first entries decide. A listing also tells the kind, the tier and the
+            // checksum before anything is downloaded.
+            var query = "&prefix=" + Uri.EscapeDataString(name);
+            var marker = "";
+            for (var page = 0; page < MaxPages; page++)
+            {
+                var answer = await PageAsync(container, query, FindSize, marker, ct);
+                var entries = answer.Element("Blobs")?.Elements("Blob").ToList() ?? [];
+                marker = answer.Element("NextMarker")?.Value ?? "";
+                if (entries.Count > 0 || marker.Length == 0)
+                {
+                    return entries.Select(ToFile).FirstOrDefault(f => f?.Name == name);
+                }
+            }
+
+            throw new AzureBlobException("azureblob.protocol_error");
         }
 
         public async Task<byte[]?> ReadAsync(string container, AzureBlobFile file, long maxBytes, CancellationToken ct)

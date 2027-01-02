@@ -329,7 +329,7 @@ public sealed partial class SharePointListPolling(
     {
         var data = new JsonObject
         {
-            [DataKey] = new JsonObject { ["id"] = item.Id, ["createdAt"] = SharePointFileFetch.Time(item.Created), ["fields"] = fields },
+            [DataKey] = new JsonObject { ["id"] = item.Id, ["createdAt"] = FetchFileStep.Time(item.Created), ["fields"] = fields },
         };
         db.SharePointItems.Add(Item(step, key, SharePointItemState.Started));
         var runKey = SharePointFolderPolling.Hash(step.NodeId, key)[..32]; // the step's own, so two steps on one list each run an item once (ADR 0095)

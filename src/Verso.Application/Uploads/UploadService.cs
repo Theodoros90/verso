@@ -591,7 +591,7 @@ public sealed partial class UploadService(
         return new JsonObject { ["content"] = Utf8.GetString(bytes.StartsWith<byte>([0xEF, 0xBB, 0xBF]) ? bytes[3..] : bytes).Trim() };
     }
 
-    /// <summary>Adds <c>zip: { name, entry, number, of }</c> for a file of an uploaded ZIP (ADR 0072), or where a file was read from: <c>sharepoint: { … }</c> (ADR 0097), <c>azureBlob: { … }</c> (ADR 0098).</summary>
+    /// <summary>Adds <c>zip: { name, entry, number, of }</c> for a file of an uploaded ZIP (ADR 0072), or where a file was read from: <c>sharepoint: { … }</c> (ADR 0097), <c>azureBlob: { … }</c> (ADR 0098), <c>s3: { … }</c> (ADR 0099).</summary>
     private static JsonObject WithSource(JsonObject payload, JsonObject? zip, (string Key, JsonObject Data)? source)
     {
         if (zip is not null)

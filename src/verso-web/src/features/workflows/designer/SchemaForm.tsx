@@ -18,6 +18,7 @@ import { DatabaseConnectionSelect } from './DatabaseConnectionSelect'
 import { MailboxConnectionSelect } from './MailboxConnectionSelect'
 import { FtpsConnectionSelect } from './FtpsConnectionSelect'
 import { AzureBlobConnectionSelect, AzureBlobContainerSelect } from './AzureBlobSelects'
+import { S3ConnectionSelect, S3BucketSelect } from './S3Selects'
 import { SharePointConnectionSelect, SharePointSiteSelect } from './SharePointSelects'
 import { PrinterConnectionSelect, PrinterTrayInput } from './PrinterConnectionSelect'
 import { SftpConnectionSelect } from './SftpConnectionSelect'
@@ -61,7 +62,7 @@ export interface FieldSchema {
   'x-connection-field'?: string
   /** An FTPS connection the step uploads through (Upload to FTPS, ADR 0080): its uploads switch must be on. Without it, the step reads. */
   'x-requires-uploads'?: boolean
-  'x-widget'?: 'multiline' | 'template' | 'template-version' | 'data-path' | 'pattern' | 'json' | 'endpoint-path' | 'mono' | 'folder-path' | 'legacy' | 'conditions' | 'branches' | 'retention' | 'email-relay' | 'database-connection' | 'api-connection' | 'ai-connection' | 'ai-model' | 'sms-connection' | 'mailbox-connection' | 'sftp-connection' | 'ftps-connection' | 'sharepoint-connection' | 'sharepoint-site' | 'azure-blob-connection' | 'azure-blob-container' | 'printer-connection' | 'printer-tray' | 'signature-connection' | 'sql' | 'script' | 'database-command' | 'command-parameters' | 'excel-template'
+  'x-widget'?: 'multiline' | 'template' | 'template-version' | 'data-path' | 'pattern' | 'json' | 'endpoint-path' | 'mono' | 'folder-path' | 'legacy' | 'conditions' | 'branches' | 'retention' | 'email-relay' | 'database-connection' | 'api-connection' | 'ai-connection' | 'ai-model' | 'sms-connection' | 'mailbox-connection' | 'sftp-connection' | 'ftps-connection' | 'sharepoint-connection' | 'sharepoint-site' | 'azure-blob-connection' | 'azure-blob-container' | 's3-connection' | 's3-bucket' | 'printer-connection' | 'printer-tray' | 'signature-connection' | 'sql' | 'script' | 'database-command' | 'command-parameters' | 'excel-template'
   /** On a template field: it lists email templates (ADR 0079); without it, document templates. */
   'x-templateKind'?: 'email'
   /** On a database connection field: "None" is a choice (the step is then simulated, ADR 0025). */
@@ -454,8 +455,14 @@ function StringInput({
   if (field['x-widget'] === 'azure-blob-connection') {
     return <AzureBlobConnectionSelect {...common} value={value} onChange={(v) => onChange(v, path)} />
   }
+  if (field['x-widget'] === 's3-connection') {
+    return <S3ConnectionSelect {...common} value={value} onChange={(v) => onChange(v, path)} />
+  }
   if (field['x-widget'] === 'azure-blob-container') {
     return <AzureBlobContainerSelect {...common} connection={typeof parent.connection === 'string' ? parent.connection : ''} value={value} onChange={(v) => onChange(v, path)} />
+  }
+  if (field['x-widget'] === 's3-bucket') {
+    return <S3BucketSelect {...common} connection={typeof parent.connection === 'string' ? parent.connection : ''} value={value} onChange={(v) => onChange(v, path)} />
   }
 
   if (field['x-widget'] === 'sharepoint-connection') {

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using Verso.Application.CloudFiles;
 using Verso.Application.Mailboxes;
 using Verso.Application.Sftp;
 using Verso.Application.Uploads;
@@ -43,28 +44,17 @@ public sealed record AzureBlobSettings(string TenantId, string ClientId, string 
 }
 
 /// <summary>
-/// One file of a container. <see cref="Name"/> is its whole name with the folders, which is also its identity. <see cref="ETag"/> marks exactly the version
-/// that was listed; <see cref="Version"/> changes when the content does (from the MD5 when Azure holds one, else the ETag).
+/// One file of a container. <see cref="CloudFile.Version"/> comes from the MD5 when Azure holds one, else from the ETag.
 /// </summary>
 public sealed record AzureBlobFile(string Name, long Size, string ETag, string Version, DateTimeOffset Modified, bool IsBlockBlob = true, bool Archived = false)
-{
-    /// <summary>The last part of the name.</summary>
-    public string FileName => Name[(Name.LastIndexOf('/') + 1)..];
+    : CloudFile(Name, Size, ETag, Version, Modified, Archived);
 
-    /// <summary>The folder part of the name, without a trailing slash; empty at the top.</summary>
-    public string Folder => Name.LastIndexOf('/') is var at and > 0 ? Name[..at] : "";
-}
-
-/// <summary>An Azure call that failed, with Verso's code (<see cref="AzureBlobMessages"/>). <see cref="RetryAfter"/>: how long Azure asked Verso to wait.</summary>
-public sealed class AzureBlobException(string code, TimeSpan? retryAfter = null) : Exception(code)
-{
-    public string Code { get; } = code;
-    public TimeSpan? RetryAfter { get; } = retryAfter;
-}
+/// <summary>An Azure call that failed, with Verso's code (<see cref="AzureBlobMessages"/>).</summary>
+public sealed class AzureBlobException(string code, TimeSpan? retryAfter = null) : CloudStorageException(code, retryAfter);
 
 /// <summary>
 /// Reads Azure Blob Storage with GET requests only (Worker only). It does NOT check the connection's switch or its container list: only
-/// <see cref="AzureBlobConnectionTestRunner"/> and <see cref="AzureBlobFolderPolling"/> call it. Failures are <see cref="AzureBlobException"/>.
+/// <see cref="AzureBlobConnectionTestRunner"/>, <see cref="AzureBlobFolderPolling"/> and <see cref="AzureBlobFileFetch"/> call it. Failures are <see cref="AzureBlobException"/>.
 /// </summary>
 public interface IAzureBlobClient
 {
@@ -82,6 +72,9 @@ public interface IAzureBlobSession : IAsyncDisposable
     /// <paramref name="maxEntries"/> files and folders is <c>azureblob.folder_too_large</c>, never a part of the list.
     /// </summary>
     Task<IReadOnlyList<AzureBlobFile>> ListAsync(string container, string folder, bool subfolders, int maxEntries, CancellationToken ct);
+
+    /// <summary>The file with exactly this whole name, capitals included; null when there is none (or it is a folder).</summary>
+    Task<AzureBlobFile?> FindAsync(string container, string name, CancellationToken ct);
 
     /// <summary>
     /// The bytes of exactly the version that was listed, or null when they are more than <paramref name="maxBytes"/>. A file that is gone is
@@ -107,6 +100,7 @@ public static class AzureBlobMessages
         "azureblob.file_changed" => "The file changed while it was being read.",
         "azureblob.content_mismatch" => "The file that arrived doesn't match the checksum Azure sent with it.",
         "azureblob.archived" => "The file is in the archive tier and can't be read until someone brings it back online.",
+        "azureblob.kind_unsupported" => "The file is an append or page blob. Only ordinary files (block blobs) can be read.",
         "azureblob.redirect_refused" => "Azure sent the request to another address, which Verso does not follow.",
         "azureblob.throttled" => "Azure asked Verso to wait before asking again.",
         "azureblob.timeout" => "Azure did not answer in time.",
@@ -153,7 +147,13 @@ public static partial class AzureBlobRules
     public static bool IsValidContainer(string? container) => container is { Length: >= 3 and <= MaxContainerLength } && ContainerRegex().IsMatch(container);
 
     /// <summary>A folder inside the container without a leading slash; empty is the top. No empty, <c>.</c> or <c>..</c> parts.</summary>
-    public static bool IsValidFolder(string folder) => folder.Length == 0 || (folder.Length <= MaxFolderLength && !folder.Any(c => char.IsControl(c) || c == '\\') && IsAddressable(folder));
+    public static bool IsValidFolder(string folder) => folder.Length == 0 || (folder.Length <= MaxFolderLength && folder.Split('/').All(IsNameText) && IsAddressable(folder));
+
+    /// <summary>A path to a file inside the container: folders and a name, none empty, <c>.</c> or <c>..</c>.</summary>
+    public static bool IsValidPath(string path) => path.Length > 0 && IsValidFolder(path);
+
+    /// <summary>Whether the text can be (a piece of) one part of a name.</summary>
+    internal static bool IsNameText(string text) => !text.Any(c => char.IsControl(c) || c is '/' or '\\');
 
     /// <summary>
     /// Whether a name can be put in an address and still mean the same file. Azure allows parts named <c>.</c> and <c>..</c>, but in an address they lead to

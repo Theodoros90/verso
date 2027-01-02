@@ -94,6 +94,23 @@ public sealed class AzureBlobClientTests
     }
 
     [Fact]
+    public async Task A_file_is_found_by_its_whole_name_capitals_included()
+    {
+        static Task<AzureBlobFile?> Find(IAzureBlobSession s) => s.FindAsync("loans", "in/a&b.pdf", CancellationToken.None);
+
+        var pages = new Queue<HttpResponseMessage>([Page("", "2"), Page(Blob("in/a&amp;b.pdf", "<AccessTier>Archive</AccessTier>") + Blob("in/a&amp;b.pdf.bak"), "3")]);
+        var (found, script) = await RunAsync(_ => pages.Dequeue(), Find); // an empty page isn't the end
+        Assert.Equal(("in/a&b.pdf", true), (found!.Name, found.Archived));
+        Assert.Equal(3, script.Sent.Count); // the page after the answer isn't asked for
+        Assert.EndsWith("&prefix=in%2Fa%26b.pdf", script.Sent[1].Url, StringComparison.Ordinal);
+
+        Assert.Null((await RunAsync(_ => Page(""), Find)).Result);
+        Assert.Null((await RunAsync(_ => Page(Blob("in/a&amp;b.pdf.bak")), Find)).Result); // only starts with the name
+        Assert.Null((await RunAsync(_ => Page(Blob("in/a&amp;b.pdf", "<ResourceType>directory</ResourceType>")), Find)).Result);
+        Assert.Equal("azureblob.container_not_found", (await FailsAsync(_ => Status(HttpStatusCode.NotFound), Find)).Code); // a mistake in the settings, not a missing file
+    }
+
+    [Fact]
     public async Task A_download_asks_for_the_listed_version_and_checks_the_checksum()
     {
         static HttpResponseMessage Download(byte[] md5)
