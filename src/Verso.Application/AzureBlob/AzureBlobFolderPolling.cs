@@ -78,7 +78,7 @@ public sealed class AzureBlobFolderPolling(
     }
 
     private static readonly CloudInputKind Kind =
-        new(NodeCatalog.AzureBlobFolder, "azureblob", DataKey, "Azure Blob", Actions.FilesReceived, Actions.FileRejected, Actions.PollFailed, UnreadLast: false);
+        new(NodeCatalog.AzureBlobFolder, "azureblob", DataKey, "Azure Blob", Actions.FilesReceived, Actions.FileRejected, Actions.PollFailed);
 
     private readonly IVersoDbContext _db = db;
 
@@ -108,7 +108,8 @@ public sealed class AzureBlobFolderPolling(
         : file is AzureBlobFile { IsBlockBlob: false } ? "azureblob.kind_unsupported"
         : null;
 
-    protected override bool ConcernsOneFile(string code) => code is "azureblob.access_denied" or "azureblob.content_mismatch" or "azureblob.archived";
+    protected override bool ConcernsOneFile(string code) =>
+        code is "azureblob.access_denied" or "azureblob.content_mismatch" or "azureblob.archived" or "azureblob.file_unreadable";
 
     protected override JsonObject Source(string account, AzureBlobInputSettings settings, CloudFile file) => new()
     {

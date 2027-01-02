@@ -80,7 +80,7 @@ public sealed class S3FolderPolling(
     internal const string Account = "s3";
 
     private static readonly CloudInputKind Kind =
-        new(NodeCatalog.S3Folder, "s3", DataKey, "Amazon S3", Actions.FilesReceived, Actions.FileRejected, Actions.PollFailed, UnreadLast: true);
+        new(NodeCatalog.S3Folder, "s3", DataKey, "Amazon S3", Actions.FilesReceived, Actions.FileRejected, Actions.PollFailed);
 
     private readonly IVersoDbContext _db = db;
 

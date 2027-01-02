@@ -156,7 +156,7 @@ Points 1 to 3, 5 and 6 were built on 2026-12-31 as decided, with these details:
 - **`azureblob.access_denied`** covers both a missing role and the account's firewall. Its message names both.
 - **A file Verso already knows that is later archived** isn't treated as changed.
 - **A file that changes or disappears between the listing and the download** isn't an error. It is looked at again at the next check.
-- **A file that can't be read** (no access, wrong checksum) doesn't stop the others. The check records its code and tries it again.
+- **A file that can't be read** (no access, wrong checksum) doesn't stop the others. The check records its code and tries it again. Since 2027-01-02 such files go behind the files not tried yet (see [Addendum 1](#addendum-1-unreadable-files-dont-block-a-folder)).
 - **Test connection results** are kept for 24 hours in `connections.AzureBlobConnectionTests`, a table the stages above don't name.
 
 Migration `AzureBlobConnections`; it must be applied with the API and every Worker stopped. No package.
@@ -173,6 +173,16 @@ Point 4 was built on 2026-12-31 with no migration, endpoint or package. What isn
 - **AI steps** get the source "File from Azure Blob" (`azure-blob`), with the step's result name in `azureBlobFile`.
 
 Checked with fake HTTP handlers and a fake client only. **To check in a test account as well:** that the listing puts the exact name before longer names that start with it, also with a hierarchical namespace. If it doesn't, an existing file could take "Not found".
+
+## Addendum 1: unreadable files don't block a folder
+
+On 2027-01-02 the owner asked for the Amazon S3 input's fix (ADR 0099, point 3) in the Azure Blob input too. It was built and accepted the same day. Before it, the input always took the oldest files first, so 25 files it couldn't read blocked the folder.
+
+- **Files that can't be read** are remembered in `ingestion.AzureBlobItems` with the state `Unread`. They are tried again after the files not tried yet, the ones tried longest ago first. Nobody has to change them once access is given.
+- **`azureblob.file_unreadable`** is new: any other refusal of a single file (a 4xx answer), for example a file encrypted with a key of its own. It concerns that file only. Before, it was `azureblob.unavailable` and ended the whole check, so a single such file could block the folder.
+- **Get Azure Blob file** fails the run with `azureblob.file_unreadable` at once, as Get S3 file does. Before, it retried first.
+
+No migration, endpoint or package. Checked with fakes only. **To check in a test account as well:** which answer Azure gives for a file encrypted with a customer-provided key.
 
 ## Decisions
 

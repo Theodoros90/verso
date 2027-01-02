@@ -148,13 +148,20 @@ public sealed class AzureBlobClientTests
     [InlineData(HttpStatusCode.Forbidden, "azureblob.access_denied")]
     [InlineData(HttpStatusCode.NotFound, "azureblob.file_not_found")]
     [InlineData(HttpStatusCode.PreconditionFailed, "azureblob.file_changed")]
-    [InlineData(HttpStatusCode.Conflict, "azureblob.unavailable")]
+    [InlineData(HttpStatusCode.BadRequest, "azureblob.file_unreadable")]
+    [InlineData(HttpStatusCode.Conflict, "azureblob.file_unreadable")]
     [InlineData(HttpStatusCode.InternalServerError, "azureblob.unavailable")]
     public async Task A_failed_download_gives_Versos_code_and_never_Azures_words(HttpStatusCode status, string code)
     {
         var failure = await FailsAsync(_ => Status(status), s => s.ReadAsync("loans", File, 5, CancellationToken.None));
         Assert.Equal((code, code), (failure.Code, failure.Message));
     }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.Conflict)]
+    public async Task A_refused_listing_is_never_put_down_to_one_file(HttpStatusCode status) =>
+        Assert.Equal("azureblob.unavailable", (await FailsAsync(_ => Status(status), List)).Code);
 
     [Fact]
     public async Task An_archived_file_a_missing_container_and_a_request_to_wait_have_their_own_codes()

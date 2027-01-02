@@ -68,7 +68,7 @@ What is different:
 - **Reading:** the download asks for exactly the version that was listed (`If-Match`). If it has changed since, Verso leaves it for the next check.
 - **Checksum:** Verso asks S3 for the file's checksum and checks the bytes when S3 sends a CRC-64/NVME or SHA-256 of the whole file. Files with another kind of checksum are checked by length only. CRC-64/NVME needs a small piece of our own code, tested against published values.
 - **Archived files** are refused (`s3.archived`), and tried again once someone has restored them. Verso asks for the restore state in the listing. For the archive tiers of Intelligent-Tiering the listing may not tell, so there the download's answer decides.
-- **A file Verso isn't allowed to read** doesn't stop the others. The check records `s3.access_denied` and tries again later. **Such files must not use up the 25 places per check.** The Azure input always takes the oldest files first, so 25 refused ones would block the folder. Here a refused file goes behind the files not tried yet.
+- **A file Verso isn't allowed to read** doesn't stop the others. The check records `s3.access_denied` and tries again later. **Such files must not use up the 25 places per check.** The Azure input took the oldest files first when this was written, so 25 refused ones would block the folder. Here a refused file goes behind the files not tried yet.
 - **Folder markers** (names ending in `/`) are ignored.
 - **Names with an empty, `.` or `..` part** are refused (`s3.name_unsupported`), as for Azure.
 - **Versioned buckets:** only the current version is read.
@@ -159,7 +159,7 @@ Writing to S3 (saving documents there, or the archive of plan decision D6, would
 Points 1 to 3, 5 and 6 were built between 2026-12-31 and 2027-01-02 as decided, with these details:
 
 - **Shared code:** the Azure Blob and Amazon S3 inputs now use one polling class (`CloudFolderPolling`). The Azure input's own tests pass without a changed expectation.
-- **Files that can't be read** are remembered with the state `Unread` and go behind files not tried yet. This is switched on for S3 only. **The Azure input still takes the oldest files first**, so 25 files it can't read can still block a folder there.
+- **Files that can't be read** are remembered with the state `Unread` and go behind files not tried yet. The Azure input has done the same since 2027-01-02 (ADR 0098, addendum 1).
 - **`s3.file_unreadable`**: any other refusal of a single file (a 4xx answer) concerns that file only and doesn't stop the check.
 - **A wrong key or clock** ends Test connection at the first bucket, because every other bucket would give the same answer. Otherwise each bucket has its own result.
 - **Bucket names** with the prefixes or endings AWS reserves for access points, directory buckets and table buckets are refused, as are names with dots.

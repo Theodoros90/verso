@@ -144,7 +144,7 @@ internal sealed class AzureBlobClient : IAzureBlobClient, IDisposable
             return await WithLimitAsync(timeout > MinDownloadTime ? timeout : MinDownloadTime, async limited =>
             {
                 using var response = await SendAsync(url, file.ETag, limited);
-                ThrowIfFailed(response, "azureblob.file_not_found");
+                ThrowIfFailed(response, oneFile: true);
                 var bytes = await ReadBytesAsync(response, maxBytes, limited);
                 if (bytes is not null && response.Content.Headers.ContentMD5 is { Length: > 0 } expected && !Md5(bytes).AsSpan().SequenceEqual(expected))
                 {
@@ -164,7 +164,7 @@ internal sealed class AzureBlobClient : IAzureBlobClient, IDisposable
             return WithLimitAsync(timeout, async limited =>
             {
                 using var response = await SendAsync(url, null, limited);
-                ThrowIfFailed(response, "azureblob.container_not_found");
+                ThrowIfFailed(response, oneFile: false);
                 return ReadListing(await ReadBytesAsync(response, MaxListingBytes, limited));
             }, ct);
         }
@@ -266,7 +266,7 @@ internal sealed class AzureBlobClient : IAzureBlobClient, IDisposable
         throw new AzureBlobException("azureblob.throttled", pause > TimeSpan.Zero ? pause : DefaultPause);
     }
 
-    private static void ThrowIfFailed(HttpResponseMessage response, string notFound)
+    private static void ThrowIfFailed(HttpResponseMessage response, bool oneFile)
     {
         ThrowIfAskedToWait(response);
         if (!response.IsSuccessStatusCode)
@@ -275,9 +275,10 @@ internal sealed class AzureBlobClient : IAzureBlobClient, IDisposable
             {
                 >= 300 and < 400 => "azureblob.redirect_refused",
                 401 or 403 => "azureblob.access_denied",
-                404 or 410 => notFound,
+                404 or 410 => oneFile ? "azureblob.file_not_found" : "azureblob.container_not_found",
                 409 when response.Headers.TryGetValues("x-ms-error-code", out var codes) && codes.Contains("BlobArchived") => "azureblob.archived",
                 412 => "azureblob.file_changed",
+                < 500 when oneFile => "azureblob.file_unreadable", // this file only: it must not stop the ones after it
                 _ => "azureblob.unavailable",
             });
         }

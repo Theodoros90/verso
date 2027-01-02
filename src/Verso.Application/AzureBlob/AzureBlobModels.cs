@@ -98,6 +98,7 @@ public static class AzureBlobMessages
         "azureblob.folder_too_large" => "The folder holds too many files to check. Use a smaller folder, or let an Azure lifecycle rule remove old files.",
         "azureblob.file_not_found" => "The file is no longer there.",
         "azureblob.file_changed" => "The file changed while it was being read.",
+        "azureblob.file_unreadable" => "Azure did not accept the request for this file.",
         "azureblob.content_mismatch" => "The file that arrived doesn't match the checksum Azure sent with it.",
         "azureblob.archived" => "The file is in the archive tier and can't be read until someone brings it back online.",
         "azureblob.kind_unsupported" => "The file is an append or page blob. Only ordinary files (block blobs) can be read.",

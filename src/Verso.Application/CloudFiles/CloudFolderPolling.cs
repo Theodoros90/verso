@@ -15,11 +15,7 @@ using Verso.Domain.Ingestion;
 namespace Verso.Application.CloudFiles;
 
 /// <summary>What is particular to one storage service: its step, the start of its codes, its key in the run data, its name in logs and its audit actions.</summary>
-/// <param name="UnreadLast">
-/// Whether a file that could not be read is remembered and tried after the files not tried yet, so many of them can't use up every place of a check (ADR 0099,
-/// point 3).
-/// </param>
-public sealed record CloudInputKind(string NodeType, string Prefix, string DataKey, string Service, string FilesReceived, string FileRejected, string PollFailed, bool UnreadLast);
+public sealed record CloudInputKind(string NodeType, string Prefix, string DataKey, string Service, string FilesReceived, string FileRejected, string PollFailed);
 
 /// <summary>An opened folder: the account that is part of every file's identity, and the two ways to read.</summary>
 public sealed record CloudFolder(
@@ -207,12 +203,10 @@ public abstract class CloudFolderPolling<TSettings, TWatch, TItem>(
             catch (CloudStorageException ex) when (ConcernsOneFile(ex.Code))
             {
                 unread ??= ex.Code; // this file only: the others are still read
-                if (kind.UnreadLast)
-                {
-                    // Another version mark than a started file's: the version is what keeps two Workers from both starting a run (see Remember).
-                    Remember(step, folder.Account, file, item, CloudFileState.Unread, CloudFileKeys.Hash(file.Version, "unread"));
-                    await SaveUnlessRacedAsync(ct);
-                }
+                // Remembered, so that many such files can't use up every place of a check (ADR 0099, point 3). Another version mark than a started file's:
+                // the version is what keeps two Workers from both starting a run (see Remember).
+                Remember(step, folder.Account, file, item, CloudFileState.Unread, CloudFileKeys.Hash(file.Version, "unread"));
+                await SaveUnlessRacedAsync(ct);
             }
         }
 

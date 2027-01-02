@@ -366,6 +366,34 @@ public sealed class AzureBlobTests(MigratedDatabaseFixture fixture) : IDisposabl
         Assert.Null((await WatchAsync(workflowKey)).LastCode);
     }
 
+    [Theory]
+    [InlineData("azureblob.access_denied")]
+    [InlineData("azureblob.file_unreadable")]
+    public async Task Files_that_can_not_be_read_never_keep_the_ones_behind_them_waiting_for_ever(string code)
+    {
+        // The oldest files come first and a check reads at most 25. Azure can refuse single files for ever, such as blobs encrypted with a key of their own.
+        var workflowKey = await Kit.PublishInvoiceWorkflowAsync(trigger: Trigger(await ReadableAsync(), _folder, existing: "run"));
+        for (var i = 0; i < 30; i++)
+        {
+            _server.Add(_folder, $"blocked-{i}.csv", Csv, minutesOld: 500 - i);
+            _server.ReadFails[$"blocked-{i}.csv"] = new AzureBlobException(code);
+        }
+
+        _server.Add(_folder, "good.csv", Csv);
+        await PollAsync(workflowKey);
+        Assert.Empty(await RunsAsync(workflowKey));
+        await PollAsync(workflowKey);
+        Assert.Single(await RunsAsync(workflowKey));
+        Assert.Equal(code, (await WatchAsync(workflowKey)).LastCode);
+
+        _server.ReadFails.Clear(); // access given: they are tried again without being changed
+        await PollAsync(workflowKey);
+        await PollAsync(workflowKey);
+        Assert.Equal(31, (await RunsAsync(workflowKey)).Count);
+        await PollAsync(workflowKey);
+        Assert.Equal(31, (await RunsAsync(workflowKey)).Count);
+    }
+
     [Fact]
     public async Task When_Azure_asks_to_wait_nothing_is_asked_before_then()
     {
