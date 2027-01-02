@@ -27,7 +27,7 @@
     <None Include="..\fixtures\archives\*.7z" LinkBase="fixtures\archives" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="..\fixtures\archives\RarBuilder.cs" Link="Fixtures\RarBuilder.cs" />
     <None Include="..\fixtures\**\*.json" LinkBase="fixtures" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\fixtures\uploads\*.dat" LinkBase="fixtures\uploads" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\fixtures\uploads\*.dat;..\fixtures\uploads\*.edi" LinkBase="fixtures\uploads" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\fixtures\ocr\*.png;..\fixtures\ocr\*.jpg;..\fixtures\ocr\*.tif" LinkBase="fixtures\ocr" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>

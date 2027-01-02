@@ -62,6 +62,27 @@ public sealed class FlatTextFileInputTests
     }
 
     [Fact]
+    public void An_edi_file_reaches_a_run_like_a_dat_file()
+    {
+        // ADR 0100: text when it is UTF-8 (ASCII included), else its bytes as base64 for the character set the file states.
+        var ascii = "UNA:+.? 'UNB+UNOA:3'\r\n"u8.ToArray();
+        byte[] latin = [.. "UNB+UNOC:3'FTX+Caf"u8, 0xE9, (byte)'\''];
+        foreach (var (bytes, content, marker) in new[] { (ascii, Encoding.ASCII.GetString(ascii), FlatTextFile.Utf8), (latin, Convert.ToBase64String(latin), FlatTextFile.Base64) })
+        {
+            var (data, _) = SftpFolderPolling.DataOf("INVOICE.EDI", bytes);
+            using var payload = UploadService.Payload(Staged("invoice.edi", ".edi", bytes), bytes, UploadRules.Types["EDI"]);
+            using (data)
+            {
+                foreach (var root in new[] { data!.RootElement, payload.RootElement })
+                {
+                    Assert.Equal(content, root.GetProperty("content").GetString());
+                    Assert.Equal(marker, root.GetProperty(FlatTextFile.EncodingField).GetString());
+                }
+            }
+        }
+    }
+
+    [Fact]
     public void An_uploaded_flat_file_over_the_data_limit_carries_the_reference_only()
     {
         var big = new byte[Verso.Application.Executions.ExecutionService.MaxDataChars];

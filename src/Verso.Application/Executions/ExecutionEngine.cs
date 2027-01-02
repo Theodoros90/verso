@@ -1345,6 +1345,12 @@ public sealed partial class ExecutionEngine(
         }
 
         run.Data = parsed;
+        if (result.Edi is { } edi)
+        {
+            // ADR 0100: what the file held, and the segments no layout line read, by tag.
+            return new Outcome("success", new { format = result.Format, standard = edi.Standard, messages = edi.Messages, segments = edi.Segments, unread = edi.Unread });
+        }
+
         return result.Records is { } records
             ? new Outcome("success", new { format = result.Format, records })
             : result.Sections is { } sections

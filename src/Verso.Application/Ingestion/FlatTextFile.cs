@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 namespace Verso.Application.Ingestion;
 
 /// <summary>
-/// A <c>.txt</c> or <c>.dat</c> file, such as a fixed-width file from a legacy or banking system (ADR 0069). Its content is passed on
+/// A <c>.txt</c>, <c>.dat</c> or <c>.edi</c> file, such as a fixed-width file from a legacy or banking system (ADR 0069) or an EDIFACT file (ADR 0100). Its content is passed on
 /// untrimmed (a fixed-width line may start or end with spaces) for a Parse step, with a marker saying how it was sent:
 /// <list type="bullet">
 /// <item><c>{ "content": "&lt;text&gt;", "contentEncoding": "utf-8" }</c> when the bytes are valid UTF-8 (the text gives back the exact bytes);</item>
@@ -18,7 +18,7 @@ public static class FlatTextFile
     public const string Utf8 = "utf-8";
     public const string Base64 = "base64";
 
-    public static readonly IReadOnlyList<string> Extensions = [".txt", ".dat"];
+    public static readonly IReadOnlyList<string> Extensions = [".txt", ".dat", ".edi"];
 
     private static readonly byte[] Utf8Bom = [0xEF, 0xBB, 0xBF];
 

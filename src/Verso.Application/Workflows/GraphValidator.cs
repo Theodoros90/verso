@@ -1139,6 +1139,15 @@ public static class GraphValidator
 
                 break;
 
+            case NodeCatalog.ParseContent when Setting(c, "format") == Executions.RecordParser.Edi:
+                // ADR 0100: the message type, versions and layout, read by the same code as at run time.
+                foreach (var problem in Executions.RecordParser.CheckEdiLayout(c))
+                {
+                    yield return new(Error, "config.invalid", problem.Message, NodeId: node.Id, Field: problem.Field);
+                }
+
+                break;
+
             case NodeCatalog.MapFields:
                 if (Count(c, "rows") == 0)
                 {

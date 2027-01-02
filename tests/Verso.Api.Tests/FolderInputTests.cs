@@ -259,17 +259,19 @@ public sealed class FolderInputTests : IDisposable
         File.WriteAllBytes(Path.Combine(_root, "in", "LEGACY.DAT"), greek);
         File.SetLastWriteTimeUtc(Path.Combine(_root, "in", "LEGACY.DAT"), DateTime.UtcNow.AddSeconds(-5));
         Drop("blank.txt", " \r\n \r\n");
+        Drop("invoice.edi", "UNA:+.? '\r\nUNB+UNOA:3'\r\n"); // ADR 0100
 
         await PassAsync();
 
         var rows = await RowsAsync(key);
-        Assert.Equal(3, rows.Count);
+        Assert.Equal(4, rows.Count);
         Assert.Equal((FolderFileOutcome.Failed, "file.empty"), (rows.Single(r => r.FileName == "blank.txt").Outcome, rows.Single(r => r.FileName == "blank.txt").ErrorCode));
         await using var scope = _fixture.Factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<VersoDbContext>();
         var ids = rows.Where(r => r.ExecutionId is not null).Select(r => r.ExecutionId).ToList();
-        Assert.Equal(2, ids.Count);
+        Assert.Equal(3, ids.Count);
         var inputs = await db.Executions.AsNoTracking().Where(e => ids.Contains(e.Id)).Select(e => e.InputPayload).ToListAsync();
+        Assert.Contains(inputs, i => JsonNode.Parse(i)!["content"]!.GetValue<string>() == "UNA:+.? '\r\nUNB+UNOA:3'\r\n" && JsonNode.Parse(i)!["contentEncoding"]!.GetValue<string>() == "utf-8");
         Assert.Contains(inputs, i => JsonNode.Parse(i)!["content"]!.GetValue<string>() == "   ACC001 Maria   \r\n" && JsonNode.Parse(i)!["contentEncoding"]!.GetValue<string>() == "utf-8");
         Assert.Contains(inputs, i => JsonNode.Parse(i)!["content"]!.GetValue<string>() == Convert.ToBase64String(greek) && JsonNode.Parse(i)!["contentEncoding"]!.GetValue<string>() == "base64");
     }

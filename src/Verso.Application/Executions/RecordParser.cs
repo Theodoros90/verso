@@ -14,7 +14,8 @@ public sealed record ParseIssue(string Code, string Message);
 
 /// <summary>The parsed record (or, with Records "all", the data holding the list of records), or the reason there is none.</summary>
 /// <param name="Sections">A fixed-width file with record types (ADR 0069): how many records each section had.</param>
-public sealed record ParseResult(JsonElement? Data, string? Format, ParseIssue? Issue, int? Records = null, IReadOnlyDictionary<string, int>? Sections = null);
+/// <param name="Edi">An EDI file (ADR 0100): what was in it, without any value.</param>
+public sealed record ParseResult(JsonElement? Data, string? Format, ParseIssue? Issue, int? Records = null, IReadOnlyDictionary<string, int>? Sections = null, RecordParser.EdiSummary? Edi = null);
 
 /// <summary>
 /// The Parse step (prototype: "Parse JSON / XML / CSV"). Reads raw file content from a field of the submitted data and
@@ -26,6 +27,7 @@ public sealed record ParseResult(JsonElement? Data, string? Format, ParseIssue? 
 /// an array), attributes become "@name", and text next to attributes becomes "#text". Namespaces are dropped; DTDs are refused.</item>
 /// <item>CSV: the first row names the columns; the delimiter (comma, semicolon, tab or pipe) is detected; each row is an object.</item>
 /// <item>Fixed-width (ADR 0069, never auto-detected): fields at the positions of the author's layout, optionally in record-type sections with control totals.</item>
+/// <item>EDI (ADR 0100, never auto-detected): the messages of an EDIFACT interchange, read by the author's layout.</item>
 /// </list>
 /// XML and CSV carry only text, so values that are plain decimal numbers can be read as numbers (setting "numbers").
 /// With Records "one" (the default and every step saved before) the record must be a single object, so a list is accepted only when
@@ -62,6 +64,7 @@ public static partial class RecordParser
         [Xml] = "XML",
         [Csv] = "CSV",
         [Fixed] = "Fixed-width",
+        [Edi] = "EDI (EDIFACT)",
     };
 
     /// <summary>
@@ -73,6 +76,7 @@ public static partial class RecordParser
         ["utf-8"] = "UTF-8",
         ["windows-1253"] = "Windows-1253 (Greek)",
         ["iso-8859-1"] = "ISO-8859-1",
+        ["iso-8859-7"] = "ISO-8859-7 (Greek)",
         ["ibm037"] = "IBM037 (EBCDIC, US / international)",
         ["ibm875"] = "IBM875 (EBCDIC, Greek)",
     };
@@ -80,6 +84,7 @@ public static partial class RecordParser
     private static readonly Dictionary<string, int> CodePages = new()
     {
         ["windows-1253"] = 1253,
+        ["iso-8859-7"] = 28597,
         ["ibm037"] = 37,
         ["ibm875"] = 875,
     };
@@ -105,6 +110,11 @@ public static partial class RecordParser
         var sentAs = beside is not null && DataPath.TryResolve(data, beside + Ingestion.FlatTextFile.EncodingField, out var marker) && marker.ValueKind == JsonValueKind.String
             ? marker.GetString()
             : null;
+        if (format == Edi)
+        {
+            return ParseEdi(config, field.GetString()!, sentAs); // ADR 0100: an EDI file states its own character set
+        }
+
         if (sentAs == Ingestion.FlatTextFile.Base64 && encoding == "utf-8")
         {
             return Fail("parse.encoding", "The file isn't UTF-8 text; choose its code page in Encoding.");

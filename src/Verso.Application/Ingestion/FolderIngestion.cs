@@ -389,7 +389,7 @@ public sealed partial class FolderIngestion(
         {
             file.Route(FolderFileOutcome.Failed, "file.invalid_json", IsJsonName(file.FileName)
                 ? "The file isn't a JSON object (synthetic invoice data is expected)."
-                : "Only JSON, XML, CSV, Excel and text files can be read (.json, .xml, .csv, .xlsx, .txt, .dat).");
+                : "Only JSON, XML, CSV, Excel and text files can be read (.json, .xml, .csv, .xlsx, .txt, .dat, .edi).");
         }
         else
         {

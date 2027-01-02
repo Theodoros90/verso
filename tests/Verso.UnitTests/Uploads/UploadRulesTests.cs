@@ -54,6 +54,18 @@ public sealed class UploadRulesTests
     }
 
     [Fact]
+    public void An_edi_file_must_start_like_an_edifact_file()
+    {
+        // ADR 0100: in whatever character set it states.
+        var accepted = UploadRules.ParseAccept("EDI");
+        Assert.Null(UploadRules.Check("invoice.edi", Utf8("UNA:+.? 'UNB+UNOC:3'"), accepted));
+        Assert.Null(UploadRules.Check("INVOICE.EDI", [0x0D, 0x0A, 0x55, 0x4E, 0x42, 0x2B, 0xC1], accepted)); // blank line, UNB+, a letter in a code page
+        Assert.Equal("upload.content_mismatch", UploadRules.Check("a.edi", Utf8("number,total"), accepted)!.Code);
+        Assert.Equal("upload.content_mismatch", UploadRules.Check("a.edi", Utf8("ISA*00*"), accepted)!.Code); // X12 isn't read yet
+        Assert.Equal("upload.type_not_allowed", UploadRules.Check("a.edi", Utf8("UNB+"), All)!.Code);
+    }
+
+    [Fact]
     public void Check_accepts_text_types_and_rejects_malformed_json()
     {
         Assert.Null(UploadRules.Check("a.json", Utf8("""{"a":1}"""), All));

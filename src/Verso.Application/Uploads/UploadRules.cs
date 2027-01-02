@@ -38,6 +38,8 @@ public static class UploadRules
         ["TXT"] = new(".txt", "text/plain", true),
         // ADR 0069: a flat file from a legacy or banking system, such as a fixed-width file; it may be in a single-byte code page.
         ["DAT"] = new(".dat", "text/plain", true),
+        // ADR 0100: an EDIFACT file for a Parse step, in the character set it states.
+        ["EDI"] = new(".edi", "text/plain", true),
         ["PNG"] = new(".png", "image/png", false),
         ["JPG"] = new(".jpg", "image/jpeg", false),
         // ADR 0068 addendum 1: a scanned TIFF (one page or several) for Extract fields and Classify document, read through OCR.
@@ -168,6 +170,7 @@ public static class UploadRules
             ".jpg" => content.StartsWith(JpgHeader),
             TiffExtension => content.StartsWith(TiffLittleHeader) || content.StartsWith(TiffBigHeader),
             ".txt" or ".dat" => IsFlatText(content),
+            ".edi" => IsFlatText(content) && IsEdifact(content),
             _ => IsPlainText(content, type.Extension == ".json"),
         };
         return ok ? null : new("upload.content_mismatch", "The content of the file does not match its file name extension.");
@@ -214,6 +217,13 @@ public static class UploadRules
         !content.Contains((byte)0) && !content.StartsWith(PdfHeader) && !content.StartsWith(PngHeader) && !content.StartsWith(JpgHeader)
         && !content.StartsWith(TiffLittleHeader) && !content.StartsWith(TiffBigHeader) && !content.StartsWith(CompoundFileHeader)
         && !Ingestion.ExcelWorkbook.LooksLikeZip(content);
+
+    /// <summary>An .edi file starts with UNA or UNB, after blank space at most (ADR 0100).</summary>
+    private static bool IsEdifact(ReadOnlySpan<byte> content)
+    {
+        var start = (content.StartsWith(Utf8Bom) ? content[Utf8Bom.Length..] : content).TrimStart(" \t\r\n"u8);
+        return start.StartsWith("UNA"u8) || start.StartsWith("UNB"u8);
+    }
 
     private static ReadOnlySpan<byte> Utf8Bom => [0xEF, 0xBB, 0xBF];
 
